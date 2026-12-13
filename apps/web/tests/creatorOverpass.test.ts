@@ -454,10 +454,8 @@ describe("searchPlaces", () => {
     const results = await searchPlaces("Zurich");
     expect(results).toHaveLength(2);
     expect(results[0].name).toBe("Zurich");
-    expect(results[0].osmRelationId).toBe(100);
     expect(results[0].playArea.features[0].geometry.type).toBe("Polygon");
     expect(results[1].name).toBe("Small Village");
-    expect(results[1].osmRelationId).toBeUndefined();
     expect(results[1].bounds).toEqual([8.4, 47.3, 8.42, 47.32]);
   });
 });

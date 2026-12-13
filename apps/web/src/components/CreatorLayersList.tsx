@@ -97,7 +97,6 @@ interface Props {
   visibleLayerIds: Set<string>;
   setVisibleLayerIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   playArea: PlayAreaFeatureCollection | null;
-  playAreaOsmRelationId?: number | null;
   playAreaGenRef: React.MutableRefObject<number>;
   osmEngine: "qlever" | "overpass";
   poiBufferKm: number;
@@ -115,7 +114,6 @@ export function CreatorLayersList({
   visibleLayerIds,
   setVisibleLayerIds,
   playArea,
-  playAreaOsmRelationId = null,
   playAreaGenRef,
   osmEngine,
   poiBufferKm,
@@ -274,7 +272,6 @@ export function CreatorLayersList({
               osmFilter: layer.osmFilter,
               notableOnly: layer.notableOnly,
               playArea,
-              playAreaOsmRelationId,
               bufferKm: poiBufferKm,
               preferEnglishName,
               signal: controller.signal,

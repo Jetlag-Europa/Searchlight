@@ -18,8 +18,6 @@ export interface PlaceSearchResult {
   name: string;
   displayName: string;
   type: string;
-  /** OSM relation ID when the place came from an OSM boundary relation (used to fast-scope QLever queries). */
-  osmRelationId?: number;
   bounds: Bounds;
   playArea: PlayAreaFeatureCollection;
 }
@@ -339,11 +337,6 @@ export async function searchPlaces(
       name,
       displayName,
       type: item.type ?? "place",
-      ...(item.osm_type === "relation" &&
-        item.type === "administrative" &&
-        typeof item.osm_id === "number" &&
-        Number.isInteger(item.osm_id) &&
-        geometry && { osmRelationId: item.osm_id }),
       bounds,
       playArea,
     });

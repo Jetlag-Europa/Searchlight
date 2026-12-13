@@ -44,7 +44,6 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   playArea: PlayAreaFeatureCollection | null;
-  playAreaOsmRelationId: number | null;
   playAreaGenRef: React.MutableRefObject<number>;
   osmEngine: "qlever" | "overpass";
   setOsmEngine: (engine: "qlever" | "overpass") => void;
@@ -60,7 +59,6 @@ interface Props {
 
 export function CreatorOsmFetchPanel({
   playArea,
-  playAreaOsmRelationId,
   playAreaGenRef,
   osmEngine,
   setOsmEngine,
@@ -392,7 +390,6 @@ export function CreatorOsmFetchPanel({
               osmFilter,
               notableOnly,
               playArea,
-              playAreaOsmRelationId,
               bufferKm: poiBufferKm,
               preferEnglishName,
               signal: controller.signal,
@@ -645,7 +642,6 @@ export function CreatorOsmFetchPanel({
             layerName: lineName.trim(),
             osmFilter,
             playArea,
-            playAreaOsmRelationId,
             bufferKm: poiBufferKm,
             toleranceMeters: lineTolerance,
             groupByName: lineGroupByName,
