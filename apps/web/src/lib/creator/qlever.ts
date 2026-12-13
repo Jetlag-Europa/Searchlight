@@ -37,8 +37,9 @@ const OSM_KEY_PREFIX = "https://www.openstreetmap.org/wiki/Key:";
 const OSM_NAME_EN_IRI = "<https://www.openstreetmap.org/wiki/Key:name:en>";
 const OSM2RDF_KEY_PREFIX = "https://osm2rdf.cs.uni-freiburg.de/rdf/key#";
 
-// The first fetch of a common tag over a country-sized area can take close to
-// a minute on QLever; aborted queries aren't cached there, so retries don't help.
+// The first fetch of a common tag over a country-sized area can take over a
+// minute. QLever doesn't cache aborted queries, so a shorter timeout plus a
+// retry never finishes.
 const QLEVER_LAYER_TIMEOUT_MS = 120_000;
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -360,8 +361,9 @@ export function buildQleverPoiQuery({
   const enSelect = preferEnglishName ? " ?name_en" : "";
   const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
 
-  // QLever's index has no precomputed region relations (ogc:sfIntersects), so
-  // filter by bbox here; callers drop points outside the play-area mask.
+  // Filter by bbox: QLever's OSM index has no precomputed ogc:sf* relations
+  // since 2026-12-07. fetchPoiLayerFromQlever then drops points outside the
+  // play-area mask.
   return `PREFIX osmkey: <${OSM_KEY_PREFIX}>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>

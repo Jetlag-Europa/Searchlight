@@ -87,7 +87,7 @@ describe("QLever WKT parser & OSM filter converter", () => {
 describe("QLever layer fetchers", () => {
   const zurichPlayArea = rectanglePlayArea([8.5, 47.35, 8.6, 47.42], "Zurich");
 
-  it("sends one bbox-filtered line query (no OGC relation triples) and falls back to ref on unnamed rail ways", async () => {
+  it("sends one bbox-filtered line query and falls back to ref on unnamed rail ways", async () => {
     const queries: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       const body = new URLSearchParams(String(init?.body ?? "")).get("query") ?? "";
@@ -121,7 +121,7 @@ describe("QLever layer fetchers", () => {
     expect(res.items.map((i) => i.name)).toEqual(["751"]);
   });
 
-  it("sends one bbox-filtered POI query (no OGC relation triples) and clips POIs to the polygon (not bbox)", async () => {
+  it("sends one bbox-filtered POI query and clips POIs to the polygon (not bbox)", async () => {
     // Diagonal triangle covering lower-left half of [8.5..8.6, 47.35..47.42]
     const trianglePlayArea: PlayAreaFeatureCollection = {
       type: "FeatureCollection",
@@ -179,8 +179,6 @@ describe("QLever layer fetchers", () => {
       bufferKm: 0,
     });
 
-    // QLever's osm-planet index no longer ships ogc:sfIntersects triples, so
-    // the query must filter by bbox geometry instead of region relations.
     expect(queries).toHaveLength(1);
     expect(queries[0]).toContain(
       'FILTER(geof:sfIntersects(?wkt, "POLYGON((8.5 47.35, 8.6 47.35, 8.6 47.42, 8.5 47.42, 8.5 47.35))"^^geo:wktLiteral))',

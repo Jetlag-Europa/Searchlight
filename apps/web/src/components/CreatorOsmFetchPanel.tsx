@@ -728,7 +728,7 @@ export function CreatorOsmFetchPanel({
             )}
           >
             <div className="text-xs font-semibold">QLever (Fast)</div>
-            <div className="text-[11px] text-muted-foreground">OSM Planet SPARQL (~1s)</div>
+            <div className="text-[11px] text-muted-foreground">OSM Planet SPARQL</div>
           </button>
           <button
             type="button"
