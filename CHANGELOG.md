@@ -6,7 +6,7 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 ## Map Creator finds OSM places with QLever again (2026-12-13)
 
-- Fetching places and lines with **QLever** in the Map Creator found nothing after QLever updated its OpenStreetMap data on 2026-12-07. It works again. The first fetch of a common category over a whole country can take up to a minute; if it times out, use **Retry with Overpass** or a smaller play area.
+- Fetching places and lines with **QLever** in the Map Creator found nothing after QLever updated its OpenStreetMap data on 2026-12-07. It works again. The first fetch of a common category over a whole country can take a minute or more; if it times out, use **Retry with Overpass** or a smaller play area.
 
 ## Anyone can upload Casual games, delete games, and a tidier /games (2026-11-25)
 
