@@ -120,21 +120,6 @@ export function CreatorExportStep({
     );
   };
 
-  const gameIdField = (
-    <>
-      <Label htmlFor="creator-custom-id" className="text-[11px] text-muted-foreground">
-        Game ID (filename & permanent key)
-      </Label>
-      <RawInput
-        id="creator-custom-id"
-        placeholder={fileStem}
-        value={customId}
-        onChange={(e) => setCustomId(e.target.value)}
-        className="mt-1 h-8 font-mono text-xs"
-      />
-    </>
-  );
-
   return (
     <>
       {assembled.validationErrors.length > 0 && (
@@ -148,13 +133,12 @@ export function CreatorExportStep({
         </div>
       )}
 
-      {/* The summary below only renders for a valid game; keep the ID editable
-          so an invalid ID (e.g. a one-letter name's slug) can be fixed here. */}
-      {!(def && compiled) && <div>{gameIdField}</div>}
-
-      {def && compiled && (
-        <>
-          <section className="space-y-2 rounded-lg border border-border bg-background/40 p-3 text-xs">
+      {/* Rendered even while the game is invalid, so the Game ID can fix an
+          invalid id (e.g. a one-letter name's slug). The input keeps its place
+          when validity flips, so typing doesn't lose focus. */}
+      <section className="space-y-2 rounded-lg border border-border bg-background/40 p-3 text-xs">
+        {def && compiled && (
+          <>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-semibold">{def.name}</span>
               <span className="font-mono text-muted-foreground">
@@ -166,42 +150,57 @@ export function CreatorExportStep({
               <span>{activeLayerCount} feature layers</span>
               <span>{compiled.questions.length} questions</span>
             </div>
-            <div className="pt-1">{gameIdField}</div>
-            {replaceTarget ? (
-              <div className="mt-2 flex items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-2 py-1.5 text-[11px] text-foreground">
-                <span>
-                  Editing <strong>{replaceTarget.gameName}</strong>. Importing will update it as a
-                  new revision.
-                </span>
-                <button
-                  type="button"
-                  onClick={onDetachReplaceTarget}
-                  className="shrink-0 font-medium text-primary hover:underline"
-                >
-                  Save as copy
-                </button>
-              </div>
-            ) : (
-              (preservedMetadata?.visibility ||
-                (preservedMetadata?.serverId && preservedMetadata.serverId !== "home-games")) && (
-                <div className="mt-2 flex items-center justify-between gap-2 rounded border border-border bg-card px-2 py-1.5 text-[11px] text-muted-foreground">
-                  <span>
-                    Preserving loaded server & access metadata ({preservedMetadata.serverId}
-                    {preservedMetadata.visibility ? `, ${preservedMetadata.visibility.kind}` : ""}
-                    ).
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPreservedMetadata(null)}
-                    className="shrink-0 font-medium text-primary hover:underline"
-                  >
-                    Export as casual copy
-                  </button>
-                </div>
-              )
-            )}
-          </section>
+          </>
+        )}
+        <div className="pt-1">
+          <Label htmlFor="creator-custom-id" className="text-[11px] text-muted-foreground">
+            Game ID (filename & permanent key)
+          </Label>
+          <RawInput
+            id="creator-custom-id"
+            placeholder={fileStem}
+            value={customId}
+            onChange={(e) => setCustomId(e.target.value)}
+            className="mt-1 h-8 font-mono text-xs"
+          />
+        </div>
+        {replaceTarget ? (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-2 py-1.5 text-[11px] text-foreground">
+            <span>
+              Editing <strong>{replaceTarget.gameName}</strong>. Importing will update it as a new
+              revision.
+            </span>
+            <button
+              type="button"
+              onClick={onDetachReplaceTarget}
+              className="shrink-0 font-medium text-primary hover:underline"
+            >
+              Save as copy
+            </button>
+          </div>
+        ) : (
+          (preservedMetadata?.visibility ||
+            (preservedMetadata?.serverId && preservedMetadata.serverId !== "home-games")) && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded border border-border bg-card px-2 py-1.5 text-[11px] text-muted-foreground">
+              <span>
+                Preserving loaded server & access metadata ({preservedMetadata.serverId}
+                {preservedMetadata.visibility ? `, ${preservedMetadata.visibility.kind}` : ""}
+                ).
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreservedMetadata(null)}
+                className="shrink-0 font-medium text-primary hover:underline"
+              >
+                Export as casual copy
+              </button>
+            </div>
+          )
+        )}
+      </section>
 
+      {def && compiled && (
+        <>
           {/* Questions preview */}
           <section className="space-y-1.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { CreatorExportStep } from "@/components/CreatorExportStep";
+import { compileGameDefinition } from "@/game-definition/compile";
 import { assembleGameDefinition } from "@/lib/creator/assemble";
 import { rectanglePlayArea } from "@/lib/creator/overpass";
 
@@ -86,7 +87,7 @@ describe("Map Creator export Game ID", () => {
       jsonSize: 0,
     });
     expect(html).toContain("Finish these before exporting");
-    expect(html).toContain('id="creator-custom-id"');
+    expect(html.split('id="creator-custom-id"')).toHaveLength(2);
   });
 
   it("shows the Game ID field when assembly failed before a definition exists", () => {
@@ -96,6 +97,18 @@ describe("Map Creator export Game ID", () => {
       validationErrors: ['Duplicate layer name "Museum"; every layer needs its own name.'],
       jsonSize: 0,
     });
-    expect(html).toContain('id="creator-custom-id"');
+    expect(html.split('id="creator-custom-id"')).toHaveLength(2);
+  });
+
+  it("shows the Game ID field once in a valid game's summary", () => {
+    const definition = draft("London");
+    const html = renderExport({
+      definition,
+      compiled: compileGameDefinition(definition),
+      validationErrors: [],
+      jsonSize: 1,
+    });
+    expect(html).not.toContain("Finish these before exporting");
+    expect(html.split('id="creator-custom-id"')).toHaveLength(2);
   });
 });
