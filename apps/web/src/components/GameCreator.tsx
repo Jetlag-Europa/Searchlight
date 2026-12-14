@@ -141,7 +141,6 @@ export function GameCreator() {
   const [extraHidingZones, setExtraHidingZones] = useState<HidingZoneFeature[]>([]);
 
   const [playArea, setPlayArea] = useState<PlayAreaFeatureCollection | null>(null);
-  const [playAreaOsmRelationId, setPlayAreaOsmRelationId] = useState<number | null>(null);
   const [playAreaVersion, setPlayAreaVersion] = useState(0);
   const [fitTarget, setFitTarget] = useState<{
     bounds: Bounds;
@@ -301,13 +300,9 @@ export function GameCreator() {
   };
 
   const setPlayAreaAndFit = useCallback(
-    (
-      next: PlayAreaFeatureCollection,
-      options?: { preserveData?: boolean; osmRelationId?: number | null },
-    ) => {
+    (next: PlayAreaFeatureCollection, options?: { preserveData?: boolean }) => {
       invalidateFetchedAreaData(options?.preserveData);
       setPlayArea(next);
-      setPlayAreaOsmRelationId(options?.osmRelationId ?? null);
       setPlayAreaVersion((v) => v + 1);
       const bounds = tryPlayAreaBounds(next);
       if (bounds) {
@@ -323,7 +318,6 @@ export function GameCreator() {
   const clearPlayArea = useCallback(() => {
     invalidateFetchedAreaData();
     setPlayArea(null);
-    setPlayAreaOsmRelationId(null);
   }, [invalidateFetchedAreaData]);
 
   // ── Place search ─────────────────────────────────────────────────────────
@@ -350,7 +344,7 @@ export function GameCreator() {
   };
 
   const handlePickPlace = (place: PlaceSearchResult) => {
-    setPlayAreaAndFit(place.playArea, { osmRelationId: place.osmRelationId ?? null });
+    setPlayAreaAndFit(place.playArea);
     if (!gameName.trim()) {
       setGameName(place.name);
     }
@@ -797,7 +791,6 @@ export function GameCreator() {
       });
 
       setPlayArea(def.map.playArea);
-      setPlayAreaOsmRelationId(null);
       setPlayAreaVersion((v) => v + 1);
       const fitBounds =
         tryPlayAreaBounds(def.map.playArea) ??
@@ -1495,7 +1488,6 @@ export function GameCreator() {
       thermometer,
       stationNameLength,
       playArea,
-      playAreaOsmRelationId,
       preservedMetadata,
       replaceTarget,
       stationSource,
@@ -1529,7 +1521,6 @@ export function GameCreator() {
     thermometer,
     stationNameLength,
     playArea,
-    playAreaOsmRelationId,
     preservedMetadata,
     replaceTarget,
     stationSource,
@@ -1591,7 +1582,6 @@ export function GameCreator() {
             setThermometer(saved.thermometer);
             setStationNameLength(saved.stationNameLength ?? false);
             setPlayArea(saved.playArea);
-            setPlayAreaOsmRelationId(saved.playAreaOsmRelationId ?? null);
             setPlayAreaVersion((v) => v + 1);
             setPreservedMetadata(saved.preservedMetadata);
             setReplaceTarget(saved.replaceTarget ?? null);
@@ -1739,7 +1729,6 @@ export function GameCreator() {
     setPendingOpenHandoff(null);
     setExtraHidingZones([]);
     setPlayArea(null);
-    setPlayAreaOsmRelationId(null);
     setPlayAreaVersion((v) => v + 1);
     setDrawPoints([]);
     setPlaceQuery("");
@@ -2074,7 +2063,6 @@ export function GameCreator() {
                   visibleLayerIds={visibleLayerIds}
                   setVisibleLayerIds={setVisibleLayerIds}
                   playArea={playArea}
-                  playAreaOsmRelationId={playAreaOsmRelationId}
                   playAreaGenRef={playAreaGenRef}
                   osmEngine={osmEngine}
                   poiBufferKm={poiBufferKm}
@@ -2106,7 +2094,6 @@ export function GameCreator() {
               <div className={featureSubTab === "osm" ? "" : "hidden"}>
                 <CreatorOsmFetchPanel
                   playArea={playArea}
-                  playAreaOsmRelationId={playAreaOsmRelationId}
                   playAreaGenRef={playAreaGenRef}
                   osmEngine={osmEngine}
                   setOsmEngine={setOsmEngine}

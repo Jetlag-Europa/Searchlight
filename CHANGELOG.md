@@ -4,6 +4,10 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Map Creator finds OSM places with QLever again (2026-12-13)
+
+- Fetching places and lines with **QLever** in the Map Creator found nothing after QLever updated its OpenStreetMap data on 2026-12-07. It works again. The first fetch of a common category over a whole country can take a minute or more; if it times out, use **Retry with Overpass** or a smaller play area.
+
 ## Anyone can upload Casual games, delete games, and a tidier /games (2026-11-25)
 
 - Everyone in one of the JetLag Discord servers that use Searchlight can now upload Casual games, on `/games` or from Map Creator, without a role. The **Create Casual games** role on `/admin` is gone. Casual games stay unlisted: only their creator and the Searchlight admins see them on `/games`, and others play them through game links. If you leave all of those servers, you keep your Casual games: you can still export them, manage their links and delete them, but not change them.

@@ -35,13 +35,12 @@ export const QLEVER_WEB_UI_URL = "https://qlever.dev/osm-planet";
 
 const OSM_KEY_PREFIX = "https://www.openstreetmap.org/wiki/Key:";
 const OSM_NAME_EN_IRI = "<https://www.openstreetmap.org/wiki/Key:name:en>";
-const OSM2RDF_PREFIX = "https://osm2rdf.cs.uni-freiburg.de/rdf#";
 const OSM2RDF_KEY_PREFIX = "https://osm2rdf.cs.uni-freiburg.de/rdf/key#";
-// Minimum ratio of sum(admin_level=4 child area) / country area required to
-// treat a country as covered by admin_level=4 subdivisions (countries with
-// large maritime EEZs like France sit around ~53%; partial adm4 countries like
-// Portugal sit at ~2%, and adm4-less countries like Ireland/Liechtenstein at 0%).
-const MIN_ADM4_COUNTRY_COVERAGE_RATIO = 0.35;
+
+// The first fetch of a common tag over a country-sized area can take over a
+// minute. QLever doesn't cache aborted queries, so a shorter timeout plus a
+// retry never finishes.
+const QLEVER_LAYER_TIMEOUT_MS = 120_000;
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
@@ -312,129 +311,15 @@ export async function runQleverQuery(
       throw err instanceof DOMException ? err : new DOMException("Aborted", "AbortError");
     }
     if (timedOut) {
-      throw new Error(`QLever timed out after ${Math.round(timeoutMs / 1000)}s`);
+      throw new Error(
+        `QLever timed out after ${Math.round(timeoutMs / 1000)}s. Try a smaller play area or Overpass.`,
+      );
     }
     throw err;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onCallerAbort);
   }
-}
-
-// ── Covering admin-region resolver (cached per rounded bbox) ─────────────────
-
-const MAX_REGION_CACHE = 16;
-const coveringRegionCache = new Map<string, string[]>();
-const missingDirectRelationIds = new Set<number>();
-
-export function clearQleverRegionCache(): void {
-  coveringRegionCache.clear();
-  missingDirectRelationIds.clear();
-}
-
-/**
- * Finds the minimal set of OSM administrative relations (`admin_level=4` plus
- * any intersecting `admin_level=2` country not substantially covered by
- * `admin_level=4` subdivisions inside the bbox, e.g. Ireland, Liechtenstein,
- * Portugal, Slovenia) whose union covers `bounds`.
- * Uses two fast queries (~0.35s + ~0.07s) and caches results by exact WKT box.
- */
-export async function resolveQleverCoveringRegions(
-  bounds: Bounds,
-  {
-    signal,
-    onStatus,
-  }: {
-    signal?: AbortSignal;
-    onStatus?: (message: string) => void;
-  } = {},
-): Promise<string[]> {
-  const box = bboxToWktPolygon(bounds);
-  const cached = coveringRegionCache.get(box);
-  if (cached) return cached;
-
-  onStatus?.("Resolving covering regions in QLever…");
-  const findQuery = `PREFIX osmkey: <${OSM_KEY_PREFIX}>
-PREFIX osm: <https://www.openstreetmap.org/>
-PREFIX geo: <http://www.opengis.net/ont/geosparql#>
-PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT DISTINCT ?r ?lvl WHERE {
-  ?r a osm:relation ;
-     osmkey:type "boundary" ;
-     osmkey:boundary "administrative" ;
-     osmkey:admin_level ?lvl ;
-     geo:hasGeometry/geo:asWKT ?wkt .
-  VALUES ?lvl { 2 4 }
-  FILTER(geof:sfIntersects(?wkt, "${box}"^^geo:wktLiteral))
-}`;
-
-  const rows = await runQleverQuery(findQuery, { signal, timeoutMs: 20_000 });
-  const adm2 = new Set<string>();
-  const adm4 = new Set<string>();
-  for (const row of rows) {
-    const uri = row.r?.value;
-    const lvl = row.lvl?.value;
-    if (!uri) continue;
-    if (lvl === "4") adm4.add(uri);
-    else if (lvl === "2") adm2.add(uri);
-  }
-
-  let includedCountries: string[];
-  if (adm4.size === 0 || adm2.size === 0) {
-    includedCountries = [...adm2];
-  } else {
-    // Check which intersecting countries are actually covered by admin_level=4
-    // subdivisions in this bbox (constraining ?sub to admin_level=4 keeps this
-    // query around ~70ms on QLever). Any country with 0 in-bbox adm4 children
-    // or < 35% adm4 area coverage (e.g. Ireland, Portugal, Liechtenstein) stays.
-    const cVals = [...adm2].map((u) => `<${u}>`).join(" ");
-    const rList = [...adm4].map((u) => `<${u}>`).join(", ");
-    const coverageQuery = `PREFIX osmkey: <${OSM_KEY_PREFIX}>
-PREFIX osm: <https://www.openstreetmap.org/>
-PREFIX osm2rdf: <${OSM2RDF_PREFIX}>
-PREFIX ogc: <http://www.opengis.net/rdf#>
-SELECT ?c (SUM(?a) AS ?adm4Area) (SAMPLE(?ca) AS ?cArea) (COUNT(?inBox) AS ?inBoxCnt) WHERE {
-  VALUES ?c { ${cVals} }
-  OPTIONAL { ?c osm2rdf:area ?ca . }
-  OPTIONAL {
-    ?sub a osm:relation ;
-         osmkey:type "boundary" ;
-         osmkey:boundary "administrative" ;
-         osmkey:admin_level 4 ;
-         osm2rdf:area ?a .
-    ?c ogc:sfCovers ?sub .
-    BIND(IF(?sub IN (${rList}), 1, ?unbound) AS ?inBox)
-  }
-} GROUP BY ?c`;
-    const covRows = await runQleverQuery(coverageQuery, { signal, timeoutMs: 15_000 });
-    const coveredCountries = new Set<string>();
-    for (const row of covRows) {
-      const uri = row.c?.value;
-      if (!uri) continue;
-      const inBoxCnt = Number(row.inBoxCnt?.value);
-      const adm4Area = Number(row.adm4Area?.value);
-      const cArea = Number(row.cArea?.value);
-      if (
-        Number.isFinite(inBoxCnt) &&
-        inBoxCnt > 0 &&
-        Number.isFinite(cArea) &&
-        cArea > 0 &&
-        Number.isFinite(adm4Area) &&
-        adm4Area / cArea >= MIN_ADM4_COUNTRY_COVERAGE_RATIO
-      ) {
-        coveredCountries.add(uri);
-      }
-    }
-    includedCountries = [...adm2].filter((uri) => !coveredCountries.has(uri));
-  }
-
-  const regions = [...adm4, ...includedCountries];
-  if (coveringRegionCache.size >= MAX_REGION_CACHE) {
-    const oldest = coveringRegionCache.keys().next().value;
-    if (oldest !== undefined) coveringRegionCache.delete(oldest);
-  }
-  coveringRegionCache.set(box, regions);
-  return regions;
 }
 
 function osmIdFromUri(uri: string | undefined, fallbackIdx: number): string {
@@ -458,41 +343,35 @@ function pickBindingName(
 export function buildQleverPoiQuery({
   osmFilter,
   bounds,
-  regionIris,
   notableOnly = false,
   preferEnglishName = false,
 }: {
   osmFilter: string;
   bounds: Bounds;
-  regionIris: readonly string[];
   notableOnly?: boolean;
   preferEnglishName?: boolean;
 }): string | null {
   const tagPatterns = osmFilterToSparqlPatterns(osmFilter);
   if (!tagPatterns) return null;
 
-  const [w, s, e, n] = bounds.map(round6) as Bounds;
-  const irisList = regionIris.map((u) => `<${u}>`).join(" ");
-  const regionClause =
-    regionIris.length > 0
-      ? `  {\n    VALUES ?region { ${irisList} }\n    ?s ogc:sfIntersects ?region .\n  } UNION {\n    VALUES ?s { ${irisList} }\n  }\n`
-      : "";
+  const box = bboxToWktPolygon(bounds);
   const notableClause = notableOnly
     ? `  OPTIONAL { ?s <${OSM2RDF_KEY_PREFIX}wikidata> ?_wd . }\n  OPTIONAL { ?s <${OSM2RDF_KEY_PREFIX}wikipedia> ?_wp . }\n  FILTER(BOUND(?_wd) || BOUND(?_wp))\n`
     : "";
   const enSelect = preferEnglishName ? " ?name_en" : "";
   const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
 
+  // Filter by bbox: QLever's OSM index has no precomputed ogc:sf* relations
+  // since 2026-12-07. fetchPoiLayerFromQlever then drops points outside the
+  // play-area mask.
   return `PREFIX osmkey: <${OSM_KEY_PREFIX}>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-PREFIX ogc: <http://www.opengis.net/rdf#>
 SELECT DISTINCT ?s ?name${enSelect} (geof:centroid(?wkt) AS ?c) WHERE {
-${regionClause}${tagPatterns}
+${tagPatterns}
   ?s osmkey:name ?name ;
      geo:hasGeometry/geo:asWKT ?wkt .
-${enOptional}${notableClause}  BIND(geof:centroid(?wkt) AS ?pc)
-  FILTER(geof:latitude(?pc) >= ${s} && geof:latitude(?pc) <= ${n} && geof:longitude(?pc) >= ${w} && geof:longitude(?pc) <= ${e})
+${enOptional}${notableClause}  FILTER(geof:sfIntersects(?wkt, "${box}"^^geo:wktLiteral))
 }`;
 }
 
@@ -502,7 +381,6 @@ export async function fetchPoiLayerFromQlever({
   osmFilter,
   notableOnly = false,
   playArea,
-  playAreaOsmRelationId,
   bufferKm = 0,
   preferEnglishName = false,
   signal,
@@ -513,7 +391,6 @@ export async function fetchPoiLayerFromQlever({
   osmFilter: string;
   notableOnly?: boolean;
   playArea: PlayAreaFeatureCollection;
-  playAreaOsmRelationId?: number | null;
   bufferKm?: number;
   preferEnglishName?: boolean;
   signal?: AbortSignal;
@@ -521,50 +398,12 @@ export async function fetchPoiLayerFromQlever({
 }): Promise<{ items: CreatorPointItem[]; endpoint: string }> {
   const mask = buildPlayAreaMask(playArea, bufferKm);
   const bounds = bufferKm > 0 ? maskQueryBounds(mask) : playAreaBounds(playArea);
-  const useDirectRelation =
-    Boolean(playAreaOsmRelationId) &&
-    bufferKm <= 0 &&
-    !missingDirectRelationIds.has(playAreaOsmRelationId!);
-
-  const runWithRegions = async (regionIris: readonly string[]) => {
-    if (regionIris.length === 0) {
-      throw new Error(
-        "No enclosing OSM boundary found in QLever for this area. Switch to Overpass or expand the play area.",
-      );
-    }
-    const query = buildQleverPoiQuery({
-      osmFilter,
-      bounds,
-      regionIris,
-      notableOnly,
-      preferEnglishName,
-    });
-    if (!query) {
-      throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
-    }
-    onStatus?.(`Querying QLever for ${name}…`);
-    return runQleverQuery(query, { signal, timeoutMs: 25_000 });
-  };
-
-  let rows: Array<Record<string, SparqlBindingValue | undefined>>;
-  if (useDirectRelation) {
-    const directIris = [`https://www.openstreetmap.org/relation/${playAreaOsmRelationId}`];
-    rows = await runWithRegions(directIris);
-    if (rows.length === 0) {
-      // Fallback once in case Nominatim's relation ID is missing/unindexed in QLever's snapshot.
-      const fallbackIris = await resolveQleverCoveringRegions(bounds, { signal, onStatus });
-      if (fallbackIris.length > 0 && !fallbackIris.includes(directIris[0])) {
-        const fallbackRows = await runWithRegions(fallbackIris);
-        if (fallbackRows.length > 0) {
-          missingDirectRelationIds.add(playAreaOsmRelationId!);
-          rows = fallbackRows;
-        }
-      }
-    }
-  } else {
-    const regionIris = await resolveQleverCoveringRegions(bounds, { signal, onStatus });
-    rows = await runWithRegions(regionIris);
+  const query = buildQleverPoiQuery({ osmFilter, bounds, notableOnly, preferEnglishName });
+  if (!query) {
+    throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
   }
+  onStatus?.(`Querying QLever for ${name}…`);
+  const rows = await runQleverQuery(query, { signal, timeoutMs: QLEVER_LAYER_TIMEOUT_MS });
   const raw: CreatorPointItem[] = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -691,22 +530,16 @@ export async function fetchAdminRegionsFromQlever({
 export function buildQleverLineQuery({
   osmFilter,
   bounds,
-  regionIris,
   preferEnglishName = false,
 }: {
   osmFilter: string;
   bounds: Bounds;
-  regionIris: readonly string[];
   preferEnglishName?: boolean;
 }): string | null {
   const tagPatterns = osmFilterToSparqlPatterns(osmFilter);
   if (!tagPatterns) return null;
 
   const box = bboxToWktPolygon(bounds);
-  const regionClause =
-    regionIris.length > 0
-      ? `  VALUES ?region { ${regionIris.map((u) => `<${u}>`).join(" ")} }\n  ?s ogc:sfIntersects ?region .\n`
-      : "";
   const enSelect = preferEnglishName ? " ?name_en" : "";
   const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
 
@@ -714,9 +547,8 @@ export function buildQleverLineQuery({
 PREFIX osm: <https://www.openstreetmap.org/>
 PREFIX geo: <http://www.opengis.net/ont/geosparql#>
 PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-PREFIX ogc: <http://www.opengis.net/rdf#>
 SELECT DISTINCT ?s ?name${enSelect} ?ref ?wkt WHERE {
-${regionClause}  ?s a osm:way .
+  ?s a osm:way .
 ${tagPatterns}
   ?s geo:hasGeometry/geo:asWKT ?wkt .
   OPTIONAL { ?s osmkey:name ?name . }
@@ -729,7 +561,6 @@ export async function fetchLineLayerFromQlever({
   layerName,
   osmFilter,
   playArea,
-  playAreaOsmRelationId,
   bufferKm = 0,
   toleranceMeters = 15,
   groupByName = true,
@@ -740,7 +571,6 @@ export async function fetchLineLayerFromQlever({
   layerName: string;
   osmFilter: string;
   playArea: PlayAreaFeatureCollection;
-  playAreaOsmRelationId?: number | null;
   bufferKm?: number;
   toleranceMeters?: number;
   groupByName?: boolean;
@@ -750,43 +580,12 @@ export async function fetchLineLayerFromQlever({
 }): Promise<LineFetchResult> {
   const mask = buildPlayAreaMask(playArea, Math.max(bufferKm, MIN_LINE_CROP_BUFFER_KM));
   const bounds = maskQueryBounds(mask);
-  const useDirectRelation =
-    Boolean(playAreaOsmRelationId) &&
-    bufferKm <= 0 &&
-    !missingDirectRelationIds.has(playAreaOsmRelationId!);
-
-  const runWithRegions = async (regionIris: readonly string[]) => {
-    if (regionIris.length === 0) {
-      throw new Error(
-        "No enclosing OSM boundary found in QLever for this area. Switch to Overpass or expand the play area.",
-      );
-    }
-    const query = buildQleverLineQuery({ osmFilter, bounds, regionIris, preferEnglishName });
-    if (!query) {
-      throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
-    }
-    onStatus?.(`Querying QLever for ${layerName}…`);
-    return runQleverQuery(query, { signal, timeoutMs: 30_000 });
-  };
-
-  let rows: Array<Record<string, SparqlBindingValue | undefined>>;
-  if (useDirectRelation) {
-    const directIris = [`https://www.openstreetmap.org/relation/${playAreaOsmRelationId}`];
-    rows = await runWithRegions(directIris);
-    if (rows.length === 0) {
-      const fallbackIris = await resolveQleverCoveringRegions(bounds, { signal, onStatus });
-      if (fallbackIris.length > 0 && !fallbackIris.includes(directIris[0])) {
-        const fallbackRows = await runWithRegions(fallbackIris);
-        if (fallbackRows.length > 0) {
-          missingDirectRelationIds.add(playAreaOsmRelationId!);
-          rows = fallbackRows;
-        }
-      }
-    }
-  } else {
-    const regionIris = await resolveQleverCoveringRegions(bounds, { signal, onStatus });
-    rows = await runWithRegions(regionIris);
+  const query = buildQleverLineQuery({ osmFilter, bounds, preferEnglishName });
+  if (!query) {
+    throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
   }
+  onStatus?.(`Querying QLever for ${layerName}…`);
+  const rows = await runQleverQuery(query, { signal, timeoutMs: QLEVER_LAYER_TIMEOUT_MS });
 
   onStatus?.("Cropping and simplifying line features…");
   const seenIds = new Set<string>();
