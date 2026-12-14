@@ -1,0 +1,15 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "group:allNonMajor", "schedule:weekly"],
+  "timezone": "Europe/Zurich",
+  "minimumReleaseAge": "3 days",
+  "packageRules": [
+    {
+      "description": "Postgres major upgrades need a dump and restore of the data volume, so do them by hand",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}
