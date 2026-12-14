@@ -120,6 +120,21 @@ export function CreatorExportStep({
     );
   };
 
+  const gameIdField = (
+    <>
+      <Label htmlFor="creator-custom-id" className="text-[11px] text-muted-foreground">
+        Game ID (filename & permanent key)
+      </Label>
+      <RawInput
+        id="creator-custom-id"
+        placeholder={fileStem}
+        value={customId}
+        onChange={(e) => setCustomId(e.target.value)}
+        className="mt-1 h-8 font-mono text-xs"
+      />
+    </>
+  );
+
   return (
     <>
       {assembled.validationErrors.length > 0 && (
@@ -132,6 +147,10 @@ export function CreatorExportStep({
           </ul>
         </div>
       )}
+
+      {/* The summary below only renders for a valid game; keep the ID editable
+          so an invalid ID (e.g. a one-letter name's slug) can be fixed here. */}
+      {!(def && compiled) && <div>{gameIdField}</div>}
 
       {def && compiled && (
         <>
@@ -147,18 +166,7 @@ export function CreatorExportStep({
               <span>{activeLayerCount} feature layers</span>
               <span>{compiled.questions.length} questions</span>
             </div>
-            <div className="pt-1">
-              <Label htmlFor="creator-custom-id" className="text-[11px] text-muted-foreground">
-                Game ID (filename & permanent key)
-              </Label>
-              <RawInput
-                id="creator-custom-id"
-                placeholder={fileStem}
-                value={customId}
-                onChange={(e) => setCustomId(e.target.value)}
-                className="mt-1 h-8 font-mono text-xs"
-              />
-            </div>
+            <div className="pt-1">{gameIdField}</div>
             {replaceTarget ? (
               <div className="mt-2 flex items-center justify-between gap-2 rounded border border-primary/40 bg-primary/10 px-2 py-1.5 text-[11px] text-foreground">
                 <span>
