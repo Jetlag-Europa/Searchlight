@@ -4,6 +4,7 @@ import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "g
 
 import { arcBuffer, cellOfSite, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { polygonIntersect } from "@/maps/geo-utils/polygonOps";
 
 import { cachedGeometry, geometrySource, type Region } from "./geometry";
 
@@ -102,7 +103,7 @@ export async function determineTentacleGeometry({
     const voronoi = geoSpatialVoronoiSafe(turf.featureCollection(points), turf.bbox(circle));
     const cells: Region[] = [];
     for (const cell of voronoi.features) {
-      const clipped = turf.intersect(turf.featureCollection([cell, circle]));
+      const clipped = polygonIntersect([cell, circle]);
       if (clipped) {
         clipped.properties = cell.properties;
         cells.push(clipped);

@@ -1,15 +1,24 @@
 import type * as units from "@arcgis/core/core/units.js";
-import * as bufferOperator from "@arcgis/core/geometry/operators/bufferOperator.js";
 import * as geodesicBufferOperator from "@arcgis/core/geometry/operators/geodesicBufferOperator.js";
 import * as geodeticDensifyOperator from "@arcgis/core/geometry/operators/geodeticDensifyOperator.js";
 import * as geodeticDistanceOperator from "@arcgis/core/geometry/operators/geodeticDistanceOperator.js";
 import * as projectOperator from "@arcgis/core/geometry/operators/projectOperator.js";
 import Point from "@arcgis/core/geometry/Point.js";
+import Polygon from "@arcgis/core/geometry/Polygon.js";
 import SpatialReference from "@arcgis/core/geometry/SpatialReference.js";
 import * as geometryJsonUtils from "@arcgis/core/geometry/support/jsonUtils.js";
 import type * as unionTypes from "@arcgis/core/unionTypes.js";
 import { geojsonToArcGIS } from "@terraformer/arcgis";
 import * as turf from "@turf/turf";
+import {
+  EndType,
+  FillRule,
+  inflatePathsD,
+  JoinType,
+  type PathD,
+  type PathsD,
+  unionD,
+} from "clipper2-ts";
 import type { BBox, Feature, FeatureCollection, MultiPolygon } from "geojson";
 
 import { bufferDeviation, featuresReaching } from "./bufferReach";
@@ -79,32 +88,96 @@ const MIN_EARTH_RADIUS = 6335439;
 // straight to within millimetres in the local projection.
 const MAX_PROJECTED_SEGMENT = 5000;
 
-let planarShortfall: number | undefined;
+/**
+ * How far inside the distance a planar buffer's edges may dip between their
+ * vertices, relative to the distance: that of a circle drawn from 97
+ * vertices, as ArcGIS's buffers were, so a buffer keeps its accuracy and
+ * its size.
+ */
+const PLANAR_SHORTFALL = 1 - Math.cos(Math.PI / 96);
+// Projected coordinates are rounded to centimetres while buffering.
+const PLANAR_PRECISION = 2;
+// Lines are buffered in pieces of this many vertices, then put together. A
+// long line buffered whole folds over itself at every bend once the
+// distance is much longer than its segments, and untangling that costs far
+// more than joining the pieces.
+const PIECE_VERTICES = 24;
+// Points are buffered this many at a time.
+const POINT_BATCH = 64;
+
+/** The rings' union, joined two by two so each join stays small. */
+function unionAll(parts: PathsD[]): PathsD {
+  let level = parts.filter((part) => part.length);
+  while (level.length > 1) {
+    const next: PathsD[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      next.push(
+        i + 1 < level.length
+          ? unionD(level[i], level[i + 1], FillRule.NonZero, PLANAR_PRECISION)
+          : level[i],
+      );
+    }
+    level = next;
+  }
+  return level[0] ?? [];
+}
 
 /**
- * How far inside the distance a planar buffer's edges dip between its
- * vertices, relative to the distance. ArcGIS draws its arcs from a fixed
- * number of segments, ignoring a finer maxDeviation, so this is measured
- * on a circle rather than asked for.
+ * The planar buffer of projected geometries: every point within `distance`
+ * of them, its arcs within `tolerance` inside the distance.
  */
-function planarBufferShortfall(): number {
-  if (planarShortfall === undefined) {
-    const [circle] = bufferOperator.executeMany(
-      [new Point({ x: 0, y: 0, spatialReference: { wkid: 3857 } })],
-      [1],
-    );
-    planarShortfall = 0;
-    for (const ring of circle.rings) {
-      for (let i = 0; i + 1 < ring.length; i++) {
-        const midpoint = Math.hypot(
-          (ring[i][0] + ring[i + 1][0]) / 2,
-          (ring[i][1] + ring[i + 1][1]) / 2,
-        );
-        planarShortfall = Math.max(planarShortfall, 1 - midpoint);
+function planarBuffer(
+  geometries: unionTypes.GeometryUnion[],
+  distance: number,
+  tolerance: number,
+): PathsD {
+  const toPath = (vertices: number[][]): PathD => vertices.map(([x, y]) => ({ x, y }));
+  const offset = (paths: PathsD) =>
+    inflatePathsD(paths, distance, JoinType.Round, EndType.Round, 2, PLANAR_PRECISION, tolerance);
+  const parts: PathsD[] = [];
+  let points: PathsD = [];
+  const flushPoints = () => {
+    if (points.length) parts.push(offset(points));
+    points = [];
+  };
+  const addLine = (vertices: number[][]) => {
+    if (vertices.length <= PIECE_VERTICES) {
+      parts.push(offset([toPath(vertices)]));
+      return;
+    }
+    // Consecutive pieces share a vertex, whose round ends make the join.
+    for (let start = 0; start < vertices.length - 1; start += PIECE_VERTICES - 1) {
+      parts.push(offset([toPath(vertices.slice(start, start + PIECE_VERTICES))]));
+    }
+  };
+  for (const geometry of geometries) {
+    if (geometry.type === "point") {
+      points.push([{ x: geometry.x, y: geometry.y }]);
+      if (points.length === POINT_BATCH) flushPoints();
+    } else if (geometry.type === "multipoint") {
+      for (const [x, y] of geometry.points) {
+        points.push([{ x, y }]);
+        if (points.length === POINT_BATCH) flushPoints();
       }
+    } else if (geometry.type === "polyline") {
+      for (const path of geometry.paths) addLine(path);
+    } else if (geometry.type === "polygon") {
+      // The area itself, then everything near its outline. ArcGIS runs
+      // outer rings clockwise: reversed, they add up and holes cut out.
+      parts.push(
+        unionD(
+          geometry.rings.map((ring) => toPath(ring).reverse()),
+          FillRule.NonZero,
+          PLANAR_PRECISION,
+        ),
+      );
+      for (const ring of geometry.rings) addLine(ring);
+    } else {
+      throw new Error(`Can't buffer a ${geometry.type}`);
     }
   }
-  return planarShortfall;
+  flushPoints();
+  return unionAll(parts);
 }
 
 /**
@@ -141,7 +214,7 @@ async function projectedBuffer(
       1.01 +
     distance;
   const stretch = (reach / MIN_EARTH_RADIUS) ** 2 / 6;
-  const planarError = (distance * planarBufferShortfall()) / 2;
+  const planarError = (distance * PLANAR_SHORTFALL) / 2;
   if (distance * stretch + planarError > maxDeviation) return undefined;
 
   await Promise.all([projectOperator.load(), geodeticDensifyOperator.load()]);
@@ -163,12 +236,17 @@ async function projectedBuffer(
     ),
     local,
   );
-  const [buffered] = bufferOperator.executeMany(
-    projected,
-    Array(projected.length).fill(distance + planarError),
-    { union: true, maxDeviation: planarError },
+  const buffered = planarBuffer(projected, distance + planarError, 2 * planarError);
+  // ArcGIS runs outer rings clockwise, Clipper counterclockwise.
+  const rings = buffered.map((path) => {
+    const ring = path.map(({ x, y }) => [x, y]);
+    ring.push([...ring[0]]);
+    return ring.reverse();
+  });
+  return projectOperator.execute(
+    new Polygon({ rings, spatialReference: local }),
+    SpatialReference.WGS84,
   );
-  return projectOperator.execute(buffered, SpatialReference.WGS84);
 }
 
 async function geodesicBuffer(

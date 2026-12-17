@@ -5,13 +5,14 @@ import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "ge
 import { BLANK_GEOJSON } from "@/maps/api";
 
 import { requestGeometry } from "./geometryClient";
+import { polygonDifference, polygonUnion } from "./polygonOps";
 
 export { geoSpatialVoronoi, geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
 
 export const safeUnion = (input: FeatureCollection<Polygon | MultiPolygon>) => {
   if (input.features.length === 0) throw new Error("safeUnion: no features");
   if (input.features.length === 1) return input.features[0];
-  const union = turf.union(input);
+  const union = polygonUnion(input);
   if (union) return union;
   throw new Error("safeUnion: union returned null");
 };
@@ -22,7 +23,7 @@ export const holedMask = (
   if ("features" in input && input.features.length === 0) {
     return BLANK_GEOJSON.features[0] as Feature<Polygon>;
   }
-  return turf.difference(
+  return polygonDifference(
     turf.featureCollection([
       BLANK_GEOJSON.features[0] as Feature<Polygon>,
       "features" in input ? safeUnion(input) : input,

@@ -1,55 +1,15 @@
 import * as turf from "@turf/turf";
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
+import { polygonDifference, polygonIntersect, polygonUnion } from "./polygonOps";
+
 type Region = Feature<Polygon | MultiPolygon>;
 
-// Decimal places of a degree to round to, finest first: from 0.1 mm to 10 cm.
-const RETRY_PRECISIONS = [9, 8, 7, 6];
-
-/**
- * Runs a Turf polygon operation, and again on rounded coordinates if it
- * throws. Turf's clipper gives up ("Unable to complete output ring") when a
- * vertex of one input lies on an edge of the other to within floating-point
- * rounding. A chain of intersections produces that: an earlier result has
- * vertices where it cut the play area's border, and a later region has the
- * same border as one long edge. Rounding moves the vertices by far less than
- * any question measures, which is enough for the clipper to finish. The
- * first rounding has rescued every case seen; the coarser ones are for
- * coordinates that are already that short.
- */
-function robustly(
-  operation: (features: FeatureCollection<Polygon | MultiPolygon>) => Region | null,
-  features: Region[],
-): Region | null {
-  try {
-    return operation(turf.featureCollection(features));
-  } catch (error) {
-    // A region with a NaN or Infinity coordinate has to keep failing:
-    // rounding its other coordinates can make the clipper finish, with
-    // an area that means nothing.
-    let finite = true;
-    for (const feature of features) {
-      turf.coordEach(feature, (coord) => {
-        if (!coord.every(Number.isFinite)) finite = false;
-      });
-    }
-    if (!finite) throw error;
-    for (const precision of RETRY_PRECISIONS) {
-      try {
-        return operation(
-          turf.featureCollection(features.map((feature) => turf.truncate(feature, { precision }))),
-        );
-      } catch {
-        // Try the next, coarser rounding.
-      }
-    }
-    throw error;
-  }
-}
-
-const intersect = (features: Region[]) => robustly(turf.intersect, features);
-const difference = (features: Region[]) => robustly(turf.difference, features);
-const union = (features: Region[]) => robustly(turf.union, features);
+// Clipper2 rather than Turf's own clipper: tens of times faster on a large
+// play area, and it doesn't give up on near-coincident edges.
+const intersect = (features: Region[]) => polygonIntersect(features);
+const difference = (features: Region[]) => polygonDifference(features);
+const union = (features: Region[]) => polygonUnion(features);
 
 export interface ClipRequest {
   kind: "clip";

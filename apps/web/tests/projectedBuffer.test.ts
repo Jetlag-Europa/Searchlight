@@ -39,15 +39,18 @@ function worstStray(
   targets: unionTypes.GeometryUnion[],
   meters: number,
 ): number {
-  const outline = turf.coordAll(buffer);
-  const step = Math.max(1, Math.floor(outline.length / 150));
+  // Ring by ring: an edge only joins vertices of the same ring.
+  const rings =
+    buffer.geometry.type === "Polygon"
+      ? buffer.geometry.coordinates
+      : buffer.geometry.coordinates.flat();
+  const edges = rings.flatMap((ring) => ring.slice(1).map((end, i) => [ring[i], end]));
+  const step = Math.max(1, Math.floor(edges.length / 150));
   let worst = 0;
-  for (let i = 0; i + 1 < outline.length; i += step) {
+  for (let i = 0; i < edges.length; i += step) {
+    const [start, end] = edges[i];
     // Vertices and the middles of edges, where chords fall short.
-    for (const [lng, lat] of [
-      outline[i],
-      [(outline[i][0] + outline[i + 1][0]) / 2, (outline[i][1] + outline[i + 1][1]) / 2],
-    ]) {
+    for (const [lng, lat] of [start, [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]]) {
       const point = new Point({ longitude: lng, latitude: lat });
       const distance = Math.min(
         ...targets.map((target) =>

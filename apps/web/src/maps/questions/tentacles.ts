@@ -4,6 +4,7 @@ import type { BBox, Feature, FeatureCollection, Point } from "geojson";
 import { compiledGameAtom } from "@/game-definition/store";
 import { hiderMode } from "@/lib/context";
 import { arcBuffer, cellOfSite, geoSpatialVoronoiSafe, safeUnion } from "@/maps/geo-utils";
+import { polygonIntersect } from "@/maps/geo-utils/polygonOps";
 import type { TentacleQuestion } from "@/maps/schema";
 
 import {
@@ -110,7 +111,7 @@ export const adjustPerTentacle = async (question: TentacleQuestion, mapData: any
       question.radius,
       question.unit,
     );
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), circle]));
+    return polygonIntersect([safeUnion(mapData), circle]);
   }
 
   const voronoi = geoSpatialVoronoiSafe(points, tentacleVoronoiBbox(points, question));
@@ -132,7 +133,7 @@ export const adjustPerTentacle = async (question: TentacleQuestion, mapData: any
     question.unit,
   );
 
-  return turf.intersect(turf.featureCollection([safeUnion(mapData), correctPolygon, circle]));
+  return polygonIntersect([safeUnion(mapData), correctPolygon, circle]);
 };
 
 export const hiderifyTentacles = async (question: TentacleQuestion) => {
@@ -187,7 +188,7 @@ export const tentaclesPlanningPolygon = async (question: TentacleQuestion) => {
   );
 
   const interiorVoronoi = voronoi.features
-    .map((feature) => turf.intersect(turf.featureCollection([feature, circle])))
+    .map((feature) => polygonIntersect([feature, circle]))
     .filter((feature) => feature !== null);
 
   return turf.combine(

@@ -4,6 +4,7 @@ import type { BBox } from "geojson";
 
 import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
 import { safeUnion } from "@/maps/geo-utils";
+import { polygonIntersect } from "@/maps/geo-utils/polygonOps";
 import { geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
 import type { ThermometerQuestion } from "@/maps/schema";
 
@@ -40,9 +41,9 @@ export const adjustPerThermometer = (question: ThermometerQuestion, mapData: any
   if (!cells) return mapData;
 
   if (question.warmer) {
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), cells.b]));
+    return polygonIntersect([safeUnion(mapData), cells.b]);
   } else {
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), cells.a]));
+    return polygonIntersect([safeUnion(mapData), cells.a]);
   }
 };
 
