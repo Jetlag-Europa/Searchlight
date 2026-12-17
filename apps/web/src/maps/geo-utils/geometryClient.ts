@@ -49,41 +49,97 @@ function loadInlineBuffer(): Promise<typeof BufferGeometry> {
 // Start loading now so the first buffer doesn't wait for it.
 if (onThisThread) loadInlineBuffer().catch(() => {});
 
-let worker: Worker | undefined;
-let nextId = 0;
-const pending = new Map<
-  number,
-  {
-    resolve: (result: unknown) => void;
-    reject: (error: Error) => void;
-  }
->();
+interface Task {
+  resolve: (result: unknown) => void;
+  reject: (error: Error) => void;
+  supersede?: string;
+}
 
-function getWorker(): Worker {
-  if (!worker) {
-    worker = new Worker(new URL("./geometry.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = (event: MessageEvent<Reply>) => {
-      const reply = event.data;
-      const task = pending.get(reply.id);
-      if (!task) return;
-      pending.delete(reply.id);
-      if ("error" in reply) task.reject(new Error(reply.error));
-      else if ("superseded" in reply) task.reject(new SupersededError());
-      else task.resolve(reply.result);
-    };
-    const fail = () => {
-      worker?.terminate();
-      worker = undefined;
-      const error = new GeometryWorkerError("Geometry worker failed; retry the calculation");
-      for (const task of pending.values()) task.reject(error);
-      pending.clear();
-    };
-    worker.onerror = fail;
-    worker.onmessageerror = fail;
+/** One geometry worker and the requests it has yet to answer. */
+interface PooledWorker {
+  worker: Worker;
+  pending: Map<number, Task>;
+  /** The supersede keys of its pending requests, with how many have each. */
+  keys: Map<string, number>;
+}
+
+// Questions are worked out side by side, each on a worker of its own when
+// there are enough. One core is left for the page. Each worker loads its own
+// copy of the geometry code, so a few are enough.
+const POOL_SIZE = Math.min(
+  4,
+  Math.max(1, ((typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2) - 1),
+);
+const pool: (PooledWorker | undefined)[] = Array.from({ length: POOL_SIZE }, () => undefined);
+let nextId = 0;
+
+function startWorker(slot: number): PooledWorker {
+  const worker = new Worker(new URL("./geometry.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  const pooled: PooledWorker = { worker, pending: new Map(), keys: new Map() };
+  worker.onmessage = (event: MessageEvent<Reply>) => {
+    const reply = event.data;
+    const task = pooled.pending.get(reply.id);
+    if (!task) return;
+    settled(pooled, reply.id, task);
+    if ("error" in reply) task.reject(new Error(reply.error));
+    else if ("superseded" in reply) task.reject(new SupersededError());
+    else task.resolve(reply.result);
+  };
+  // Only the requests this worker had are lost; the others carry on.
+  const fail = () => {
+    worker.terminate();
+    if (pool[slot] === pooled) pool[slot] = undefined;
+    const error = new GeometryWorkerError("Geometry worker failed; retry the calculation");
+    for (const task of pooled.pending.values()) task.reject(error);
+    pooled.pending.clear();
+    pooled.keys.clear();
+  };
+  worker.onerror = fail;
+  worker.onmessageerror = fail;
+  pool[slot] = pooled;
+  return pooled;
+}
+
+function settled(pooled: PooledWorker, id: number, task: Task) {
+  pooled.pending.delete(id);
+  if (task.supersede === undefined) return;
+  const count = pooled.keys.get(task.supersede)! - 1;
+  if (count > 0) pooled.keys.set(task.supersede, count);
+  else pooled.keys.delete(task.supersede);
+}
+
+/**
+ * The worker for a request. One with the same supersede key pending gets it,
+ * so a newer request can replace an older one still waiting there. Otherwise
+ * the least busy: a worker is started when every running one is busy.
+ */
+function workerFor(supersede: string | undefined): PooledWorker {
+  if (supersede !== undefined) {
+    const sharing = pool.find((pooled) => pooled?.keys.has(supersede));
+    if (sharing) return sharing;
   }
-  return worker;
+  let best: PooledWorker | undefined;
+  for (const pooled of pool) {
+    if (pooled && (!best || pooled.pending.size < best.pending.size)) best = pooled;
+  }
+  if (!best || best.pending.size > 0) {
+    const free = pool.indexOf(undefined);
+    if (free >= 0) return startWorker(free);
+  }
+  return best!;
+}
+
+/**
+ * Starts the geometry workers, so that loading their code overlaps with
+ * loading the game rather than delaying its first map.
+ */
+export function prewarmGeometry(): void {
+  if (onThisThread || typeof Worker === "undefined") return;
+  pool.forEach((pooled, slot) => {
+    if (!pooled) startWorker(slot);
+  });
 }
 
 export function requestGeometry(
@@ -131,21 +187,19 @@ export async function requestGeometry(
     if (request.kind === "distance") return buffer.calculateDistance(request);
     return buffer.calculateBuffer(request);
   }
-  const activeWorker = getWorker();
+  const supersede = options?.supersede;
+  const pooled = workerFor(supersede);
   return new Promise((resolve, reject) => {
     const id = ++nextId;
-    pending.set(id, {
-      resolve: resolve as (result: unknown) => void,
-      reject,
-    });
+    const task: Task = { resolve: resolve as (result: unknown) => void, reject, supersede };
+    pooled.pending.set(id, task);
+    if (supersede !== undefined) {
+      pooled.keys.set(supersede, (pooled.keys.get(supersede) ?? 0) + 1);
+    }
     try {
-      activeWorker.postMessage({
-        id,
-        request,
-        supersede: options?.supersede,
-      });
+      pooled.worker.postMessage({ id, request, supersede });
     } catch (error) {
-      pending.delete(id);
+      settled(pooled, id, task);
       reject(error);
     }
   });

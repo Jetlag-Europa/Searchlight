@@ -261,6 +261,27 @@ export const hiderifyQuestion = async (question: Question) => {
   return question;
 };
 
+/**
+ * Each promise's value, in order. Like awaiting them one after another, the
+ * first rejection in that order is thrown, but they all run side by side.
+ */
+async function inOrder<T>(promises: Promise<T>[]): Promise<T[]> {
+  // The rest are left unawaited when one rejects.
+  for (const promise of promises) promise.catch(() => {});
+  const values: T[] = [];
+  for (const promise of promises) values.push(await promise);
+  return values;
+}
+
+/**
+ * Answers every question for hider mode, in place, as hiderifyQuestion does
+ * one. They are answered side by side, so the geometry workers can share
+ * them out.
+ */
+export async function hiderifyQuestions(questions: Question[]): Promise<void> {
+  await inOrder(questions.map((question) => hiderifyQuestion(question)));
+}
+
 export const determinePlanningPolygon = async (
   question: Question,
   planningModeEnabled: boolean,
@@ -293,6 +314,10 @@ export const determinePlanningPolygon = async (
     }
   }
 };
+
+/** Every question's planning outline (see determinePlanningPolygon), side by side. */
+export const determinePlanningPolygons = (questions: Question[], planningModeEnabled: boolean) =>
+  inOrder(questions.map((question) => determinePlanningPolygon(question, planningModeEnabled)));
 
 /**
  * How far a point (the seeker's, unless given another) is from what a
@@ -472,6 +497,11 @@ export async function computePerQuestionRegions(
   const cache = regionCacheFor(baseMapGeoData);
   const used = new Map<string, any>();
 
+  // Every question is evaluated at once, so the geometry workers can share
+  // them out; the results are then taken in order, as one at a time would
+  // have given them. The same question twice is evaluated once.
+  const evaluations = new Map<string, Promise<{ region: any } | { error: unknown }>>();
+  const asked: { index: number; question: Question; key: string }[] = [];
   for (const [index, question] of questions.entries()) {
     // `enabled` lives on most (not all) members of the question.data union;
     // narrow locally until the shared base type lands (see Bucket 1 cleanup).
@@ -485,11 +515,28 @@ export async function computePerQuestionRegions(
     if (isUnanswered(question) || isStationNameLength(question)) continue;
 
     const key = JSON.stringify([question.id, regionData(question)]);
-    let region = cache.get(key);
-    try {
-      region ??= await standaloneRegion(question, baseMapGeoData);
+    asked.push({ index, question, key });
+    if (evaluations.has(key)) continue;
+    const cached = cache.get(key);
+    evaluations.set(
+      key,
+      cached !== undefined
+        ? Promise.resolve({ region: cached })
+        : standaloneRegion(question, baseMapGeoData).then(
+            (region) => ({ region }),
+            (error: unknown) => ({ error }),
+          ),
+    );
+  }
+
+  for (const { index, question, key } of asked) {
+    const evaluation = await evaluations.get(key)!;
+    let region: any;
+    if ("region" in evaluation) {
+      region = evaluation.region;
       used.set(key, region);
-    } catch (error) {
+    } else {
+      const { error } = evaluation;
       if (error instanceof SupersededError || error instanceof GeometryWorkerError) throw error;
       // A malformed question eliminates nothing (uncached, so it's
       // retried) rather than stopping the map for every question.
