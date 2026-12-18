@@ -26,6 +26,99 @@ const leafletDrawSideEffectImport = {
   },
 };
 
+// The map boards (/map, /local; Layout's `board`) start the way a phone
+// needs. An island's script imports its component only once it runs, after
+// the page's stylesheets, and each module then asks for its own imports: a
+// round trip for every level of the graph (five on /map) before the map can
+// start. So the board lists every module that its eagerly hydrated islands
+// and its scripts import, directly or not, as a modulepreload in its <head>,
+// and the browser fetches them all at once while the HTML still loads.
+// Imports that wait for something (import()) stay out, as do islands that
+// hydrate later (client:idle, client:visible). Its stylesheets come inlined
+// in the HTML: they'd otherwise share the connection with those modules and
+// hold up the first paint, and they cost a round trip of their own.
+function bootBoards() {
+  /** @type {Map<string, string[]>} chunk file → the chunks it imports statically */
+  const imports = new Map();
+  let base = "/";
+  return {
+    name: "searchlight:boot-boards",
+    hooks: {
+      /** @param {{ config: import("astro").AstroConfig, updateConfig: (c: object) => void }} options */
+      "astro:config:setup": ({ config, updateConfig }) => {
+        base = config.base.endsWith("/") ? config.base : `${config.base}/`;
+        updateConfig({
+          vite: {
+            plugins: [
+              {
+                name: "searchlight:module-graph",
+                applyToEnvironment: (/** @type {{ name: string }} */ env) => env.name === "client",
+                /** @param {unknown} _ @param {Record<string, any>} bundle */
+                generateBundle(_, bundle) {
+                  for (const chunk of Object.values(bundle)) {
+                    if (chunk.type === "chunk") imports.set(chunk.fileName, chunk.imports);
+                  }
+                },
+              },
+            ],
+          },
+        });
+      },
+      // Before the PWA integration's, which lists the pages' revisions in
+      // the service worker's precache.
+      /** @param {{ dir: URL }} options */
+      "astro:build:done": async ({ dir }) => {
+        const { readFile, readdir, writeFile } = await import("node:fs/promises");
+        const root = fileURLToPath(dir);
+        const pages = (await readdir(root, { recursive: true })).filter((f) => f.endsWith(".html"));
+        for (const page of pages) {
+          const file = `${root}/${page}`;
+          let html = await readFile(file, "utf8");
+          if (!/<html\b[^>]*\sdata-board[\s>=]/.test(html)) continue;
+
+          /** @type {string[]} */
+          const islands = [];
+          for (const [island] of html.matchAll(/<astro-island\b[^>]*>/g)) {
+            const client = /\sclient="([^"]+)"/.exec(island)?.[1];
+            if (client !== "load" && client !== "only") continue;
+            for (const [, url] of island.matchAll(/\s(?:component|renderer)-url="([^"]+)"/g)) {
+              islands.push(url);
+            }
+          }
+          const scripts = [
+            ...html.matchAll(/<script\b[^>]*\stype="module"[^>]*\ssrc="([^"]+)"/g),
+          ].map(([, url]) => url);
+          /** @type {Set<string>} */
+          const modules = new Set();
+          const visit = (/** @type {string} */ fileName) => {
+            if (modules.has(fileName) || !imports.has(fileName)) return;
+            modules.add(fileName);
+            for (const dep of imports.get(fileName) ?? []) visit(dep);
+          };
+          for (const url of [...islands, ...scripts]) {
+            if (url.startsWith(base)) visit(url.slice(base.length));
+          }
+          // The scripts themselves are in the <head> already.
+          for (const url of scripts) modules.delete(url.slice(base.length));
+
+          for (const [link, href] of html.matchAll(
+            /<link rel="stylesheet" href="([^"]+\.css)">/g,
+          )) {
+            if (!href.startsWith(base)) continue;
+            const css = await readFile(`${root}/${href.slice(base.length)}`, "utf8");
+            if (css.includes("</style")) continue;
+            html = html.replace(link, `<style>${css}</style>`);
+          }
+          const links = [...modules]
+            .map((fileName) => `<link rel="modulepreload" href="${base}${fileName}">`)
+            .join("");
+          await writeFile(file, html.replace("</head>", `${links}</head>`));
+        }
+      },
+    },
+  };
+}
+
 // Vite 6's default browsers. Vite 8 moved to Baseline (Safari/iOS 16.4,
 // Chrome 111), whose range media queries older phones ignore. Vite 6 also
 // listed "es2020", but Astro adds "esnext" to the client build's list and
@@ -39,6 +132,7 @@ export default defineConfig({
   compressHTML: true,
   integrations: [
     react(),
+    bootBoards(),
     AstroPWA({
       // src/sw.ts, built with the precache list injected.
       strategies: "injectManifest",

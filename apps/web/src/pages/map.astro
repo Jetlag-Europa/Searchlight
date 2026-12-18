@@ -17,7 +17,7 @@ import { QuestionConflicts } from "@/components/QuestionConflicts";
 
 const apiBase = import.meta.env.PUBLIC_API_BASE;
 ---
-<Layout className="bg-jetlag">
+<Layout className="bg-jetlag" board>
     <!--
         Start the first load's requests now, not once the page's code has
         arrived (seconds, on a phone): who is signed in, the session this tab
@@ -30,8 +30,10 @@ const apiBase = import.meta.env.PUBLIC_API_BASE;
         SessionManager, lib/sessionState.ts, game-definition/api.ts and
         game-definition/revisionCache.ts use: one that differs only means
         the code makes that request itself.
+        In the <head>, before the stylesheets, so that it doesn't wait for
+        them.
     -->
-    <script define:vars={{ apiBase }}>
+    <script slot="head-start" define:vars={{ apiBase }}>
         (() => {
             if (!apiBase) return;
             const requests = (window.__searchlightBoot = {});
