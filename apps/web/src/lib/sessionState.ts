@@ -12,6 +12,7 @@ import {
   offlineUserId,
   verifiedUserId,
 } from "@/lib/activeSession";
+import { type BootRequestName, takeBootResponse } from "@/lib/bootRequests";
 import {
   disabledStations,
   gameDefinitionReady,
@@ -101,10 +102,7 @@ async function fetchQuestions(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<{ questions: Questions; sequence?: number }> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/questions`, {
-    credentials: "include",
-    signal,
-  });
+  const res = await getSessionResource("questions", "/questions", sessionId, signal);
   if (!res.ok) throw await readError(res, "questions");
   const data = (await res.json()) as {
     questions: Array<{
@@ -768,11 +766,26 @@ export function flushSavesOnPageExit(): () => void {
 }
 // ── Session load ─────────────────────────────────────────────────────────────
 
+// A GET of the session's `path`: on the page's first load, the request the
+// page started for it if it did (see loadSessionContent), else a new one.
+function getSessionResource(
+  name: BootRequestName,
+  path: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const url = `${API_BASE}/sessions/${sessionId}${path}`;
+  return (
+    takeBootResponse(name, url, signal) ??
+    fetch(url, {
+      credentials: "include",
+      signal,
+    })
+  );
+}
+
 export async function fetchServerCursor(sessionId: string, signal?: AbortSignal): Promise<number> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/events/cursor`, {
-    credentials: "include",
-    signal,
-  });
+  const res = await getSessionResource("cursor", "/events/cursor", sessionId, signal);
   if (!res.ok) throw new Error(`Failed to fetch cursor: ${res.status}`);
   const data = (await res.json()) as { sequence?: number };
   if (typeof data.sequence !== "number")
@@ -784,6 +797,12 @@ export async function fetchServerCursor(sessionId: string, signal?: AbortSignal)
  * Read the session's state from the server and keep it as this browser's
  * copy. Aborting `signal` stops the reads, so nothing is kept. Any of the
  * reads can find out the session is gone (a SessionUnavailableError).
+ *
+ * On the page's first load the reads can be ones the page started before
+ * its code loaded (lib/bootRequests.ts), made in the same order: the lists
+ * only once the cursor was answered. The caller drops them when edits
+ * queued here are sent first. What changed since they were answered comes
+ * with the stream, from the cursor on, as for a slow answer.
  */
 export async function loadSessionContent(
   sessionId: string,
@@ -807,10 +826,7 @@ export async function loadSessionContent(
   const [loadedStrokes, loaded, session] = await Promise.all([
     loadStrokesFromServer(sessionId, signal),
     fetchQuestions(sessionId, signal),
-    fetch(`${API_BASE}/sessions/${sessionId}`, {
-      credentials: "include",
-      signal,
-    }).then(async (res) => {
+    getSessionResource("sessionAgain", "", sessionId, signal).then(async (res) => {
       if (!res.ok) throw await readError(res, "session");
       const details: unknown = await res.json();
       // Kept and activated: anything else would leave the board on no

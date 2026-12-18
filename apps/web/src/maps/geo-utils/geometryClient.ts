@@ -157,6 +157,20 @@ export function prewarmGeometry(): void {
   });
 }
 
+/**
+ * Start the geometry worker, so its code has loaded by the first question's
+ * request instead of starting to load then.
+ */
+export function prewarmGeometry(): void {
+  if (onThisThread) return;
+  try {
+    getWorker();
+  } catch (error) {
+    // The first request tries again, and reports it.
+    console.warn("[geometry] couldn't start the worker yet", error);
+  }
+}
+
 export function requestGeometry(
   request: BufferRequest,
   options?: RequestOptions,

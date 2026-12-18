@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  constants as zlibConstants,
+  gunzipSync,
+  gzipSync,
+} from "node:zlib";
 
 vi.mock("../lib/discord-client.js", () => ({
   discord: {
@@ -12,9 +18,14 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import prisma from "../lib/prisma.js";
 import { discord } from "../lib/discord-client.js";
 import { registerCompression } from "../lib/compression.js";
+import { clearCompressedRevisions, revisionsCompressed } from "../lib/revision-encodings.js";
 import { gameImportRoutes } from "./game-imports.js";
 import { sessionRoutes } from "./sessions.js";
 import { linkRoutes } from "./links.js";
+
+const BROTLI_MAX = {
+  params: { [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY },
+};
 
 // ── Test Constants & IDs ───────────────────────────────────────────────────
 
@@ -1023,6 +1034,72 @@ describe("Game Definition Access & Revision Security", () => {
         });
         expect(res.statusCode, url).toBe(304);
         expect(res.rawPayload.length, url).toBe(0);
+      }
+    });
+
+    test("a revision is compressed once at the highest quality, then sent as it was kept", async () => {
+      clearCompressedRevisions();
+      const url = `/games/revisions/${revisionId}`;
+      const plain = await get(url);
+      const body = Buffer.from(plain.body);
+      // The first download goes out compressed on the fly.
+      const first = await get(url, { "accept-encoding": "br" });
+      expect(first.headers["content-encoding"]).toBe("br");
+      expect(brotliDecompressSync(first.rawPayload).toString()).toBe(plain.body);
+      await revisionsCompressed();
+
+      for (const revisionUrl of revisionUrls()) {
+        const br = await get(revisionUrl, { "accept-encoding": "gzip, deflate, br, zstd" });
+        expect(br.statusCode, revisionUrl).toBe(200);
+        expect(br.headers["content-encoding"], revisionUrl).toBe("br");
+        expect(br.headers["content-type"], revisionUrl).toBe("application/json; charset=utf-8");
+        expect(br.headers.vary, revisionUrl).toContain("accept-encoding");
+        expect(br.headers.etag, revisionUrl).toBe(`"${checksum}"`);
+        expect(Number(br.headers["content-length"]), revisionUrl).toBe(br.rawPayload.length);
+        expect(br.rawPayload.equals(brotliCompressSync(body, BROTLI_MAX)), revisionUrl).toBe(true);
+        expect(brotliDecompressSync(br.rawPayload).toString(), revisionUrl).toBe(plain.body);
+
+        const gzip = await get(revisionUrl, { "accept-encoding": "gzip;q=1, br;q=0.5" });
+        expect(gzip.headers["content-encoding"], revisionUrl).toBe("gzip");
+        expect(gzip.rawPayload.equals(gzipSync(body, { level: 9 })), revisionUrl).toBe(true);
+        expect(gunzipSync(gzip.rawPayload).toString(), revisionUrl).toBe(plain.body);
+
+        // Without compression, the JSON as before.
+        const plainRequests: Record<string, string>[] = [
+          {},
+          { "accept-encoding": "identity" },
+          { "x-no-compression": "1" },
+        ];
+        for (const headers of plainRequests) {
+          const res = await get(revisionUrl, headers);
+          expect(res.headers["content-encoding"], revisionUrl).toBeUndefined();
+          expect(res.body, revisionUrl).toBe(plain.body);
+        }
+
+        const revalidated = await get(revisionUrl, {
+          "accept-encoding": "br",
+          "if-none-match": `"${checksum}"`,
+        });
+        expect(revalidated.statusCode, revisionUrl).toBe(304);
+      }
+    });
+
+    test("a kept revision is still only sent to who may read it", async () => {
+      await get(`/games/revisions/${revisionId}`);
+      await revisionsCompressed();
+      for (const url of revisionUrls()) {
+        const anonymous = await app.inject({
+          method: "GET",
+          url,
+          headers: { "accept-encoding": "br" },
+        });
+        expect(anonymous.statusCode, url).toBe(401);
+        const outsider = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie: signedCookie(app, AUTH_NONMEMBER), "accept-encoding": "br" },
+        });
+        expect(outsider.statusCode, url).toBe(403);
       }
     });
 

@@ -102,6 +102,11 @@ export function applyGameDefinition(def: GameDefinition): void {
 export interface SwitchToGameOptions {
   revisionId: string;
   sessionId: string;
+  /**
+   * The revision's load, if the caller started it already (see
+   * loadGameDefinition): its outcome is the switch's, without a second try.
+   */
+  definition?: Promise<GameDefinition>;
 }
 
 /**
@@ -167,14 +172,14 @@ export function clearLocalGame(): void {
 
 export function switchToGame(
   game: { id: string },
-  { revisionId, sessionId }: SwitchToGameOptions,
+  { revisionId, sessionId, definition: started }: SwitchToGameOptions,
 ): Promise<boolean> {
   const startingSessionId = activeSessionId.get();
   const key = JSON.stringify([game.id, revisionId, sessionId]);
   if (pendingGameSwitch?.key === key) return pendingGameSwitch.promise;
 
   const generation = ++gameSwitchGeneration;
-  const definition = loadGameDefinition(game.id, revisionId, sessionId);
+  const definition = started ?? loadGameDefinition(game.id, revisionId, sessionId);
   // Register the switch before notifying atom subscribers so reentrant callers
   // share the same outcome instead of superseding the original caller.
   const selection: PendingGameSwitch = {

@@ -1,5 +1,6 @@
 import { isStrokeLike, type StrokeFeature } from "@/annotations/types";
 import { isSessionReadOnly } from "@/lib/activeSession";
+import { takeBootResponse } from "@/lib/bootRequests";
 import { syncStatus } from "@/lib/context";
 import { enqueueEvent, markEventSynced, type PendingEvent } from "@/lib/eventQueue";
 import { readError } from "@/lib/sessionUnavailable";
@@ -45,10 +46,13 @@ export async function loadStrokesFromServer(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<StrokeFeature[]> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/strokes`, {
-    credentials: "include",
-    signal,
-  });
+  const url = `${API_BASE}/sessions/${sessionId}/strokes`;
+  // On the page's first load, the request the page started (see loadSessionContent).
+  const res = await (takeBootResponse("strokes", url, signal) ??
+    fetch(url, {
+      credentials: "include",
+      signal,
+    }));
   if (!res.ok) throw await readError(res, "strokes");
   const data = (await res.json()) as { strokes: unknown[] };
   const loaded: StrokeFeature[] = [];

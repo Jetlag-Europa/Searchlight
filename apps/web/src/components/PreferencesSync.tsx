@@ -3,7 +3,7 @@ import type { MeResponse, UserPreferences } from "@searchlight/shared";
 import { useEffect, useRef } from "react";
 
 import { verifiedUserId } from "@/lib/activeSession";
-import { authRetryDelay } from "@/lib/authCheck";
+import { authRetryDelay, signedInAs } from "@/lib/authCheck";
 import { applyPreferences, collectPreferences, PREF_ENTRIES } from "@/lib/preferencesSync";
 
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
@@ -73,22 +73,27 @@ export function PreferencesSync() {
     let stopped = false;
     let failures = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // The /me that just verified the login has them; a retry asks again.
+    let verified = signedInAs(userId);
     const load = () => {
-      fetch(`${API_BASE}/me`, { credentials: "include" })
-        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then(({ preferences }: MeResponse) => {
-          if (stopped) return;
-          if (preferences && Object.keys(preferences).length > 0) {
-            applyPreferences(preferences);
-            console.info("[searchlight:prefs] loaded from server", preferences);
-          }
-          suppressSave.current = false;
-        })
-        .catch((e) => {
-          if (stopped) return;
-          console.warn("[searchlight:prefs] load failed", e);
-          retryTimer = setTimeout(load, authRetryDelay(++failures));
-        });
+      const me = verified
+        ? Promise.resolve(verified)
+        : fetch(`${API_BASE}/me`, { credentials: "include" }).then((r) =>
+            r.ok ? (r.json() as Promise<MeResponse>) : Promise.reject(r.status),
+          );
+      verified = undefined;
+      me.then(({ preferences }: MeResponse) => {
+        if (stopped) return;
+        if (preferences && Object.keys(preferences).length > 0) {
+          applyPreferences(preferences);
+          console.info("[searchlight:prefs] loaded from server", preferences);
+        }
+        suppressSave.current = false;
+      }).catch((e) => {
+        if (stopped) return;
+        console.warn("[searchlight:prefs] load failed", e);
+        retryTimer = setTimeout(load, authRetryDelay(++failures));
+      });
     };
     load();
     return () => {
