@@ -795,4 +795,3 @@ export async function intersectRegions(
   if (!regions.length) return undefined;
   return (await mapArea(regions, turf.featureCollection([]), isCurrent))?.area;
 }
-

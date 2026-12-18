@@ -7,6 +7,7 @@ import type {
   BufferRequest,
   DistanceRequest,
 } from "./bufferGeometry";
+import { identityKey, setBounded } from "./cacheKeys";
 import type {
   BoundaryTargetRequest,
   ClipRequest,
@@ -14,7 +15,6 @@ import type {
   MaskRequest,
   UnionRequest,
 } from "./clipGeometry";
-import { identityKey, setBounded } from "./cacheKeys";
 import type * as GeometryRequests from "./geometryRequests";
 import type { GeometryRequest, MapArea, MapAreaRequest } from "./geometryRequests";
 import type { FilterZones, GameZoneFilterRequest } from "./hidingZones";

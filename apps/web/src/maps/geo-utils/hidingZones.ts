@@ -6,7 +6,6 @@ import type { StationCircle, StationPlace } from "@/maps/api";
 import { keptOr, resultName, survivorsKey } from "@/maps/resultStore";
 
 import { filterZoneIndexes } from "./geometryClient";
-
 import { calculateFilterZoneIndexes } from "./zoneFilter";
 
 /** A zone's id, as the zone list and the disabled zones know it. */
