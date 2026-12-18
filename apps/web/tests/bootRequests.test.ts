@@ -121,7 +121,9 @@ vi.stubGlobal("fetch", fetchMock);
 // The page's inline script, as the browser runs it: Astro hands it apiBase.
 const pageScript = (() => {
   const page = readFileSync(new URL("../src/pages/map.astro", import.meta.url), "utf8");
-  const match = /<script define:vars=\{\{ apiBase \}\}>([\s\S]*?)<\/script>/.exec(page);
+  const match = /<script slot="head-start" define:vars=\{\{ apiBase \}\}>([\s\S]*?)<\/script>/.exec(
+    page,
+  );
   return new Function("apiBase", "location", match![1]) as (
     apiBase: string,
     location: { href: string },
