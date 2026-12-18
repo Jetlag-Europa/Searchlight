@@ -339,7 +339,7 @@ function projectableGroups(
  * lines in groups that each fit a projection of their own. When the
  * distance is too long for any projection to hold a segment, lines become
  * points close enough together that the outline dips between them by no
- * more than half the deviation.
+ * more than a quarter of the deviation (s²/8d).
  */
 function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: number) {
   const areas = shapes.polygons.map((rings) =>
@@ -348,7 +348,7 @@ function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: n
   let lines = [...shapes.lines.map((line) => densifyDrawn(line, MAX_SEGMENT)), ...areas.flat()];
   // A quarter of the deviation goes to maxEdge's chords.
   const budget = 0.75 * deviation;
-  const spacing = Math.sqrt(4 * distance * deviation);
+  const spacing = Math.sqrt(2 * distance * deviation);
   // How far from a projection's centre buffers may reach (see localProjection).
   const reach = MIN_RADIUS * Math.sqrt((6 * (budget - arcs(distance, budget).error)) / distance);
   if (!(reach - distance > 2.02 * MAX_SEGMENT)) {

@@ -339,6 +339,7 @@ export async function determinePlanningPolygons(
     keep,
     keys.filter((key) => key !== undefined),
   );
+  if (!isCurrent()) return [];
   const outlines = await inOrder(
     questions.map((question, index) =>
       kept.has(keys[index]!)
@@ -351,7 +352,8 @@ export async function determinePlanningPolygons(
   if (isCurrent()) {
     outlines.forEach((outline, index) => {
       const key = keys[index];
-      if (key && outline !== undefined && !kept.has(key)) keepResult(keep, key, outline);
+      // No outline may be a failure the custom questions' helpers swallowed.
+      if (key && outline && !kept.has(key)) keepResult(keep, key, outline);
     });
   }
   return outlines;
