@@ -60,9 +60,10 @@ export function featuresReaching(features: Feature[], bbox: BBox, km: number): n
   return indexes;
 }
 
-// A buffer of fewer vertices than this takes a few tens of milliseconds at
-// most, less than sharing it out between workers saves.
-const SHARE_VERTICES = 4000;
+// A buffer takes some 10 to 50 milliseconds per thousand vertices, more the
+// longer the distance is than its edges. Each share repeats the measuring
+// and the setup, so shares smaller than this save less than they cost.
+const SHARE_VERTICES = 2000;
 
 /**
  * How many workers to share a buffer of the geometry out between (see
