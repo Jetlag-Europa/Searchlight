@@ -1,12 +1,13 @@
 import type { DistanceUnit, QuestionDefinition } from "@searchlight/shared";
 import * as turf from "@turf/turf";
-import type { Feature, FeatureCollection, Point } from "geojson";
+import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
-import { compiledGameAtom, isQuestionSupported } from "@/game-definition/store";
+import { compiledGameAtom, isQuestionSupported, revisionOf } from "@/game-definition/store";
 import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
 import { isStationNameLength } from "@/lib/stationNameLength";
 import { isZoneSizeChange, zoneScaleAfter } from "@/lib/zoneSize";
 
+import { BLANK_GEOJSON } from "./api/constants";
 import {
   arcDistanceToPoint,
   GeometryWorkerError,
@@ -47,6 +48,7 @@ import {
   tentaclesPlanningPolygon,
 } from "./questions/tentacles";
 import { hiderifyThermometer, thermometerPlanningPolygon } from "./questions/thermometer";
+import { keeper, keepResult, readResults, resultKey } from "./resultStore";
 import {
   type CustomMatchingQuestion,
   isUnanswered,
@@ -140,9 +142,11 @@ async function hiderifyCompiledQuestion(
       if (!targets?.features.length) return Infinity;
       return arcDistanceToPoint(targets, lat, lng, "miles");
     };
-    data.hiderCloser =
-      (await distance(hiderPos.latitude, hiderPos.longitude)) <
-      (await distance(data.lat, data.lng));
+    const [hider, seeker] = await Promise.all([
+      distance(hiderPos.latitude, hiderPos.longitude),
+      distance(data.lat, data.lng),
+    ]);
+    data.hiderCloser = hider < seeker;
   } else if (questionDef.family === "tentacle") {
     if (!hasTentacleRadius(data)) return;
     // Answer from the circle and sites the map is clipped with.
@@ -261,38 +265,97 @@ export const hiderifyQuestion = async (question: Question) => {
   return question;
 };
 
+/**
+ * Each promise's value, in order. Like awaiting them one after another, the
+ * first rejection in that order is thrown, but they all run side by side.
+ */
+async function inOrder<T>(promises: Promise<T>[]): Promise<T[]> {
+  // The rest are left unawaited when one rejects.
+  for (const promise of promises) promise.catch(() => {});
+  const values: T[] = [];
+  for (const promise of promises) values.push(await promise);
+  return values;
+}
+
+/** Answers every question for hider mode, in place, side by side. */
+export async function hiderifyQuestions(questions: Question[]): Promise<void> {
+  await inOrder(questions.map(hiderifyQuestion));
+}
+
+/** Whether a question has a planning outline now (see determinePlanningPolygon). */
+const outlined = (question: Question, planningModeEnabled: boolean) =>
+  question.data.enabled !== false &&
+  !isZoneSizeChange(question) &&
+  // Planning mode outlines unlocked questions; a waiting one is always outlined.
+  ((planningModeEnabled && !!question.data.drag) || isUnanswered(question)) &&
+  questionStatus(question) === "ready";
+
 export const determinePlanningPolygon = async (
   question: Question,
   planningModeEnabled: boolean,
 ) => {
-  if (question.data.enabled === false) return undefined;
-  if (isZoneSizeChange(question)) return undefined;
-  // Planning mode outlines unlocked questions; a waiting one is always outlined.
-  if ((planningModeEnabled && question.data.drag) || isUnanswered(question)) {
-    if (questionStatus(question) !== "ready") return undefined;
-    const compiled = compiledGameAtom.get()!;
-    const questionDef = resolveCompiledQuestion(question, compiled);
-    if (questionDef) {
-      if (question.id === "radius") {
-        return radiusPlanningPolygon(question.data);
-      }
-      if (question.id === "thermometer") {
-        return thermometerPlanningPolygon(question.data);
-      }
-      return determinePlanningPolygonCompiled(question, questionDef, compiled.datasets);
+  if (isZoneSizeChange(question) || !outlined(question, planningModeEnabled)) return undefined;
+  const compiled = compiledGameAtom.get()!;
+  const questionDef = resolveCompiledQuestion(question, compiled);
+  if (questionDef) {
+    if (question.id === "radius") {
+      return radiusPlanningPolygon(question.data);
     }
+    if (question.id === "thermometer") {
+      return thermometerPlanningPolygon(question.data);
+    }
+    return determinePlanningPolygonCompiled(question, questionDef, compiled.datasets);
+  }
 
-    // Player-drawn custom questions aren't in the game's question map.
-    switch (question.id) {
-      case "tentacles":
-        return tentaclesPlanningPolygon(question.data);
-      case "matching":
-        return matchingPlanningPolygon(question.data);
-      case "measuring":
-        return measuringPlanningPolygon(question.data);
-    }
+  // Player-drawn custom questions aren't in the game's question map.
+  switch (question.id) {
+    case "tentacles":
+      return tentaclesPlanningPolygon(question.data);
+    case "matching":
+      return matchingPlanningPolygon(question.data);
+    case "measuring":
+      return measuringPlanningPolygon(question.data);
   }
 };
+
+/**
+ * Every question's planning outline (see determinePlanningPolygon), side by
+ * side. Outlines are kept on the device like the regions, from refreshes
+ * still current once they are all done (not every position of a drag).
+ */
+export async function determinePlanningPolygons(
+  questions: Question[],
+  planningModeEnabled: boolean,
+  isCurrent: () => boolean = () => true,
+) {
+  const revision = keptRevision(polyGeoJSON.get() ?? mapGeoJSON.get());
+  const keep = revision ? keeper() : undefined;
+  const keys = questions.map((question) =>
+    keep && outlined(question, planningModeEnabled)
+      ? resultKey("outline", revision, question.id, regionData(question))
+      : undefined,
+  );
+  const kept = await readResults(
+    keep,
+    keys.filter((key) => key !== undefined),
+  );
+  const outlines = await inOrder(
+    questions.map((question, index) =>
+      kept.has(keys[index]!)
+        ? Promise.resolve(
+            kept.get(keys[index]!) as Awaited<ReturnType<typeof determinePlanningPolygon>>,
+          )
+        : determinePlanningPolygon(question, planningModeEnabled),
+    ),
+  );
+  if (isCurrent()) {
+    outlines.forEach((outline, index) => {
+      const key = keys[index];
+      if (key && outline !== undefined && !kept.has(key)) keepResult(keep, key, outline);
+    });
+  }
+  return outlines;
+}
 
 /**
  * How far a point (the seeker's, unless given another) is from what a
@@ -408,12 +471,12 @@ export async function adjustMapGeoDataForQuestion(question: any, mapGeoData: any
 
 /**
  * What a question leaves possible on its own, as a feature collection: it is
- * evaluated against a fresh copy of the base boundary, independent of the
- * other questions.
+ * evaluated against the base boundary, independent of the other questions.
+ * No evaluator changes the boundary it is given (the workers get copies), so
+ * the questions share it, and one that rules nothing out returns it.
  */
 export async function standaloneRegion(question: any, baseMapGeoData: any): Promise<any> {
-  const base = structuredClone(baseMapGeoData);
-  const region = await adjustMapGeoDataForQuestion(question, base);
+  const region = await adjustMapGeoDataForQuestion(question, baseMapGeoData);
   if (!region || region.type !== "FeatureCollection") {
     return {
       type: "FeatureCollection",
@@ -460,18 +523,41 @@ function regionCacheFor(baseMapGeoData: unknown): Map<string, any> {
   return regionCache.regions;
 }
 
+/** A question's region, as perQuestionMapData publishes them. */
+export interface QuestionRegion {
+  question: Question;
+  region: any;
+  zoneScale: number;
+  /** What the region is kept on the device under, if it may be. */
+  stored?: string;
+}
+
+/**
+ * The game revision regions worked out against `base` may be kept under:
+ * only the game's own play area is named by its revision.
+ */
+function keptRevision(base: unknown): string | undefined {
+  const compiled = compiledGameAtom.get();
+  const poly = polyGeoJSON.get();
+  if (!compiled || base !== compiled.playArea || (poly && poly !== base)) return undefined;
+  return revisionOf(compiled.definition);
+}
+
 export async function computePerQuestionRegions(
   questions: Questions,
   baseMapGeoData: any,
   planningModeEnabled: boolean,
   isCurrent: () => boolean = () => true,
-): Promise<{ question: Question; region: any; zoneScale: number }[]> {
-  const regions: { question: Question; region: any; zoneScale: number }[] = [];
+): Promise<QuestionRegion[]> {
+  const regions: QuestionRegion[] = [];
   // Editing one question must not re-evaluate the others against a large
   // boundary. Only regions still in use are kept, bounding the cache.
   const cache = regionCacheFor(baseMapGeoData);
   const used = new Map<string, any>();
+  const revision = keptRevision(baseMapGeoData);
+  const keep = revision ? keeper() : undefined;
 
+  const asked: { index: number; question: Question; key: string; stored?: string }[] = [];
   for (const [index, question] of questions.entries()) {
     // `enabled` lives on most (not all) members of the question.data union;
     // narrow locally until the shared base type lands (see Bucket 1 cleanup).
@@ -485,15 +571,51 @@ export async function computePerQuestionRegions(
     if (isUnanswered(question) || isStationNameLength(question)) continue;
 
     const key = JSON.stringify([question.id, regionData(question)]);
-    let region = cache.get(key);
-    try {
-      region ??= await standaloneRegion(question, baseMapGeoData);
+    asked.push({ index, question, key, stored: keep && resultKey(revision, key) });
+  }
+
+  // Regions this device kept from an earlier load, in one read.
+  const missing = asked.filter(({ key, stored }) => stored && !cache.has(key));
+  const kept = await readResults(keep, [...new Set(missing.map(({ stored }) => stored!))]);
+  if (!isCurrent()) return regions;
+  for (const { key, stored } of missing) {
+    if (kept.has(stored!)) cache.set(key, kept.get(stored!));
+  }
+
+  // Every question is worked out at once, so the geometry workers can share
+  // them out; the results are taken in order, as one at a time gave them.
+  // The same question twice is worked out once.
+  const evaluations = new Map<string, Promise<{ region: any } | { error: unknown }>>();
+  const worked = new Set<string>();
+  for (const { question, key } of asked) {
+    if (evaluations.has(key)) continue;
+    const cached = cache.get(key);
+    if (cached === undefined) worked.add(key);
+    evaluations.set(
+      key,
+      cached !== undefined
+        ? Promise.resolve({ region: cached })
+        : standaloneRegion(question, baseMapGeoData).then(
+            (region) => ({ region }),
+            (error: unknown) => ({ error }),
+          ),
+    );
+  }
+
+  for (const { index, question, key, stored } of asked) {
+    const evaluation = await evaluations.get(key)!;
+    let region: any;
+    let failed = false;
+    if ("region" in evaluation) {
+      region = evaluation.region;
       used.set(key, region);
-    } catch (error) {
+    } else {
+      const { error } = evaluation;
       if (error instanceof SupersededError || error instanceof GeometryWorkerError) throw error;
       // A malformed question eliminates nothing (uncached, so it's
       // retried) rather than stopping the map for every question.
       console.error(`Question ${question.id} could not be drawn:`, error);
+      failed = true;
       region =
         baseMapGeoData?.type === "FeatureCollection"
           ? baseMapGeoData
@@ -505,11 +627,16 @@ export async function computePerQuestionRegions(
       question,
       region,
       zoneScale: zoneScaleAfter(questions, index),
+      stored: failed ? undefined : stored,
     });
   }
 
   // An obsolete run finishing first must not prune the newer run's regions.
   if (regionCache?.regions === cache && isCurrent()) regionCache.regions = used;
+  // Kept for the next load; a region dragged past isn't.
+  for (const { key, stored } of asked) {
+    if (stored && worked.has(key) && used.has(key)) keepResult(keep, stored, used.get(key));
+  }
   return regions;
 }
 
@@ -518,11 +645,16 @@ export async function computePerQuestionRegions(
 // refresh starts again at the first region that changed.
 let regionChain: { region: unknown; upTo: FeatureCollection<any> }[] = [];
 
+// A chain worked out in the background, after a load drew the map from kept
+// results: the next change waits for it rather than starting over.
+let filling: Promise<unknown> = Promise.resolve();
+
 /** The area every region leaves, or undefined without regions or when obsolete. */
 export async function intersectRegions(
   regions: readonly { region: any }[],
   isCurrent: () => boolean = () => true,
 ): Promise<FeatureCollection<any> | undefined> {
+  await filling;
   let kept = 0;
   while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
   const chain = regionChain.slice(0, kept);
@@ -542,4 +674,50 @@ export async function intersectRegions(
   }
   regionChain = chain;
   return chain.at(-1)?.upTo;
+}
+
+/** What the map draws: everything outside the area left, and that area's bounds. */
+export interface EliminationMask {
+  mask: Feature<Polygon | MultiPolygon> | null;
+  /** Null when no area is left. */
+  bbox: BBox | null;
+}
+
+/**
+ * The map's mask for the regions every question leaves (see
+ * intersectRegions), worked out against `base` without regions. Kept on the
+ * device under the regions' own keys, so a reload reads it back. Undefined
+ * when obsolete.
+ */
+export async function eliminationMask(
+  regions: readonly QuestionRegion[],
+  base: FeatureCollection<any>,
+  isCurrent: () => boolean = () => true,
+): Promise<EliminationMask | undefined> {
+  const revision = keptRevision(base);
+  const keep = revision && regions.every(({ stored }) => stored) ? keeper() : undefined;
+  const key = keep && resultKey("mask", revision, ...regions.map(({ stored }) => stored));
+  if (key) {
+    const kept = (await readResults(keep, [key])).get(key) as EliminationMask | undefined;
+    if (!isCurrent()) return undefined;
+    if (kept) {
+      // The intersections are worked out in the background for the next
+      // change, which then intersects one region, as after a full load.
+      filling = intersectRegions(regions).catch(() => {});
+      return kept;
+    }
+  }
+  const remaining = (await intersectRegions(regions, isCurrent)) ?? base;
+  if (!isCurrent()) return undefined;
+  // Masked off the main thread (same result as holedMask).
+  const mask = await requestGeometry({
+    kind: "clip",
+    mapData: BLANK_GEOJSON as FeatureCollection<Polygon>,
+    modifications: remaining,
+    within: false,
+  });
+  if (!isCurrent()) return undefined;
+  const result = { mask, bbox: remaining.features.length ? turf.bbox(remaining) : null };
+  if (key) keepResult(keep, key, result);
+  return result;
 }

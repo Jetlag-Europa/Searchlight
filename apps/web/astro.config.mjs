@@ -9,6 +9,10 @@ import tailwindcss from "tailwindcss";
 
 import { precacheUrl } from "./src/lib/pageCache.ts";
 
+// Names this build: map results kept on the device were worked out by one
+// build's code, and another build doesn't read them (src/maps/resultStore.ts).
+process.env.PUBLIC_BUILD_ID ??= Date.now().toString(36);
+
 // react-leaflet-draw imports a default export from leaflet-draw, a plain
 // script that only adds L.Draw to the global Leaflet. Rollup let the missing
 // export through with a warning; Rolldown fails the build. The import is only

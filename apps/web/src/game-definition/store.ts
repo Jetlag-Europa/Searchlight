@@ -132,6 +132,16 @@ function rememberDefinition(
   if (cache.size > limit) cache.delete(cache.keys().next().value!);
 }
 
+// Which revision each loaded definition is: results worked out from it may
+// be kept on the device under that name (maps/resultStore.ts). A definition
+// not loaded as a revision (a local board's) has none.
+const definitionRevisions = new WeakMap<GameDefinition, string>();
+
+/** The game revision `definition` was loaded as, if it was loaded as one. */
+export function revisionOf(definition: GameDefinition | null | undefined): string | undefined {
+  return definition ? definitionRevisions.get(definition) : undefined;
+}
+
 export function getRevisionCacheKey(
   gameId: string,
   revision: string | number,
@@ -199,6 +209,7 @@ export function loadGameDefinition(
       return definition;
     })
     .then((definition) => {
+      definitionRevisions.set(definition, JSON.stringify([gameId, revisionId]));
       // A cache clear also invalidates requests that started before it.
       if (pendingDefinitions.get(key) === request) {
         cacheRevisionDefinition(gameId, revisionId, definition, sessionId);
