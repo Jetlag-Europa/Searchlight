@@ -17,6 +17,16 @@ export function randomUUID(): string {
 }
 
 /**
+ * A whole number with its thousands separated, as toLocaleString("en") writes
+ * it. That loads the locale's data on its first call, which took the page
+ * some 10 ms while it drew its first map.
+ */
+function groupThousands(value: number): string {
+  if (!Number.isSafeInteger(value) || Object.is(value, -0)) return value.toLocaleString("en");
+  return String(value).replace(/\B(?=(\d{3})+$)/g, ",");
+}
+
+/**
  * A distance for display in the player's unit: "850 m" or "12.345 km" in
  * kilometres, "0.531 mi" or "420 ft" in miles, "12,345 m" in meters.
  */
@@ -28,7 +38,7 @@ export function formatDistance(meters: number, unit: "meters" | "kilometers" | "
   }
   const rounded = Math.round(meters);
   if (unit === "meters" || rounded < 1000) {
-    return `${rounded.toLocaleString("en")} m`;
+    return `${groupThousands(rounded)} m`;
   }
   return `${(rounded / 1000).toFixed(3)} km`;
 }
