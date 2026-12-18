@@ -12,6 +12,7 @@ import { assertGameAccess } from "../lib/game-access.js";
 import { badRequest, notFound } from "../lib/http-errors.js";
 import { getUserPermissions, isMemberOfSomeServer } from "../lib/permissions.js";
 import prisma from "../lib/prisma.js";
+import { precompressRevision, sendPrecompressedRevision } from "../lib/revision-encodings.js";
 import { resolveSession } from "../lib/session.js";
 import { listedSessionsWhere } from "../lib/session-access.js";
 import { acquireUploadSlot, assertWithinWriteLimit } from "../lib/write-limit.js";
@@ -90,6 +91,31 @@ async function loadDefinition(revisionId: string): Promise<unknown> {
     select: { definition: true },
   });
   return rev?.definition;
+}
+
+// A revision's JSON, as the client takes it: the precompressed copy once
+// there is one (see revision-encodings.ts), else compressed on the fly.
+async function sendRevision(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  rev: { id: string; checksum: string },
+): Promise<FastifyReply> {
+  const etag = `"${rev.checksum}"`;
+  if (matchesETag(req.headers["if-none-match"], etag)) {
+    return reply.status(304).send();
+  }
+  if (sendPrecompressedRevision(req, reply, rev.id, rev.checksum)) return reply;
+
+  // Gone if the revision was pruned since it was looked up.
+  const definition = await loadDefinition(rev.id);
+  if (!definition) return reply.status(404).send({ error: "Revision not found" });
+  const json = JSON.stringify(definition);
+  // Under the plugin's threshold, nothing is compressed.
+  if (json.length >= 1024) precompressRevision(rev.id, rev.checksum, json);
+  return reply
+    .header("Content-Type", "application/json; charset=utf-8")
+    .header("ETag", etag)
+    .send(json);
 }
 
 async function assertGameDefinitionAccess({
@@ -374,18 +400,7 @@ export async function gameImportRoutes(app: FastifyInstance) {
         session: { id: sessionId, revisionId: rev.id },
       });
 
-      const etag = `"${rev.checksum}"`;
-      if (matchesETag(req.headers["if-none-match"], etag)) {
-        return reply.status(304).send();
-      }
-
-      // Gone if the revision was pruned since it was looked up.
-      const definition = await loadDefinition(rev.id);
-      if (!definition) return reply.status(404).send({ error: "Revision not found" });
-      return reply
-        .header("Content-Type", "application/json; charset=utf-8")
-        .header("ETag", etag)
-        .send(JSON.stringify(definition));
+      return sendRevision(req, reply, rev);
     },
   );
 
@@ -453,18 +468,7 @@ export async function gameImportRoutes(app: FastifyInstance) {
         session: { id: sessionId, revisionId: rev.id },
       });
 
-      const etag = `"${rev.checksum}"`;
-      if (matchesETag(req.headers["if-none-match"], etag)) {
-        return reply.status(304).send();
-      }
-
-      // Gone if the revision was pruned since it was looked up.
-      const definition = await loadDefinition(rev.id);
-      if (!definition) return reply.status(404).send({ error: "Revision not found" });
-      return reply
-        .header("Content-Type", "application/json; charset=utf-8")
-        .header("ETag", etag)
-        .send(JSON.stringify(definition));
+      return sendRevision(req, reply, rev);
     },
   );
 }
