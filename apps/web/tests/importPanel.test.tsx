@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const ui = vi.hoisted(() => {
+  // Just enough DOM for react-dom to mount into.
   const node = (): Record<string, unknown> => ({
     style: {},
     options: [],
@@ -17,44 +18,21 @@ const ui = vi.hoisted(() => {
     removeEventListener() {},
     focus() {},
   });
-  const document = {
-    ...node(),
-    nodeType: 9,
-    createElement: node,
-    createTextNode: node,
-  };
+  const document = { ...node(), nodeType: 9, createElement: node, createTextNode: node };
+  const location = { origin: "http://localhost", search: "" };
   Object.assign(globalThis, {
     document,
-    window: {
-      document,
-      location: { origin: "http://localhost", search: "" },
-      HTMLIFrameElement: class {},
-    },
+    window: { document, location, HTMLIFrameElement: class {} },
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   return {
-    container: {
-      ...node(),
-      nodeType: 1,
-      tagName: "DIV",
-      ownerDocument: document,
-    },
-    buttons: [] as {
-      children: ReactNode;
-      disabled?: boolean;
-      onClick?: () => unknown;
-    }[],
+    container: { ...node(), nodeType: 1, tagName: "DIV", ownerDocument: document },
+    buttons: [] as { children: ReactNode; disabled?: boolean; onClick?: () => unknown }[],
+    importAPI: vi.fn(),
   };
 });
 
-const apiMocks = vi.hoisted(() => ({
-  importGameDefinitionAPI: vi.fn(),
-}));
-
-vi.mock("@/game-definition/api", () => ({
-  importGameDefinitionAPI: apiMocks.importGameDefinitionAPI,
-}));
-
+vi.mock("@/game-definition/api", () => ({ importGameDefinitionAPI: ui.importAPI }));
 vi.mock("@/components/ui/button", () => ({
   Button: (props: (typeof ui.buttons)[number]) => {
     ui.buttons.push(props);
@@ -71,29 +49,31 @@ const definition = {
   serverId: "server-1",
   map: { center: [0, 0] },
 } as unknown as GameDefinition;
-
-const existingComparison = (currentRevisionId: string | null) => ({
-  name: "London 2026",
+const preview = (extra: Partial<GameImportResponse> = {}): GameImportResponse => ({
+  status: "created",
+  gameId: "game-1",
+  gameKey: "london-2026",
   revision: 1,
-  currentRevisionId,
-  createdByYou: true,
-  likelyMistake: false,
-  differences: [],
+  checksum: "abc",
+  errors: [],
+  warnings: [],
+  ...extra,
 });
+const refusal = (code: string, message = "You already have 20 Casual games.") =>
+  Object.assign(new Error(message), { code });
+const servers = (list: unknown[]) =>
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({ ok: true, json: async () => ({ servers: list }) })),
+  );
 
 let root: Root | null = null;
-
 const settle = () =>
   act(async () => {
-    for (let i = 0; i < 10; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   });
-
-const submitButton = () => ui.buttons[ui.buttons.length - 1]!;
-
-const renderPanel = (def: GameDefinition = definition) =>
-  act(async () =>
+const render = async (def: GameDefinition = definition) => {
+  await act(async () =>
     root!.render(
       <ImportPanel
         definition={def}
@@ -104,18 +84,23 @@ const renderPanel = (def: GameDefinition = definition) =>
       />,
     ),
   );
+  await settle();
+};
+const submit = () => ui.buttons.at(-1)!;
+const click = async (label?: string) => {
+  const button = label ? ui.buttons.findLast((b) => b.children === label)! : submit();
+  ui.buttons = []; // read what renders next
+  await act(async () => {
+    await button.onClick!();
+  });
+  await settle();
+};
 
 beforeEach(() => {
   ui.buttons = [];
-  apiMocks.importGameDefinitionAPI.mockReset();
+  ui.importAPI.mockReset();
   verifiedUserId.set("u1");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ servers: [{ id: "server-1", name: "Server 1" }] }),
-    })),
-  );
+  servers([{ id: "server-1", name: "Server 1" }]);
   root = createRoot(ui.container as unknown as Element);
 });
 
@@ -127,38 +112,22 @@ afterEach(async () => {
 });
 
 test("sends expectedCurrentRevisionId on confirm for an unchanged plain import preview", async () => {
-  const preview: GameImportResponse = {
+  const unchanged = preview({
     status: "unchanged",
-    gameId: "game-1",
-    gameKey: "london-2026",
-    revision: 1,
-    checksum: "abc",
-    errors: [],
-    warnings: [],
-    existing: existingComparison("rev-unchanged-1"),
-  };
-  apiMocks.importGameDefinitionAPI.mockResolvedValueOnce(preview).mockResolvedValueOnce(preview);
-
-  await act(async () =>
-    root!.render(
-      <ImportPanel
-        definition={definition}
-        noServer={false}
-        busy={false}
-        blocked={null}
-        replaceGameId={null}
-      />,
-    ),
-  );
-  await settle();
-
-  expect(submitButton().disabled).toBe(false);
-  await act(async () => {
-    await submitButton().onClick!();
+    existing: {
+      name: "London 2026",
+      revision: 1,
+      currentRevisionId: "rev-unchanged-1",
+      createdByYou: true,
+      likelyMistake: false,
+      differences: [],
+    },
   });
-  await settle();
-
-  expect(apiMocks.importGameDefinitionAPI).toHaveBeenLastCalledWith(
+  ui.importAPI.mockResolvedValueOnce(unchanged).mockResolvedValueOnce(unchanged);
+  await render();
+  expect(submit().disabled).toBe(false);
+  await click();
+  expect(ui.importAPI).toHaveBeenLastCalledWith(
     { ...definition, serverId: "server-1" },
     false,
     false,
@@ -172,195 +141,85 @@ test.each([
   ["CASUAL_GAME_LIMIT", true],
   ["CASUAL_STORAGE_LIMIT", false],
 ])("a preview refused with %s disables Import: %s", async (code, disabled) => {
-  apiMocks.importGameDefinitionAPI.mockRejectedValueOnce(
-    Object.assign(new Error("You already have 20 Casual games."), { code }),
-  );
-
-  await act(async () =>
-    root!.render(
-      <ImportPanel
-        definition={definition}
-        noServer={false}
-        busy={false}
-        blocked={null}
-        replaceGameId={null}
-      />,
-    ),
-  );
-  await settle();
-
-  expect(submitButton().disabled).toBe(disabled);
+  ui.importAPI.mockRejectedValueOnce(refusal(code));
+  await render();
+  expect(submit().disabled).toBe(disabled);
 });
 
 test("Check again redoes a preview refused at the game cap", async () => {
-  apiMocks.importGameDefinitionAPI
-    .mockRejectedValueOnce(
-      Object.assign(new Error("You already have 20 Casual games."), { code: "CASUAL_GAME_LIMIT" }),
-    )
-    .mockResolvedValueOnce({
-      status: "created",
-      gameId: "game-1",
-      gameKey: "london-2026",
-      revision: 1,
-      checksum: "abc",
-      errors: [],
-      warnings: [],
-    } satisfies GameImportResponse);
-  await renderPanel();
-  await settle();
-  expect(submitButton().disabled).toBe(true);
-
+  ui.importAPI.mockRejectedValueOnce(refusal("CASUAL_GAME_LIMIT")).mockResolvedValueOnce(preview());
+  await render();
+  expect(submit().disabled).toBe(true);
   // A game was deleted in another tab.
-  const checkAgain = ui.buttons.findLast((b) => b.children === "Check again")!;
-  await act(async () => {
-    checkAgain.onClick!();
-  });
-  await settle();
-  expect(apiMocks.importGameDefinitionAPI).toHaveBeenCalledTimes(2);
-  expect(submitButton().disabled).toBe(false);
+  await click("Check again");
+  expect(ui.importAPI).toHaveBeenCalledTimes(2);
+  expect(submit().disabled).toBe(false);
 });
 
 test("someone in no server gets the join message and no Import, also with a Casual file", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => ({ ok: true, json: async () => ({ servers: [] }) })),
+  servers([]);
+  ui.importAPI.mockRejectedValue(
+    refusal("FORBIDDEN", "To upload games, join one of the JetLag Discord servers."),
   );
-  apiMocks.importGameDefinitionAPI.mockRejectedValue(
-    Object.assign(new Error("To upload games, join one of the JetLag Discord servers."), {
-      code: "FORBIDDEN",
-    }),
-  );
-
-  await act(async () =>
-    root!.render(
-      <ImportPanel
-        definition={{ ...definition, serverId: "home-games" }}
-        noServer={false}
-        busy={false}
-        blocked={null}
-        replaceGameId={null}
-      />,
-    ),
-  );
-  await settle();
-
+  await render({ ...definition, serverId: "home-games" });
   expect(ui.buttons.some((b) => b.children === "Check again")).toBe(true);
-  expect(submitButton().disabled).toBe(true);
+  expect(submit().disabled).toBe(true);
   // Nowhere to import to: no preview upload.
-  expect(apiMocks.importGameDefinitionAPI).not.toHaveBeenCalled();
+  expect(ui.importAPI).not.toHaveBeenCalled();
 });
 
 test("a plain import previews once it has a server to import to, after Check again", async () => {
-  let servers: unknown[] = [];
+  let list: unknown[] = [];
   let listed!: () => void;
   const serversIn = new Promise<void>((resolve) => (listed = resolve));
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
       await serversIn;
-      return { ok: true, json: async () => ({ servers }) };
+      return { ok: true, json: async () => ({ servers: list }) };
     }),
   );
-  apiMocks.importGameDefinitionAPI.mockResolvedValueOnce({
-    status: "created",
-    gameId: "game-1",
-    gameKey: "london-2026",
-    revision: 1,
-    checksum: "abc",
-    errors: [],
-    warnings: [],
-  } satisfies GameImportResponse);
-
-  await renderPanel({ ...definition, serverId: "home-games" });
-  await settle();
-  expect(apiMocks.importGameDefinitionAPI).not.toHaveBeenCalled();
-  expect(submitButton().disabled).toBe(true);
-
+  ui.importAPI.mockResolvedValueOnce(preview());
+  await render({ ...definition, serverId: "home-games" });
+  expect(submit().disabled).toBe(true);
   listed();
   await settle();
-  expect(apiMocks.importGameDefinitionAPI).not.toHaveBeenCalled();
+  expect(ui.importAPI).not.toHaveBeenCalled();
 
   // The player joined a server: Casual is now theirs to upload to.
-  servers = [{ id: "home-games", name: "Casual Games" }];
-  const checkAgain = ui.buttons.findLast((b) => b.children === "Check again")!;
-  await act(async () => {
-    checkAgain.onClick!();
-  });
-  await settle();
-  expect(apiMocks.importGameDefinitionAPI).toHaveBeenCalledTimes(1);
-  expect(submitButton().children).toBe("Import game");
-  expect(submitButton().disabled).toBe(false);
+  list = [{ id: "home-games", name: "Casual Games" }];
+  await click("Check again");
+  expect(ui.importAPI).toHaveBeenCalledTimes(1);
+  expect(submit()).toMatchObject({ children: "Import game", disabled: false });
 });
 
 test("a new preview cancels the one it replaces", async () => {
-  apiMocks.importGameDefinitionAPI.mockReturnValue(new Promise(() => {}));
-  await renderPanel();
-  await settle();
-  await renderPanel({ ...definition, name: "London 2027" });
-  await settle();
-
-  const signals = apiMocks.importGameDefinitionAPI.mock.calls.map((c) => c[6] as AbortSignal);
+  ui.importAPI.mockReturnValue(new Promise(() => {}));
+  await render();
+  await render({ ...definition, name: "London 2027" });
+  const signals = ui.importAPI.mock.calls.map((c) => c[6] as AbortSignal);
   expect(signals.map((s) => s.aborted)).toEqual([true, false]);
 });
 
 test("a file naming a server the user can't import to offers Casual Games, and a refusal blocks Import", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        servers: [
-          {
-            id: "home-games",
-            name: "Casual Games",
-            iconUrl: null,
-            isMember: true,
-            permissions: ["games.create"],
-          },
-        ],
-      }),
-    })),
-  );
-  apiMocks.importGameDefinitionAPI.mockImplementation(async (def: GameDefinition) => {
-    if (def.serverId === "server-1") {
-      throw Object.assign(new Error("You do not have permission to import games on this server"), {
-        code: "FORBIDDEN",
-      });
-    }
-    return {
-      status: "created",
-      gameId: "g",
-      gameKey: "london-2026",
-      revision: 1,
-      checksum: "c",
-      errors: [],
-      warnings: [],
-    } satisfies GameImportResponse;
+  servers([
+    {
+      id: "home-games",
+      name: "Casual Games",
+      iconUrl: null,
+      isMember: true,
+      permissions: ["games.create"],
+    },
+  ]);
+  ui.importAPI.mockImplementation(async (def: GameDefinition) => {
+    if (def.serverId === "server-1")
+      throw refusal("FORBIDDEN", "You do not have permission to import games on this server");
+    return preview();
   });
-
-  await act(async () =>
-    root!.render(
-      <ImportPanel
-        definition={definition}
-        noServer={false}
-        busy={false}
-        blocked={null}
-        replaceGameId={null}
-      />,
-    ),
-  );
-  await settle();
-
-  expect(submitButton().disabled).toBe(true);
-  const offer = ui.buttons.findLast((b) => b.children === "Upload it as a Casual game instead");
-  expect(offer).toBeDefined();
-  ui.buttons = [];
-  await act(async () => {
-    await offer!.onClick!();
-  });
-  await settle();
-
-  expect(apiMocks.importGameDefinitionAPI).toHaveBeenLastCalledWith(
+  await render();
+  expect(submit().disabled).toBe(true);
+  await click("Upload it as a Casual game instead");
+  expect(ui.importAPI).toHaveBeenLastCalledWith(
     { ...definition, serverId: "home-games" },
     true,
     true,
@@ -369,5 +228,5 @@ test("a file naming a server the user can't import to offers Casual Games, and a
     undefined,
     expect.anything(),
   );
-  expect(submitButton().disabled).toBe(false);
+  expect(submit().disabled).toBe(false);
 });

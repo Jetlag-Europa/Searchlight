@@ -1,5 +1,4 @@
-import type { PlayAreaFeatureCollection } from "@searchlight/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   buildBatchedPoiOverpassQuery,
@@ -14,7 +13,6 @@ import {
   fetchStationsFromTransitous,
   matchesOsmPredicates,
   parseSimpleOsmFilter,
-  rectanglePlayArea,
   runOverpassQuery,
   searchPlaces,
   thinStationsBySpacing,
@@ -27,728 +25,335 @@ import {
   getTransitousModesForStationTypes,
 } from "@/lib/creator/presets";
 
-afterEach(() => {
-  vi.restoreAllMocks();
+import {
+  box,
+  MUSEUM,
+  osmNode,
+  osmWay,
+  station,
+  stubFetch,
+  triangle,
+  zurich,
+  ZURICH_BOUNDS,
+} from "./helpers/W3-creator";
+
+afterEach(() => vi.restoreAllMocks());
+
+const AIRPORT = '["aeroway"="aerodrome"]["iata"]';
+const RAIL = '["railway"="station"]["station"!="subway"][!"disused"]';
+it.each([
+  [AIRPORT, { aeroway: "aerodrome", iata: "ZRH" }, true],
+  [AIRPORT, { aeroway: "aerodrome" }, false],
+  [RAIL, { railway: "station" }, true],
+  [RAIL, { railway: "station", station: "subway" }, false],
+  [RAIL, { railway: "station", disused: "yes" }, false],
+  // Overpass regexes match substrings unless anchored.
+  ['["name"~"Central"]', { name: "Central Station" }, true],
+  ['["name"~"^Central$"]', { name: "Central Station" }, false],
+  ['["name"~"^Central$"]', { name: "Central" }, true],
+])("filter %s on %o matches: %s", (filter, tags, matches) => {
+  expect(matchesOsmPredicates(tags, parseSimpleOsmFilter(filter)!)).toBe(matches);
 });
 
-describe("OSM tag filter parser & validator", () => {
-  it("parses and evaluates compound Overpass tag filters", () => {
-    const airport = parseSimpleOsmFilter('["aeroway"="aerodrome"]["iata"]')!;
-    expect(airport).not.toBeNull();
-    expect(
-      matchesOsmPredicates({ aeroway: "aerodrome", iata: "ZRH", name: "Zurich" }, airport),
-    ).toBe(true);
-    expect(matchesOsmPredicates({ aeroway: "aerodrome", name: "Airfield" }, airport)).toBe(false);
-
-    const rail = parseSimpleOsmFilter('["railway"="station"]["station"!="subway"][!"disused"]')!;
-    expect(matchesOsmPredicates({ railway: "station", name: "HB" }, rail)).toBe(true);
-    expect(
-      matchesOsmPredicates({ railway: "station", station: "subway", name: "Metro" }, rail),
-    ).toBe(false);
-    expect(matchesOsmPredicates({ railway: "station", disused: "yes", name: "Old" }, rail)).toBe(
-      false,
-    );
-  });
-
-  it("matches Overpass regex filters as substrings unless anchored", () => {
-    const sub = parseSimpleOsmFilter('["name"~"Central"]')!;
-    expect(matchesOsmPredicates({ name: "Central Station" }, sub)).toBe(true);
-    const anchored = parseSimpleOsmFilter('["name"~"^Central$"]')!;
-    expect(matchesOsmPredicates({ name: "Central Station" }, anchored)).toBe(false);
-    expect(matchesOsmPredicates({ name: "Central" }, anchored)).toBe(true);
-  });
-
-  it("rejects Overpass QL injection or malformed filters", () => {
-    expect(validateCustomOsmFilter('["historic"="castle"]').ok).toBe(true);
-    expect(validateCustomOsmFilter('["tourism"="museum"];out;').ok).toBe(false);
-    expect(validateCustomOsmFilter("tourism=museum").ok).toBe(false);
-    expect(validateCustomOsmFilter("").ok).toBe(false);
-  });
+it("custom OSM filters reject Overpass QL injection and malformed input", () => {
+  const filters = ['["historic"="castle"]', '["tourism"="museum"];out;', "tourism=museum", ""];
+  expect(filters.map((f) => validateCustomOsmFilter(f).ok)).toEqual([true, false, false, false]);
 });
 
-describe("dedupePointItems", () => {
-  it("merges same-name stations within dedupe distance and keeps distant ones", () => {
-    const { items, mergedCount } = dedupePointItems(
-      [
-        {
-          uid: "1",
-          name: "Zürich HB",
-          lng: 8.5402,
-          lat: 47.3779,
-          enabled: true,
-        },
-        {
-          uid: "2",
-          name: "Zurich HB",
-          lng: 8.5408,
-          lat: 47.3782, // ~55 m away, same normalized name
-          enabled: true,
-        },
-        {
-          uid: "3",
-          name: "Zurich HB",
-          lng: 8.56,
-          lat: 47.39, // > 1.5 km away
-          enabled: true,
-        },
-        {
-          uid: "4",
-          name: "Different Name Same Spot",
-          lng: 8.54025,
-          lat: 47.37792, // ~5 m away
-          enabled: true,
-        },
-      ],
-      { sameNameMeters: 250, nearCoordMeters: 25 },
-    );
-
-    expect(mergedCount).toBe(2);
-    expect(items.map((i) => i.uid)).toEqual(["1", "3"]);
-  });
+it("dedupePointItems merges same-name points within range, any name only when very near", () => {
+  const uids = (items: ReturnType<typeof station>[], options: object) => {
+    const r = dedupePointItems(items, options);
+    return [r.items.map((i) => i.uid), r.mergedCount];
+  };
+  const zurichHb = [
+    station("1", "Zürich HB", 8.5402, 47.3779),
+    station("2", "Zurich HB", 8.5408, 47.3782), // ~55 m away, same normalized name
+    station("3", "Zurich HB", 8.56, 47.39), // > 1.5 km away
+    station("4", "Different Name Same Spot", 8.54025, 47.37792), // ~5 m away
+  ];
+  expect(uids(zurichHb, { sameNameMeters: 250, nearCoordMeters: 25 })).toEqual([["1", "3"], 2]);
+  // Non-Latin names; and at 65°N, 0.035° longitude is ~1,645 m.
+  const tokyo = [station("1", "東京", 139.7671, 35.6812), station("2", "東京", 139.7671, 35.6822)];
+  expect(uids(tokyo, { sameNameMeters: 250 })).toEqual([["1"], 1]);
+  const nordic = [station("1", "Town", 25, 65), station("2", "Town", 25.035, 65)];
+  expect(uids(nordic, { sameNameMeters: 2000 })).toEqual([["1"], 1]);
 });
 
-describe("fetchStationsFromOsm & fetchPoiLayersFromOsm", () => {
-  const playArea = rectanglePlayArea([8.5, 47.35, 8.6, 47.42], "Zurich");
-
-  it("filters outside stations, prefers nodes over ways, and merges duplicates", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          elements: [
-            // Outside play area
-            {
-              type: "node",
-              id: 1,
-              lon: 8.4,
-              lat: 47.38,
-              tags: { name: "Outside Stop" },
-            },
-            // Way + Node for same station inside play area
-            {
-              type: "way",
-              id: 2,
-              center: { lon: 8.5406, lat: 47.3781 },
-              tags: { name: "Main Station" },
-            },
-            {
-              type: "node",
-              id: 3,
-              lon: 8.5402,
-              lat: 47.3779,
-              tags: { name: "Main Station" },
-            },
-            {
-              type: "node",
-              id: 4,
-              lon: 8.55,
-              lat: 47.39,
-              tags: { name: "North Stop" },
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
-
-    const result = await fetchStationsFromOsm({
-      filters: ['["railway"="station"]'],
-      playArea,
-      dedupeMeters: 250,
-    });
-
-    expect(result.outsideCount).toBe(1);
-    expect(result.mergedCount).toBe(1);
-    expect(result.stations.map((s) => [s.name, s.osmId])).toEqual([
-      ["Main Station", "node/3"],
-      ["North Stop", "node/4"],
-    ]);
+it("drops stations outside the play area and prefers nodes over ways of the same station", async () => {
+  stubFetch({
+    elements: [
+      osmNode(1, 8.4, 47.38, { name: "Outside Stop" }),
+      osmWay(2, 8.5406, 47.3781, { name: "Main Station" }),
+      osmNode(3, 8.5402, 47.3779, { name: "Main Station" }),
+      osmNode(4, 8.55, 47.39, { name: "North Stop" }),
+    ],
   });
-
-  it("fetches multiple POI layers in a single batched Overpass query and respects notableOnly", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          elements: [
-            {
-              type: "node",
-              id: 10,
-              lon: 8.54,
-              lat: 47.37,
-              tags: {
-                tourism: "museum",
-                name: "Kunsthaus",
-                wikidata: "Q123",
-              },
-            },
-            {
-              type: "node",
-              id: 11,
-              lon: 8.55,
-              lat: 47.38,
-              tags: {
-                tourism: "museum",
-                name: "Tiny Plaque Museum",
-              },
-            },
-            {
-              type: "way",
-              id: 12,
-              center: { lon: 8.53, lat: 47.36 },
-              tags: {
-                amenity: "hospital",
-                name: "University Hospital",
-              },
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
-
-    const result = await fetchPoiLayersFromOsm({
-      layers: [
-        {
-          id: "museum",
-          name: "Museum",
-          osmFilter: '["tourism"="museum"]',
-          notableOnly: true,
-        },
-        {
-          id: "hospital",
-          name: "Hospital",
-          osmFilter: '["amenity"="hospital"]',
-          notableOnly: false,
-        },
-      ],
-      playArea,
-      bufferKm: 2,
-    });
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(result.byLayerId.museum.map((m) => m.name)).toEqual(["Kunsthaus"]);
-    expect(result.byLayerId.hospital.map((h) => h.name)).toEqual(["University Hospital"]);
+  const result = await fetchStationsFromOsm({
+    filters: ['["railway"="station"]'],
+    playArea: zurich(),
+    dedupeMeters: 250,
   });
+  expect(result).toMatchObject({ outsideCount: 1, mergedCount: 1 });
+  expect(result.stations.map((s) => [s.name, s.osmId])).toEqual([
+    ["Main Station", "node/3"],
+    ["North Stop", "node/4"],
+  ]);
+});
 
-  it("clips Overpass POIs to the play-area polygon + margin rather than its bounding box", async () => {
-    const triangleArea: PlayAreaFeatureCollection = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: { name: "Triangle" },
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [8.5, 47.35],
-                [8.6, 47.35],
-                [8.5, 47.42],
-                [8.5, 47.35],
-              ],
-            ],
-          },
-        },
-      ],
-    };
-    const mockElements = {
-      elements: [
-        {
-          type: "node",
-          id: 21,
-          lon: 8.52,
-          lat: 47.36,
-          tags: { tourism: "museum", name: "Inside Museum" },
-        },
-        {
-          // Inside bbox, ~1.5 km outside the triangle hypotenuse
-          type: "node",
-          id: 22,
-          lon: 8.56,
-          lat: 47.39,
-          tags: { tourism: "museum", name: "Near Border Museum" },
-        },
-        {
-          // Inside bbox far corner (~4 km outside hypotenuse)
-          type: "node",
-          id: 23,
-          lon: 8.595,
-          lat: 47.415,
-          tags: { tourism: "museum", name: "Far Corner Museum" },
-        },
-      ],
-    };
-    vi.spyOn(globalThis, "fetch").mockImplementation(
-      async () => new Response(JSON.stringify(mockElements), { status: 200 }),
-    );
-
-    const zeroMargin = await fetchPoiLayersFromOsm({
-      layers: [{ id: "museum", name: "Museum", osmFilter: '["tourism"="museum"]' }],
-      playArea: triangleArea,
-      bufferKm: 0,
-    });
-    expect(zeroMargin.byLayerId.museum.map((m) => m.name)).toEqual(["Inside Museum"]);
-
-    const twoKmMargin = await fetchPoiLayersFromOsm({
-      layers: [{ id: "museum", name: "Museum", osmFilter: '["tourism"="museum"]' }],
-      playArea: triangleArea,
-      bufferKm: 2,
-    });
-    expect(twoKmMargin.byLayerId.museum.map((m) => m.name)).toEqual([
-      "Inside Museum",
-      "Near Border Museum",
-    ]);
+it("fetches several POI layers in one query and keeps only notable ones when asked", async () => {
+  const calls = stubFetch({
+    elements: [
+      osmNode(10, 8.54, 47.37, { tourism: "museum", name: "Kunsthaus", wikidata: "Q123" }),
+      osmNode(11, 8.55, 47.38, { tourism: "museum", name: "Tiny Plaque Museum" }),
+      osmWay(12, 8.53, 47.36, { amenity: "hospital", name: "University Hospital" }),
+    ],
   });
-
-  it("expands bounds symmetrically and clamps to world bounds", () => {
-    const expanded = expandBoundsKm([8.5, 47.35, 8.6, 47.42], 2);
-    expect(expanded[0]).toBeLessThan(8.5);
-    expect(expanded[1]).toBeLessThan(47.35);
-    expect(expanded[2]).toBeGreaterThan(8.6);
-    expect(expanded[3]).toBeGreaterThan(47.42);
+  const result = await fetchPoiLayersFromOsm({
+    layers: [
+      { ...MUSEUM, notableOnly: true },
+      { id: "hospital", name: "Hospital", osmFilter: '["amenity"="hospital"]' },
+    ],
+    playArea: zurich(),
+    bufferKm: 2,
   });
+  expect(calls).toHaveLength(1);
+  expect(result.byLayerId.museum.map((m) => m.name)).toEqual(["Kunsthaus"]);
+  expect(result.byLayerId.hospital.map((h) => h.name)).toEqual(["University Hospital"]);
+});
 
-  it("deduplicates non-Latin station names and high-latitude stations accurately", () => {
-    const tokyo = dedupePointItems(
-      [
-        { uid: "1", name: "東京", lat: 35.6812, lng: 139.7671, enabled: true },
-        { uid: "2", name: "東京", lat: 35.6822, lng: 139.7671, enabled: true },
-      ],
-      { sameNameMeters: 250 },
-    );
-    expect(tokyo.items).toHaveLength(1);
-    expect(tokyo.mergedCount).toBe(1);
-
-    // At 65°N, 0.035° longitude is ~1,645 m — must merge under 2,000 m.
-    const nordic = dedupePointItems(
-      [
-        { uid: "1", name: "Town", lat: 65.0, lng: 25.0, enabled: true },
-        { uid: "2", name: "Town", lat: 65.0, lng: 25.035, enabled: true },
-      ],
-      { sameNameMeters: 2000 },
-    );
-    expect(nordic.items).toHaveLength(1);
+it("clips POIs to the play-area polygon plus margin, not its bounding box", async () => {
+  stubFetch({
+    elements: [
+      osmNode(21, 8.52, 47.36, { tourism: "museum", name: "Inside" }),
+      osmNode(22, 8.56, 47.39, { tourism: "museum", name: "Near Border" }), // ~1.5 km outside
+      osmNode(23, 8.595, 47.415, { tourism: "museum", name: "Far Corner" }), // ~4 km outside
+    ],
   });
+  const museums = async (bufferKm: number) =>
+    (
+      await fetchPoiLayersFromOsm({
+        layers: [MUSEUM],
+        playArea: triangle(),
+        bufferKm,
+      })
+    ).byLayerId.museum.map((m) => m.name);
+  expect(await museums(0)).toEqual(["Inside"]);
+  expect(await museums(2)).toEqual(["Inside", "Near Border"]);
+});
 
-  it("fails over immediately across Overpass mirrors in order on 504/429", async () => {
-    const calledUrls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      calledUrls.push(url);
-      if (url === DEFAULT_OVERPASS_ENDPOINTS[0]) {
-        return new Response("", { status: 504 });
-      }
-      if (url === DEFAULT_OVERPASS_ENDPOINTS[1]) {
-        return new Response("", { status: 429 });
-      }
-      return new Response(
-        JSON.stringify({ elements: [{ type: "node", id: 1, lat: 47.37, lon: 8.54 }] }),
-        { status: 200 },
-      );
-    });
+it("expands bounds on every side", () => {
+  const [w, s, e, n] = expandBoundsKm(ZURICH_BOUNDS, 2);
+  expect([w < 8.5, s < 47.35, e > 8.6, n > 47.42]).toEqual([true, true, true, true]);
+});
 
-    const res = await runOverpassQuery("[out:json];node(1);out;");
-    expect(calledUrls).toEqual([...DEFAULT_OVERPASS_ENDPOINTS]);
-    expect(res.endpoint).toBe(DEFAULT_OVERPASS_ENDPOINTS[2]);
-    expect(res.elements).toHaveLength(1);
+it("fails over across the Overpass mirrors in order on 504 and 429", async () => {
+  const [first, second, third] = DEFAULT_OVERPASS_ENDPOINTS;
+  const calls = stubFetch((url: string) =>
+    url === first || url === second
+      ? new Response("", { status: url === first ? 504 : 429 })
+      : { elements: [osmNode(1, 8.54, 47.37)] },
+  );
+  const res = await runOverpassQuery("[out:json];node(1);out;");
+  expect(calls.map((c) => c.url)).toEqual([...DEFAULT_OVERPASS_ENDPOINTS]);
+  expect(res.endpoint).toBe(third);
+  expect(res.elements).toHaveLength(1);
+});
+
+it("runs custom Overpass QL for stations and raw POI fetches", async () => {
+  const calls = stubFetch({
+    elements: [
+      osmNode(50, 8.54, 47.37, { name: "Custom Spot" }),
+      osmWay(51, 8.5401, 47.3701, { name: "Custom Spot" }),
+      osmNode(52, 8.4, 47.37, { name: "Outside Spot" }),
+    ],
   });
+  const customQl = "[out:json];node[custom=yes](47.35,8.5,47.42,8.6);out;";
+  const stations = await fetchStationsFromOsm({
+    filters: [],
+    playArea: zurich(),
+    rawQueryOverride: customQl,
+  });
+  expect(decodeURIComponent(calls[0].body)).toContain(customQl);
+  expect(stations.stations.map((s) => s.name)).toEqual(["Custom Spot"]);
+  expect(stations).toMatchObject({ outsideCount: 1, mergedCount: 1 });
+  const pois = await fetchRawPoiQueryFromOsm({ query: customQl });
+  expect(pois.items.map((i) => i.name)).toEqual(["Custom Spot", "Outside Spot"]);
 
-  it("supports custom rawQueryOverride for stations and raw Overpass QL POI fetches", async () => {
-    const bodies: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      bodies.push(String(init?.body ?? ""));
-      return new Response(
-        JSON.stringify({
-          elements: [
-            {
-              type: "node",
-              id: 50,
-              lon: 8.54,
-              lat: 47.37,
-              tags: { name: "Custom Spot" },
-            },
-            {
-              type: "way",
-              id: 51,
-              center: { lon: 8.5401, lat: 47.3701 },
-              tags: { name: "Custom Spot" },
-            },
-            {
-              type: "node",
-              id: 52,
-              lon: 8.4, // outside playArea
-              lat: 47.37,
-              tags: { name: "Outside Spot" },
-            },
-          ],
-        }),
-        { status: 200 },
-      );
-    });
+  const notable = buildBatchedPoiOverpassQuery(
+    [{ id: "park", name: "Park", osmFilter: '["leisure"="park"]', notableOnly: true }],
+    ZURICH_BOUNDS,
+  );
+  expect(notable).toContain('["wikidata"]');
+  expect(notable).toContain('["wikipedia"]');
+});
 
-    const customQl = "[out:json];node[custom=yes](47.35,8.5,47.42,8.6);out;";
-    const stationRes = await fetchStationsFromOsm({
-      filters: [],
-      playArea,
-      rawQueryOverride: customQl,
-    });
-    expect(decodeURIComponent(bodies[0] ?? "")).toContain(customQl);
-    expect(stationRes.stations.map((s) => s.name)).toEqual(["Custom Spot"]);
-    expect(stationRes.outsideCount).toBe(1);
-    expect(stationRes.mergedCount).toBe(1);
+it("searchPlaces reads Nominatim polygons and falls back to the bounding box", async () => {
+  stubFetch([
+    {
+      place_id: 1,
+      osm_type: "relation",
+      osm_id: 100,
+      name: "Zurich",
+      display_name: "Zurich, Switzerland",
+      type: "administrative",
+      geojson: { type: "Polygon", coordinates: [box(8.45, 47.32, 8.62, 47.43)] },
+    },
+    {
+      place_id: 2,
+      name: "Small Village",
+      display_name: "Small Village",
+      boundingbox: ["47.3", "47.32", "8.4", "8.42"],
+    },
+  ]);
+  const [city, village, ...rest] = await searchPlaces("Zurich");
+  expect(rest).toEqual([]);
+  expect(city.name).toBe("Zurich");
+  expect(city.playArea.features[0].geometry.type).toBe("Polygon");
+  expect(village).toMatchObject({ name: "Small Village", bounds: [8.4, 47.3, 8.42, 47.32] });
+});
 
-    const poiRes = await fetchRawPoiQueryFromOsm({ query: customQl });
-    expect(poiRes.items.map((i) => i.name)).toEqual(["Custom Spot", "Outside Spot"]);
-
-    const notableQl = buildBatchedPoiOverpassQuery(
-      [
-        {
-          id: "park",
-          name: "Park",
-          osmFilter: '["leisure"="park"]',
-          notableOnly: true,
-        },
-      ],
-      [8.5, 47.35, 8.6, 47.42],
-    );
-    expect(notableQl).toContain('["wikidata"]');
-    expect(notableQl).toContain('["wikipedia"]');
+it("a drawn play area must be a simple polygon", () => {
+  const draw = (...pts: [number, number][]) => buildValidatedDrawnPlayArea(pts);
+  expect(draw([47.35, 8.5], [47.35, 8.6], [47.42, 8.6], [47.42, 8.5]).ok).toBe(true);
+  expect(draw([47.35, 8.5], [47.36, 8.51], [47.37, 8.52])).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("straight line"),
+  });
+  expect(draw([47.35, 8.5], [47.42, 8.6], [47.35, 8.6], [47.42, 8.5])).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("cross each other"),
   });
 });
 
-describe("searchPlaces", () => {
-  it("parses Nominatim polygon_geojson and boundingbox fallback results", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify([
-          {
-            place_id: 1,
-            osm_type: "relation",
-            osm_id: 100,
-            name: "Zurich",
-            display_name: "Zurich, Switzerland",
-            type: "administrative",
-            geojson: {
-              type: "Polygon",
-              coordinates: [
-                [
-                  [8.45, 47.32],
-                  [8.62, 47.32],
-                  [8.62, 47.43],
-                  [8.45, 47.43],
-                  [8.45, 47.32],
-                ],
-              ],
-            },
-          },
-          {
-            place_id: 2,
-            name: "Small Village",
-            display_name: "Small Village",
-            boundingbox: ["47.3", "47.32", "8.4", "8.42"],
-          },
-        ]),
-        { status: 200 },
-      ),
-    );
-
-    const results = await searchPlaces("Zurich");
-    expect(results).toHaveLength(2);
-    expect(results[0].name).toBe("Zurich");
-    expect(results[0].playArea.features[0].geometry.type).toBe("Polygon");
-    expect(results[1].name).toBe("Small Village");
-    expect(results[1].bounds).toEqual([8.4, 47.3, 8.42, 47.32]);
-  });
-});
-
-describe("buildValidatedDrawnPlayArea", () => {
-  it("accepts a simple polygon and rejects collinear or self-intersecting rings", () => {
-    const good = buildValidatedDrawnPlayArea([
-      [47.35, 8.5],
-      [47.35, 8.6],
-      [47.42, 8.6],
-      [47.42, 8.5],
-    ]);
-    expect(good.ok).toBe(true);
-
-    const collinear = buildValidatedDrawnPlayArea([
-      [47.35, 8.5],
-      [47.36, 8.51],
-      [47.37, 8.52],
-    ]);
-    expect(collinear).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("straight line"),
-    });
-
-    // Bow-tie self-intersection
-    const bowtie = buildValidatedDrawnPlayArea([
-      [47.35, 8.5],
-      [47.42, 8.6],
-      [47.35, 8.6],
-      [47.42, 8.5],
-    ]);
-    expect(bowtie).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("cross each other"),
-    });
-  });
-});
-
-describe("Transitous GTFS station fetching & station types", () => {
-  const playArea = rectanglePlayArea([8.5, 47.35, 8.6, 47.42], "Zurich");
-
-  it("maps multi-selected station types to Transitous modes and Overpass queries (node for tram/bus stops, nwr for stations)", () => {
-    const modes = getTransitousModesForStationTypes(["rail", "suburban", "metro", "ferry"]);
-    expect(modes).toEqual([
-      "HIGHSPEED_RAIL",
-      "LONG_DISTANCE",
-      "NIGHT_RAIL",
-      "REGIONAL_FAST_RAIL",
-      "REGIONAL_RAIL",
-      "SUBURBAN",
-      "SUBWAY",
-      "FERRY",
-    ]);
-
-    const stopsOnly = buildStationOverpassQuery(
-      ['["highway"="bus_stop"]', '["railway"="tram_stop"]'],
-      [8.5, 47.35, 8.6, 47.42],
-    );
-    expect(stopsOnly).toContain("[timeout:25]");
-    expect(stopsOnly).toContain('node["highway"="bus_stop"]');
-    expect(stopsOnly).toContain('node["railway"="tram_stop"]');
-    expect(stopsOnly).toContain("out qt;");
-    expect(stopsOnly).not.toContain("nwr");
-
-    // Stations can be mapped as areas (e.g. Charlotte's 7th Street), so they need nwr + center.
-    const withFerry = buildStationOverpassQuery(
-      getOsmFiltersForStationTypes(["metro", "ferry"]),
-      [8.5, 47.35, 8.6, 47.42],
-    );
-    expect(withFerry).toContain('nwr["railway"="station"]["station"="subway"]');
-    expect(withFerry).toContain('nwr["amenity"="ferry_terminal"]');
-    expect(withFerry).toContain("out center tags;");
-  });
-
-  it("lists light rail under Tram", () => {
-    const tram = getOsmFiltersForStationTypes(["tram"]);
-    expect(tram).toContain(
+it("maps station types to Transitous modes and Overpass queries", () => {
+  const rail = "HIGHSPEED_RAIL LONG_DISTANCE NIGHT_RAIL REGIONAL_FAST_RAIL REGIONAL_RAIL";
+  expect(getTransitousModesForStationTypes(["rail", "suburban", "metro", "ferry"])).toEqual(
+    `${rail} SUBURBAN SUBWAY FERRY`.split(" "),
+  );
+  // Stops are nodes...
+  const stops = buildStationOverpassQuery(
+    ['["highway"="bus_stop"]', '["railway"="tram_stop"]'],
+    ZURICH_BOUNDS,
+  );
+  for (const part of ["[timeout:25]", 'node["highway"="bus_stop"]', 'node["railway"="tram_stop"]'])
+    expect(stops).toContain(part);
+  expect(stops).toContain("out qt;");
+  expect(stops).not.toContain("nwr");
+  // ...but stations can be mapped as areas (Charlotte's 7th Street): nwr + center.
+  const stations = buildStationOverpassQuery(
+    getOsmFiltersForStationTypes(["metro", "ferry"]),
+    ZURICH_BOUNDS,
+  );
+  expect(stations).toContain('nwr["railway"="station"]["station"="subway"]');
+  expect(stations).toContain('nwr["amenity"="ferry_terminal"]');
+  expect(stations).toContain("out center tags;");
+  // Light rail is listed under Tram.
+  expect(getOsmFiltersForStationTypes(["tram"])).toEqual(
+    expect.arrayContaining([
       '["railway"="station"]["station"="light_rail"]["disused"!="yes"]["abandoned"!="yes"]',
-    );
-    expect(tram).toContain(
       '["railway"="station"]["light_rail"="yes"]["disused"!="yes"]["abandoned"!="yes"]',
-    );
+    ]),
+  );
+});
+
+it.each([
+  [400, "meters", "miles", 0.25],
+  [3000, "meters", "miles", 1.9],
+  [0.25, "miles", "meters", 400],
+  [400, "meters", "kilometers", 0.4],
+  [1.5, "kilometers", "meters", 1500],
+] as const)("converts %s %s to %s", (value, from, to, expected) => {
+  expect(convertDistanceUnit(value, from, to)).toBe(expected);
+});
+
+it("fetches grouped stops, clips them and prefers mixed-case names", async () => {
+  const stop = (name: string, stopId: string, lat: number, lon: number, importance: number) => ({
+    name,
+    stopId,
+    lat,
+    lon,
+    importance,
+    modes: ["SUBURBAN"],
   });
-
-  it("converts distances between units with sensible rounding", () => {
-    expect(convertDistanceUnit(400, "meters", "miles")).toBe(0.25);
-    expect(convertDistanceUnit(3000, "meters", "miles")).toBe(1.9);
-    expect(convertDistanceUnit(0.25, "miles", "meters")).toBe(400);
-    expect(convertDistanceUnit(400, "meters", "kilometers")).toBe(0.4);
-    expect(convertDistanceUnit(1.5, "kilometers", "meters")).toBe(1500);
-  });
-
-  it("fetches grouped mode-filtered stops from Transitous, clips to play area, and prefers mixed-case high-importance names", async () => {
-    const calledUrls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      calledUrls.push(String(input));
-      return new Response(
-        JSON.stringify([
-          // Outside play area
-          {
-            name: "Outside Station",
-            stopId: "ext-1",
-            lat: 47.38,
-            lon: 8.4,
-            importance: 0.05,
-            modes: ["REGIONAL_RAIL"],
-          },
-          // Cross-feed duplicate with ALL-CAPS name first
-          {
-            name: "ZUERICH HB",
-            stopId: "it-8503000",
-            lat: 47.378,
-            lon: 8.54,
-            importance: 0.0734,
-            modes: ["LONG_DISTANCE"],
-          },
-          // Canonical mixed-case name at same hub
-          {
-            name: "Zürich HB",
-            stopId: "ch-8503000",
-            lat: 47.37805,
-            lon: 8.5401,
-            importance: 0.0734,
-            modes: ["REGIONAL_RAIL", "SUBURBAN"],
-          },
-          {
-            name: "Zürich Stadelhofen",
-            stopId: "ch-8503003",
-            lat: 47.3667,
-            lon: 8.5485,
-            importance: 0.02,
-            modes: ["SUBURBAN"],
-          },
-        ]),
-        { status: 200 },
-      );
-    });
-
-    const result = await fetchStationsFromTransitous({
+  const calls = stubFetch([
+    stop("Outside Station", "ext-1", 47.38, 8.4, 0.05),
+    // Cross-feed duplicate whose ALL-CAPS name comes first.
+    { ...stop("ZUERICH HB", "it-8503000", 47.378, 8.54, 0.0734), modes: ["LONG_DISTANCE"] },
+    {
+      ...stop("Zürich HB", "ch-8503000", 47.37805, 8.5401, 0.0734),
       modes: ["REGIONAL_RAIL", "SUBURBAN"],
-      playArea,
-      dedupeMeters: 250,
-      preferEnglishName: true,
-    });
-
-    expect(calledUrls).toHaveLength(1);
-    const parsed = new URL(calledUrls[0]);
-    expect(`${parsed.origin}${parsed.pathname}`).toBe(TRANSITOUS_STOPS_URL);
-    expect(parsed.searchParams.get("grouped")).toBe("true");
-    expect(parsed.searchParams.get("modes")).toBe("REGIONAL_RAIL,SUBURBAN");
-    expect(parsed.searchParams.get("language")).toBe("en");
-    expect(parsed.searchParams.get("min")).toBe("47.35,8.5");
-    expect(parsed.searchParams.get("max")).toBe("47.42,8.6");
-
-    expect(result.outsideCount).toBe(1);
-    expect(result.mergedCount).toBe(1);
-    expect(result.stations.map((s) => [s.name, s.osmId])).toEqual([
-      ["Zürich HB", "transitous:ch-8503000"],
-      ["Zürich Stadelhofen", "transitous:ch-8503003"],
-    ]);
+    },
+    stop("Zürich Stadelhofen", "ch-8503003", 47.3667, 8.5485, 0.02),
+  ]);
+  const result = await fetchStationsFromTransitous({
+    modes: ["REGIONAL_RAIL", "SUBURBAN"],
+    playArea: zurich(),
+    dedupeMeters: 250,
+    preferEnglishName: true,
   });
-
-  it("ranks a hub's stop by the requested modes, so a bus-only fetch thins it like a bus stop", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify([
-          { name: "Hub Station", stopId: "hub", lat: 47.38, lon: 8.54, modes: ["BUS", "TRAM"] },
-        ]),
-        { status: 200 },
-      ),
-    );
-    const { stations } = await fetchStationsFromTransitous({ modes: ["BUS"], playArea });
-    expect(stations[0].modePriority).toBe(1);
-
-    // An existing (custom) zone 50 m away now thins the fetched duplicate.
-    const existing = {
-      uid: "old",
-      name: "Hub",
-      lat: 47.3804,
-      lng: 8.54,
-      enabled: true,
-      custom: true,
-    };
-    const thinned = thinStationsBySpacing([existing, ...stations], {
-      minSpacingMeters: 400,
-      busOnly: true,
-    });
-    expect(thinned.stations.filter((s) => s.enabled).map((s) => s.uid)).toEqual(["old"]);
+  expect(calls).toHaveLength(1);
+  const url = new URL(calls[0].url);
+  expect(`${url.origin}${url.pathname}`).toBe(TRANSITOUS_STOPS_URL);
+  expect(Object.fromEntries(url.searchParams)).toMatchObject({
+    grouped: "true",
+    modes: "REGIONAL_RAIL,SUBURBAN",
+    language: "en",
+    min: "47.35,8.5",
+    max: "47.42,8.6",
   });
+  expect(result).toMatchObject({ outsideCount: 1, mergedCount: 1 });
+  expect(result.stations.map((s) => [s.name, s.osmId])).toEqual([
+    ["Zürich HB", "transitous:ch-8503000"],
+    ["Zürich Stadelhofen", "transitous:ch-8503003"],
+  ]);
+});
 
-  it("returns an actionable error on Transitous 422 too many stops", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ error: "too many stops" }), { status: 422 }),
-    );
-
-    await expect(
-      fetchStationsFromTransitous({
-        modes: ["BUS"],
-        playArea,
-      }),
-    ).rejects.toThrow(/Too many stops.*OpenStreetMap/i);
+it("ranks a hub's stop by the requested modes, so a bus-only fetch thins it like a bus stop", async () => {
+  stubFetch([
+    { name: "Hub Station", stopId: "hub", lat: 47.38, lon: 8.54, modes: ["BUS", "TRAM"] },
+  ]);
+  const { stations } = await fetchStationsFromTransitous({ modes: ["BUS"], playArea: zurich() });
+  expect(stations[0].modePriority).toBe(1);
+  // An existing (custom) zone 50 m away now thins the fetched duplicate.
+  const existing = station("old", "Hub", 8.54, 47.3804, { custom: true });
+  const thinned = thinStationsBySpacing([existing, ...stations], {
+    minSpacingMeters: 400,
+    busOnly: true,
   });
+  expect(thinned.stations.filter((s) => s.enabled).map((s) => s.uid)).toEqual(["old"]);
+});
 
-  it("thins dense bus stops by min spacing while prioritizing rail/tram hubs, importance, and manual stops", () => {
-    // 0.001° lat is ~111 m; stops along a north-south corridor spaced ~111 m apart.
-    const stops = [
-      {
-        uid: "bus-1",
-        name: "Minor Bus Stop A",
-        lat: 35.22,
-        lng: -80.84,
-        enabled: true,
-        modePriority: 1,
-        importance: 0.00001,
-      },
-      {
-        uid: "tram-1",
-        name: "CityLYNX Hub",
-        lat: 35.2205, // ~55 m from bus-1
-        lng: -80.84,
-        enabled: true,
-        modePriority: 3,
-        importance: 0.000001,
-      },
-      {
-        uid: "tram-2",
-        name: "CityLYNX Next",
-        lat: 35.222, // ~167 m from tram-1
-        lng: -80.84,
-        enabled: true,
-        modePriority: 3,
-        importance: 0.000001,
-      },
-      {
-        uid: "bus-2",
-        name: "Minor Bus Stop B",
-        lat: 35.2225, // ~55 m from tram-2, ~222 m from tram-1
-        lng: -80.84,
-        enabled: true,
-        modePriority: 1,
-        importance: 0.00002,
-      },
-      {
-        uid: "bus-3",
-        name: "Farther Bus Stop C",
-        lat: 35.2265, // ~500 m from tram-2
-        lng: -80.84,
-        enabled: true,
-        modePriority: 1,
-        importance: 0.00005,
-      },
-      {
-        uid: "bus-4",
-        name: "Near C Bus Stop D",
-        lat: 35.2275, // ~111 m from bus-3 (lower importance)
-        lng: -80.84,
-        enabled: true,
-        modePriority: 1,
-        importance: 0.00001,
-      },
-      {
-        uid: "manual-1",
-        name: "Custom Stop",
-        lat: 35.2276, // right next to bus-4 — manual must always survive
-        lng: -80.84,
-        enabled: true,
-        custom: true,
-      },
-    ];
+it("explains a Transitous 422 (too many stops)", async () => {
+  stubFetch(new Response(JSON.stringify({ error: "too many stops" }), { status: 422 }));
+  await expect(fetchStationsFromTransitous({ modes: ["BUS"], playArea: zurich() })).rejects.toThrow(
+    /Too many stops.*OpenStreetMap/i,
+  );
+});
 
-    // 1. All-modes thinning at 400 m: keeps manual-1, tram-1 (wins over bus-1 & tram-2), and bus-3?
-    // Wait: manual-1 (35.2276) is ~122 m from bus-3 (35.2265), so manual-1 anchors and disables bus-3 & bus-4!
-    const allThinned = thinStationsBySpacing(stops, { minSpacingMeters: 400, busOnly: false });
-    expect(allThinned.stations.filter((s) => s.enabled).map((s) => s.uid)).toEqual([
-      "tram-1",
-      "manual-1",
-    ]);
-    expect(allThinned.keptCount).toBe(2);
-    expect(allThinned.disabledCount).toBe(5);
-
-    // 2. busOnly=true at 400 m: keeps BOTH tram-1 and tram-2 (protected) + manual-1,
-    // and thins bus-1/bus-2/bus-3/bus-4 that fall within 400 m of those anchors!
-    const busThinned = thinStationsBySpacing(stops, { minSpacingMeters: 400, busOnly: true });
-    expect(busThinned.stations.filter((s) => s.enabled).map((s) => s.uid)).toEqual([
-      "tram-1",
-      "tram-2",
-      "manual-1",
-    ]);
-
-    // 3. Re-enabling with minSpacingMeters=0 restores every stop non-destructively.
-    const restored = thinStationsBySpacing(allThinned.stations, { minSpacingMeters: 0 });
-    expect(restored.keptCount).toBe(stops.length);
-    expect(restored.disabledCount).toBe(0);
-    expect(restored.stations.every((s) => s.enabled)).toBe(true);
-  });
+it("thins dense stops by spacing, favouring rail/tram hubs, importance and manual stops", () => {
+  // Along a north-south corridor; 0.001° lat is ~111 m.
+  const stop = (uid: string, lat: number, modePriority: number, importance: number) =>
+    station(uid, uid, -80.84, lat, { modePriority, importance });
+  const stops = [
+    stop("bus-1", 35.22, 1, 0.00001),
+    stop("tram-1", 35.2205, 3, 0.000001), // ~55 m from bus-1
+    stop("tram-2", 35.222, 3, 0.000001), // ~167 m from tram-1
+    stop("bus-2", 35.2225, 1, 0.00002), // ~55 m from tram-2
+    stop("bus-3", 35.2265, 1, 0.00005), // ~500 m from tram-2
+    stop("bus-4", 35.2275, 1, 0.00001), // ~111 m from bus-3
+    station("manual-1", "Custom Stop", -80.84, 35.2276, { custom: true }), // manual always survives
+  ];
+  const kept = (r: ReturnType<typeof thinStationsBySpacing>) =>
+    r.stations.filter((s) => s.enabled).map((s) => s.uid);
+  // manual-1 is ~122 m from bus-3, so it disables bus-3 and bus-4.
+  const all = thinStationsBySpacing(stops, { minSpacingMeters: 400, busOnly: false });
+  expect(kept(all)).toEqual(["tram-1", "manual-1"]);
+  expect(all).toMatchObject({ keptCount: 2, disabledCount: 5 });
+  // busOnly protects every tram stop and thins only buses.
+  const busOnly = thinStationsBySpacing(stops, { minSpacingMeters: 400, busOnly: true });
+  expect(kept(busOnly)).toEqual(["tram-1", "tram-2", "manual-1"]);
+  // Spacing 0 restores every stop.
+  const restored = thinStationsBySpacing(all.stations, { minSpacingMeters: 0 });
+  expect(restored).toMatchObject({ keptCount: stops.length, disabledCount: 0 });
+  expect(restored.stations.every((s) => s.enabled)).toBe(true);
 });
