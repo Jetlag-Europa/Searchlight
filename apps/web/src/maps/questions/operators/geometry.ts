@@ -181,7 +181,7 @@ function remember<T>(
     return previous as Promise<T>;
   }
   // Install before invoking the builder so simultaneous planning/evaluation
-  // requests share even asynchronous ArcGIS initialization and buffer work.
+  // requests share even asynchronous buffer work.
   const pending = Promise.resolve().then(build);
   cache.set(key, pending);
   if (limit !== undefined && cache.size > limit) {

@@ -67,7 +67,7 @@ function googleLayer(): L.GridLayer {
     bounds: WORLD_BOUNDS,
     // Google's own copyright comes with the map; this is ours, as on the
     // other basemaps.
-    attribution: "Powered by Esri and Turf.js",
+    attribution: "Powered by Turf.js",
     // Hidden when the browser prints the page (globals.css).
     className: "google-basemap",
   }) as L.GridLayer;

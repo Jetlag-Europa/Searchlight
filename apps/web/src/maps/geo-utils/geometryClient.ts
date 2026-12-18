@@ -39,7 +39,7 @@ export class GeometryWorkerError extends Error {}
 
 // The unit tests run in Node, which has no Worker, so they do the geometry on
 // this thread. Every browser has a Worker: their build leaves this path out,
-// with the ArcGIS code it would load.
+// with the buffer code it would load.
 const onThisThread = import.meta.env.MODE === "test" && typeof Worker === "undefined";
 let inlineBuffer: Promise<typeof BufferGeometry> | undefined;
 function loadInlineBuffer(): Promise<typeof BufferGeometry> {

@@ -1,19 +1,49 @@
-import type * as units from "@arcgis/core/core/units.js";
-import * as bufferOperator from "@arcgis/core/geometry/operators/bufferOperator.js";
-import * as geodesicBufferOperator from "@arcgis/core/geometry/operators/geodesicBufferOperator.js";
-import * as geodeticDensifyOperator from "@arcgis/core/geometry/operators/geodeticDensifyOperator.js";
-import * as geodeticDistanceOperator from "@arcgis/core/geometry/operators/geodeticDistanceOperator.js";
-import * as projectOperator from "@arcgis/core/geometry/operators/projectOperator.js";
-import Point from "@arcgis/core/geometry/Point.js";
-import SpatialReference from "@arcgis/core/geometry/SpatialReference.js";
-import * as geometryJsonUtils from "@arcgis/core/geometry/support/jsonUtils.js";
-import type * as unionTypes from "@arcgis/core/unionTypes.js";
-import { geojsonToArcGIS } from "@terraformer/arcgis";
 import * as turf from "@turf/turf";
-import type { BBox, Feature, FeatureCollection, MultiPolygon } from "geojson";
+import {
+  booleanOpWithPolyTree,
+  ClipType,
+  EndType,
+  FillRule,
+  inflatePaths,
+  JoinType,
+  type Path64,
+  type Paths64,
+  PolyTree64,
+  union,
+} from "clipper2-ts";
+import type {
+  BBox,
+  Feature,
+  FeatureCollection,
+  Geometry,
+  MultiPolygon,
+  Polygon,
+  Position,
+} from "geojson";
 
 import { bufferDeviation, featuresReaching } from "./bufferReach";
-import { ringsToMultiPolygon } from "./polygonRings";
+import {
+  azimuthalEquidistant,
+  densifyDrawn,
+  distanceToGeometries,
+  geodesicDistance,
+  MIN_RADIUS,
+  type Projection,
+  type Shapes,
+  shapesOf,
+} from "./geodesy";
+import { polygonUnion, signedArea, treeToPolygons } from "./polygonOps";
+
+/** The length units buffers and distances come in. */
+export type LengthUnit =
+  | "millimeters"
+  | "centimeters"
+  | "meters"
+  | "kilometers"
+  | "inches"
+  | "feet"
+  | "yards"
+  | "miles";
 
 export type BufferRequest = {
   geometry: FeatureCollection;
@@ -21,7 +51,7 @@ export type BufferRequest = {
   | {
       kind: "radius";
       distance: number;
-      unit: units.LengthUnit & turf.Units;
+      unit: LengthUnit;
       /** Defaults to 3 ft. */
       maxDeviation?: number;
       /**
@@ -47,151 +77,294 @@ export type DistanceRequest = {
   geometry: FeatureCollection;
   lat: number;
   lng: number;
-  unit: units.LengthUnit & turf.Units;
+  unit: LengthUnit;
 };
 
-async function geodeticDistanceToPoint(
-  geometries: unionTypes.GeometryUnion[],
-  lat: number,
-  lng: number,
-  unit: units.LengthUnit & turf.Units,
-): Promise<number> {
-  await geodeticDistanceOperator.load();
-  const point = new Point({ latitude: lat, longitude: lng });
-  let nearest = Infinity;
-  for (const geometry of geometries) {
-    nearest = Math.min(nearest, geodeticDistanceOperator.execute(geometry, point, { unit }));
-  }
-  return nearest;
+const DEGREE = Math.PI / 180;
+
+const geometriesOf = (features: Feature[]): Geometry[] =>
+  features.flatMap((feature) => (feature.geometry ? [feature.geometry] : []));
+
+export function calculateDistance({ geometry, lat, lng, unit }: DistanceRequest): number {
+  const meters = distanceToGeometries(geometriesOf(geometry.features), [lng, lat]);
+  return turf.convertLength(meters, "meters", unit);
 }
 
-export async function calculateDistance(request: DistanceRequest): Promise<number> {
-  const geometries = request.geometry.features.map((feature) =>
-    geometryJsonUtils.fromJSON(geojsonToArcGIS(feature.geometry)),
-  ) as unionTypes.GeometryUnion[];
-  return geodeticDistanceToPoint(geometries, request.lat, request.lng, request.unit);
-}
-
-// The Earth's shortest radius of curvature in meters (north-south at the
-// equator), where a projection's stretch grows fastest.
-const MIN_EARTH_RADIUS = 6335439;
-// Geodesic edges are split to this length before projecting, so each stays
-// straight to within millimetres in the local projection.
-const MAX_PROJECTED_SEGMENT = 5000;
-
-let planarShortfall: number | undefined;
-
+// Edges are split to this length before projecting. A buffer is of the edges
+// as drawn, straight in latitude and longitude, as distances are measured;
+// the projection bends such a line, but split this short each piece stays
+// straight to within centimetres (L² tan φ / 8R).
+const MAX_SEGMENT = 1000;
 /**
- * How far inside the distance a planar buffer's edges dip between its
- * vertices, relative to the distance. ArcGIS draws its arcs from a fixed
- * number of segments, ignoring a finer maxDeviation, so this is measured
- * on a circle rather than asked for.
+ * How far inside the distance a planar buffer's arcs may dip between their
+ * vertices, relative to the distance: a quarter of what ArcGIS's 97-vertex
+ * circles dipped. Buffers are drawn half that far out, so the outline is
+ * within 0.007% of the distance either way (1.2 m at 17 km).
  */
-function planarBufferShortfall(): number {
-  if (planarShortfall === undefined) {
-    const [circle] = bufferOperator.executeMany(
-      [new Point({ x: 0, y: 0, spatialReference: { wkid: 3857 } })],
-      [1],
-    );
-    planarShortfall = 0;
-    for (const ring of circle.rings) {
-      for (let i = 0; i + 1 < ring.length; i++) {
-        const midpoint = Math.hypot(
-          (ring[i][0] + ring[i + 1][0]) / 2,
-          (ring[i][1] + ring[i + 1][1]) / 2,
-        );
-        planarShortfall = Math.max(planarShortfall, 1 - midpoint);
-      }
+const PLANAR_SHORTFALL = (1 - Math.cos(Math.PI / 96)) / 4;
+// Clipper works on projected coordinates in whole centimetres.
+const CM = 100;
+/** Meters to whole centimetres, rounding halves away from zero. */
+const toCm = (meters: number) =>
+  meters > 0 ? Math.round(meters * CM) : -Math.round(-meters * CM) + 0;
+// Lines are offset in pieces of this many vertices: a long line offset
+// whole folds over itself at every bend once the distance is much longer
+// than its segments, which costs far more to untangle than the joins.
+const PIECE_VERTICES = 24;
+// Points are offset this many at a time.
+const POINT_BATCH = 64;
+// Pieces are joined this many at a time: fewer rounds of reading every path
+// again than joining pairs, without too much overlap to untangle at once.
+const JOIN_AT_ONCE = 8;
+
+/** The parts' union, joined a few at a time so each join stays small. */
+function unionAll(parts: Paths64[]): PolyTree64 {
+  let level = parts;
+  while (level.length > JOIN_AT_ONCE) {
+    const next: Paths64[] = [];
+    for (let i = 0; i < level.length; i += JOIN_AT_ONCE) {
+      next.push(union(level.slice(i, i + JOIN_AT_ONCE).flat(), FillRule.NonZero));
     }
+    level = next;
   }
-  return planarShortfall;
+  const tree = new PolyTree64();
+  booleanOpWithPolyTree(ClipType.Union, level.flat(), null, tree, FillRule.NonZero);
+  return tree;
 }
 
 /**
- * Buffers in an azimuthal equidistant projection on the WGS84 ellipsoid,
- * centred on `origin`, else on the geometry. A planar buffer there is
- * several times faster than a geodesic one, and as close to the true
- * distance: the projection keeps distances from its centre and stretches
- * others by no more than about ρ²/6R² at ρ from it. The planar buffer's own error is centred on the
- * distance by buffering half its shortfall farther. Returns undefined when
- * the two errors together could exceed `maxDeviation`, as when the geometry
- * spreads too far from the centre, to buffer geodesically instead.
+ * The shapes' buffer in the projection, in whole centimetres: every point
+ * within `distance` meters, its arcs within the planar shortfall either way.
  */
-async function projectedBuffer(
-  features: Feature[],
-  geometries: unionTypes.GeometryUnion[],
+function planarBuffer({ lines, polygons }: Shapes, projection: Projection, distance: number) {
+  const half = (distance * PLANAR_SHORTFALL) / 2;
+  const project = (line: Position[]): Path64 =>
+    densifyDrawn(line, MAX_SEGMENT).map((position) => {
+      const [x, y] = projection.forward(position);
+      return { x: toCm(x), y: toCm(y) };
+    });
+  const offset = (paths: Paths64) =>
+    inflatePaths(paths, (distance + half) * CM, JoinType.Round, EndType.Round, 2, 2 * half * CM);
+  const parts: Paths64[] = [];
+  let points: Paths64 = [];
+  const addLine = (path: Path64) => {
+    if (path.length === 1) {
+      points.push(path);
+      if (points.length === POINT_BATCH) {
+        parts.push(offset(points));
+        points = [];
+      }
+      return;
+    }
+    // Neighbouring pieces share a vertex, whose round ends join them.
+    for (let start = 0; start < path.length - 1; start += PIECE_VERTICES - 1) {
+      parts.push(offset([path.slice(start, start + PIECE_VERTICES)]));
+    }
+  };
+  lines.forEach((line) => addLine(project(line)));
+  for (const rings of polygons) {
+    const paths = rings.map(project);
+    // The area itself, outer ring counterclockwise and holes clockwise.
+    const area = paths.map((path, i) =>
+      (i === 0) === signedArea(path) > 0 ? path : [...path].reverse(),
+    );
+    parts.push(union(area, FillRule.NonZero));
+    paths.forEach(addLine);
+  }
+  if (points.length) parts.push(offset(points));
+  return unionAll(parts);
+}
+
+/**
+ * A planar buffer back in latitude and longitude, as MultiPolygon
+ * coordinates, with edges longer than `maxEdge` meters split first.
+ */
+function unproject(tree: PolyTree64, projection: Projection, maxEdge: number): Position[][][] {
+  return treeToPolygons(tree, (path) => {
+    const ring: Position[] = [];
+    path.forEach(({ x, y }, i) => {
+      const next = path[(i + 1) % path.length];
+      const pieces = Math.ceil(Math.hypot(next.x - x, next.y - y) / (maxEdge * CM)) || 1;
+      for (let piece = 0; piece < pieces; piece++) {
+        const t = piece / pieces;
+        ring.push(projection.reverse((x + t * (next.x - x)) / CM, (y + t * (next.y - y)) / CM));
+      }
+    });
+    return ring;
+  });
+}
+
+/**
+ * The longest a projected edge may be to come back within a quarter of the
+ * deviation of itself: its chord in latitude and longitude bows by
+ * L² tan φ / 8R.
+ */
+function maxEdge([, south, , north]: BBox, distance: number, deviation: number): number {
+  const highest = Math.min(
+    89,
+    Math.max(Math.abs(south), Math.abs(north)) + distance / MIN_RADIUS / DEGREE,
+  );
+  return Math.sqrt((2 * MIN_RADIUS * deviation) / Math.max(1, Math.tan(highest * DEGREE)));
+}
+
+/**
+ * An azimuthal equidistant projection centred on `origin`, else on the box,
+ * in which a planar buffer of `distance` meters around what is in the box
+ * strays no more than `deviation` from the true distance; undefined if there
+ * is none. The projection keeps distances from its centre and stretches
+ * others by no more than about ρ²/6R² at ρ from it; the planar buffer adds
+ * half its shortfall.
+ */
+function localProjection(
+  [west, south, east, north]: BBox,
   distance: number,
-  maxDeviation: number,
+  deviation: number,
   origin?: [number, number],
-): Promise<unionTypes.GeometryUnion | undefined> {
-  const [west, south, east, north] = turf.bbox(turf.featureCollection(features));
+): Projection | undefined {
   if (east - west > 90) return undefined;
-  const center = turf.point(origin ?? [(west + east) / 2, (south + north) / 2]);
-  // Spherical distances, so with some slack, to the farthest point the
-  // buffer can reach.
+  const center = origin ?? [(west + east) / 2, (south + north) / 2];
+  const corners = [
+    [west, south],
+    [west, north],
+    [east, south],
+    [east, north],
+  ];
+  // Spherical distances, so with some slack.
   const reach =
-    Math.max(
-      ...[
-        [west, south],
-        [west, north],
-        [east, south],
-        [east, north],
-      ].map((corner) => turf.distance(center, corner, { units: "meters" })),
-    ) *
+    Math.max(...corners.map((corner) => turf.distance(center, corner, { units: "meters" }))) *
       1.01 +
     distance;
-  const stretch = (reach / MIN_EARTH_RADIUS) ** 2 / 6;
-  const planarError = (distance * planarBufferShortfall()) / 2;
-  if (distance * stretch + planarError > maxDeviation) return undefined;
-
-  await Promise.all([projectOperator.load(), geodeticDensifyOperator.load()]);
-  const [longitude, latitude] = center.geometry.coordinates;
-  const local = new SpatialReference({
-    wkt:
-      'PROJCS["Local_Azimuthal_Equidistant",GEOGCS["GCS_WGS_1984",' +
-      'DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],' +
-      'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],' +
-      'PROJECTION["Azimuthal_Equidistant"],PARAMETER["False_Easting",0.0],' +
-      `PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",${longitude}],` +
-      `PARAMETER["Latitude_Of_Origin",${latitude}],UNIT["Meter",1.0]]`,
-  });
-  const projected = projectOperator.executeMany(
-    geometries.map((geometry) =>
-      geometry.type === "point"
-        ? geometry
-        : (geodeticDensifyOperator.execute(geometry, MAX_PROJECTED_SEGMENT) ?? geometry),
-    ),
-    local,
-  );
-  const [buffered] = bufferOperator.executeMany(
-    projected,
-    Array(projected.length).fill(distance + planarError),
-    { union: true, maxDeviation: planarError },
-  );
-  return projectOperator.execute(buffered, SpatialReference.WGS84);
+  const stretch = (reach / MIN_RADIUS) ** 2 / 6;
+  if (distance * stretch + (distance * PLANAR_SHORTFALL) / 2 > deviation) return undefined;
+  return azimuthalEquidistant(center);
 }
 
-async function geodesicBuffer(
-  geometries: unionTypes.GeometryUnion[],
+function bboxOf(lines: Position[][]): BBox {
+  const bbox: BBox = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const line of lines) {
+    for (const [lng, lat] of line) {
+      bbox[0] = Math.min(bbox[0], lng);
+      bbox[1] = Math.min(bbox[1], lat);
+      bbox[2] = Math.max(bbox[2], lng);
+      bbox[3] = Math.max(bbox[3], lat);
+    }
+  }
+  return bbox;
+}
+
+/**
+ * Positions along the line no more than `spacing` meters apart along it,
+ * and no more of them than that takes.
+ */
+function spaced(line: Position[], spacing: number): Position[] {
+  const dense = densifyDrawn(line, spacing);
+  const kept = [dense[0]];
+  let along = 0;
+  for (let i = 1; i < dense.length; i++) {
+    const step = geodesicDistance(dense[i - 1], dense[i]);
+    if (along + step > spacing) {
+      kept.push(dense[i - 1]);
+      along = 0;
+    }
+    along += step;
+  }
+  if (dense.length > 1) kept.push(dense[dense.length - 1]);
+  return kept;
+}
+
+interface Group {
+  lines: Position[][];
+  projection: Projection;
+}
+
+/**
+ * Splits lines into groups that each fit a local projection, halving along
+ * the longer side of their box, and a line that alone does not fit at its
+ * middle vertex. A point fits the projection centred on it, which keeps its
+ * distances exactly; a segment that fits none, as across the antimeridian,
+ * becomes points `spacing` apart.
+ */
+function projectableGroups(
+  lines: Position[][],
   distance: number,
-  unit: units.LengthUnit,
-  maxDeviation: number,
-): Promise<unionTypes.GeometryUnion> {
-  await geodesicBufferOperator.load();
-  const [buffered] = geodesicBufferOperator.executeMany(
-    geometries,
-    Array(geometries.length).fill(distance),
-    { union: true, unit, maxDeviation },
+  deviation: number,
+  spacing: number,
+  groups: Group[],
+): void {
+  const split = (parts: Position[][]) =>
+    projectableGroups(parts, distance, deviation, spacing, groups);
+  const bbox = bboxOf(lines);
+  const projection = localProjection(bbox, distance, deviation);
+  if (projection) return void groups.push({ lines, projection });
+  if (lines.length === 1) {
+    const [line] = lines;
+    if (line.length === 1)
+      return void groups.push({ lines, projection: azimuthalEquidistant(line[0]) });
+    if (line.length === 2) return split(spaced(line, spacing).map((point) => [point]));
+    const middle = Math.floor(line.length / 2);
+    split([line.slice(0, middle + 1)]);
+    return split([line.slice(middle)]);
+  }
+  const [west, south, east, north] = bbox;
+  const across = (east - west) * Math.cos(((south + north) / 2) * DEGREE) > north - south;
+  const middles = new Map(
+    lines.map((line) => {
+      const [w, s, e, n] = bboxOf([line]);
+      return [line, across ? w + e : s + n];
+    }),
   );
-  return buffered;
+  const sorted = [...lines].sort((a, b) => middles.get(a)! - middles.get(b)!);
+  const half = Math.ceil(sorted.length / 2);
+  split(sorted.slice(0, half));
+  split(sorted.slice(half));
+}
+
+/**
+ * The buffer of shapes too spread out for one local projection, as
+ * MultiPolygon coordinates: polygons' areas as they are, and their rings and
+ * lines in groups that each fit a projection of their own. When the
+ * distance is too long for any projection to hold a segment, lines become
+ * points close enough together that the outline dips between them by no
+ * more than half the deviation.
+ */
+function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: number) {
+  const areas = shapes.polygons.map((rings) =>
+    rings.map((ring) => densifyDrawn(ring, MAX_SEGMENT)),
+  );
+  let lines = [...shapes.lines.map((line) => densifyDrawn(line, MAX_SEGMENT)), ...areas.flat()];
+  // A quarter of the deviation goes to maxEdge's chords.
+  const budget = 0.75 * deviation;
+  const spacing = Math.sqrt(4 * distance * deviation);
+  // How far from a projection's centre buffers may reach (see localProjection).
+  const reach =
+    MIN_RADIUS * Math.sqrt((6 * (budget - (distance * PLANAR_SHORTFALL) / 2)) / distance);
+  if (!(reach - distance > 2.02 * MAX_SEGMENT)) {
+    lines = lines.flatMap((line) => spaced(line, spacing).map((point) => [point]));
+  }
+  const groups: Group[] = [];
+  if (lines.length) projectableGroups(lines, distance, budget, spacing, groups);
+  const longest = maxEdge(bbox, distance, deviation);
+  const parts: (Polygon | MultiPolygon)[] = [
+    ...areas.map((coordinates): Polygon => ({ type: "Polygon", coordinates })),
+    ...groups.map(
+      ({ lines, projection }): MultiPolygon => ({
+        type: "MultiPolygon",
+        coordinates: unproject(
+          planarBuffer({ lines, polygons: [] }, projection, distance),
+          projection,
+          longest,
+        ),
+      }),
+    ),
+  ];
+  const buffer = polygonUnion(parts)?.geometry;
+  if (!buffer) return [];
+  return buffer.type === "Polygon" ? [buffer.coordinates] : buffer.coordinates;
 }
 
 /** Pure geometry implementation: safe to import in a worker or a non-browser runtime. */
-export async function calculateBuffer(request: BufferRequest): Promise<Feature<MultiPolygon>> {
+export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
   let features = request.geometry.features;
-  let geometries = features.map((feature) =>
-    geometryJsonUtils.fromJSON(geojsonToArcGIS(feature.geometry)),
-  ) as unionTypes.GeometryUnion[];
   const unit = request.kind === "radius" ? request.unit : "miles";
   let distance: number;
   let maxDeviation: number;
@@ -200,33 +373,30 @@ export async function calculateBuffer(request: BufferRequest): Promise<Feature<M
     maxDeviation = request.maxDeviation ?? turf.convertLength(3, "feet", unit);
   } else {
     // Measured to every feature, so the seeker's distance stays exact.
-    distance = await geodeticDistanceToPoint(geometries, request.lat, request.lng, unit);
+    distance = calculateDistance({ ...request, kind: "distance", unit });
     maxDeviation = bufferDeviation(distance, unit);
     if (request.within) {
-      // Only features that come within the distance of the box can
-      // add to the buffer inside it.
-      const reaching = new Set(
-        featuresReaching(
-          features,
-          request.within,
-          turf.convertLength(distance, unit, "kilometers"),
-        ),
-      );
-      geometries = geometries.filter((_, index) => reaching.has(index));
+      // Only features that come within the distance of the box can add to
+      // the buffer inside it.
+      const km = turf.convertLength(distance, unit, "kilometers");
+      const reaching = new Set(featuresReaching(features, request.within, km));
       features = features.filter((_, index) => reaching.has(index));
-      if (!geometries.length) return turf.multiPolygon([]);
     }
   }
-  const buffered =
-    (await projectedBuffer(
-      features,
-      geometries,
-      turf.convertLength(distance, unit, "meters"),
-      turf.convertLength(maxDeviation, unit, "meters"),
-      request.kind === "radius" ? request.origin : undefined,
-    )) ?? (await geodesicBuffer(geometries, distance, unit, maxDeviation));
-  if (buffered.type !== "polygon") {
-    throw new Error("Buffer calculation did not return a polygon");
-  }
-  return turf.multiPolygon(ringsToMultiPolygon(buffered.rings));
+  const shapes = shapesOf(geometriesOf(features));
+  if (!shapes.lines.length && !shapes.polygons.length) return turf.multiPolygon([]);
+  const meters = turf.convertLength(distance, unit, "meters");
+  const deviation = turf.convertLength(maxDeviation, unit, "meters");
+  const bbox = turf.bbox(turf.featureCollection(features));
+  const origin = request.kind === "radius" ? request.origin : undefined;
+  const projection = localProjection(bbox, meters, deviation, origin);
+  return turf.multiPolygon(
+    projection
+      ? unproject(
+          planarBuffer(shapes, projection, meters),
+          projection,
+          maxEdge(bbox, meters, deviation),
+        )
+      : spreadBuffer(shapes, bbox, meters, deviation),
+  );
 }
