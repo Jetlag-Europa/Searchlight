@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { Label } from "@radix-ui/react-label";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { LatitudeLongitude } from "@/components/LatLngPicker";
 import PresetsDialog from "@/components/PresetsDialog";
@@ -17,7 +17,6 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
@@ -28,6 +27,7 @@ import type { MeasuringQuestion } from "@/maps/schema";
 
 import { AnswerSplitPreview } from "./answerSplit";
 import { QuestionCard } from "./base";
+import { boardData, useQuestionList } from "./boardData";
 
 /**
  * The seeker's distance to what the question measures to and, while hider
@@ -97,14 +97,18 @@ export const MeasuringQuestionComponent = ({
 }) => {
   useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const compiled = useStore(compiledGameAtom);
   const compiledMeasuring = compiled?.questions.filter((q) => q.family === "measuring") ?? [];
   const distances = useMeasuredDistances(data);
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
+  const asked = useQuestionList((list) =>
+    JSON.stringify(askedHints(list, "measuring", questionKey)),
+  );
+  const hints = useMemo(() => JSON.parse(asked) as Record<string, string>, [asked]);
+  const edit = () => boardData(questionKey, data);
 
   let questionSpecific = <></>;
 
@@ -143,22 +147,22 @@ export const MeasuringQuestionComponent = ({
       questionKey={questionKey}
       label={label}
       name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(data, name))}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
       sub={compiled?.questionMap.get(data.type)?.label ?? sub}
       collapsed={data.collapsed}
       setCollapsed={(collapsed) => {
-        data.collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
       }}
       locked={!data.drag}
-      setLocked={(locked) => questionModified((data.drag = !locked))}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
       enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((data.enabled = v))}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
     >
       <SidebarMenuItem className={MENU_ITEM_CLASSNAME}>
         <Select
           trigger="Measuring Type"
           options={Object.fromEntries(compiledMeasuring.map((q) => [q.id, q.label]))}
-          hints={askedHints($questions, "measuring", questionKey)}
+          hints={hints}
           groups={{
             Custom: {
               disabled: false,
@@ -169,18 +173,19 @@ export const MeasuringQuestionComponent = ({
           }}
           value={data.type}
           onValueChange={(value) => {
+            const edited = edit();
             // A custom question starts with nothing to measure to.
             if (value === "custom-measure") {
-              if (!(data as any).geo) {
-                (data as any).geo = {
+              if (!(edited as any).geo) {
+                (edited as any).geo = {
                   type: "FeatureCollection",
                   features: [],
                 };
               } else {
-                (data as any).geo.features = [];
+                (edited as any).geo.features = [];
               }
             }
-            data.type = value;
+            edited.type = value;
             questionModified();
           }}
           disabled={!data.drag || $isLoading}
@@ -192,13 +197,14 @@ export const MeasuringQuestionComponent = ({
         longitude={data.lng}
         colorName={data.color}
         onChange={(lat, lng) => {
+          const edited = edit();
           if (lat !== null) {
-            data.lat = lat;
+            edited.lat = lat;
           }
           if (lng !== null) {
-            data.lng = lng;
+            edited.lng = lng;
           }
-          if (autoLockQuestions.get()) data.drag = false;
+          if (autoLockQuestions.get()) edited.drag = false;
           questionModified();
         }}
         disabled={!data.drag || $isLoading}
@@ -224,7 +230,7 @@ export const MeasuringQuestionComponent = ({
           // Nothing pressed while it waits for its answer, which a locked card still takes.
           value={data.hiderCloser === undefined ? "" : data.hiderCloser ? "closer" : "further"}
           onValueChange={(value: "closer" | "further") =>
-            questionModified((data.hiderCloser = value === "closer"))
+            questionModified((edit().hiderCloser = value === "closer"))
           }
           disabled={!!$hiderMode || (!data.drag && data.hiderCloser !== undefined) || $isLoading}
         >

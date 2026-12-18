@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { CheckIcon } from "lucide-react";
+import { useMemo } from "react";
 
 import { LatitudeLongitude } from "@/components/LatLngPicker";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,6 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
@@ -24,6 +24,7 @@ import type { RadiusQuestion } from "@/maps/schema";
 
 import { AnswerSplitPreview } from "./answerSplit";
 import { QuestionCard } from "./base";
+import { boardData, useQuestionList } from "./boardData";
 
 export const RadiusQuestionComponent = ({
   data,
@@ -36,7 +37,6 @@ export const RadiusQuestionComponent = ({
 }) => {
   useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
   const $compiledGame = useStore(compiledGameAtom);
   // Radii the game declares, offered as quick picks when there are several.
@@ -46,24 +46,28 @@ export const RadiusQuestionComponent = ({
     (r) => radarVariant(r.value, r.unit) === storedRadarVariant(data.radius, data.unit),
   );
   // Sizes other radars asked, marked (but still offered) in the quick picks.
-  const askedRadii = askedVariants($questions, "radius", questionKey);
-  const label = defaultQuestionLabel($questions, questionKey);
+  const asked = useQuestionList((list) =>
+    JSON.stringify([...askedVariants(list, "radius", questionKey)]),
+  );
+  const askedRadii = useMemo(() => new Set<string>(JSON.parse(asked)), [asked]);
+  const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
+  const edit = () => boardData(questionKey, data);
 
   return (
     <QuestionCard
       questionKey={questionKey}
       label={label}
       name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(data, name))}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
       sub={sub}
       collapsed={data.collapsed}
       setCollapsed={(collapsed) => {
-        data.collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
       }}
       locked={!data.drag}
-      setLocked={(locked) => questionModified((data.drag = !locked))}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
       enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((data.enabled = v))}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
     >
       <SidebarMenuItem>
         <div className={cn(MENU_ITEM_CLASSNAME, "gap-2 flex flex-row")}>
@@ -77,13 +81,13 @@ export const RadiusQuestionComponent = ({
               // cleared or reads zero or less.
               const radius = parseFloat(e.target.value);
               if (!isRadius(radius)) return;
-              questionModified((data.radius = radius));
+              questionModified((edit().radius = radius));
             }}
           />
           <UnitSelect
             unit={data.unit}
             disabled={!data.drag || $isLoading}
-            onChange={(unit) => questionModified((data.unit = unit))}
+            onChange={(unit) => questionModified((edit().unit = unit))}
           />
         </div>
       </SidebarMenuItem>
@@ -97,8 +101,9 @@ export const RadiusQuestionComponent = ({
           onValueChange={(value: string) => {
             const radius = declaredRadii[Number(value)];
             if (!value || !radius) return;
-            data.radius = radius.value;
-            data.unit = radius.unit;
+            const edited = edit();
+            edited.radius = radius.value;
+            edited.unit = radius.unit;
             questionModified();
           }}
           disabled={!data.drag || $isLoading}
@@ -132,13 +137,14 @@ export const RadiusQuestionComponent = ({
         longitude={data.lng}
         colorName={data.color}
         onChange={(lat, lng) => {
+          const edited = edit();
           if (lat !== null) {
-            data.lat = lat;
+            edited.lat = lat;
           }
           if (lng !== null) {
-            data.lng = lng;
+            edited.lng = lng;
           }
-          if (autoLockQuestions.get()) data.drag = false;
+          if (autoLockQuestions.get()) edited.drag = false;
           questionModified();
         }}
         disabled={!data.drag || $isLoading}
@@ -153,7 +159,7 @@ export const RadiusQuestionComponent = ({
           // Nothing pressed while it waits for its answer, which a locked card still takes.
           value={data.within === undefined ? "" : data.within ? "inside" : "outside"}
           onValueChange={(value: "inside" | "outside") =>
-            questionModified((data.within = value === "inside"))
+            questionModified((edit().within = value === "inside"))
           }
           disabled={!!$hiderMode || (!data.drag && data.within !== undefined) || $isLoading}
         >

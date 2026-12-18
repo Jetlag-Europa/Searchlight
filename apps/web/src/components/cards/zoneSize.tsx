@@ -19,6 +19,7 @@ import {
 import type { ZoneSizeChange } from "@/maps/schema";
 
 import { QuestionCard } from "./base";
+import { boardData, useQuestionList } from "./boardData";
 
 // The game's curses usually shrink the zones by half or grow them by half.
 const QUICK_MULTIPLIERS = [0.5, 1.5];
@@ -36,17 +37,19 @@ export const ZoneSizeComponent = ({
   questionKey: number;
 }) => {
   useStore(triggerLocalRefresh);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
   const $compiledGame = useStore(compiledGameAtom);
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
+  const edit = () => boardData(questionKey, data);
 
   const multiplier = validMultiplier(data.multiplier);
-  const index = $questions.findIndex((q) => q.key === questionKey);
-  const scale = zoneScaleAfter($questions, index + 1);
-  const affected = $questions
-    .slice(index + 1)
-    .filter((q) => !isZoneSizeChange(q) && q.data.enabled !== false).length;
+  const index = useQuestionList((list) => list.findIndex((q) => q.key === questionKey));
+  const count = useQuestionList((list) => list.length);
+  const scale = useQuestionList((list) => zoneScaleAfter(list, index + 1));
+  const affected = useQuestionList(
+    (list) =>
+      list.slice(index + 1).filter((q) => !isZoneSizeChange(q) && q.data.enabled !== false).length,
+  );
   const circles = ($compiledGame?.hidingZones.stations ?? []).filter((zone) => !zone.area);
   const baseRadius = $compiledGame?.hidingZones.baseRadius;
   // Tier and per-zone radii differ from the game's, as in the zone sidebar.
@@ -72,14 +75,14 @@ export const ZoneSizeComponent = ({
       questionKey={questionKey}
       label={label}
       name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(data, name))}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
       sub={formatMultiplier(multiplier)}
       collapsed={data.collapsed}
       setCollapsed={(collapsed) => {
-        data.collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
       }}
       enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((data.enabled = v))}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
     >
       <SidebarMenuItem>
         <div className={cn(MENU_ITEM_CLASSNAME, "gap-2 flex flex-row items-center")}>
@@ -96,7 +99,7 @@ export const ZoneSizeComponent = ({
               // cleared or reads zero.
               const multiplier = parseFloat(e.target.value);
               if (!(multiplier > 0)) return;
-              questionModified((data.multiplier = multiplier));
+              questionModified((edit().multiplier = multiplier));
             }}
           />
         </div>
@@ -110,7 +113,7 @@ export const ZoneSizeComponent = ({
           value={QUICK_MULTIPLIERS.includes(multiplier) ? String(multiplier) : ""}
           onValueChange={(value: string) => {
             if (!value) return;
-            questionModified((data.multiplier = Number(value)));
+            questionModified((edit().multiplier = Number(value)));
           }}
           disabled={$isLoading}
         >
@@ -152,7 +155,7 @@ export const ZoneSizeComponent = ({
           variant="outline"
           size="sm"
           onClick={() => move(1)}
-          disabled={$isLoading || index >= $questions.length - 1}
+          disabled={$isLoading || index >= count - 1}
         >
           <ArrowDownIcon /> Later
         </Button>

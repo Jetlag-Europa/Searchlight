@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { ArrowLeftIcon, HistoryIcon, SidebarCloseIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -122,6 +122,106 @@ export const QuestionSidebar = () => {
     return () => window.removeEventListener("beforeunload", warn);
   }, [$unsaved, $autoSave]);
 
+  // The buttons below the cards don't change with the questions: moving one
+  // draws only its card (see CardForQuestion), not them.
+  const footer = useMemo(
+    () => (
+      <SidebarGroup>
+        {/* A spectator can't add, delete or save questions. */}
+        {tab === "questions" && $readOnly && (
+          <p className="px-2 py-1 text-sm text-muted-foreground">
+            You&apos;re spectating: you can watch, but not change the board.
+          </p>
+        )}
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {tab === "questions" && !$readOnly && (
+              <>
+                <SidebarMenuItem>
+                  <AddQuestionDialog>
+                    <SidebarMenuButton disabled={$isLoading}>Add Question</SidebarMenuButton>
+                  </AddQuestionDialog>
+                </SidebarMenuItem>
+                <SidebarMenuItem>
+                  <AlertDialog
+                    open={confirmOpen}
+                    onOpenChange={(open) => {
+                      setConfirmOpen(open);
+                      if (open) startAlarm();
+                      else stopAlarm();
+                    }}
+                  >
+                    <AlertDialogTrigger asChild>
+                      <SidebarMenuButton
+                        className="bg-red-600 hover:bg-red-700 transition-colors"
+                        disabled={$isLoading}
+                      >
+                        Delete All Questions
+                      </SidebarMenuButton>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent aria-describedby={undefined}>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {$isLocalBoard
+                            ? "This will delete all questions in this local session. You can undo it for a few seconds."
+                            : "This will delete all questions for everyone in the session. You can undo it for a few seconds."}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => deleteQuestionsWithUndo(questions.get().map((q) => q.key))}
+                        >
+                          Delete All Questions
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </SidebarMenuItem>
+                {!$autoSave && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      className="bg-blue-600 p-2 rounded-md font-semibold font-poppins transition-shadow duration-500"
+                      onClick={save}
+                      disabled={$isLoading}
+                    >
+                      {$unsaved ? "Save · unsaved changes" : "Save"}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
+              </>
+            )}
+            {/* Last, so it stays put when switching views. */}
+            {!$isLocalBoard && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  className="text-muted-foreground"
+                  onClick={() =>
+                    questionSidebarTab.set(tab === "history" ? "questions" : "history")
+                  }
+                >
+                  {tab === "history" ? (
+                    <>
+                      <ArrowLeftIcon />
+                      Back to questions
+                    </>
+                  ) : (
+                    <>
+                      <HistoryIcon />
+                      History
+                    </>
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    ),
+    [tab, $readOnly, $isLocalBoard, $isLoading, confirmOpen, $autoSave, $unsaved, $warningAlarm],
+  );
+
   return (
     <>
       {alarmActive && <div className="warning-flash fixed inset-0 z-[1039] pointer-events-none" />}
@@ -148,100 +248,7 @@ export const QuestionSidebar = () => {
               <CardForQuestion key={question.key} question={question} />
             ))}
         </SidebarContent>
-        <SidebarGroup>
-          {/* A spectator can't add, delete or save questions. */}
-          {tab === "questions" && $readOnly && (
-            <p className="px-2 py-1 text-sm text-muted-foreground">
-              You&apos;re spectating: you can watch, but not change the board.
-            </p>
-          )}
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {tab === "questions" && !$readOnly && (
-                <>
-                  <SidebarMenuItem>
-                    <AddQuestionDialog>
-                      <SidebarMenuButton disabled={$isLoading}>Add Question</SidebarMenuButton>
-                    </AddQuestionDialog>
-                  </SidebarMenuItem>
-                  <SidebarMenuItem>
-                    <AlertDialog
-                      open={confirmOpen}
-                      onOpenChange={(open) => {
-                        setConfirmOpen(open);
-                        if (open) startAlarm();
-                        else stopAlarm();
-                      }}
-                    >
-                      <AlertDialogTrigger asChild>
-                        <SidebarMenuButton
-                          className="bg-red-600 hover:bg-red-700 transition-colors"
-                          disabled={$isLoading}
-                        >
-                          Delete All Questions
-                        </SidebarMenuButton>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent aria-describedby={undefined}>
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                          <AlertDialogDescription>
-                            {$isLocalBoard
-                              ? "This will delete all questions in this local session. You can undo it for a few seconds."
-                              : "This will delete all questions for everyone in the session. You can undo it for a few seconds."}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel>Cancel</AlertDialogCancel>
-                          <AlertDialogAction
-                            onClick={() =>
-                              deleteQuestionsWithUndo(questions.get().map((q) => q.key))
-                            }
-                          >
-                            Delete All Questions
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
-                  </SidebarMenuItem>
-                  {!$autoSave && (
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        className="bg-blue-600 p-2 rounded-md font-semibold font-poppins transition-shadow duration-500"
-                        onClick={save}
-                        disabled={$isLoading}
-                      >
-                        {$unsaved ? "Save · unsaved changes" : "Save"}
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )}
-                </>
-              )}
-              {/* Last, so it stays put when switching views. */}
-              {!$isLocalBoard && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    className="text-muted-foreground"
-                    onClick={() =>
-                      questionSidebarTab.set(tab === "history" ? "questions" : "history")
-                    }
-                  >
-                    {tab === "history" ? (
-                      <>
-                        <ArrowLeftIcon />
-                        Back to questions
-                      </>
-                    ) : (
-                      <>
-                        <HistoryIcon />
-                        History
-                      </>
-                    )}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        {footer}
       </Sidebar>
     </>
   );
