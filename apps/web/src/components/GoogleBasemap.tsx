@@ -1,5 +1,3 @@
-import "leaflet.gridlayer.googlemutant";
-
 import { useStore } from "@nanostores/react";
 import L from "leaflet";
 import { type ReactNode, useEffect, useState } from "react";
@@ -186,7 +184,8 @@ export const GoogleBasemap = ({
     let mounted = true;
     let stopWaiting = () => {};
     googleStandingIn.set(true);
-    loadGoogleMapsApi()
+    // GoogleMutant only for a map that shows Google, with Google's API.
+    Promise.all([loadGoogleMapsApi(), import("leaflet.gridlayer.googlemutant")])
       .then(() => {
         if (!mounted) return;
         const googleMutant = googleLayer() as any;
