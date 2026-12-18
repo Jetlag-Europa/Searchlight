@@ -1,47 +1,41 @@
 import * as turf from "@turf/turf";
-import type { Feature, MultiPolygon, Polygon } from "geojson";
+import type { BBox, Feature, LineString, MultiPolygon, Polygon } from "geojson";
 import { beforeEach, describe, expect, it } from "vitest";
-import { isLoading, resetScopedLoading, setScopedLoading } from "../src/lib/context";
-import { filterZoneIndexes } from "../src/maps/geo-utils/geometryClient";
 
-describe("scoped loading ownership", () => {
-  beforeEach(() => {
-    resetScopedLoading();
-  });
+import { isLoading, resetScopedLoading, setScopedLoading } from "@/lib/context";
+import { bboxReach, bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
+import { calculateClip } from "@/maps/geo-utils/clipGeometry";
+import { filterZoneIndexes } from "@/maps/geo-utils/geometryClient";
+import { holedMask, modifyMapData } from "@/maps/geo-utils/operators";
 
-  it("keeps loading true while overlapping scopes are active and clears only when all complete", () => {
-    expect(isLoading.get()).toBe(false);
+import { xy } from "./helpers/W4-turfGeo";
 
-    setScopedLoading("map", true);
-    expect(isLoading.get()).toBe(true);
+type Areas = Feature<Polygon | MultiPolygon>[];
+const areas = (...features: Areas) => turf.featureCollection(features);
+const box = (bbox: BBox) => turf.bboxPolygon(bbox);
+const circle = (lng: number, lat: number, km: number) => turf.circle([lng, lat], km);
 
-    setScopedLoading("zone", true);
-    expect(isLoading.get()).toBe(true);
+describe("scoped loading", () => {
+  beforeEach(() => resetScopedLoading());
 
-    // Map finishes first; zone is still active
-    setScopedLoading("map", false);
-    expect(isLoading.get()).toBe(true);
-
-    // Zone finishes; now loading becomes false
-    setScopedLoading("zone", false);
-    expect(isLoading.get()).toBe(false);
-  });
-
-  it("handles multiple concurrent operations within the same scope", async () => {
-    setScopedLoading("latLngPicker:clipboard", true);
-    setScopedLoading("latLngPicker:clipboard", true);
-    expect(isLoading.get()).toBe(true);
-
-    setScopedLoading("latLngPicker:clipboard", false);
-    expect(isLoading.get()).toBe(true);
-
-    setScopedLoading("latLngPicker:clipboard", false);
-    expect(isLoading.get()).toBe(false);
+  it("stays on until every scope, and every operation in one, completes", () => {
+    for (const [scope, on, loading] of [
+      ["map", true, true],
+      ["zone", true, true],
+      ["map", false, true],
+      ["zone", false, false],
+      ["latLngPicker:clipboard", true, true],
+      ["latLngPicker:clipboard", true, true],
+      ["latLngPicker:clipboard", false, true],
+      ["latLngPicker:clipboard", false, false],
+    ] as const) {
+      setScopedLoading(scope, on);
+      expect(isLoading.get()).toBe(loading);
+    }
   });
 
   it("does not let an unmounted card's late completion unlock its replacement", () => {
-    const oldCard = Symbol("matching-prefill");
-    const replacement = Symbol("matching-prefill");
+    const [oldCard, replacement] = [Symbol("matching-prefill"), Symbol("matching-prefill")];
     setScopedLoading(oldCard, true);
     resetScopedLoading(oldCard);
     setScopedLoading(replacement, true);
@@ -52,55 +46,165 @@ describe("scoped loading ownership", () => {
   });
 });
 
-describe("geometryClient filterZoneIndexes contract", () => {
-  const boundary = turf.polygon([
+describe("filterZoneIndexes", () => {
+  const circles = [circle(5, 50, 1), circle(6, 50, 1), circle(7, 50, 1)];
+  const first2 = areas(box([4.9, 49.9, 6.1, 50.1]));
+  // Two radars answered "outside", 3 km apart so their circles overlap.
+  const boundary = box([7.4, 46.9, 7.56, 47.04]);
+  const outside = (lng: number) => areas(turf.difference(areas(boundary, circle(lng, 46.97, 2)))!);
+  // "DissapearingAct": the hider may move within their zone, so a zone
+  // survives if it meets each question's region, not their intersection.
+  // This one can dodge each radar from a different edge; the second lies
+  // wholly in one circle.
+  const zones = [circle(7.48, 46.97, 0.6), circle(7.46, 46.97, 0.3)];
+
+  it.each([
+    [circles, [first2], [0, 1]],
+    [[], [first2], []],
+    [circles, [], [0, 1, 2]],
+    [circles, [first2, areas()], []],
+    [circles, [areas(box([10, 10, 11, 11]))], []],
+    // Several features, not unioned first.
+    [circles, [areas(box([4.9, 49.9, 5.1, 50.1]), box([5.9, 49.9, 6.1, 50.1]))], [0, 1]],
+    [zones, [outside(7.46), outside(7.5)], [0]],
+  ])("keeps the zones meeting every region (%#)", async (zones, regions, expected) => {
+    expect(await filterZoneIndexes(zones, regions)).toEqual(expected);
+  });
+
+  it("rejects malformed geometry without a silent fallback", async () => {
+    const malformed = {
+      type: "FeatureCollection",
+      features: [{ type: "Feature", geometry: null, properties: {} }],
+    };
+    await expect(filterZoneIndexes(circles, [malformed as never])).rejects.toThrow();
+  });
+});
+
+describe("empty areas", () => {
+  it("fully shade a map with no remaining area", () => {
+    const mask = holedMask(areas());
+    expect(turf.booleanPointInPolygon([4.5, 51.9], mask!)).toBe(true);
+    expect(holedMask(mask!)).toBeNull();
+  });
+
+  it("stay empty, and tell including an empty constraint from excluding it", async () => {
+    const boundary = box([4, 51, 5, 52]);
+    expect(await modifyMapData(areas(), boundary, false)).toBeNull();
+    expect(await modifyMapData(areas(boundary), areas(), true)).toBeNull();
+    expect(await modifyMapData(areas(boundary), areas(), false)).toEqual(boundary);
+  });
+});
+
+describe("clipping where a vertex lies on the other polygon's edge", () => {
+  // From a generated Belgium 2026 session, cut down to the vertices that
+  // matter: `remaining` is what earlier questions left, two of its vertices
+  // where they cut the play area's border near Bastogne; `region`, a later
+  // question's, has that border as one long edge. Turf alone throws "Unable
+  // to complete output ring" on both clips.
+  const remaining = turf.polygon([
     [
-      [7.4, 46.9],
-      [7.56, 46.9],
-      [7.56, 47.04],
-      [7.4, 47.04],
-      [7.4, 46.9],
+      [5.766071733052178, 49.88806803254891],
+      [5.76497271875, 49.888243],
+      [5.763374, 49.888243],
+      [5.761815051892258, 49.888745713131584],
+      [5.766071733052178, 49.88806803254891],
     ],
   ]);
-
-  const centerA: [number, number] = [7.46, 46.97];
-  const centerB: [number, number] = [7.5, 46.97];
-  const circleA = turf.circle(centerA, 2, { units: "kilometers" });
-  const circleB = turf.circle(centerB, 2, { units: "kilometers" });
-
-  const regionA = turf.featureCollection([
-    turf.difference(turf.featureCollection([boundary, circleA])) as Feature<Polygon | MultiPolygon>,
+  const region = turf.polygon([
+    [
+      [5.772405, 49.884737],
+      [5.770607, 49.887346],
+      [5.757341, 49.889458],
+      [5.772405, 49.884737],
+    ],
   ]);
-  const regionB = turf.featureCollection([
-    turf.difference(turf.featureCollection([boundary, circleB])) as Feature<Polygon | MultiPolygon>,
-  ]);
+  const clip = (mapData: Feature<Polygon>, modifications: Feature<Polygon>, within: boolean) =>
+    calculateClip({ kind: "clip", mapData: areas(mapData), modifications, within });
 
-  const dodgeableZone = turf.circle([7.48, 46.97], 0.6, {
-    units: "kilometers",
-  });
-  const deadZone = turf.circle(centerA, 0.3, { units: "kilometers" });
-
-  it("filters zones using dodge-aware EACH region overlap", async () => {
-    const circles = [dodgeableZone, deadZone];
-    const regions = [regionA, regionB];
-
-    const surviving = await filterZoneIndexes(circles, regions);
-    // Only dodgeableZone (index 0) survives both regions independently
-    expect(surviving).toEqual([0]);
+  it("intersects and subtracts instead of throwing, leaving the inputs as they were", () => {
+    const before = JSON.stringify([remaining, region]);
+    // All of `remaining` but a sliver is inside the region.
+    expect(turf.area(clip(remaining, region, true)!)).toBeCloseTo(turf.area(remaining), 0);
+    expect(JSON.stringify([remaining, region])).toBe(before);
+    const rest = turf.area(clip(region, remaining, false)!);
+    expect(Math.abs(rest - (turf.area(region) - turf.area(remaining)))).toBeLessThan(2);
   });
 
-  it("yields empty array if any region has no features (eliminated everywhere)", async () => {
-    const circles = [dodgeableZone];
-    const emptyRegion = turf.featureCollection<Polygon | MultiPolygon>([]);
-    const regions = [regionA, emptyRegion];
+  it("still fails on a region with a coordinate that isn't a number", () => {
+    // Turf fails on these with the same error. Rounding must not turn the
+    // Infinity into a number, nor round the rest until the clipper returns
+    // an area; `long` has coordinates rounding does change.
+    const short = turf.polygon([xy(5.7, 49.8, Infinity, 49.9, 5.8, 49.9, 5.7, 49.8)]);
+    const long = structuredClone(remaining);
+    long.geometry.coordinates[0][0][1] = Infinity;
+    for (const broken of [short, long])
+      expect(() => clip(box([5, 49, 6, 50]), broken, true)).toThrow(
+        "Unable to complete output ring",
+      );
+  });
+});
 
-    const surviving = await filterZoneIndexes(circles, regions);
-    expect(surviving).toEqual([]);
+describe("measuring buffer pre-filter", () => {
+  const inside = ([west, south, east, north]: BBox, [lng, lat]: number[]) =>
+    lng >= west && lng <= east && lat >= south && lat <= north;
+
+  it.each([
+    ["London", [-0.51, 51.29, 0.33, 51.69], 12],
+    ["Stockholm", [17.7, 59.2, 18.3, 59.45], 40],
+    ["Tromsø", [18.7, 69.5, 19.2, 69.8], 150],
+    ["Quito", [-78.6, -0.35, -78.4, -0.05], 25],
+    ["Ushuaia", [-68.4, -54.85, -68.2, -54.75], 60],
+  ] as [string, BBox, number][])(
+    "contains every point within the distance of the %s box",
+    (_, bbox, km) => {
+      const reach = bboxReach(bbox, km);
+      const [west, south, east, north] = bbox;
+      for (let step = 0; step < 400; step++) {
+        // Points on and inside the box, sent the whole distance out.
+        const origin = [
+          west + ((east - west) * ((step * 7) % 11)) / 10,
+          south + ((north - south) * ((step * 3) % 5)) / 4,
+        ];
+        const far = turf.destination(origin, km, (step * 37) % 360);
+        expect(inside(reach, far.geometry.coordinates)).toBe(true);
+      }
+      // ...and no wider than about the distance needed.
+      expect(reach[1]).toBeGreaterThan(south - (km / 111) * 1.02 - 0.01);
+      expect(reach[3]).toBeLessThan(north + (km / 111) * 1.02 + 0.01);
+    },
+  );
+
+  it("takes every longitude near a pole or across the antimeridian", () => {
+    expect(bboxReach([10, 88.5, 20, 88.8], 100)).toEqual([
+      -180,
+      expect.closeTo(87.58, 2),
+      180,
+      expect.closeTo(89.72, 2),
+    ]);
+    const [west, , east] = bboxReach([179.5, -17, 179.9, -16.5], 50);
+    expect([west, east]).toEqual([-180, 180]);
   });
 
-  it("returns all indexes when regions array is empty", async () => {
-    const circles = [dodgeableZone, deadZone];
-    const surviving = await filterZoneIndexes(circles, []);
-    expect(surviving).toEqual([0, 1]);
+  it("keeps only parts of a layer that can reach the box, by their own bbox", () => {
+    // Inside, ~11 km east, passing ~44 km south, ~140 km away.
+    const parts = [
+      [0.05, 0.05, 0.06, 0.06],
+      [0.2, 0.05, 0.3, 0.05],
+      [-0.5, -0.5, 0.6, -0.4],
+      [1, 1, 1.1, 1.1],
+    ].map((flat) => turf.lineString(xy(...flat)) as Feature<LineString>);
+    for (const [km, reaching] of [
+      [5, [0]],
+      [12, [0, 1]],
+      [50, [0, 1, 2]],
+      [200, [0, 1, 2, 3]],
+    ] as const)
+      expect(featuresReaching(parts, [0, 0, 0.1, 0.1], km)).toEqual(reaching);
+  });
+
+  it("loosens the buffer tolerance with the distance, never below 3 ft", () => {
+    expect(bufferDeviation(0.1, "miles")).toBeCloseTo(3 / 5280, 8);
+    expect(bufferDeviation(10, "miles")).toBeCloseTo(0.005, 8);
+    expect(bufferDeviation(16, "kilometers")).toBeCloseTo(0.008, 8);
   });
 });
