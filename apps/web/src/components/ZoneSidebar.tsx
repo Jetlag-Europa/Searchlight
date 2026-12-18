@@ -49,6 +49,7 @@ import {
   extractStationName,
   hidingZoneLayer,
   lngLatToText,
+  regionMask,
   safeUnion,
   sameZones,
   survivingHidingZones,
@@ -709,7 +710,9 @@ async function selectionProcess(
   ];
 
   const mapData = turf.featureCollection([
-    safeUnion(turf.featureCollection([...$questionFinishedMapData.features, turf.mask(station)])),
+    await safeUnion(
+      turf.featureCollection([...$questionFinishedMapData.features, await regionMask(station)]),
+    ),
   ]);
 
   if (!isCurrent()) return;

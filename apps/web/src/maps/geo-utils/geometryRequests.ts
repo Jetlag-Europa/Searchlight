@@ -4,8 +4,20 @@ import {
   calculateDistance,
   type DistanceRequest,
 } from "./bufferGeometry";
-import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
-import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
+import type {
+  BoundaryTargetRequest,
+  ClipRequest,
+  IntersectRequest,
+  MaskRequest,
+  UnionRequest,
+} from "./clipGeometry";
+import {
+  calculateBoundaryTarget,
+  calculateClip,
+  calculateIntersect,
+  calculateMask,
+  calculateUnion,
+} from "./clipGeometry";
 import { calculateLineRegion, type LineRegionRequest } from "./lineVoronoi";
 import {
   findRegionOverlaps,
@@ -29,7 +41,9 @@ export type GeometryRequest =
   | ClipRequest
   | DistanceRequest
   | FilterZoneRequest
+  | IntersectRequest
   | LineRegionRequest
+  | MaskRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
   | UnionRequest
@@ -48,6 +62,10 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return calculateClip(request);
     case "union":
       return calculateUnion(request);
+    case "intersect":
+      return calculateIntersect(request);
+    case "mask":
+      return calculateMask(request);
     case "boundaryTarget":
       return calculateBoundaryTarget(request);
     case "lineRegion":

@@ -2,9 +2,8 @@ import type { Evaluator } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
-import { arcBuffer, cellOfSite, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
+import { arcBuffer, cellOfSite, geoSpatialVoronoiSafe, intersectRegions } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
-import { polygonIntersect } from "@/maps/geo-utils/polygonOps";
 
 import { cachedGeometry, geometrySource, type Region } from "./geometry";
 
@@ -101,14 +100,17 @@ export async function determineTentacleGeometry({
         cells: turf.featureCollection<Polygon | MultiPolygon>([]),
       };
     const voronoi = geoSpatialVoronoiSafe(turf.featureCollection(points), turf.bbox(circle));
+    const clippedCells = await Promise.all(
+      voronoi.features.map((cell) => intersectRegions([cell, circle])),
+    );
     const cells: Region[] = [];
-    for (const cell of voronoi.features) {
-      const clipped = polygonIntersect([cell, circle]);
+    voronoi.features.forEach((cell, index) => {
+      const clipped = clippedCells[index];
       if (clipped) {
         clipped.properties = cell.properties;
         cells.push(clipped);
       }
-    }
+    });
     return { circle, points, cells: turf.featureCollection(cells) };
   };
   if (!source) return build();

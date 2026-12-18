@@ -23,6 +23,16 @@ export interface UnionRequest {
   regions: Region[];
 }
 
+export interface IntersectRequest {
+  kind: "intersect";
+  regions: Region[];
+}
+
+export interface MaskRequest {
+  kind: "mask";
+  region: Region;
+}
+
 export interface BoundaryTargetRequest {
   kind: "boundaryTarget";
   /** A layer's regions; where they overlap, the first one owns the overlap. */
@@ -71,6 +81,15 @@ export function calculateBoundaryTarget({
 export function calculateUnion({ regions }: UnionRequest): Region | null {
   if (regions.length <= 1) return regions[0] ?? null;
   return union(regions);
+}
+
+export function calculateIntersect({ regions }: IntersectRequest): Region | null {
+  return intersect(regions);
+}
+
+/** The whole world but the region, as turf.mask draws it. */
+export function calculateMask({ region }: MaskRequest): Feature<Polygon> {
+  return turf.mask(region);
 }
 
 export function calculateClip({ mapData, modifications, within }: ClipRequest): Region | null {
