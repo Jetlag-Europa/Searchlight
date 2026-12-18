@@ -1,5 +1,5 @@
 import * as turf from "@turf/turf";
-import type { BBox, Feature } from "geojson";
+import type { BBox, Feature, FeatureCollection } from "geojson";
 
 // Kept apart from bufferGeometry.ts, which only the geometry worker loads.
 
@@ -58,4 +58,20 @@ export function featuresReaching(features: Feature[], bbox: BBox, km: number): n
     }
   });
   return indexes;
+}
+
+// A buffer of fewer vertices than this takes a few tens of milliseconds at
+// most, less than sharing it out between workers saves.
+const SHARE_VERTICES = 4000;
+
+/**
+ * How many workers to share a buffer of the geometry out between (see
+ * BufferPartRequest), up to `workers`: one per SHARE_VERTICES vertices.
+ */
+export function bufferShares(geometry: FeatureCollection, workers: number): number {
+  let vertices = 0;
+  turf.coordEach(geometry, () => {
+    vertices++;
+  });
+  return Math.max(1, Math.min(workers, Math.floor(vertices / SHARE_VERTICES)));
 }

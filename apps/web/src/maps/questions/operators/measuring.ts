@@ -2,7 +2,7 @@ import type { Evaluator } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson";
 
-import { arcBuffer, arcBufferToPoint, arcDistanceToPoint } from "@/maps/geo-utils";
+import { arcBuffer, arcBufferToPoint, arcDistanceToPoint, modifyMapData } from "@/maps/geo-utils";
 import { bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 import { pointToLineDistance } from "@/maps/geo-utils/lineDistance";
@@ -284,6 +284,8 @@ async function getContainingRegionTargetGeometry(
         threshold,
         "miles",
         bufferDeviation(threshold, "miles"),
+        undefined,
+        true,
       );
     }
     const buffers = await Promise.all(
@@ -351,12 +353,7 @@ export async function evaluateMeasuringOperator(params: MeasuringEvaluationParam
     if (!targetGeometry) {
       return closer ? turf.featureCollection([]) : mapGeoData;
     }
-    return requestGeometry({
-      kind: "clip",
-      mapData: mapGeoData,
-      modifications: targetGeometry,
-      within: closer,
-    });
+    return modifyMapData(mapGeoData, targetGeometry, closer);
   }
   const buffer = await determineMeasuringGeometry(params);
   if (!buffer) return mapGeoData;
@@ -364,10 +361,5 @@ export async function evaluateMeasuringOperator(params: MeasuringEvaluationParam
   if (isEmptyBuffer(buffer)) {
     return closer ? turf.featureCollection([]) : mapGeoData;
   }
-  return requestGeometry({
-    kind: "clip",
-    mapData: mapGeoData,
-    modifications: buffer,
-    within: closer,
-  });
+  return modifyMapData(mapGeoData, buffer, closer);
 }

@@ -1,6 +1,10 @@
 import {
+  type BufferMergeRequest,
+  type BufferPartRequest,
   type BufferRequest,
   calculateBuffer,
+  calculateBufferMerge,
+  calculateBufferPart,
   calculateDistance,
   type DistanceRequest,
 } from "./bufferGeometry";
@@ -37,6 +41,8 @@ export interface WarmUpRequest {
 /** Everything the geometry worker can be asked to work out. */
 export type GeometryRequest =
   | BoundaryTargetRequest
+  | BufferMergeRequest
+  | BufferPartRequest
   | BufferRequest
   | ClipRequest
   | DistanceRequest
@@ -78,6 +84,10 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return removeRegionOverlaps(request);
     case "distance":
       return calculateDistance(request);
+    case "bufferPart":
+      return calculateBufferPart(request);
+    case "bufferMerge":
+      return calculateBufferMerge(request);
     case "warmUp":
       return warmUp();
     default:

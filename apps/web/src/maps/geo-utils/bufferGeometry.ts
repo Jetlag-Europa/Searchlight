@@ -6,6 +6,7 @@ import {
   JoinType,
   type PathD,
   type PathsD,
+  type PointD,
   unionD,
 } from "clipper2-ts";
 import type {
@@ -27,6 +28,7 @@ import {
   geodesicDistance,
   type Projection,
 } from "./geodesy";
+import { keepGeometry } from "./keptGeometry";
 import { polygonUnion } from "./polygonOps";
 import { ringsToMultiPolygon } from "./polygonRings";
 
@@ -54,6 +56,8 @@ const METERS_PER: Record<LengthUnit, number> = {
 
 export type BufferRequest = {
   geometry: FeatureCollection;
+  /** Keeps the buffer in the worker under this key (see keepGeometry). */
+  keep?: string;
 } & (
   | {
       kind: "radius";
@@ -191,46 +195,139 @@ function unionAll(parts: PathsD[]): PathsD {
   return level[0] ?? [];
 }
 
-/**
- * The planar buffer of projected shapes: every point within `distance` of
- * them, its arcs within `tolerance` inside the distance.
- */
-function planarBuffer(shapes: Shapes, distance: number, tolerance: number): PathsD {
-  const toPath = (vertices: Position[]): PathD => vertices.map(([x, y]) => ({ x, y }));
-  const offset = (paths: PathsD) =>
-    inflatePathsD(paths, distance, JoinType.Round, EndType.Round, 2, PLANAR_PRECISION, tolerance);
-  const parts: PathsD[] = [];
-  for (let start = 0; start < shapes.points.length; start += POINT_BATCH) {
-    parts.push(offset(shapes.points.slice(start, start + POINT_BATCH).map(([x, y]) => [{ x, y }])));
+/** A line (or points), projected a vertex at a time as pieces of it are needed. */
+class ProjectedLine {
+  private projected: (PointD | undefined)[] = [];
+  constructor(
+    readonly vertices: Position[],
+    private projection: Projection,
+  ) {}
+
+  path(start = 0, end = this.vertices.length): PathD {
+    const path: PathD = [];
+    for (let i = start; i < end; i++) {
+      let point = this.projected[i];
+      if (!point) {
+        const [x, y] = this.projection.forward(this.vertices[i]);
+        point = this.projected[i] = { x, y };
+      }
+      path.push(point);
+    }
+    return path;
   }
-  const addLine = (vertices: Position[]) => {
-    if (vertices.length <= PIECE_VERTICES) {
-      parts.push(offset([toPath(vertices)]));
+}
+
+/**
+ * One offset (or, for a polygon's area, one union) of a planar buffer: a
+ * batch of points, part of a line, or a polygon's rings.
+ */
+type Piece =
+  | { points: ProjectedLine }
+  | { line: ProjectedLine; start: number; end: number }
+  | { area: ProjectedLine[] };
+
+/**
+ * A planar buffer's pieces, in order: points in batches, lines in pieces of
+ * PIECE_VERTICES, then each polygon's area and its rings in pieces. Lines are
+ * split as drawn (see MAX_PROJECTED_SEGMENT) and projected only as their
+ * pieces are offset, so a share of the pieces costs a share of the work.
+ */
+function planarPieces(shapes: Shapes, projection: Projection): Piece[] {
+  const pieces: Piece[] = [];
+  const project = (line: Position[]) =>
+    new ProjectedLine(densifyDrawn(line, MAX_PROJECTED_SEGMENT), projection);
+  for (let start = 0; start < shapes.points.length; start += POINT_BATCH) {
+    pieces.push({
+      points: new ProjectedLine(shapes.points.slice(start, start + POINT_BATCH), projection),
+    });
+  }
+  const addLine = (line: ProjectedLine) => {
+    const count = line.vertices.length;
+    if (count <= PIECE_VERTICES) {
+      pieces.push({ line, start: 0, end: count });
       return;
     }
     // Consecutive pieces share a vertex, whose round ends make the join.
-    for (let start = 0; start < vertices.length - 1; start += PIECE_VERTICES - 1) {
-      parts.push(offset([toPath(vertices.slice(start, start + PIECE_VERTICES))]));
+    for (let start = 0; start < count - 1; start += PIECE_VERTICES - 1) {
+      pieces.push({ line, start, end: Math.min(count, start + PIECE_VERTICES) });
     }
   };
-  shapes.lines.forEach(addLine);
+  shapes.lines.forEach((line) => addLine(project(line)));
   for (const rings of shapes.polygons) {
-    // The area itself, then everything near its outline. With the outer
-    // ring counterclockwise and holes clockwise, overlapping polygons add
-    // up and holes cut out.
-    parts.push(
-      unionD(
-        rings.map((ring, index) => {
-          const path = toPath(ring);
-          return (index === 0) === signedArea(path) < 0 ? path.reverse() : path;
-        }),
-        FillRule.NonZero,
-        PLANAR_PRECISION,
-      ),
-    );
-    rings.forEach(addLine);
+    const area = rings.map(project);
+    pieces.push({ area });
+    area.forEach(addLine);
   }
-  return unionAll(parts);
+  return pieces;
+}
+
+/** Where a piece starts, in latitude and longitude. */
+function pieceStart(piece: Piece): Position {
+  if ("points" in piece) return piece.points.vertices[0];
+  if ("line" in piece) return piece.line.vertices[piece.start];
+  return piece.area[0].vertices[0];
+}
+
+/**
+ * The pieces along a Z-order curve through where they start, so that pieces
+ * near each other are joined first and a share of them is compact.
+ */
+function spatialOrder(pieces: Piece[]): Piece[] {
+  if (pieces.length < 2) return pieces;
+  const starts = pieces.map(pieceStart);
+  const bbox = bboxOf([starts]);
+  const scale = 65535 / Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1], 1e-12);
+  const spread = (v: number) => {
+    v = (v | (v << 8)) & 0x00ff00ff;
+    v = (v | (v << 4)) & 0x0f0f0f0f;
+    v = (v | (v << 2)) & 0x33333333;
+    return (v | (v << 1)) & 0x55555555;
+  };
+  const keys = starts.map(
+    ([x, y]) =>
+      (spread(Math.round((x - bbox[0]) * scale)) |
+        (spread(Math.round((y - bbox[1]) * scale)) << 1)) >>>
+      0,
+  );
+  return pieces
+    .map((piece, index) => ({ piece, key: keys[index], index }))
+    .sort((a, b) => a.key - b.key || a.index - b.index)
+    .map(({ piece }) => piece);
+}
+
+/** About how much work offsetting a piece is, for sharing them out. */
+const pieceWeight = (piece: Piece) =>
+  "points" in piece
+    ? piece.points.vertices.length
+    : "line" in piece
+      ? piece.end - piece.start
+      : piece.area.reduce((sum, ring) => sum + ring.vertices.length, 0);
+
+/**
+ * The piece's planar buffer: every point within `distance` of it, its arcs
+ * within `tolerance` inside the distance. A polygon's area is the area
+ * itself, which its rings' pieces then widen.
+ */
+function bufferPiece(piece: Piece, distance: number, tolerance: number): PathsD {
+  const offset = (paths: PathsD) =>
+    inflatePathsD(paths, distance, JoinType.Round, EndType.Round, 2, PLANAR_PRECISION, tolerance);
+  if ("points" in piece) return offset(piece.points.path().map((point) => [point]));
+  if ("line" in piece) return offset([piece.line.path(piece.start, piece.end)]);
+  // With the outer ring counterclockwise and holes clockwise, overlapping
+  // polygons add up and holes cut out.
+  return unionD(
+    piece.area.map((ring, index) => {
+      const path = ring.path();
+      return (index === 0) === signedArea(path) < 0 ? path.reverse() : path;
+    }),
+    FillRule.NonZero,
+    PLANAR_PRECISION,
+  );
+}
+
+/** The pieces' planar buffer (see bufferPiece), joined two by two. */
+function planarBuffer(pieces: Piece[], distance: number, tolerance: number): PathsD {
+  return unionAll(pieces.map((piece) => bufferPiece(piece, distance, tolerance)));
 }
 
 /**
@@ -282,17 +379,16 @@ function projectedBuffer(
   maxEdge = Infinity,
 ): Position[][][] {
   const planarError = (distance * PLANAR_SHORTFALL) / 2;
-  const project = (line: Position[]) =>
-    densifyDrawn(line, MAX_PROJECTED_SEGMENT).map((position) => projection.forward(position));
   const buffered = planarBuffer(
-    {
-      points: shapes.points.map((point) => projection.forward(point)),
-      lines: shapes.lines.map(project),
-      polygons: shapes.polygons.map((rings) => rings.map(project)),
-    },
+    planarPieces(shapes, projection),
     distance + planarError,
     2 * planarError,
   );
+  return unprojected(buffered, projection, maxEdge);
+}
+
+/** A planar buffer back in latitude and longitude, as MultiPolygon coordinates. */
+function unprojected(buffered: PathsD, projection: Projection, maxEdge = Infinity) {
   // Clipper runs outer rings counterclockwise, ringsToMultiPolygon takes
   // them clockwise, as ArcGIS ran them.
   const rings = buffered.map((path) => {
@@ -483,8 +579,16 @@ function geodesicBuffer(shapes: Shapes, distance: number, maxDeviation: number):
     : union.geometry.coordinates;
 }
 
-/** Pure geometry implementation: safe to import in a worker or a non-browser runtime. */
-export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
+interface PreparedBuffer {
+  shapes: Shapes;
+  meters: number;
+  deviation: number;
+  /** A local projection the buffer can be drawn in, if any. */
+  projection?: Projection;
+}
+
+/** What a buffer request asks to buffer, and how; undefined for nothing. */
+function prepareBuffer(request: BufferRequest): PreparedBuffer | undefined {
   let features = request.geometry.features;
   const unit = request.kind === "radius" ? request.unit : "miles";
   let distance: number;
@@ -511,7 +615,7 @@ export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
   }
   const shapes = shapesOf(geometriesOf(features));
   if (!shapes.points.length && !shapes.lines.length && !shapes.polygons.length) {
-    return turf.multiPolygon([]);
+    return undefined;
   }
   const meters = turf.convertLength(distance, unit, "meters");
   const deviation = turf.convertLength(maxDeviation, unit, "meters");
@@ -521,9 +625,103 @@ export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
     deviation,
     request.kind === "radius" ? request.origin : undefined,
   );
-  return turf.multiPolygon(
-    projection
-      ? projectedBuffer(shapes, projection, meters)
-      : geodesicBuffer(shapes, meters, deviation),
-  );
+  return { shapes, meters, deviation, projection };
+}
+
+/** Pure geometry implementation: safe to import in a worker or a non-browser runtime. */
+export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
+  const prepared = prepareBuffer(request);
+  let buffer: Feature<MultiPolygon>;
+  if (!prepared) {
+    buffer = turf.multiPolygon([]);
+  } else {
+    const { shapes, meters, deviation, projection } = prepared;
+    buffer = turf.multiPolygon(
+      projection
+        ? projectedBuffer(shapes, projection, meters)
+        : geodesicBuffer(shapes, meters, deviation),
+    );
+  }
+  if (request.keep !== undefined) keepGeometry(request.keep, buffer);
+  return buffer;
+}
+
+/**
+ * A share of a large buffer, for one of several workers: `part` of `parts`
+ * shares of its planar pieces, about equal in work. bufferMerge puts the
+ * shares together. A buffer drawn without a local projection is not shared
+ * out: the first part draws it whole.
+ */
+export interface BufferPartRequest {
+  kind: "bufferPart";
+  request: BufferRequest;
+  part: number;
+  parts: number;
+}
+
+/** A share's planar buffer, a ring per array of x, y pairs; or the whole buffer. */
+export type BufferPart =
+  | { center: [number, number]; rings: Float64Array[] }
+  | { whole: Feature<MultiPolygon> }
+  | { empty: true };
+
+export function calculateBufferPart({ request, part, parts }: BufferPartRequest): BufferPart {
+  const prepared = prepareBuffer(request);
+  if (!prepared) return { empty: true };
+  const { shapes, meters, deviation, projection } = prepared;
+  if (!projection) {
+    return part === 0
+      ? { whole: turf.multiPolygon(geodesicBuffer(shapes, meters, deviation)) }
+      : { empty: true };
+  }
+  const pieces = spatialOrder(planarPieces(shapes, projection));
+  const weights = pieces.map(pieceWeight);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  // Contiguous shares, so each one's pieces lie close together and the
+  // shares overlap little.
+  const mine: Piece[] = [];
+  let before = 0;
+  pieces.forEach((piece, index) => {
+    if (Math.min(parts - 1, Math.floor((before / total) * parts)) === part) mine.push(piece);
+    before += weights[index];
+  });
+  const planarError = (meters * PLANAR_SHORTFALL) / 2;
+  const buffered = planarBuffer(mine, meters + planarError, 2 * planarError);
+  return {
+    center: projection.center,
+    rings: buffered.map((path) => {
+      const ring = new Float64Array(2 * path.length);
+      path.forEach(({ x, y }, i) => ring.set([x, y], 2 * i));
+      return ring;
+    }),
+  };
+}
+
+/** Puts together a buffer's shares (see BufferPartRequest). */
+export interface BufferMergeRequest {
+  kind: "bufferMerge";
+  parts: BufferPart[];
+  /** Keeps the buffer in the worker under this key (see keepGeometry). */
+  keep?: string;
+}
+
+export function calculateBufferMerge({ parts, keep }: BufferMergeRequest): Feature<MultiPolygon> {
+  const buffer = mergedBuffer(parts);
+  if (keep !== undefined) keepGeometry(keep, buffer);
+  return buffer;
+}
+
+function mergedBuffer(parts: BufferPart[]): Feature<MultiPolygon> {
+  const whole = parts.find((part) => "whole" in part);
+  if (whole) return whole.whole;
+  const shares = parts.filter((part) => "rings" in part);
+  if (!shares.length) return turf.multiPolygon([]);
+  const toPaths = (rings: Float64Array[]): PathsD =>
+    rings.map((ring) => {
+      const path: PathD = [];
+      for (let i = 0; i < ring.length; i += 2) path.push({ x: ring[i], y: ring[i + 1] });
+      return path;
+    });
+  const buffered = unionAll(shares.map((share) => toPaths(share.rings)));
+  return turf.multiPolygon(unprojected(buffered, azimuthalEquidistant(shares[0].center)));
 }
