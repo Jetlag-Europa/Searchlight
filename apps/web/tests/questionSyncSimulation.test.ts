@@ -1665,7 +1665,9 @@ describe("two players editing questions, at random", () => {
   };
   const timeout = Math.max(60_000, n * 300);
   for (const [also, stand, restores, undo, owned, shared] of [
-    ["", "decisions", false, false, [], []],
+    // 1067, 1073, 1090: a merge's conflict held, of each kind, and one
+    // the player's edit since settles.
+    ["", "decisions", false, false, [], [1067, 1073, 1090]],
     // 1064: a History line whose changes together change nothing.
     [", restoring deleted ones", "restores", true, false, [1064], []],
     // 1085: an Undo whose delete's list has a key the board has neither as
