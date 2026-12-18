@@ -4,13 +4,8 @@ import {
   type ValueErrorIterator,
   ValueErrorType,
 } from "@sinclair/typebox/value";
-import {
-  deriveFeatureQuestionId,
-  type GameDefinition,
-  GameDefinitionSchema,
-  PositionSchema,
-  resolveGameDefinitionId,
-} from "./schema.js";
+import { deriveFeatureQuestionId, resolveGameDefinitionId } from "./ids.js";
+import { type GameDefinition, GameDefinitionSchema, PositionSchema } from "./schema.js";
 
 export interface ValidationIssue {
   path: string;

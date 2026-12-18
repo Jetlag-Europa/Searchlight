@@ -149,6 +149,15 @@ export default defineConfig({
       rolldownOptions: { plugins: [leafletDrawSideEffectImport] },
     },
     build: {
+      rolldownOptions: {
+        treeshake: {
+          // @searchlight/shared does nothing on import, but its package
+          // doesn't say so: without this, a page that uses one helper from
+          // it also gets the TypeBox schema and its validator.
+          moduleSideEffects: (/** @type {string} */ id) =>
+            /[\\/]packages[\\/]shared[\\/]dist[\\/]/.test(id) ? false : undefined,
+        },
+      },
       target: BROWSERS,
       cssTarget: BROWSERS,
     },

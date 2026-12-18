@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deriveFeatureQuestionId, resolveGameDefinitionId, type GameDefinition } from "./schema.js";
+import { deriveFeatureQuestionId, resolveGameDefinitionId } from "./ids.js";
+import type { GameDefinition } from "./schema.js";
 import { validateGameDefinition } from "./validate.js";
 function getSampleDefinition(): GameDefinition {
   return {
