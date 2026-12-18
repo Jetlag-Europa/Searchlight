@@ -95,13 +95,22 @@ export function calculateDistance({ geometry, lat, lng, unit }: DistanceRequest)
 // the projection bends such a line, but split this short each piece stays
 // straight to within centimetres (L² tan φ / 8R).
 const MAX_SEGMENT = 1000;
-/**
- * How far inside the distance a planar buffer's arcs may dip between their
- * vertices, relative to the distance: a quarter of what ArcGIS's 97-vertex
- * circles dipped. Buffers are drawn half that far out, so the outline is
- * within 0.007% of the distance either way (1.2 m at 17 km).
- */
+// A quarter of how far ArcGIS's 97-vertex circles dipped inside the distance.
 const PLANAR_SHORTFALL = (1 - Math.cos(Math.PI / 96)) / 4;
+/**
+ * How a planar buffer draws its arcs: how far they dip between vertices,
+ * the radius they are drawn at, and so how far the outline may stray. Arcs
+ * dip PLANAR_SHORTFALL of the distance and are drawn half that farther out,
+ * so the outline strays 0.007% of the distance either way (1.2 m at 17 km).
+ * Where that is more than the deviation, as for a long radius kept to 3 ft,
+ * they are drawn at the distance and dip inside it, as ArcGIS's did.
+ */
+function arcs(distance: number, deviation: number) {
+  const dip = distance * PLANAR_SHORTFALL;
+  return dip <= deviation
+    ? { dip, radius: distance + dip / 2, error: dip / 2 }
+    : { dip: 0.95 * deviation, radius: distance, error: 0.95 * deviation };
+}
 // Clipper works on projected coordinates in whole centimetres.
 const CM = 100;
 /** Meters to whole centimetres, rounding halves away from zero. */
@@ -134,17 +143,22 @@ function unionAll(parts: Paths64[]): PolyTree64 {
 
 /**
  * The shapes' buffer in the projection, in whole centimetres: every point
- * within `distance` meters, its arcs within the planar shortfall either way.
+ * within `distance` meters, its arcs within the deviation (see arcs).
  */
-function planarBuffer({ lines, polygons }: Shapes, projection: Projection, distance: number) {
-  const half = (distance * PLANAR_SHORTFALL) / 2;
+function planarBuffer(
+  { lines, polygons }: Shapes,
+  projection: Projection,
+  distance: number,
+  deviation: number,
+) {
+  const { dip, radius } = arcs(distance, deviation);
   const project = (line: Position[]): Path64 =>
     densifyDrawn(line, MAX_SEGMENT).map((position) => {
       const [x, y] = projection.forward(position);
       return { x: toCm(x), y: toCm(y) };
     });
   const offset = (paths: Paths64) =>
-    inflatePaths(paths, (distance + half) * CM, JoinType.Round, EndType.Round, 2, 2 * half * CM);
+    inflatePaths(paths, radius * CM, JoinType.Round, EndType.Round, 2, dip * CM);
   const parts: Paths64[] = [];
   let points: Paths64 = [];
   const addLine = (path: Path64) => {
@@ -213,7 +227,7 @@ function maxEdge([, south, , north]: BBox, distance: number, deviation: number):
  * strays no more than `deviation` from the true distance; undefined if there
  * is none. The projection keeps distances from its centre and stretches
  * others by no more than about ρ²/6R² at ρ from it; the planar buffer adds
- * half its shortfall.
+ * its arcs' error.
  */
 function localProjection(
   [west, south, east, north]: BBox,
@@ -235,7 +249,7 @@ function localProjection(
       1.01 +
     distance;
   const stretch = (reach / MIN_RADIUS) ** 2 / 6;
-  if (distance * stretch + (distance * PLANAR_SHORTFALL) / 2 > deviation) return undefined;
+  if (distance * stretch + arcs(distance, deviation).error > deviation) return undefined;
   return azimuthalEquidistant(center);
 }
 
@@ -336,8 +350,7 @@ function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: n
   const budget = 0.75 * deviation;
   const spacing = Math.sqrt(4 * distance * deviation);
   // How far from a projection's centre buffers may reach (see localProjection).
-  const reach =
-    MIN_RADIUS * Math.sqrt((6 * (budget - (distance * PLANAR_SHORTFALL) / 2)) / distance);
+  const reach = MIN_RADIUS * Math.sqrt((6 * (budget - arcs(distance, budget).error)) / distance);
   if (!(reach - distance > 2.02 * MAX_SEGMENT)) {
     lines = lines.flatMap((line) => spaced(line, spacing).map((point) => [point]));
   }
@@ -350,7 +363,7 @@ function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: n
       ({ lines, projection }): MultiPolygon => ({
         type: "MultiPolygon",
         coordinates: unproject(
-          planarBuffer({ lines, polygons: [] }, projection, distance),
+          planarBuffer({ lines, polygons: [] }, projection, distance, budget),
           projection,
           longest,
         ),
@@ -393,7 +406,7 @@ export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
   return turf.multiPolygon(
     projection
       ? unproject(
-          planarBuffer(shapes, projection, meters),
+          planarBuffer(shapes, projection, meters, deviation),
           projection,
           maxEdge(bbox, meters, deviation),
         )

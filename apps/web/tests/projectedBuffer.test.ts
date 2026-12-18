@@ -192,4 +192,15 @@ describe("buffers built in a local projection", () => {
     // ArcGIS's circles strayed up to 4.6 m at this distance.
     expect(worstStray(buffer, toArcGIS(airports), meters)).toBeLessThan(1.3);
   }, 60_000);
+
+  it.each([5, 30, 80])("keeps a %d km radius within 3 ft", async (km) => {
+    const center = turf.featureCollection([turf.point([11.4, 45.8])]);
+    const buffer = await calculateBuffer({
+      kind: "radius",
+      geometry: center,
+      distance: km,
+      unit: "kilometers",
+    });
+    expect(worstStray(buffer, toArcGIS(center), km * 1000)).toBeLessThan(0.3048 * 3);
+  });
 });
