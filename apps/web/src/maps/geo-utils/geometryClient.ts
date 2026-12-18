@@ -1,7 +1,13 @@
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
-import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
+import type {
+  BoundaryTargetRequest,
+  ClipRequest,
+  IntersectRequest,
+  MaskRequest,
+  UnionRequest,
+} from "./clipGeometry";
 import type * as GeometryRequests from "./geometryRequests";
 import type { GeometryRequest } from "./geometryRequests";
 import type { LineRegionRequest } from "./lineVoronoi";
@@ -173,6 +179,8 @@ export function requestGeometry(
   request: UnionRequest,
   options?: RequestOptions,
 ): Promise<GeometryResult>;
+export function requestGeometry(request: IntersectRequest): Promise<GeometryResult>;
+export function requestGeometry(request: MaskRequest): Promise<Feature<Polygon>>;
 export function requestGeometry(
   request: LineRegionRequest,
   options?: RequestOptions,

@@ -3,11 +3,11 @@ import type { Polygon } from "geojson";
 import { expect, it } from "vitest";
 import { holedMask, modifyMapData } from "@/maps/geo-utils/operators";
 
-it("fully shades a map with no remaining area", () => {
+it("fully shades a map with no remaining area", async () => {
   const empty = turf.featureCollection<Polygon>([]);
-  const mask = holedMask(empty);
+  const mask = await holedMask(empty);
   expect(turf.booleanPointInPolygon(turf.point([4.5, 51.9]), mask!)).toBe(true);
-  expect(holedMask(mask!)).toBeNull();
+  expect(await holedMask(mask!)).toBeNull();
 });
 
 it("keeps empty areas empty and distinguishes including from excluding an empty constraint", async () => {
