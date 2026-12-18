@@ -34,6 +34,13 @@ export function authRetryDelay(failures: number): number {
   return Math.min(RETRY_MIN_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS);
 }
 
+let lastVerified: MeResponse | undefined;
+
+/** The answer of the /me check that last verified the login (see watchAuth). */
+export function verifiedMe(): MeResponse | undefined {
+  return lastVerified;
+}
+
 interface AuthHandlers {
   signedIn: (data: MeResponse) => void;
   signedOut: () => void;
@@ -92,6 +99,7 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
       handlers.unreachable();
       retryTimer = setTimeout(() => void check(), delay);
     } else {
+      lastVerified = data;
       handlers.signedIn(data);
     }
   };
