@@ -208,19 +208,30 @@ export function regionLines(region: Region): FeatureCollection<LineString> {
  * border two neighbours share is buffered once instead of twice.
  */
 export function borderNetwork(regions: Region[]): Feature<MultiLineString> {
-  const key = (a: Position, b: Position) => {
-    const p = `${a[0]},${a[1]}`;
-    const q = `${b[0]},${b[1]}`;
-    return p < q ? `${p} ${q}` : `${q} ${p}`;
+  // Vertices are told apart as they print, and an edge by its ends' numbers
+  // whichever way it runs: one string per vertex rather than per edge.
+  const vertices = new Map<string, number>();
+  const vertex = ([x, y]: Position) => {
+    const name = `${x},${y}`;
+    let number = vertices.get(name);
+    if (number === undefined) vertices.set(name, (number = vertices.size));
+    return number;
   };
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   const paths: Position[][] = [];
   for (const region of regions) {
-    for (const line of regionLines(region).features) {
-      const ring = line.geometry.coordinates;
+    const polygons =
+      region.geometry.type === "Polygon"
+        ? [region.geometry.coordinates]
+        : region.geometry.coordinates;
+    // The rings in regionLines' order.
+    for (const ring of polygons.flat()) {
       let path: Position[] = [];
+      let from = ring.length ? vertex(ring[0]) : 0;
       for (let i = 0; i + 1 < ring.length; i++) {
-        const edge = key(ring[i], ring[i + 1]);
+        const to = vertex(ring[i + 1]);
+        const edge = from < to ? from * 2 ** 26 + to : to * 2 ** 26 + from;
+        from = to;
         if (seen.has(edge)) {
           if (path.length > 1) paths.push(path);
           path = [];

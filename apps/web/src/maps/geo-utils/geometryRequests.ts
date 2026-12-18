@@ -14,7 +14,13 @@ import {
   type RemoveRegionOverlapsRequest,
 } from "./regionOverlaps";
 import { calculateVoronoiCell, type VoronoiCellRequest } from "./voronoiCell";
+import { warmUp } from "./warmUp";
 import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
+
+/** Has a fresh worker compile its code ahead of the map's requests. */
+export interface WarmUpRequest {
+  kind: "warmUp";
+}
 
 /** Everything the geometry worker can be asked to work out. */
 export type GeometryRequest =
@@ -27,7 +33,8 @@ export type GeometryRequest =
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
   | UnionRequest
-  | VoronoiCellRequest;
+  | VoronoiCellRequest
+  | WarmUpRequest;
 
 /**
  * Works out a request, as the geometry worker does. The unit tests, which
@@ -53,6 +60,8 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return removeRegionOverlaps(request);
     case "distance":
       return calculateDistance(request);
+    case "warmUp":
+      return warmUp();
     default:
       return calculateBuffer(request);
   }

@@ -132,10 +132,58 @@ export async function survivingZoneIndexes(
   known?: { scale: number; circles: StationCircle[] },
 ): Promise<number[] | undefined> {
   const count = compiled.hidingZones.stations?.length ?? 0;
-  let surviving = Array.from({ length: count }, (_, index) => index);
-  if (count === 0 || answered.length === 0) return surviving;
+  if (count === 0 || answered.length === 0) {
+    return Array.from({ length: count }, (_, index) => index);
+  }
   if (answered.some(({ region }) => !region)) return [];
+  // The zone list and every answer split's card ask about the same regions
+  // after each refresh: they share one count.
+  let shared = survivors.find(
+    (entry) =>
+      entry.compiled === compiled &&
+      entry.filterZones === filterZones &&
+      entry.answered.length === answered.length &&
+      entry.answered.every(
+        ({ region, zoneScale }, index) =>
+          region === answered[index].region && zoneScale === (answered[index].zoneScale ?? 1),
+      ),
+  );
+  if (!shared) {
+    shared = {
+      compiled,
+      filterZones,
+      answered: answered.map(({ region, zoneScale = 1 }) => ({ region, zoneScale })),
+      surviving: countSurvivors(compiled, answered, filterZones, known),
+    };
+    const entry = shared;
+    survivors.unshift(entry);
+    if (survivors.length > SURVIVOR_COUNTS) survivors.pop();
+    entry.surviving.catch(() => {
+      const index = survivors.indexOf(entry);
+      if (index >= 0) survivors.splice(index, 1);
+    });
+  }
+  const surviving = await shared.surviving;
+  return isCurrent() ? [...surviving] : undefined;
+}
 
+// The last few counts: the map's, and those planning mode's cards ask for.
+const SURVIVOR_COUNTS = 4;
+const survivors: {
+  compiled: object;
+  filterZones: FilterZones;
+  answered: { region: unknown; zoneScale: number }[];
+  surviving: Promise<number[]>;
+}[] = [];
+
+async function countSurvivors(
+  compiled: Pick<CompiledGame, "hidingZones">,
+  answered: readonly AnsweredRegion[],
+  filterZones: FilterZones,
+  known?: { scale: number; circles: StationCircle[] },
+): Promise<number[]> {
+  const count = compiled.hidingZones.stations?.length ?? 0;
+  let surviving = Array.from({ length: count }, (_, index) => index);
   const regionsByScale = new Map<number, FeatureCollection<Polygon | MultiPolygon>[]>();
   for (const { region, zoneScale = 1 } of answered) {
     const regions = regionsByScale.get(zoneScale) ?? [];
@@ -150,7 +198,6 @@ export async function survivingZoneIndexes(
       surviving.map((index) => circles[index]),
       regions,
     );
-    if (!isCurrent()) return undefined;
     surviving = kept.map((index) => surviving[index]);
     if (surviving.length === 0) break;
   }

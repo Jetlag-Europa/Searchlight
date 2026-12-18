@@ -143,12 +143,19 @@ function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
 
 /**
  * Starts the geometry workers, so that loading their code overlaps with
- * loading the game rather than delaying its first map.
+ * loading the game rather than delaying its first map. Each one first runs
+ * a little made-up work, so its code is compiled by the time the map's
+ * requests arrive.
  */
 export function prewarmGeometry(): void {
   if (onThisThread || typeof Worker === "undefined") return;
   pool.forEach((pooled, slot) => {
-    if (!pooled) startWorker(slot);
+    if (pooled) return;
+    pooled = startWorker(slot);
+    const id = ++nextId;
+    // Nothing waits for it, and a worker that fails it is replaced anyway.
+    pooled.pending.set(id, { resolve: () => {}, reject: () => {} });
+    pooled.worker.postMessage({ id, request: { kind: "warmUp" } });
   });
 }
 

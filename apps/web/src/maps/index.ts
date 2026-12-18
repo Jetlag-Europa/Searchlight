@@ -140,9 +140,11 @@ async function hiderifyCompiledQuestion(
       if (!targets?.features.length) return Infinity;
       return arcDistanceToPoint(targets, lat, lng, "miles");
     };
-    data.hiderCloser =
-      (await distance(hiderPos.latitude, hiderPos.longitude)) <
-      (await distance(data.lat, data.lng));
+    const [hider, seeker] = await Promise.all([
+      distance(hiderPos.latitude, hiderPos.longitude),
+      distance(data.lat, data.lng),
+    ]);
+    data.hiderCloser = hider < seeker;
   } else if (questionDef.family === "tentacle") {
     if (!hasTentacleRadius(data)) return;
     // Answer from the circle and sites the map is clipped with.

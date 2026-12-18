@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Message = { id: number; request: { kind: string; tag: string }; supersede?: string };
+type Message = { id: number; request: { kind: string; tag?: string }; supersede?: string };
 
 class FakeWorker {
   static started: FakeWorker[] = [];
@@ -110,6 +110,9 @@ describe("geometry worker pool", () => {
     const { prewarmGeometry } = await loadClient();
     prewarmGeometry();
     prewarmGeometry();
-    expect(FakeWorker.started).toHaveLength(3);
+    // Each compiles its code on made-up work first.
+    expect(
+      FakeWorker.started.map(({ received }) => received.map(({ request }) => request.kind)),
+    ).toEqual([["warmUp"], ["warmUp"], ["warmUp"]]);
   });
 });
