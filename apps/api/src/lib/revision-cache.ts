@@ -62,7 +62,7 @@ export class RevisionCache {
 // About 90 of the largest games (Randstad: 4.9 MB of JSON, 0.7 MB brotli'd).
 export const revisionCache = new RevisionCache(64 * 1024 * 1024);
 
-// br (or *) listed without q=0, and no x-no-compression (as the plugin).
+// br listed without q=0, and no x-no-compression. (The plugin answers * with gzip.)
 function acceptsBrotli(req: FastifyRequest): boolean {
   if (req.headers["x-no-compression"] !== undefined) return false;
   return (req.headers["accept-encoding"] ?? "").split(",").some((part) => {
@@ -70,6 +70,6 @@ function acceptsBrotli(req: FastifyRequest): boolean {
       .toLowerCase()
       .split(";")
       .map((s) => s.trim());
-    return (name === "br" || name === "*") && !params.some((p) => /^q=0(\.0*)?$/.test(p));
+    return name === "br" && !params.some((p) => /^q=0(\.0*)?$/.test(p));
   });
 }

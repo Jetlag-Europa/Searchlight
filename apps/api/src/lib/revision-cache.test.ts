@@ -27,11 +27,13 @@ describe("RevisionCache", () => {
 
     expect(brotliDecompressSync(cache.get(br, "a")!).toString()).toBe(json(0));
     expect(cache.get(br, "b")).toBeUndefined();
-    expect(cache.get(req({ "accept-encoding": "*" }), "a")).toBeDefined();
     for (const headers of [
       {},
       { "accept-encoding": "gzip, deflate" },
       { "accept-encoding": "gzip, br;q=0" },
+      // @fastify/compress answers * with gzip.
+      { "accept-encoding": "*" },
+      { "accept-encoding": "gzip, br;q=0, *;q=0.5" },
       { "accept-encoding": "br", "x-no-compression": "1" },
     ] as Record<string, string>[]) {
       expect(cache.get(req(headers), "a"), JSON.stringify(headers)).toBeUndefined();
