@@ -1,729 +1,267 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import Fastify, { type FastifyInstance } from "fastify";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
 vi.mock("../lib/discord-client.js", () => ({
-  discord: {
-    getGuildMember: vi.fn().mockResolvedValue(null),
-  },
+  discord: { getGuildMember: vi.fn().mockResolvedValue(null) },
 }));
-import fastifyCookie from "@fastify/cookie";
-import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
+
+import type { FastifyInstance } from "fastify";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import { CASUAL_SERVER_ID } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
 import { discord } from "../lib/discord-client.js";
 import { registerCompression } from "../lib/compression.js";
+import {
+  addRevision,
+  buildApp,
+  cacheMembership,
+  cleanup,
+  createGame,
+  createServer,
+  createSession,
+  gameFile,
+  grantRole,
+  onlyServers,
+  signIn,
+} from "../test/helpers.js";
+import { expectStatuses, sender, type Send } from "../test/A2-helpers.js";
 import { gameImportRoutes } from "./game-imports.js";
 import { sessionRoutes } from "./sessions.js";
 import { linkRoutes } from "./links.js";
 
-// ── Test Constants & IDs ───────────────────────────────────────────────────
+const SERVER_A = "test-imports-server-a";
+const SERVER_B = "test-imports-server-b";
+const GATE_ROLE = "test-imports-gate-role";
+const CREATOR_ROLE = "test-imports-creator-role";
+const MEMBER = "test-imports-member"; // in server A, with the gate role
+const NO_ROLE = "test-imports-norole"; // in server A, without it
+const NONMEMBER = "test-imports-nonmember"; // in no server
+const CREATOR = "test-imports-creator"; // games.create on server A
+const KEY_PREFIX = "test-imports-";
+const GAME_A_KEY = `${KEY_PREFIX}a`;
 
-const TEST_SERVER_A = "test-server-imports-a";
-const TEST_SERVER_B = "test-server-imports-b";
-const ROLE_GATE_ID = "test-role-gate-123";
-const ROLE_GAME_CREATOR_ID = "test-role-game-creator";
+const file = (serverId: string, id = `${KEY_PREFIX}new`) =>
+  gameFile({ id, name: "Imported Game", serverId });
+const clean = () =>
+  cleanup({
+    users: [MEMBER, NO_ROLE, NONMEMBER, CREATOR],
+    servers: [SERVER_A, SERVER_B],
+    games: { gameKey: { startsWith: KEY_PREFIX } },
+  });
+const json = { "content-type": "application/json" };
 
-const USER_MEMBER = "test-user-imports-member";
-const USER_NO_ROLE = "test-user-imports-norole";
-const USER_NONMEMBER = "test-user-imports-nonmember";
-const USER_CREATOR = "test-user-imports-creator";
-
-const AUTH_MEMBER = "test-auth-imports-member";
-const AUTH_NO_ROLE = "test-auth-imports-norole";
-const AUTH_NONMEMBER = "test-auth-imports-nonmember";
-const AUTH_CREATOR = "test-auth-imports-creator";
-
-const GAME_A_KEY = "test-game-imports-a";
-const GAME_NO_DEF_KEY = "test-game-imports-nodef";
-const GAME_UNICODE_KEY = "test-game-imports-東京";
-const GAME_OWNER_KEY = "test-game-imports-owner";
-const GAME_LARGE_KEY = "test-game-imports-large";
-const GAME_MISSING_KEY = "test-game-imports-missing";
-
-const FIXTURE_USERS = [USER_MEMBER, USER_NO_ROLE, USER_NONMEMBER, USER_CREATOR];
-const FIXTURE_AUTHS = [AUTH_MEMBER, AUTH_NO_ROLE, AUTH_NONMEMBER, AUTH_CREATOR];
-const FIXTURE_GAMES = [
-  GAME_A_KEY,
-  GAME_NO_DEF_KEY,
-  GAME_UNICODE_KEY,
-  GAME_OWNER_KEY,
-  GAME_LARGE_KEY,
-  GAME_MISSING_KEY,
-];
-const FIXTURE_SERVERS = [TEST_SERVER_A, TEST_SERVER_B];
-
-async function buildTestApp(): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false }).withTypeProvider<TypeBoxTypeProvider>();
-  await app.register(fastifyCookie, {
-    secret: process.env["SESSION_COOKIE_SECRET"] ?? "test-secret-at-least-32-chars-long",
-  });
-  await registerCompression(app);
-  await app.register(gameImportRoutes, { prefix: "/games" });
-  await app.register(sessionRoutes, { prefix: "/sessions" });
-  await app.register(linkRoutes, { prefix: "/links" });
-  await app.ready();
-  return app;
-}
-
-function signedCookie(app: FastifyInstance, sessionToken: string): string {
-  return `session=${app.signCookie(sessionToken)}`;
-}
-
-function importableDefinition(serverId: string) {
-  return {
-    id: "test-game-imports-new",
-    name: "Imported Game",
-    serverId,
-    map: {
-      center: [0.5, 0.5],
-      playArea: {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            geometry: {
-              type: "Polygon",
-              coordinates: [
-                [
-                  [0, 0],
-                  [1, 0],
-                  [1, 1],
-                  [0, 1],
-                  [0, 0],
-                ],
-              ],
-            },
-          },
-        ],
-      },
-    },
-    hidingZones: {
-      features: {
-        type: "FeatureCollection",
-        features: [
-          { type: "Feature", geometry: { type: "Point", coordinates: [0.5, 0.5] } } as object,
-        ],
-      },
-    },
-  };
-}
-
-async function cleanupFixtures(): Promise<void> {
-  await prisma.serverMembershipCache.deleteMany({
-    where: { userId: { in: FIXTURE_USERS } },
-  });
-  await prisma.authSession.deleteMany({
-    where: { id: { in: FIXTURE_AUTHS } },
-  });
-  await prisma.sessionQuestion.deleteMany({
-    where: { session: { creatorId: { in: FIXTURE_USERS } } },
-  });
-
-  const fixtureSessions = await prisma.gameSession.findMany({
-    where: { creatorId: { in: FIXTURE_USERS } },
-    select: { id: true },
-  });
-  const fixtureSessionIds = fixtureSessions.map((s) => s.id);
-
-  if (fixtureSessionIds.length > 0) {
-    await prisma.linkSnapshot.deleteMany({
-      where: { link: { sessionId: { in: fixtureSessionIds } } },
-    });
-  }
-
-  await prisma.sessionLink.deleteMany({
-    where: { createdById: { in: FIXTURE_USERS } },
-  });
-  await prisma.sessionParticipant.deleteMany({
-    where: { userId: { in: FIXTURE_USERS } },
-  });
-  await prisma.gameSession.deleteMany({
-    where: { creatorId: { in: FIXTURE_USERS } },
-  });
-  await prisma.gameRevision.deleteMany({
-    where: { game: { gameKey: { in: FIXTURE_GAMES } } },
-  });
-  await prisma.game.deleteMany({
-    where: { gameKey: { in: FIXTURE_GAMES } },
-  });
-  await prisma.rolePermission.deleteMany({
-    where: { serverId: { in: FIXTURE_SERVERS } },
-  });
-  await prisma.server.deleteMany({
-    where: { id: { in: FIXTURE_SERVERS } },
-  });
-  await prisma.user.deleteMany({
-    where: { discordId: { in: FIXTURE_USERS } },
-  });
-}
-
-describe("Game Definition Access & Revision Security", () => {
+describe("game imports and definition access", () => {
   let app: FastifyInstance;
-  let gameAId: string;
-  let gameARev1Id: string;
-  let gameARev2Id: string;
-  let gameNoDefId: string;
+  let send: Send;
+  let gameA: Awaited<ReturnType<typeof createGame>>;
+  let rev1Id: string;
+  let rev2Id: string;
   let sharedSessionId: string;
+  const importAs = (user: string | undefined, payload: unknown, query = "?dryRun=true") =>
+    send("POST", `/games/import${query}`, user, payload as object);
 
   beforeAll(async () => {
-    app = await buildTestApp();
+    await clean();
+    app = await buildApp(
+      { "/games": gameImportRoutes, "/sessions": sessionRoutes, "/links": linkRoutes },
+      registerCompression,
+    );
+    send = sender(app, await signIn(app, [MEMBER, NO_ROLE, NONMEMBER, CREATOR]));
+    // Imports ask about every registered server: only this file's are its to cache memberships on.
+    onlyServers([SERVER_A, SERVER_B]);
+    await createServer(SERVER_A);
+    await createServer(SERVER_B);
+    await cacheMembership(MEMBER, SERVER_A, { roles: [GATE_ROLE] });
+    await cacheMembership(NO_ROLE, SERVER_A);
+    await cacheMembership(CREATOR, SERVER_A, { roles: [CREATOR_ROLE] });
+    await grantRole(SERVER_A, CREATOR_ROLE, ["games.create"]);
 
-    // Clean previous test fixtures with strictly scoped IDs
-    await cleanupFixtures();
-    // Imports ask about every registered server (isMemberOfSomeServer): only
-    // this file's are its to cache memberships on.
-    const findServers = prisma.server.findMany.bind(prisma.server);
-    vi.spyOn(prisma.server, "findMany").mockImplementation(((args: { where?: object }) =>
-      findServers({
-        ...args,
-        where: { AND: [args?.where ?? {}, { id: { in: FIXTURE_SERVERS } }] },
-      })) as never);
-
-    // Create servers
-    await prisma.server.createMany({
-      data: [
-        { id: TEST_SERVER_A, name: "Test Server A" },
-        { id: TEST_SERVER_B, name: "Test Server B" },
-      ],
+    // Game A: revisions 1 and 2 (current), both gated on GATE_ROLE.
+    const gated = (name: string) => ({
+      id: GAME_A_KEY,
+      name,
+      serverId: SERVER_A,
+      visibility: { kind: "discord-role", guildId: SERVER_A, roleId: GATE_ROLE },
     });
-
-    // Create users & auth sessions
-    await prisma.user.createMany({
-      data: [
-        {
-          discordId: USER_MEMBER,
-          username: "member",
-          displayName: "Server Member",
-          avatarUrl: "https://example.com/avatar1.png",
-          discordAccessToken: "tok1",
-          discordRefreshToken: "ref1",
-          discordTokenExpiresAt: new Date(Date.now() + 86_400_000),
-        },
-        {
-          discordId: USER_NO_ROLE,
-          username: "norole",
-          displayName: "Member Without Role",
-          avatarUrl: "https://example.com/avatar4.png",
-          discordAccessToken: "tok4",
-          discordRefreshToken: "ref4",
-          discordTokenExpiresAt: new Date(Date.now() + 86_400_000),
-        },
-        {
-          discordId: USER_NONMEMBER,
-          username: "nonmember",
-          displayName: "External User",
-          avatarUrl: "https://example.com/avatar2.png",
-          discordAccessToken: "tok2",
-          discordRefreshToken: "ref2",
-          discordTokenExpiresAt: new Date(Date.now() + 86_400_000),
-        },
-        {
-          discordId: USER_CREATOR,
-          username: "creator",
-          displayName: "Game Creator",
-          avatarUrl: "https://example.com/avatar3.png",
-          discordAccessToken: "tok3",
-          discordRefreshToken: "ref3",
-          discordTokenExpiresAt: new Date(Date.now() + 86_400_000),
-        },
-      ],
-    });
-
-    await prisma.authSession.createMany({
-      data: [
-        { id: AUTH_MEMBER, userId: USER_MEMBER, expiresAt: new Date(Date.now() + 86_400_000) },
-        { id: AUTH_NO_ROLE, userId: USER_NO_ROLE, expiresAt: new Date(Date.now() + 86_400_000) },
-        {
-          id: AUTH_NONMEMBER,
-          userId: USER_NONMEMBER,
-          expiresAt: new Date(Date.now() + 86_400_000),
-        },
-        { id: AUTH_CREATOR, userId: USER_CREATOR, expiresAt: new Date(Date.now() + 86_400_000) },
-      ],
-    });
-
-    // Seed server membership cache for TEST_SERVER_A
-    await prisma.serverMembershipCache.createMany({
-      data: [
-        {
-          userId: USER_MEMBER,
-          serverId: TEST_SERVER_A,
-          isMember: true,
-          roles: [ROLE_GATE_ID],
-          cachedAt: new Date(),
-        },
-        {
-          userId: USER_NO_ROLE,
-          serverId: TEST_SERVER_A,
-          isMember: true,
-          roles: [], // In server, but lacks the role gate
-          cachedAt: new Date(),
-        },
-        {
-          userId: USER_CREATOR,
-          serverId: TEST_SERVER_A,
-          isMember: true,
-          roles: [ROLE_GAME_CREATOR_ID],
-          cachedAt: new Date(),
-        },
-      ],
-    });
-    await prisma.rolePermission.create({
-      data: {
-        serverId: TEST_SERVER_A,
-        discordRoleId: ROLE_GAME_CREATOR_ID,
-        permission: "games.create",
-      },
-    });
-
-    // Create Game A with 2 revisions: R1 (role-gated) and R2 (current, role-gated)
-    const gameA = await prisma.game.create({
-      data: {
-        gameKey: GAME_A_KEY,
-        serverId: TEST_SERVER_A,
-        name: "Test Game A",
-        size: "medium",
-      },
-    });
-    gameAId = gameA.id;
-
-    const rev1 = await prisma.gameRevision.create({
-      data: {
-        gameId: gameA.id,
-        revision: 1,
-        checksum: "test-rev1-checksum",
-        definition: {
-          id: GAME_A_KEY,
-          name: "Test Game A",
-          serverId: TEST_SERVER_A,
-          visibility: {
-            kind: "discord-role",
-            guildId: TEST_SERVER_A,
-            roleId: ROLE_GATE_ID,
-          },
-        },
-      },
-    });
-    gameARev1Id = rev1.id;
-
-    const rev2 = await prisma.gameRevision.create({
-      data: {
-        gameId: gameA.id,
-        revision: 2,
-        checksum: "test-rev2-checksum",
-        definition: {
-          id: GAME_A_KEY,
-          name: "Test Game A v2",
-          serverId: TEST_SERVER_A,
-          visibility: {
-            kind: "discord-role",
-            guildId: TEST_SERVER_A,
-            roleId: ROLE_GATE_ID,
-          },
-        },
-      },
-    });
-    gameARev2Id = rev2.id;
-
-    await prisma.game.update({
-      where: { id: gameA.id },
-      data: { currentRevisionId: rev2.id },
-    });
-
-    // Create a revisionless game (no DB definition)
-    const gameNoDef = await prisma.game.create({
-      data: {
-        gameKey: GAME_NO_DEF_KEY,
-        serverId: TEST_SERVER_A,
-        name: "Game Without Definition",
-        size: "medium",
-      },
-    });
-    gameNoDefId = gameNoDef.id;
-
-    // Create a shared session where USER_NONMEMBER is a participant
-    const session = await prisma.gameSession.create({
-      data: {
-        gameId: gameA.id,
-        serverId: TEST_SERVER_A,
-        creatorId: USER_CREATOR,
-        name: "Shared Session",
-        visibility: "shared",
-        gameRevisionId: rev1.id,
-      },
+    gameA = await createGame({ serverId: SERVER_A, gameKey: GAME_A_KEY, definition: gated("A") });
+    rev1Id = gameA.currentRevisionId;
+    rev2Id = (await addRevision(gameA.id, gated("A v2"))).id;
+    // Shared with NONMEMBER, pinned to revision 1.
+    const session = await createSession({ ...gameA, currentRevisionId: rev1Id }, CREATOR, {
+      visibility: "shared",
+      participants: { [NONMEMBER]: "member" },
     });
     sharedSessionId = session.id;
-
-    await prisma.sessionParticipant.create({
-      data: {
-        sessionId: session.id,
-        userId: USER_NONMEMBER,
-        role: "member",
-        acceptedAt: new Date(),
-      },
-    });
   });
 
   afterAll(async () => {
-    await cleanupFixtures();
-    await app.close();
+    vi.restoreAllMocks();
+    await app?.close();
+    await clean();
   });
 
-  describe("POST /games/import authentication and limits", () => {
-    test("accepts bodies larger than Fastify's 1 MiB default", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { "content-type": "application/json" },
-        payload: JSON.stringify({ padding: "x".repeat(8 * 1024 * 1024) }),
-      });
-      // Reaches the auth check instead of being rejected as 413 by the body parser.
-      expect(res.statusCode).toBe(401);
-    });
-
-    test("authenticates before parsing the body", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { "content-type": "application/json" },
-        payload: "{ not json",
-      });
-      expect(res.statusCode).toBe(401);
-    });
-
-    test("rejects users who aren't in any server before parsing the body", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_NONMEMBER), "content-type": "application/json" },
-        payload: "{ not json",
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({
+  describe("POST /games/import", () => {
+    test("checks the login and that the caller is in some server before reading the body, which may be up to 10 MiB", async () => {
+      // Bigger than Fastify's 1 MiB default: reaches the auth check, not a 413.
+      const big = JSON.stringify({ padding: "x".repeat(8 * 1024 * 1024) });
+      const anonymous = await send("POST", "/games/import?dryRun=true", undefined, big, json);
+      expect(anonymous.statusCode).toBe(401);
+      const broken = (user?: string) =>
+        send("POST", "/games/import?dryRun=true", user, "{ not json", json);
+      expect((await broken()).statusCode).toBe(401);
+      const outsider = await broken(NONMEMBER);
+      expect(outsider.statusCode).toBe(403);
+      expect(outsider.json()).toMatchObject({
         code: "FORBIDDEN",
         message: "To upload games, join one of the JetLag Discord servers that use Searchlight.",
       });
-    });
+      expect((await broken(CREATOR)).statusCode).toBe(400);
 
-    test("parses the body of a user who can import on some server", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_CREATOR), "content-type": "application/json" },
-        payload: "{ not json",
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    test("refuses a body over 10 MiB with 413", async () => {
+      // `{"padding":""}` is 14 bytes.
+      const padded = (bytes: number) => JSON.stringify({ padding: "x".repeat(bytes - 14) });
       const post = (bytes: number) =>
-        app.inject({
-          method: "POST",
-          url: "/games/import?dryRun=true",
-          headers: { cookie: signedCookie(app, AUTH_CREATOR), "content-type": "application/json" },
-          // `{"padding":""}` is 14 bytes.
-          payload: JSON.stringify({ padding: "x".repeat(bytes - 14) }),
-        });
+        send("POST", "/games/import?dryRun=true", CREATOR, padded(bytes), json);
       expect((await post(10 * 1024 * 1024)).statusCode).toBe(400);
       expect((await post(10 * 1024 * 1024 + 1)).statusCode).toBe(413);
     });
 
-    test("rejects callers without import permission on the target server before validating", async () => {
-      // USER_CREATOR may import on server A only.
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-        payload: { ...importableDefinition(TEST_SERVER_B), map: "invalid" },
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().errors).toBeUndefined();
+    test("refuses a server the caller can't import on before validating, and an unregistered one as SERVER_NOT_FOUND", async () => {
+      const elsewhere = await importAs(CREATOR, { ...file(SERVER_B), map: "invalid" });
+      expect(elsewhere.statusCode).toBe(403);
+      expect(elsewhere.json().errors).toBeUndefined();
+      const unregistered = await importAs(CREATOR, file("unregistered-server-id"));
+      expect(unregistered.statusCode).toBe(400);
+      expect(unregistered.json().errors[0].code).toBe("SERVER_NOT_FOUND");
     });
 
     test("caps the validation errors it returns", async () => {
-      const def = importableDefinition(TEST_SERVER_A);
-      const openRing = {
-        type: "Polygon",
-        coordinates: [
-          [
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [0, 1],
-          ],
-        ],
-      };
-      def.hidingZones.features.features = Array.from({ length: 150 }, () => ({
-        type: "Feature",
-        geometry: openRing,
-      }));
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-        payload: def,
-      });
+      const def = file(SERVER_A);
+      // The play area's ring, left open.
+      const ring = def.map.playArea.features[0].geometry.coordinates[0].slice(0, -1);
+      const openRing = { type: "Polygon", coordinates: [ring] };
+      def.hidingZones.features.features = Array(150).fill({ type: "Feature", geometry: openRing });
+      const res = await importAs(CREATOR, def);
       expect(res.statusCode).toBe(400);
       expect(res.json().errors).toHaveLength(100);
       expect(res.json().message).toMatch(/150 error/);
     });
 
-    test("reports an unregistered target server as SERVER_NOT_FOUND, not a server error", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-        payload: importableDefinition("unregistered-server-id"),
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json().errors[0].code).toBe("SERVER_NOT_FOUND");
-    });
-
     test("lets a member of some server import to Casual Games, without looking up its id", async () => {
-      await prisma.server.createMany({
-        data: [{ id: "home-games", name: "Casual Games" }],
-        skipDuplicates: true,
-      });
-      const getGuildMember = discord.getGuildMember as unknown as ReturnType<typeof vi.fn>;
-      getGuildMember.mockClear();
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/games/import?dryRun=true",
-        headers: { cookie: signedCookie(app, AUTH_NO_ROLE) },
-        payload: importableDefinition("home-games"),
-      });
-      expect(res.statusCode).toBe(201);
+      await createServer(CASUAL_SERVER_ID, "Casual Games");
+      vi.mocked(discord.getGuildMember).mockClear();
+      expect((await importAs(NO_ROLE, file(CASUAL_SERVER_ID))).statusCode).toBe(201);
       // The virtual server's id is no Discord guild id.
-      expect(getGuildMember).not.toHaveBeenCalledWith(
-        "home-games",
+      expect(discord.getGuildMember).not.toHaveBeenCalledWith(
+        CASUAL_SERVER_ID,
         expect.anything(),
         expect.anything(),
       );
-      getGuildMember.mockReset();
-      getGuildMember.mockResolvedValue(null);
-    });
-
-    test("only accepts a boolean true for body allowUpdate", async () => {
-      const grant = await prisma.rolePermission.create({
-        data: {
-          serverId: TEST_SERVER_A,
-          discordRoleId: ROLE_GAME_CREATOR_ID,
-          permission: "games.edit",
-        },
-      });
-      const def = { ...importableDefinition(TEST_SERVER_A), id: GAME_A_KEY };
-      try {
-        for (const allowUpdate of ["false", 1]) {
-          const res = await app.inject({
-            method: "POST",
-            url: "/games/import?dryRun=true",
-            headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-            payload: { game: def, allowUpdate },
-          });
-          expect(res.statusCode, `allowUpdate=${JSON.stringify(allowUpdate)}`).toBe(409);
-          expect(res.json().code).toBe("GAME_EXISTS");
-        }
-
-        const allowed = await app.inject({
-          method: "POST",
-          url: "/games/import?dryRun=true",
-          headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-          payload: { game: def, allowUpdate: true },
-        });
-        expect(allowed.statusCode, allowed.body).toBe(200);
-        expect(allowed.json().status).toBe("updated");
-      } finally {
-        await prisma.rolePermission.delete({ where: { id: grant.id } });
-      }
     });
 
     test("returns 409 GAME_CHANGED when expectedCurrentRevisionId targets a missing game", async () => {
-      const def = { ...importableDefinition(TEST_SERVER_A), id: GAME_MISSING_KEY };
-      for (const url of [
-        "/games/import?dryRun=true&expectedCurrentRevisionId=rev-gone",
-        "/games/import?expectedCurrentRevisionId=rev-gone",
-      ]) {
-        const res = await app.inject({
-          method: "POST",
-          url,
-          headers: { cookie: signedCookie(app, AUTH_CREATOR) },
-          payload: def,
-        });
-        expect(res.statusCode, url).toBe(409);
-        expect(res.json().code).toBe("GAME_CHANGED");
+      const def = file(SERVER_A, `${KEY_PREFIX}missing`);
+      for (const query of ["?dryRun=true&", "?"]) {
+        const res = await importAs(CREATOR, def, `${query}expectedCurrentRevisionId=rev-gone`);
+        expect([res.statusCode, res.json().code]).toEqual([409, "GAME_CHANGED"]);
       }
-      expect(await prisma.game.findFirst({ where: { gameKey: GAME_MISSING_KEY } })).toBeNull();
+      expect(await prisma.game.count({ where: { gameKey: `${KEY_PREFIX}missing` } })).toBe(0);
+    });
+
+    test("replacing a game (POST /games/:gameId/import) is refused for games.create alone and for those who can't import", async () => {
+      // games.create imports new games; changing an existing one takes games.edit.
+      await expectStatuses(
+        send,
+        [CREATOR, MEMBER, NONMEMBER].map((user) => [
+          "POST",
+          `/games/${gameA.id}/import?dryRun=true`,
+          user,
+          403,
+          file(SERVER_B),
+        ]),
+      );
+    });
+
+    describe("with games.edit", () => {
+      beforeAll(() => grantRole(SERVER_A, CREATOR_ROLE, ["games.edit"]));
+      afterAll(() =>
+        prisma.rolePermission.deleteMany({
+          where: { serverId: SERVER_A, permission: "games.edit" },
+        }),
+      );
+
+      test("replacing previews an update of that game, whatever server the file names", async () => {
+        const res = await send(
+          "POST",
+          `/games/${gameA.id}/import?dryRun=true`,
+          CREATOR,
+          file(SERVER_B),
+        );
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json()).toMatchObject({
+          status: "updated",
+          gameId: gameA.id,
+          gameKey: GAME_A_KEY,
+        });
+      });
+
+      test("only accepts a boolean true for body allowUpdate", async () => {
+        const game = file(SERVER_A, GAME_A_KEY);
+        for (const allowUpdate of ["false", 1]) {
+          const res = await importAs(CREATOR, { game, allowUpdate });
+          expect([res.statusCode, res.json().code], String(allowUpdate)).toEqual([
+            409,
+            "GAME_EXISTS",
+          ]);
+        }
+        const allowed = await importAs(CREATOR, { game, allowUpdate: true });
+        expect([allowed.statusCode, allowed.json().status]).toEqual([200, "updated"]);
+      });
     });
   });
 
-  // ── 1. Definition Access Checks (Review Item 1) ───────────────────────────
-
-  describe("Item 1: Definition access checks & shared-session legitimacy", () => {
-    test("GET /games/:gameId/export returns 401 when anonymous", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export`,
-      });
-      expect(res.statusCode).toBe(401);
+  describe("definition access", () => {
+    test("export and revisions are for members passing the game's role gate; a session shares only its pinned revision", async () => {
+      const game = `/games/${gameA.id}`;
+      const shared = `sessionId=${sharedSessionId}`;
+      // A number is the status; a name means 200 with that definition.
+      const rows: [string, string | undefined, number | string][] = [
+        [`${game}/export`, undefined, 401],
+        [`${game}/export`, NONMEMBER, 403],
+        [`${game}/export?sessionId=invalid-session-id`, NONMEMBER, 403],
+        [`${game}/export`, NO_ROLE, 403],
+        [`${game}/export`, MEMBER, "A v2"],
+        [`${game}/export?${shared}`, NONMEMBER, 403],
+        [`${game}/revisions/1`, undefined, 401],
+        [`${game}/revisions/1`, NO_ROLE, 403],
+        [`${game}/revisions/1`, NONMEMBER, 403],
+        [`${game}/revisions/1`, MEMBER, "A"],
+        [`${game}/revisions/2147483648`, MEMBER, 404],
+        [`${game}/revisions/${rev1Id}`, MEMBER, "A"],
+        [`${game}/revisions/${rev1Id}?${shared}`, NONMEMBER, "A"],
+        [`/games/revisions/${rev2Id}`, undefined, 401],
+        [`/games/revisions/${rev2Id}`, NO_ROLE, 403],
+        [`/games/revisions/${rev2Id}`, MEMBER, "A v2"],
+        [`/games/revisions/${rev1Id}?${shared}`, NONMEMBER, "A"],
+        [`/games/revisions/${rev2Id}?${shared}`, NONMEMBER, 403],
+        [`${game}/revisions/2?${shared}`, NONMEMBER, 403],
+        [`${game}/revisions/${rev2Id}?${shared}`, NONMEMBER, 403],
+      ];
+      const got = [];
+      for (const [url, user] of rows) {
+        const res = await send("GET", url, user);
+        got.push([url, user, res.statusCode === 200 ? res.json().name : res.statusCode]);
+      }
+      expect(got).toEqual(rows);
     });
 
-    test("GET /games/:gameId/export returns 403 for non-member without sessionId", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/export returns 403 for non-member with invalid sessionId", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export?sessionId=invalid-session-id`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/export returns 403 for server member lacking required Discord role", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NO_ROLE),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/export returns 200 for authorized server member with role", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.id).toBe(GAME_A_KEY);
-    });
-
-    test("GET /games/:gameId/export returns 304 for a matching strong or proxy-weakened ETag", async () => {
-      const cookie = signedCookie(app, AUTH_MEMBER);
-      const first = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export`,
-        headers: { cookie },
-      });
-      const etag = first.headers.etag as string;
+    test("export returns 304 for a matching strong or proxy-weakened ETag", async () => {
+      const etag = (await send("GET", `/games/${gameA.id}/export`, MEMBER)).headers.etag as string;
       expect(etag).toMatch(/^".+"$/);
-
       for (const ifNoneMatch of [etag, `W/${etag}`, `"other", W/${etag}`]) {
-        const res = await app.inject({
-          method: "GET",
-          url: `/games/${gameAId}/export`,
-          headers: { cookie, "if-none-match": ifNoneMatch },
+        const res = await send("GET", `/games/${gameA.id}/export`, MEMBER, undefined, {
+          "if-none-match": ifNoneMatch,
         });
         expect(res.statusCode).toBe(304);
       }
-    });
-
-    test("GET /games/:gameId/export returns 403 for external user even with a valid shared sessionId", async () => {
-      // A session shares only its pinned revision, never the current export.
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/export?sessionId=${sharedSessionId}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns 401 for anonymous caller", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/1`,
-      });
-      expect(res.statusCode).toBe(401);
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns 403 for member lacking required Discord role", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/1`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NO_ROLE),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns 403 for non-member without sessionId", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/1`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns revision by integer number for authorized member", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/1`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.name).toBe("Test Game A");
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns 404 for a revision number too large for the column", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/2147483648`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(404);
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns revision by revision UUID for authorized member", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/${gameARev1Id}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.name).toBe("Test Game A");
-    });
-
-    test("GET /games/:gameId/revisions/:revision returns 200 for external user via sessionId query", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameAId}/revisions/${gameARev1Id}?sessionId=${sharedSessionId}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.name).toBe("Test Game A");
     });
 
     test("a revision deleted while it is being read is not found, not an empty 200", async () => {
@@ -733,522 +271,192 @@ describe("Game Definition Access & Revision Security", () => {
         .spyOn(prisma.gameRevision, "findUnique")
         .mockImplementation(((args: { select?: { definition?: boolean } }) =>
           args.select?.definition ? Promise.resolve(null) : findRevision(args as never)) as never);
-      try {
-        for (const url of [`/games/revisions/${gameARev2Id}`, `/games/${gameAId}/revisions/2`]) {
-          const res = await app.inject({
-            method: "GET",
-            url,
-            headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-          });
-          expect(res.statusCode, url).toBe(404);
-        }
-      } finally {
-        spy.mockRestore();
-      }
+      await expectStatuses(send, [
+        ["GET", `/games/revisions/${rev2Id}`, MEMBER, 404],
+        ["GET", `/games/${gameA.id}/revisions/2`, MEMBER, 404],
+      ]);
+      spy.mockRestore();
     });
 
-    test("GET /games/revisions/:revisionId returns 401 for anonymous caller", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/revisions/${gameARev2Id}`,
+    test("a game without a definition in the database has none to export", async () => {
+      const bare = await prisma.game.create({
+        data: { gameKey: `${KEY_PREFIX}nodef`, serverId: SERVER_A, name: "No Definition" },
       });
-      expect(res.statusCode).toBe(401);
+      const res = await send("GET", `/games/${bare.id}/export`, MEMBER);
+      expect([res.statusCode, res.json().error]).toEqual([404, "Game definition not found"]);
+      // Nor sessions.
+      const session = await send("POST", "/sessions", MEMBER, { gameId: bare.id, name: "S" });
+      expect(session.statusCode).toBe(400);
+      expect(session.json().message).toMatch(/revision/i);
     });
-
-    test("GET /games/revisions/:revisionId returns 403 for member lacking required Discord role", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/revisions/${gameARev2Id}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NO_ROLE),
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("GET /games/revisions/:revisionId returns revision directly by UUID for authorized member", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/revisions/${gameARev2Id}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.name).toBe("Test Game A v2");
-    });
-
-    test("GET /games/revisions/:revisionId returns revision directly by UUID for external user via sessionId query", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/revisions/${gameARev1Id}?sessionId=${sharedSessionId}`,
-        headers: {
-          cookie: signedCookie(app, AUTH_NONMEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(200);
-      const data = JSON.parse(res.body);
-      expect(data.name).toBe("Test Game A");
-    });
-
-    test("a sessionId does not grant revisions other than the one the session is pinned to", async () => {
-      // sharedSessionId is pinned to rev1; rev2 is the game's current revision.
-      for (const url of [
-        `/games/revisions/${gameARev2Id}?sessionId=${sharedSessionId}`,
-        `/games/${gameAId}/revisions/2?sessionId=${sharedSessionId}`,
-        `/games/${gameAId}/revisions/${gameARev2Id}?sessionId=${sharedSessionId}`,
-      ]) {
-        const res = await app.inject({
-          method: "GET",
-          url,
-          headers: { cookie: signedCookie(app, AUTH_NONMEMBER) },
-        });
-        expect(res.statusCode, url).toBe(403);
-      }
-    });
-  });
-
-  describe("Game lookup and export file names", () => {
-    async function createGame(data: { id?: string; gameKey: string; name: string }) {
-      const game = await prisma.game.create({
-        data: { ...data, serverId: TEST_SERVER_A, size: "medium" },
-      });
-      const rev = await prisma.gameRevision.create({
-        data: {
-          gameId: game.id,
-          revision: 1,
-          checksum: `checksum-${encodeURIComponent(data.gameKey)}`,
-          definition: { id: data.gameKey, name: data.name, serverId: TEST_SERVER_A },
-        },
-      });
-      await prisma.game.update({ where: { id: game.id }, data: { currentRevisionId: rev.id } });
-      return game;
-    }
 
     test("export names a non-ASCII game key with an RFC 5987 file name", async () => {
-      const game = await createGame({ gameKey: GAME_UNICODE_KEY, name: "Tokyo" });
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${game.id}/export`,
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-      });
+      const key = `${KEY_PREFIX}東京`;
+      const game = await createGame({ serverId: SERVER_A, gameKey: key, name: "Tokyo" });
+      const res = await send("GET", `/games/${game.id}/export`, MEMBER);
       expect(res.statusCode, res.body).toBe(200);
       expect(res.headers["content-disposition"]).toContain(
-        `filename*=UTF-8''${encodeURIComponent(GAME_UNICODE_KEY)}.game.json`,
+        `filename*=UTF-8''${encodeURIComponent(key)}.game.json`,
       );
     });
 
-    test("a game's key doesn't address it", async () => {
-      const game = await createGame({ gameKey: GAME_OWNER_KEY, name: "Owner" });
-      const cookie = signedCookie(app, AUTH_MEMBER);
-
-      const byKey = await app.inject({
-        method: "GET",
-        url: `/games/${GAME_OWNER_KEY}/revisions/1`,
-        headers: { cookie },
-      });
-      expect(byKey.statusCode).toBe(404);
-      const session = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie },
-        payload: { gameId: GAME_OWNER_KEY, name: "By key" },
-      });
-      expect(session.statusCode).toBe(404);
-
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${game.id}/export`,
-        headers: { cookie },
-      });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().name).toBe("Owner");
+    test("a game's key doesn't address its revisions or sessions", async () => {
+      const key = `${KEY_PREFIX}owner`;
+      const game = await createGame({ serverId: SERVER_A, gameKey: key, name: "Owner" });
+      await expectStatuses(send, [
+        ["GET", `/games/${key}/revisions/1`, MEMBER, 404],
+        ["POST", "/sessions", MEMBER, 404, { gameId: key, name: "By key" }],
+      ]);
+      expect((await send("GET", `/games/${game.id}/export`, MEMBER)).json().name).toBe("Owner");
     });
-  });
 
-  describe("Export by the file's id, for the previous web build", () => {
-    const exportByKey = (key: string) =>
-      app.inject({
-        method: "GET",
-        url: `/games/${encodeURIComponent(key)}/export`,
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-      });
-
-    test("works while the id names one game, and not once two games share it", async () => {
-      const one = await exportByKey(GAME_A_KEY);
+    test("export by the file's id, for the previous web build, works while the id names one game that isn't deleted, and checks access", async () => {
+      const exportByKey = (user = MEMBER) => send("GET", `/games/${GAME_A_KEY}/export`, user);
+      const one = await exportByKey();
       expect(one.statusCode, one.body).toBe(200);
       expect(one.headers["content-disposition"]).toContain(`${GAME_A_KEY}.game.json`);
+      expect((await exportByKey(NONMEMBER)).statusCode).toBe(403);
 
-      const twin = await prisma.game.create({
-        data: { gameKey: GAME_A_KEY, serverId: TEST_SERVER_B, name: "Twin", size: "medium" },
-      });
-      try {
-        expect((await exportByKey(GAME_A_KEY)).statusCode).toBe(404);
-      } finally {
-        await prisma.game.delete({ where: { id: twin.id } });
-      }
-    });
-
-    test("leaves out a deleted game with the same id", async () => {
-      const deleted = await prisma.game.create({
-        data: {
-          gameKey: GAME_A_KEY,
-          serverId: TEST_SERVER_B,
-          name: "Deleted Twin",
-          archivedAt: new Date(),
-        },
-      });
-      try {
-        expect((await exportByKey(GAME_A_KEY)).statusCode).toBe(200);
-      } finally {
-        await prisma.game.delete({ where: { id: deleted.id } });
-      }
-    });
-
-    test("still checks access to the game", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${GAME_A_KEY}/export`,
-        headers: { cookie: signedCookie(app, AUTH_NONMEMBER) },
-      });
-      expect(res.statusCode).toBe(403);
+      const twin = { gameKey: GAME_A_KEY, serverId: SERVER_B, name: "Twin" };
+      const deleted = await prisma.game.create({ data: { ...twin, archivedAt: new Date() } });
+      expect((await exportByKey()).statusCode).toBe(200);
+      await prisma.game.update({ where: { id: deleted.id }, data: { archivedAt: null } });
+      expect((await exportByKey()).statusCode).toBe(404);
+      await prisma.game.delete({ where: { id: deleted.id } });
     });
   });
 
-  describe("POST /games/:gameId/import on a server", () => {
-    const replace = (auth: string) =>
-      app.inject({
-        method: "POST",
-        url: `/games/${gameAId}/import?dryRun=true`,
-        headers: { cookie: signedCookie(app, auth) },
-        payload: importableDefinition(TEST_SERVER_B),
-      });
-
-    test("is refused for games.create alone, and for those who can't import anywhere", async () => {
-      // games.create imports new games; changing an existing one takes games.edit.
-      expect((await replace(AUTH_CREATOR)).statusCode).toBe(403);
-      expect((await replace(AUTH_MEMBER)).statusCode).toBe(403);
-      expect((await replace(AUTH_NONMEMBER)).statusCode).toBe(403);
-    });
-
-    test("previews an update of that game for games.edit, whatever server the file names", async () => {
-      const grant = await prisma.rolePermission.create({
-        data: {
-          serverId: TEST_SERVER_A,
-          discordRoleId: ROLE_GAME_CREATOR_ID,
-          permission: "games.edit",
-        },
-      });
-      try {
-        const res = await replace(AUTH_CREATOR);
-        expect(res.statusCode, res.body).toBe(200);
-        expect(res.json()).toMatchObject({
-          status: "updated",
-          gameId: gameAId,
-          gameKey: GAME_A_KEY,
-        });
-      } finally {
-        await prisma.rolePermission.delete({ where: { id: grant.id } });
-      }
-    });
-  });
-
-  describe("Compressed revisions", () => {
-    let gameId: string;
-    let revisionId: string;
-    const checksum = "test-large-checksum";
+  describe("compressed revisions", () => {
+    let game: Awaited<ReturnType<typeof createGame>>;
     // Well over the 1 KB compression threshold.
     const definition = {
-      id: GAME_LARGE_KEY,
+      id: `${KEY_PREFIX}large`,
       name: "Large Game",
-      serverId: TEST_SERVER_A,
-      stations: Array.from({ length: 200 }, (_, i) => ({
-        id: `station-${i}`,
-        name: `Station ${i}`,
-      })),
+      serverId: SERVER_A,
+      stations: Array.from({ length: 200 }, (_, i) => ({ id: `station-${i}`, name: `S${i}` })),
     };
+    const get = (url: string, headers: Record<string, string>) =>
+      send("GET", url, MEMBER, undefined, headers);
+    const urls = () => [
+      `/games/revisions/${game.currentRevisionId}`,
+      `/games/${game.id}/revisions/1`,
+    ];
 
     beforeAll(async () => {
-      const game = await prisma.game.create({
-        data: {
-          gameKey: GAME_LARGE_KEY,
-          serverId: TEST_SERVER_A,
-          name: "Large Game",
-          size: "medium",
-        },
-      });
-      const rev = await prisma.gameRevision.create({
-        data: { gameId: game.id, revision: 1, checksum, definition },
-      });
-      await prisma.game.update({ where: { id: game.id }, data: { currentRevisionId: rev.id } });
-      gameId = game.id;
-      revisionId = rev.id;
+      game = await createGame({ serverId: SERVER_A, gameKey: definition.id, definition });
     });
 
-    const get = (url: string, headers: Record<string, string> = {}) =>
-      app.inject({
-        method: "GET",
-        url,
-        headers: { cookie: signedCookie(app, AUTH_MEMBER), ...headers },
-      });
-    const revisionUrls = () => [`/games/revisions/${revisionId}`, `/games/${gameId}/revisions/1`];
-
-    test("revisions are sent with brotli or gzip when accepted, with the same ETag and body", async () => {
-      for (const url of revisionUrls()) {
-        const plain = await get(url);
-        expect(plain.statusCode, url).toBe(200);
-        expect(plain.headers["content-encoding"], url).toBeUndefined();
-        expect(plain.headers.etag, url).toBe(`"${checksum}"`);
-        expect(plain.json(), url).toEqual(definition);
+    test("revisions are sent with brotli or gzip when accepted, with the same ETag and body, and revalidate with a proxy's weak ETag", async () => {
+      const etag = `"${game.id}-r1"`;
+      for (const url of urls()) {
+        const plain = await get(url, {});
+        expect([plain.statusCode, plain.headers["content-encoding"], plain.headers.etag]).toEqual([
+          200,
+          undefined,
+          etag,
+        ]);
+        expect(plain.json()).toEqual(definition);
 
         const br = await get(url, { "accept-encoding": "br, gzip" });
-        expect(br.statusCode, url).toBe(200);
-        expect(br.headers["content-encoding"], url).toBe("br");
-        expect(br.headers.vary, url).toContain("accept-encoding");
-        expect(br.headers.etag, url).toBe(`"${checksum}"`);
-        expect(brotliDecompressSync(br.rawPayload).toString(), url).toBe(plain.body);
+        expect([br.statusCode, br.headers["content-encoding"], br.headers.etag]).toEqual([
+          200,
+          "br",
+          etag,
+        ]);
+        expect(br.headers.vary).toContain("accept-encoding");
+        expect(brotliDecompressSync(br.rawPayload).toString()).toBe(plain.body);
 
         const gzip = await get(url, { "accept-encoding": "gzip" });
-        expect(gzip.headers["content-encoding"], url).toBe("gzip");
-        expect(gunzipSync(gzip.rawPayload).toString(), url).toBe(plain.body);
-      }
-    });
+        expect(gzip.headers["content-encoding"]).toBe("gzip");
+        expect(gunzipSync(gzip.rawPayload).toString()).toBe(plain.body);
 
-    test("a compressed revision revalidates, also with the weak ETag a proxy makes of it", async () => {
-      for (const url of revisionUrls()) {
-        const res = await get(url, {
+        const cached = await get(url, {
           "accept-encoding": "br, gzip",
-          "if-none-match": `W/"${checksum}"`,
+          "if-none-match": `W/${etag}`,
         });
-        expect(res.statusCode, url).toBe(304);
-        expect(res.rawPayload.length, url).toBe(0);
+        expect([cached.statusCode, cached.rawPayload.length]).toEqual([304, 0]);
       }
     });
 
     test("the export is compressed and still an attachment", async () => {
-      const res = await get(`/games/${gameId}/export`, { "accept-encoding": "br" });
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["content-encoding"]).toBe("br");
-      expect(res.headers["content-disposition"]).toContain(`${GAME_LARGE_KEY}.game.json`);
+      const res = await get(`/games/${game.id}/export`, { "accept-encoding": "br" });
+      expect([res.statusCode, res.headers["content-encoding"]]).toEqual([200, "br"]);
+      expect(res.headers["content-disposition"]).toContain(`${definition.id}.game.json`);
       expect(JSON.parse(brotliDecompressSync(res.rawPayload).toString())).toEqual(definition);
     });
   });
 
-  // ── 7. No Request-Time Disk Fallback (Review Item 7) ──────────────────────
-
-  describe("Item 7: Entirely remove request-time disk fallback", () => {
-    test("GET /games/:gameId/export returns 404 for game without DB definition", async () => {
-      const res = await app.inject({
-        method: "GET",
-        url: `/games/${gameNoDefId}/export`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
-      });
-      expect(res.statusCode).toBe(404);
-      const data = JSON.parse(res.body);
-      expect(data.error).toBe("Game definition not found");
-    });
-  });
-
-  // ── 8. Fork Snapshots Retain Revision (Review Item 8) ────────────────────
-
-  describe("Item 8: Fork link snapshots capture revision", () => {
-    test("fork link captures revision and redeems with that captured revision", async () => {
-      // 1. Creator creates fork link on session (currently at rev1)
-      const linkRes = await app.inject({
-        method: "POST",
-        url: `/sessions/${sharedSessionId}/links`,
-        headers: {
-          cookie: signedCookie(app, AUTH_CREATOR),
-        },
-        payload: { linkType: "fork" },
-      });
-      expect(linkRes.statusCode).toBe(201);
-      const { token } = JSON.parse(linkRes.body);
-
-      // Verify snapshot has gameRevisionId saved
-      const savedLink = await prisma.sessionLink.findUnique({
-        where: { token },
-        include: { snapshot: true },
-      });
-      expect(savedLink?.snapshot?.gameRevisionId).toBe(gameARev1Id);
-
-      // 2. Simulate session upgrade to rev2
-      await prisma.gameSession.update({
-        where: { id: sharedSessionId },
-        data: { gameRevisionId: gameARev2Id },
+  describe("sessions pin a revision", () => {
+    const start = (user: string, gameRevisionId?: string) =>
+      send("POST", "/sessions", user, {
+        gameId: gameA.id,
+        name: "Pinned",
+        visibility: "private",
+        gameRevisionId,
       });
 
-      // 3. Member redeems the fork link
-      const redeemRes = await app.inject({
-        method: "POST",
-        url: `/links/${token}/redeem`,
-        headers: {
-          cookie: signedCookie(app, AUTH_MEMBER),
-        },
+    test("POST /sessions pins the current revision, or a given one, for those passing the gate", async () => {
+      const current = await start(MEMBER);
+      expect(current.statusCode).toBe(201);
+      expect(current.json()).toMatchObject({ gameRevisionId: rev2Id, sessionRevision: 2 });
+      const older = await start(MEMBER, rev1Id);
+      expect(older.statusCode).toBe(201);
+      expect(older.json()).toMatchObject({
+        gameRevisionId: rev1Id,
+        sessionRevision: 1,
+        currentRevision: 2,
+        hasNewerRevision: true,
       });
-      expect(redeemRes.statusCode).toBe(200);
-      const { sessionId: newSessionId } = JSON.parse(redeemRes.body);
-
-      // 4. Verify the new session has captured rev1, NOT the upgraded rev2!
-      const newSession = await prisma.gameSession.findUnique({
-        where: { id: newSessionId },
-      });
-      expect(newSession?.gameRevisionId).toBe(gameARev1Id);
-    });
-  });
-
-  describe("Session creation pins game revision", () => {
-    test("POST /sessions pins current revision by default", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-        payload: {
-          gameId: gameAId,
-          name: "Test Pinning Session",
-          visibility: "private",
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      const data = JSON.parse(res.body);
-      expect(data.gameRevisionId).toBe(gameARev2Id);
-      expect(data.sessionRevision).toBe(2);
-
-      const dbSession = await prisma.gameSession.findUnique({
-        where: { id: data.id },
-      });
-      expect(dbSession?.gameRevisionId).toBe(gameARev2Id);
+      for (const res of [current, older]) {
+        const row = await prisma.gameSession.findUniqueOrThrow({ where: { id: res.json().id } });
+        expect(row.gameRevisionId).toBe(res.json().gameRevisionId);
+      }
+      expect((await start(NONMEMBER, rev2Id)).statusCode).toBe(403);
+      expect((await start(NO_ROLE)).statusCode).toBe(403);
     });
 
-    test("POST /sessions pins explicit valid revision when provided", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-        payload: {
-          gameId: gameAId,
-          name: "Test Explicit Pinning Session",
-          visibility: "private",
-          gameRevisionId: gameARev1Id,
-        },
-      });
-      expect(res.statusCode).toBe(201);
-      const data = JSON.parse(res.body);
-      expect(data.gameRevisionId).toBe(gameARev1Id);
-      expect(data.sessionRevision).toBe(1);
-      expect(data.currentRevision).toBe(2);
-      expect(data.hasNewerRevision).toBe(true);
-
-      const dbSession = await prisma.gameSession.findUnique({
-        where: { id: data.id },
-      });
-      expect(dbSession?.gameRevisionId).toBe(gameARev1Id);
-    });
-
-    test("POST /sessions returns 403 for a non-member of the game's server", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_NONMEMBER) },
-        payload: {
-          gameId: gameAId,
-          name: "Non-member Attempt",
-          visibility: "private",
-          gameRevisionId: gameARev2Id,
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("POST /sessions returns 403 for a member lacking the game's Discord role", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_NO_ROLE) },
-        payload: {
-          gameId: gameAId,
-          name: "No-role Attempt",
-          visibility: "private",
-        },
-      });
-      expect(res.statusCode).toBe(403);
-    });
-
-    test("upgrade-revision moves an authorized creator's session to the current revision", async () => {
-      const created = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-        payload: {
-          gameId: gameAId,
-          name: "Upgrade Me",
-          visibility: "private",
-          gameRevisionId: gameARev1Id,
-        },
-      });
-      expect(created.statusCode).toBe(201);
-
-      const res = await app.inject({
-        method: "POST",
-        url: `/sessions/${created.json().id}/upgrade-revision`,
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-      });
+    test("upgrade-revision moves the session to the current revision, if its creator can read it", async () => {
+      const created = await start(MEMBER, rev1Id);
+      const res = await send("POST", `/sessions/${created.json().id}/upgrade-revision`, MEMBER);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({
         status: "upgraded",
         newRevision: 2,
-        gameRevisionId: gameARev2Id,
+        gameRevisionId: rev2Id,
       });
+
+      // e.g. a non-member who received a fork of a session pinned to revision 1.
+      const forked = await createSession({ ...gameA, currentRevisionId: rev1Id }, NONMEMBER, {
+        participants: { [NONMEMBER]: "creator" },
+      });
+      const refused = await send("POST", `/sessions/${forked.id}/upgrade-revision`, NONMEMBER);
+      expect(refused.statusCode).toBe(403);
+      const after = await prisma.gameSession.findUniqueOrThrow({ where: { id: forked.id } });
+      expect(after.gameRevisionId).toBe(rev1Id);
     });
 
-    test("upgrade-revision returns 403 when the creator cannot access the current revision", async () => {
-      // e.g. a non-member who received a fork of a session pinned to rev1.
-      const forked = await prisma.gameSession.create({
-        data: {
-          gameId: gameAId,
-          serverId: TEST_SERVER_A,
-          creatorId: USER_NONMEMBER,
-          name: "Forked Copy",
-          visibility: "private",
-          gameRevisionId: gameARev1Id,
-        },
+    test("a fork link keeps the revision the session had, also once the session upgrades", async () => {
+      const link = await send("POST", `/sessions/${sharedSessionId}/links`, CREATOR, {
+        linkType: "fork",
       });
-      await prisma.sessionParticipant.create({
-        data: {
-          sessionId: forked.id,
-          userId: USER_NONMEMBER,
-          role: "creator",
-          acceptedAt: new Date(),
-        },
+      expect(link.statusCode).toBe(201);
+      const { token } = link.json();
+      const saved = await prisma.sessionLink.findUniqueOrThrow({
+        where: { token },
+        include: { snapshot: true },
       });
+      expect(saved.snapshot?.gameRevisionId).toBe(rev1Id);
 
-      const res = await app.inject({
-        method: "POST",
-        url: `/sessions/${forked.id}/upgrade-revision`,
-        headers: { cookie: signedCookie(app, AUTH_NONMEMBER) },
+      await prisma.gameSession.update({
+        where: { id: sharedSessionId },
+        data: { gameRevisionId: rev2Id },
       });
-      expect(res.statusCode).toBe(403);
-      const after = await prisma.gameSession.findUnique({ where: { id: forked.id } });
-      expect(after?.gameRevisionId).toBe(gameARev1Id);
-    });
-
-    test("POST /sessions rejects revisionless games", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/sessions",
-        headers: { cookie: signedCookie(app, AUTH_MEMBER) },
-        payload: {
-          gameId: gameNoDefId,
-          name: "Test Revisionless Attempt",
-          visibility: "private",
-        },
+      const redeem = await send("POST", `/links/${token}/redeem`, MEMBER);
+      expect(redeem.statusCode).toBe(200);
+      const fork = await prisma.gameSession.findUniqueOrThrow({
+        where: { id: redeem.json().sessionId },
       });
-      expect(res.statusCode).toBe(400);
-      const data = JSON.parse(res.body);
-      expect(data.message).toMatch(/revision/i);
+      expect(fork.gameRevisionId).toBe(rev1Id);
     });
   });
 });
