@@ -13,9 +13,15 @@ interface BootFetch {
   controller: AbortController;
 }
 
+interface BootFetches {
+  fetches: BootFetch[];
+  /** Stop the requests nobody took whose URL starts with `prefix`, and start no more. */
+  drop: (prefix: string) => void;
+}
+
 declare global {
   interface Window {
-    __searchlightBoot?: BootFetch[];
+    __searchlightBoot?: BootFetches;
   }
 }
 
@@ -25,14 +31,31 @@ declare global {
  * use anything from outside it.
  */
 export function startBootFetches(apiBase: string): void {
-  const started: BootFetch[] = [];
-  window.__searchlightBoot = started;
+  const fetches: BootFetch[] = [];
+  const dropped: string[] = [];
+  const drop = (prefix: string) => {
+    dropped.push(prefix);
+    for (let i = fetches.length - 1; i >= 0; i--) {
+      if (fetches[i].url.startsWith(prefix)) fetches.splice(i, 1)[0].controller.abort();
+    }
+  };
+  window.__searchlightBoot = { fetches, drop };
   const start = (url: string) => {
+    if (dropped.some((prefix) => url.startsWith(prefix))) return undefined;
     const controller = new AbortController();
-    const response = fetch(url, { credentials: "include", signal: controller.signal });
-    response.catch(() => {});
-    started.push({ url, response, controller });
-    return response;
+    const entry: BootFetch = {
+      url,
+      response: fetch(url, { credentials: "include", signal: controller.signal }),
+      controller,
+    };
+    // One that failed isn't taken: whoever would take it asks again.
+    const forget = () => {
+      const index = fetches.indexOf(entry);
+      if (index >= 0) fetches.splice(index, 1);
+    };
+    entry.response.then((res) => res.ok || forget(), forget);
+    fetches.push(entry);
+    return entry.response;
   };
   const read = (storage: "localStorage" | "sessionStorage", key: string) => {
     try {
@@ -42,20 +65,19 @@ export function startBootFetches(apiBase: string): void {
     }
   };
   // Requests nobody took by then are for a load that went another way.
-  setTimeout(() => {
-    for (const { controller } of started.splice(0)) controller.abort();
-  }, 60_000);
+  setTimeout(() => drop(""), 60_000);
 
   start(`${apiBase}/me`);
-  // The session SessionManager opens first (its mount effect, activeSession.ts).
+  // The session SessionManager opens first (its mount effect), picked as
+  // activeSession.ts does: a tab that cleared its session keeps it cleared.
+  const own = read("sessionStorage", "taibled-active-session");
   const sessionId =
     read("localStorage", "taibled-pending-link-session") ||
-    read("sessionStorage", "taibled-active-session") ||
-    read("localStorage", "taibled-last-session");
+    (own !== null ? own : read("localStorage", "taibled-last-session"));
   if (!sessionId) return;
   const session = `${apiBase}/sessions/${sessionId}`;
   start(session)
-    .then((res) => (res.ok ? res.clone().json() : undefined))
+    ?.then((res) => (res.ok ? res.clone().json() : undefined))
     .then((details?: { gameId?: unknown; gameRevisionId?: unknown }) => {
       const gameId = details?.gameId;
       const revisionId = details?.gameRevisionId;
@@ -77,10 +99,10 @@ export function startBootFetches(apiBase: string): void {
   // Its state, as loadSessionContent reads it: the event cursor first, the
   // rest once the server has answered it.
   start(`${session}/events/cursor`)
-    .catch(() => {})
-    .then(() => {
-      for (const path of ["/strokes", "/questions", ""]) start(session + path);
-    });
+    ?.then((res) => {
+      if (res.ok) for (const path of ["/strokes", "/questions", ""]) start(session + path);
+    })
+    .catch(() => {});
 }
 
 /**
@@ -89,7 +111,7 @@ export function startBootFetches(apiBase: string): void {
  * `signal` aborts it, as it would the caller's own request.
  */
 export function takeBootFetch(url: string, signal?: AbortSignal): Promise<Response> | undefined {
-  const started = typeof window === "undefined" ? undefined : window.__searchlightBoot;
+  const started = typeof window === "undefined" ? undefined : window.__searchlightBoot?.fetches;
   const index = started?.findIndex((entry) => entry.url === url) ?? -1;
   if (index < 0) return undefined;
   const [{ response, controller }] = started!.splice(index, 1);
@@ -98,13 +120,7 @@ export function takeBootFetch(url: string, signal?: AbortSignal): Promise<Respon
   return response;
 }
 
-/** Stop the requests nobody took whose URL starts with `prefix` (all by default). */
+/** Stop the requests nobody took whose URL starts with `prefix` (all by default), and start no more. */
 export function dropBootFetches(prefix = ""): void {
-  const started = typeof window === "undefined" ? undefined : window.__searchlightBoot;
-  if (!started) return;
-  for (let i = started.length - 1; i >= 0; i--) {
-    if (!started[i].url.startsWith(prefix)) continue;
-    started[i].controller.abort();
-    started.splice(i, 1);
-  }
+  if (typeof window !== "undefined") window.__searchlightBoot?.drop(prefix);
 }

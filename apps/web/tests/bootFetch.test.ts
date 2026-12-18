@@ -142,4 +142,39 @@ describe("the map page's first requests", () => {
     ).toBe(true);
     expect(takeBootFetch(`${API}/sessions/s1/events/cursor`)).toBeUndefined();
   });
+
+  test("start nothing more for what was dropped", async () => {
+    session.set("taibled-active-session", "s1");
+    bootAsThePageDoes();
+    // The cursor still on its way, as a load with queued edits drops it.
+    dropBootFetches(`${API}/sessions/s1`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(requested().filter((url) => url.startsWith(`${API}/sessions/s1`))).toEqual([
+      `${API}/sessions/s1`,
+      `${API}/sessions/s1/events/cursor`,
+    ]);
+    expect(takeBootFetch(`${API}/sessions/s1/strokes`)).toBeUndefined();
+  });
+
+  test("aren't taken once they failed", async () => {
+    session.set("taibled-active-session", "s1");
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith("/me")) throw new TypeError("Failed to fetch");
+      return new Response("", { status: 503 });
+    });
+    bootAsThePageDoes();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(takeBootFetch(`${API}/me`)).toBeUndefined();
+    expect(takeBootFetch(`${API}/sessions/s1`)).toBeUndefined();
+    // Nor is the session's state asked for without its cursor.
+    expect(requested()).toHaveLength(3);
+  });
+
+  test("ask for no session in a tab that cleared its own", async () => {
+    session.set("taibled-active-session", "");
+    local.set("taibled-last-session", "s1");
+    bootAsThePageDoes();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(requested()).toEqual([`${API}/me`]);
+  });
 });

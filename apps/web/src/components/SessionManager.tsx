@@ -1365,6 +1365,9 @@ export function SessionManager() {
 
     const storedId = activeSessionId.get();
     if (!storedId) {
+      // The page asked for the session as it started, for another user
+      // or before this tab's was forgotten: not the picker's.
+      dropBootFetches();
       // The picker needs the server.
       if (!offline) setShowPicker(true);
       return cleanup;
