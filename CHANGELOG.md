@@ -6,11 +6,11 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 ## Faster maps, smaller downloads (2026-12-18)
 
-- The map works out answered questions 5–10 times faster, most of all in large games such as Randstad, Belgium or Triveneto: a Randstad session that took 3 seconds now takes about half a second. Moving or answering a question updates the map and the hiding zones several times faster too.
+- The map works out answered questions 4–9 times faster: a Randstad session that took 3 seconds now takes about a third of a second, Belgium and Triveneto 5–6 seconds now about one. Moving or answering a question updates the map and the hiding zones 2–40 times faster, most in large games.
 - Reopening a session, or reloading the page, shows its map almost at once: the map keeps what it worked out on your device and uses it again until the questions change. It is cleared when you log out.
 - The app is much smaller to download and keep offline: about 3 MB instead of 8 MB. Large games download in about half the data: Randstad's map data went from 1.3 MB to 0.7 MB.
 - The map loads its session and game data sooner after you open `/map`, and shows the map before the side panels finish loading.
-- Results are the same as before: the same hiding zones are left and hider mode gives the same answers. Distance buffers stay within the accuracy they always had (3 ft, or 0.05% of the distance when that is larger); on long, straight lines they now follow the line as drawn more closely.
+- Results are the same as before: the same hiding zones are left and hider mode gives the same answers. Distance buffers are drawn more accurately than before (within 0.007% of the distance instead of about 0.03%), so a hiding zone a few metres from a distance line now always lands on the right side, and on long, straight lines they follow the line as drawn.
 - **Upgrading:** the API keeps compressed copies of the game versions players download in memory, up to 64 MB. Nothing to configure.
 
 ## Map Creator finds OSM places with QLever again (2026-12-13)
