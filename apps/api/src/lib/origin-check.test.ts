@@ -56,7 +56,7 @@ describe("rejectCrossOriginWrites", () => {
     ["POST", "a sibling preview", "https://sl-pr-9.dev.jl-e.org", devLogin, 403],
     ["POST", "the frontend's host on another port", frontendOnOtherPort.origin, devLogin, 403],
     ["DELETE", "another site", "https://evil.example", {}, 403],
-  ] as const)("%s from %s: %i", async (method, _, origin, envs, status) => {
+  ] as const)("%s from %s", async (method, _, origin, envs, status) => {
     Object.assign(env, envs);
     const res = await app.inject({
       method,
