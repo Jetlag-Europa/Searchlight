@@ -66,6 +66,37 @@ const MAX_RADIUS = 6399594;
 
 /**
  * The line with every edge longer than `maxSegment` meters split into equal
+ * pieces along the straight line in latitude and longitude it is drawn as:
+ * GeoJSON's edges, which distances are measured to (see
+ * distanceToGeometries). On a long edge that line strays from the geodesic
+ * between the same ends, by L² tan φ / 8R: 8 m on a 20 km edge at 46°.
+ */
+export function densifyDrawn(line: Position[], maxSegment: number): Position[] {
+  if (line.length < 2) return line;
+  const out: Position[] = [line[0]];
+  for (let i = 1; i < line.length; i++) {
+    const [lng1, lat1] = line[i - 1];
+    const [lng2, lat2] = line[i];
+    // Never shorter than the edge, so no piece is longer than `maxSegment`.
+    const length =
+      Math.hypot(
+        lat2 - lat1,
+        (lng2 - lng1) * Math.cos(Math.min(Math.abs(lat1), Math.abs(lat2)) * DEGREE),
+      ) *
+      DEGREE *
+      MAX_RADIUS;
+    const pieces = Math.ceil(length / maxSegment);
+    for (let piece = 1; piece < pieces; piece++) {
+      const t = piece / pieces;
+      out.push([lng1 + (lng2 - lng1) * t, lat1 + (lat2 - lat1) * t]);
+    }
+    out.push(line[i]);
+  }
+  return out;
+}
+
+/**
+ * The line with every edge longer than `maxSegment` meters split into equal
  * pieces along its geodesic.
  */
 export function densify(line: Position[], maxSegment: number): Position[] {

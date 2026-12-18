@@ -21,7 +21,7 @@ import type {
 import { bufferDeviation, featuresReaching } from "./bufferReach";
 import {
   azimuthalEquidistant,
-  densify,
+  densifyDrawn,
   distanceToGeometries,
   geodesicCircle,
   geodesicDistance,
@@ -101,9 +101,12 @@ export function calculateDistance(request: DistanceRequest): number {
 // The Earth's shortest radius of curvature in meters (north-south at the
 // equator), where a projection's stretch grows fastest.
 const MIN_EARTH_RADIUS = 6335439;
-// Geodesic edges are split to this length before projecting, so each stays
-// straight to within millimetres in the local projection.
-const MAX_PROJECTED_SEGMENT = 5000;
+// Edges are split to this length before projecting. A buffer is of the
+// edges as drawn, straight in latitude and longitude, as distances are
+// measured (the hider's answers among them), and the projection bends such a
+// line: split this short, each piece stays straight to within centimetres
+// (L² tan φ / 8R).
+const MAX_PROJECTED_SEGMENT = 1000;
 
 /**
  * How far inside the distance a planar buffer's edges may dip between their
@@ -280,7 +283,7 @@ function projectedBuffer(
 ): Position[][][] {
   const planarError = (distance * PLANAR_SHORTFALL) / 2;
   const project = (line: Position[]) =>
-    densify(line, MAX_PROJECTED_SEGMENT).map((position) => projection.forward(position));
+    densifyDrawn(line, MAX_PROJECTED_SEGMENT).map((position) => projection.forward(position));
   const buffered = planarBuffer(
     {
       points: shapes.points.map((point) => projection.forward(point)),
@@ -397,7 +400,7 @@ function circles(centers: Position[], distance: number, dip: number): Position[]
  * overlap most of their neighbours, and joining them is the slow part.
  */
 function spaced(line: Position[], spacing: number): Position[] {
-  const dense = densify(line, spacing);
+  const dense = densifyDrawn(line, spacing);
   const kept = [dense[0]];
   let along = 0;
   for (let i = 1; i < dense.length; i++) {
@@ -427,11 +430,11 @@ function geodesicBuffer(shapes: Shapes, distance: number, maxDeviation: number):
   };
   addPolygons(circles(shapes.points, distance, maxDeviation));
   const areas = shapes.polygons.map((rings) =>
-    rings.map((ring) => densify(ring, MAX_PROJECTED_SEGMENT)),
+    rings.map((ring) => densifyDrawn(ring, MAX_PROJECTED_SEGMENT)),
   );
   addPolygons(areas);
   const lines = [
-    ...shapes.lines.map((line) => densify(line, MAX_PROJECTED_SEGMENT)),
+    ...shapes.lines.map((line) => densifyDrawn(line, MAX_PROJECTED_SEGMENT)),
     ...areas.flat(),
   ];
   // A quarter of the deviation goes to the chords projectedBuffer draws

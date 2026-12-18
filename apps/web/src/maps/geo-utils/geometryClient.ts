@@ -153,22 +153,13 @@ export function prewarmGeometry(): void {
     if (pooled) return;
     // Nothing waits for it: it gives way to the first real request, so
     // the worker counts as free.
-    startWorker(slot).worker.postMessage({ id: ++nextId, request: { kind: "warmUp" } });
+    try {
+      startWorker(slot).worker.postMessage({ id: ++nextId, request: { kind: "warmUp" } });
+    } catch (error) {
+      // The first request tries again, and reports it.
+      console.warn("[geometry] couldn't start a worker yet", error);
+    }
   });
-}
-
-/**
- * Start the geometry worker, so its code has loaded by the first question's
- * request instead of starting to load then.
- */
-export function prewarmGeometry(): void {
-  if (onThisThread) return;
-  try {
-    getWorker();
-  } catch (error) {
-    // The first request tries again, and reports it.
-    console.warn("[geometry] couldn't start the worker yet", error);
-  }
 }
 
 export function requestGeometry(
