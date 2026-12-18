@@ -668,12 +668,12 @@ export const Map = ({ className }: { className?: string }) => {
 
   // A new question list starts the refresh before the islands draw it:
   // onNotify runs ahead of the stores' listeners, which schedule React's
-  // render, so the geometry workers start on it while the cards and markers
-  // are drawn.
+  // render, and the refresh starts right away, so the geometry workers have
+  // the changed question while the cards and markers are drawn.
   useEffect(
     () =>
       onNotify(questions, () => {
-        void refreshQueue.request(refreshQuestions);
+        void refreshQueue.request(refreshQuestions, { now: true });
       }),
     [map],
   );

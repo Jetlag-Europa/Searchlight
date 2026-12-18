@@ -73,22 +73,10 @@ export const TentacleQuestionComponent = ({
   );
   const hints = useMemo(() => JSON.parse(asked) as Record<string, string>, [asked]);
   const edit = () => boardData(questionKey, data);
-  return (
-    <QuestionCard
-      questionKey={questionKey}
-      label={label}
-      name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(edit(), name))}
-      sub={compiled?.questionMap.get(data.locationType)?.label ?? sub}
-      collapsed={data.collapsed}
-      setCollapsed={(collapsed) => {
-        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
-      }}
-      locked={!data.drag}
-      setLocked={(locked) => questionModified((edit().drag = !locked))}
-      enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((edit().enabled = v))}
-    >
+  // The radius and kind of place show the same while the question moves. Their handlers
+  // edit it by its key (see boardData), so a kept one is still right.
+  const radiusInput = useMemo(
+    () => (
       <SidebarMenuItem>
         <div className={cn(MENU_ITEM_CLASSNAME, "gap-2 flex flex-row")}>
           <Input
@@ -110,6 +98,11 @@ export const TentacleQuestionComponent = ({
           />
         </div>
       </SidebarMenuItem>
+    ),
+    [data.radius, data.unit, data.drag, $isLoading],
+  );
+  const typeSelect = useMemo(
+    () => (
       <SidebarMenuItem className={MENU_ITEM_CLASSNAME}>
         <Select
           trigger="Location Type"
@@ -129,7 +122,9 @@ export const TentacleQuestionComponent = ({
             if (value === "custom") {
               setScopedLoading(prefillScope, true);
               try {
-                const priorLocations = await getLocationsForTentacleQuestion(data);
+                // Where the question is now: a kept select's `data` may be
+                // an earlier position's.
+                const priorLocations = await getLocationsForTentacleQuestion(edit());
                 if (prefillSeqRef.current !== currentSeq) return;
                 const edited = edit();
                 edited.locationType = "custom";
@@ -157,6 +152,27 @@ export const TentacleQuestionComponent = ({
           disabled={!data.drag || $isLoading}
         />
       </SidebarMenuItem>
+    ),
+    [compiled, hints, data.locationType, data.drag, $isLoading],
+  );
+  return (
+    <QuestionCard
+      questionKey={questionKey}
+      label={label}
+      name={questionName(data)}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
+      sub={compiled?.questionMap.get(data.locationType)?.label ?? sub}
+      collapsed={data.collapsed}
+      setCollapsed={(collapsed) => {
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+      }}
+      locked={!data.drag}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
+      enabled={data.enabled ?? true}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
+    >
+      {radiusInput}
+      {typeSelect}
       {data.locationType === "custom" && data.drag && (
         <>
           <p className="px-2 mb-1 text-center text-orange-500">

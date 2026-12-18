@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { EyeIcon, EyeOffIcon, LockIcon, UnlockIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { VscChevronDown, VscShare, VscTrash } from "react-icons/vsc";
 
 import {
@@ -87,6 +87,125 @@ export const QuestionCard = ({
     setIsCollapsed((prevState) => !prevState);
   };
 
+  // Its buttons show the same while the question moves: a moved marker
+  // draws them again only with its lock or visibility. Their handlers edit
+  // the question by its key (see boardData), so a kept one is still right.
+  const actions = useMemo(
+    () => (
+      <div className="flex gap-2 pt-2 px-2 justify-center">
+        <Dialog>
+          <DialogTrigger asChild>
+            <Button variant="outline" size="sm">
+              <VscShare />
+            </Button>
+          </DialogTrigger>
+          <DialogContent aria-describedby={undefined}>
+            <DialogHeader>
+              <DialogTitle className="text-2xl">Share this Question!</DialogTitle>
+              <DialogDescription>
+                Below you can access the JSON representing the question. Send this to another player
+                for them to copy. They can then click &ldquo;Paste Question&rdquo; at the bottom of
+                the &ldquo;Questions&rdquo; sidebar.
+              </DialogDescription>
+            </DialogHeader>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mb-2 sm:mb-0 transition-colors"
+              ref={copyButtonRef}
+              onClick={() => {
+                navigator.clipboard
+                  .writeText(
+                    JSON.stringify(
+                      questions.get().find((q) => q.key === questionKey),
+                      null,
+                      4,
+                    ),
+                  )
+                  .then(() => {
+                    if (copyButtonRef.current) {
+                      copyButtonRef.current.textContent = "Copied!";
+                      copyButtonRef.current.classList.add("bg-green-500");
+                      setTimeout(() => {
+                        if (copyButtonRef.current) {
+                          copyButtonRef.current.textContent = "Copy to Clipboard";
+                          copyButtonRef.current.classList.remove("bg-green-500");
+                        }
+                      }, 2000);
+                    }
+                  })
+                  .catch(() => {
+                    if (copyButtonRef.current) {
+                      copyButtonRef.current.textContent = "Failed to Copy";
+                      copyButtonRef.current.classList.add("bg-red-500");
+                      setTimeout(() => {
+                        if (copyButtonRef.current) {
+                          copyButtonRef.current.textContent = "Copy to Clipboard";
+                          copyButtonRef.current.classList.remove("bg-red-500");
+                        }
+                      }, 2000);
+                    }
+                  });
+              }}
+            >
+              Copy to Clipboard
+            </Button>
+            <QuestionJson questionKey={questionKey} />
+          </DialogContent>
+        </Dialog>
+        {!$readOnly && (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" size="sm" disabled={$isLoading}>
+                <VscTrash />
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent aria-describedby={undefined}>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will delete {deleteTarget} for everyone in the session. You can undo it for a
+                  few seconds.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={() => deleteQuestionsWithUndo([questionKey])}>
+                  Delete Question
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+        {locked !== undefined && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLocked!(!locked)}
+            disabled={$isLoading || $readOnly}
+          >
+            {locked ? <LockIcon /> : <UnlockIcon />}
+          </Button>
+        )}
+        {enabled !== undefined && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setEnabled!(!enabled)}
+            disabled={$isLoading || $readOnly}
+          >
+            {enabled ? <EyeIcon /> : <EyeOffIcon />}
+          </Button>
+        )}
+      </div>
+    ),
+    [questionKey, deleteTarget, locked, enabled, $isLoading, $readOnly],
+  );
+  const nameInput = useMemo(
+    () => setName && <QuestionNameInput name={name} onCommit={setName} />,
+    [name, !!setName],
+  );
+
   return (
     <>
       <SidebarGroup
@@ -143,116 +262,11 @@ export const QuestionCard = ({
                             get pointerdown, which opens a Radix select. */}
             <fieldset disabled={$readOnly} className="min-w-0 [&:disabled_*]:pointer-events-none">
               <SidebarMenu>
-                {setName && <QuestionNameInput name={name} onCommit={setName} />}
+                {nameInput}
                 {children}
               </SidebarMenu>
             </fieldset>
-            <div className="flex gap-2 pt-2 px-2 justify-center">
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <VscShare />
-                  </Button>
-                </DialogTrigger>
-                <DialogContent aria-describedby={undefined}>
-                  <DialogHeader>
-                    <DialogTitle className="text-2xl">Share this Question!</DialogTitle>
-                    <DialogDescription>
-                      Below you can access the JSON representing the question. Send this to another
-                      player for them to copy. They can then click &ldquo;Paste Question&rdquo; at
-                      the bottom of the &ldquo;Questions&rdquo; sidebar.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mb-2 sm:mb-0 transition-colors"
-                    ref={copyButtonRef}
-                    onClick={() => {
-                      navigator.clipboard
-                        .writeText(
-                          JSON.stringify(
-                            questions.get().find((q) => q.key === questionKey),
-                            null,
-                            4,
-                          ),
-                        )
-                        .then(() => {
-                          if (copyButtonRef.current) {
-                            copyButtonRef.current.textContent = "Copied!";
-                            copyButtonRef.current.classList.add("bg-green-500");
-                            setTimeout(() => {
-                              if (copyButtonRef.current) {
-                                copyButtonRef.current.textContent = "Copy to Clipboard";
-                                copyButtonRef.current.classList.remove("bg-green-500");
-                              }
-                            }, 2000);
-                          }
-                        })
-                        .catch(() => {
-                          if (copyButtonRef.current) {
-                            copyButtonRef.current.textContent = "Failed to Copy";
-                            copyButtonRef.current.classList.add("bg-red-500");
-                            setTimeout(() => {
-                              if (copyButtonRef.current) {
-                                copyButtonRef.current.textContent = "Copy to Clipboard";
-                                copyButtonRef.current.classList.remove("bg-red-500");
-                              }
-                            }, 2000);
-                          }
-                        });
-                    }}
-                  >
-                    Copy to Clipboard
-                  </Button>
-                  <QuestionJson questionKey={questionKey} />
-                </DialogContent>
-              </Dialog>
-              {!$readOnly && (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="outline" size="sm" disabled={$isLoading}>
-                      <VscTrash />
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent aria-describedby={undefined}>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        This will delete {deleteTarget} for everyone in the session. You can undo it
-                        for a few seconds.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => deleteQuestionsWithUndo([questionKey])}>
-                        Delete Question
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
-              {locked !== undefined && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setLocked!(!locked)}
-                  disabled={$isLoading || $readOnly}
-                >
-                  {locked ? <LockIcon /> : <UnlockIcon />}
-                </Button>
-              )}
-              {enabled !== undefined && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEnabled!(!enabled)}
-                  disabled={$isLoading || $readOnly}
-                >
-                  {enabled ? <EyeIcon /> : <EyeOffIcon />}
-                </Button>
-              )}
-            </div>
+            {actions}
           </SidebarGroupContent>
         </div>
       </SidebarGroup>

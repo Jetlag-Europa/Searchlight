@@ -53,22 +53,10 @@ export const RadiusQuestionComponent = ({
   const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
   const edit = () => boardData(questionKey, data);
 
-  return (
-    <QuestionCard
-      questionKey={questionKey}
-      label={label}
-      name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(edit(), name))}
-      sub={sub}
-      collapsed={data.collapsed}
-      setCollapsed={(collapsed) => {
-        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
-      }}
-      locked={!data.drag}
-      setLocked={(locked) => questionModified((edit().drag = !locked))}
-      enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((edit().enabled = v))}
-    >
+  // The radius and answer show the same while the question moves. Their handlers edit
+  // it by its key (see boardData), so a kept one is still right.
+  const radiusInput = useMemo(
+    () => (
       <SidebarMenuItem>
         <div className={cn(MENU_ITEM_CLASSNAME, "gap-2 flex flex-row")}>
           <Input
@@ -91,7 +79,12 @@ export const RadiusQuestionComponent = ({
           />
         </div>
       </SidebarMenuItem>
-      {declaredRadii.length > 1 && (
+    ),
+    [data.radius, data.unit, data.drag, $isLoading],
+  );
+  const radiusPicks = useMemo(
+    () =>
+      declaredRadii.length > 1 && (
         <ToggleGroup
           className="grid grid-cols-3 gap-1 px-2 pb-2"
           type="single"
@@ -131,24 +124,11 @@ export const RadiusQuestionComponent = ({
             );
           })}
         </ToggleGroup>
-      )}
-      <LatitudeLongitude
-        latitude={data.lat}
-        longitude={data.lng}
-        colorName={data.color}
-        onChange={(lat, lng) => {
-          const edited = edit();
-          if (lat !== null) {
-            edited.lat = lat;
-          }
-          if (lng !== null) {
-            edited.lng = lng;
-          }
-          if (autoLockQuestions.get()) edited.drag = false;
-          questionModified();
-        }}
-        disabled={!data.drag || $isLoading}
-      />
+      ),
+    [$compiledGame, declaredIndex, asked, data.drag, $isLoading],
+  );
+  const result = useMemo(
+    () => (
       <div className="flex gap-2 items-center p-2">
         <Label className={cn("font-semibold text-lg", $isLoading && "text-muted-foreground")}>
           Result
@@ -167,6 +147,45 @@ export const RadiusQuestionComponent = ({
           <ToggleGroupItem value="inside">Inside</ToggleGroupItem>
         </ToggleGroup>
       </div>
+    ),
+    [data.within, data.drag, $hiderMode, $isLoading],
+  );
+  return (
+    <QuestionCard
+      questionKey={questionKey}
+      label={label}
+      name={questionName(data)}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
+      sub={sub}
+      collapsed={data.collapsed}
+      setCollapsed={(collapsed) => {
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+      }}
+      locked={!data.drag}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
+      enabled={data.enabled ?? true}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
+    >
+      {radiusInput}
+      {radiusPicks}
+      <LatitudeLongitude
+        latitude={data.lat}
+        longitude={data.lng}
+        colorName={data.color}
+        onChange={(lat, lng) => {
+          const edited = edit();
+          if (lat !== null) {
+            edited.lat = lat;
+          }
+          if (lng !== null) {
+            edited.lng = lng;
+          }
+          if (autoLockQuestions.get()) edited.drag = false;
+          questionModified();
+        }}
+        disabled={!data.drag || $isLoading}
+      />
+      {result}
       <AnswerSplitPreview questionKey={questionKey} data={data} />
     </QuestionCard>
   );

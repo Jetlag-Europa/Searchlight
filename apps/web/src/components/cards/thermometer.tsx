@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { distance, point } from "@turf/turf";
+import { useMemo } from "react";
 
 import { LatitudeLongitude } from "@/components/LatLngPicker";
 import { Label } from "@/components/ui/label";
@@ -45,6 +46,33 @@ export const ThermometerQuestionComponent = ({
   const unitLabel =
     DISTANCE_UNIT === "meters" ? "Meters" : DISTANCE_UNIT === "kilometers" ? "KM" : "Miles";
 
+  // The answer shows the same while the question moves. Its handler edits it by its
+  // key (see boardData), so a kept one is still right.
+  const result = useMemo(
+    () => (
+      <div className="flex gap-2 items-center p-2">
+        <Label className={cn("font-semibold text-lg", $isLoading && "text-muted-foreground")}>
+          Result
+        </Label>
+        <ToggleGroup
+          className="grow"
+          type="single"
+          // Nothing pressed while it waits for its answer, which a locked card still takes.
+          value={data.warmer === undefined ? "" : data.warmer ? "warmer" : "colder"}
+          onValueChange={(value: "warmer" | "colder") =>
+            questionModified((edit().warmer = value === "warmer"))
+          }
+          disabled={!!$hiderMode || (!data.drag && data.warmer !== undefined) || $isLoading}
+        >
+          <ToggleGroupItem color="red" value="colder">
+            Colder
+          </ToggleGroupItem>
+          <ToggleGroupItem value="warmer">Warmer</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+    ),
+    [data.warmer, data.drag, $hiderMode, $isLoading],
+  );
   return (
     <QuestionCard
       questionKey={questionKey}
@@ -100,26 +128,7 @@ export const ThermometerQuestionComponent = ({
         </div>
       )}
 
-      <div className="flex gap-2 items-center p-2">
-        <Label className={cn("font-semibold text-lg", $isLoading && "text-muted-foreground")}>
-          Result
-        </Label>
-        <ToggleGroup
-          className="grow"
-          type="single"
-          // Nothing pressed while it waits for its answer, which a locked card still takes.
-          value={data.warmer === undefined ? "" : data.warmer ? "warmer" : "colder"}
-          onValueChange={(value: "warmer" | "colder") =>
-            questionModified((edit().warmer = value === "warmer"))
-          }
-          disabled={!!$hiderMode || (!data.drag && data.warmer !== undefined) || $isLoading}
-        >
-          <ToggleGroupItem color="red" value="colder">
-            Colder
-          </ToggleGroupItem>
-          <ToggleGroupItem value="warmer">Warmer</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
+      {result}
       <AnswerSplitPreview questionKey={questionKey} data={data} />
     </QuestionCard>
   );
