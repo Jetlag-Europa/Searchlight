@@ -114,6 +114,9 @@ function compiles(definition: GameDefinition): boolean {
   }
 }
 
+// How long after a download its copy is kept at the latest (revisionCache.ts).
+export const KEEP_REVISION_AFTER_MS = 2_000;
+
 // Sessions load pinned revisions, which never change, so they can be cached.
 const revisionDefinitionCache = new Map<string, GameDefinition>();
 const pendingDefinitions = new Map<string, Promise<GameDefinition>>();
@@ -205,7 +208,14 @@ export function loadGameDefinition(
       if (stored && compiles(stored)) return stored;
       if (stored) await dropStoredRevision(gameId, revisionId);
       const { definition, json } = await fetchGameRevisionJSON(gameId, revisionId, sessionId);
-      void storeRevision(gameId, revisionId, json, owner);
+      // Copying its MBs takes the page a while: once it's idle, not while
+      // the map loads.
+      const keep = () => void storeRevision(gameId, revisionId, json, owner);
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(keep, { timeout: KEEP_REVISION_AFTER_MS });
+      } else {
+        setTimeout(keep, KEEP_REVISION_AFTER_MS);
+      }
       return definition;
     })
     .then((definition) => {

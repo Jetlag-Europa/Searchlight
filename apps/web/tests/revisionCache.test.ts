@@ -7,7 +7,11 @@ import {
   readStoredRevision,
   storeRevision,
 } from "@/game-definition/revisionCache";
-import { clearDefinitionCache, loadGameDefinition } from "@/game-definition/store";
+import {
+  clearDefinitionCache,
+  KEEP_REVISION_AFTER_MS,
+  loadGameDefinition,
+} from "@/game-definition/store";
 
 // ── Cache API fake ───────────────────────────────────────────────────────────
 // Node has no Cache API. This keeps responses in memory.
@@ -250,7 +254,9 @@ describe("loading a session's game revision", () => {
     expect(await loadGameDefinition("game", "r1", "s1")).toEqual(definition("served"));
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     // Stored in the background.
-    await vi.waitFor(async () => expect(await readStoredRevision("game", "r1")).toBeDefined());
+    await vi.waitFor(async () => expect(await readStoredRevision("game", "r1")).toBeDefined(), {
+      timeout: KEEP_REVISION_AFTER_MS + 1_000,
+    });
 
     // A reload, with the server out of reach.
     clearDefinitionCache();
@@ -272,8 +278,9 @@ describe("loading a session's game revision", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(json("fixed")));
     expect(await loadGameDefinition("game", "r1", "s1")).toEqual(definition("fixed"));
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    await vi.waitFor(async () =>
-      expect((await readStoredRevision("game", "r1"))?.name).toBe("fixed"),
+    await vi.waitFor(
+      async () => expect((await readStoredRevision("game", "r1"))?.name).toBe("fixed"),
+      { timeout: KEEP_REVISION_AFTER_MS + 1_000 },
     );
   });
 
@@ -291,7 +298,7 @@ describe("loading a session's game revision", () => {
     respond(new Response(json("u1's game")));
     await load;
 
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, KEEP_REVISION_AFTER_MS + 50));
     expect(entries()).toHaveLength(0);
   });
 
