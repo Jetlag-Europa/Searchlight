@@ -290,11 +290,46 @@ async function countSurvivors(
     regionsByScale.set(zoneScale, regions);
   }
 
-  // Narrowed by each zone size in turn.
+  // Narrowed by each region in turn, at the zone size it was asked at.
   for (const [scale, regions] of regionsByScale) {
-    const kept = await filterZoneSet(filterZones, { compiled, scale, indexes: surviving }, regions);
-    surviving = kept.map((index) => surviving[index]);
-    if (surviving.length === 0) break;
+    for (const region of regions) {
+      const known = overlapsKnown(region!, compiled, scale, filterZones);
+      const unknown = surviving.filter((index) => !known.has(index));
+      if (unknown.length) {
+        const kept = await filterZoneSet(filterZones, { compiled, scale, indexes: unknown }, [
+          region!,
+        ]);
+        const overlapping = new Set(kept.map((place) => unknown[place]));
+        for (const index of unknown) known.set(index, overlapping.has(index));
+      }
+      surviving = surviving.filter((index) => known.get(index));
+      if (surviving.length === 0) return surviving;
+    }
   }
   return surviving;
+}
+
+// Which zones each region was found to overlap, by zone index, per game,
+// zone size and filter. The region cache hands back the same region object while its
+// question's answer stays the same, so after one question changes, only its
+// new region is tested, and only against the zones the others leave; a zone
+// another region rules out is never tested again.
+const overlapsByRegion = new WeakMap<
+  object,
+  { compiled: object; scale: number; filter: FilterZones; overlaps: Map<number, boolean> }[]
+>();
+
+function overlapsKnown(
+  region: object,
+  compiled: object,
+  scale: number,
+  filter: FilterZones,
+): Map<number, boolean> {
+  let known = overlapsByRegion.get(region);
+  if (!known) overlapsByRegion.set(region, (known = []));
+  let entry = known.find(
+    (item) => item.compiled === compiled && item.scale === scale && item.filter === filter,
+  );
+  if (!entry) known.push((entry = { compiled, scale, filter, overlaps: new Map() }));
+  return entry.overlaps;
 }

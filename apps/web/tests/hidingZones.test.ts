@@ -311,3 +311,49 @@ it("keeps the same zones when the worker draws them itself", async () => {
     expect(await survivingZoneIndexes(compiled, answered, filterZonesInWorker)).toEqual(here);
   }
 });
+
+it("tests a changed question's region only against the zones the others leave", async () => {
+  // A row of zones; each region is a band that keeps a run of them.
+  const stations = Array.from({ length: 12 }, (_, i) => ({
+    type: "Feature",
+    properties: { name: `Z${i}` },
+    geometry: { type: "Point", coordinates: [10 + i * 0.05, 50] },
+  }));
+  const compiled = compileGameDefinition({
+    ...game,
+    hidingZones: {
+      radius: 500,
+      unit: "meters",
+      features: { type: "FeatureCollection", features: stations },
+    },
+  } as unknown as GameDefinition);
+  const band = (west: number, east: number) =>
+    turf.featureCollection([turf.bboxPolygon([west, 49.9, east, 50.1])]);
+  let tested = 0;
+  const counting = (circles: Parameters<typeof calculateFilterZoneIndexes>[0], regions: any) => {
+    tested += circles.length * regions.length;
+    return calculateFilterZoneIndexes(circles, regions);
+  };
+  const a = band(9.9, 10.42);
+  const b = band(10.12, 10.7);
+  const c = band(10.17, 10.33);
+  const full = (regions: any[]) =>
+    survivingZoneIndexes(compiled, regions, calculateFilterZoneIndexes);
+
+  const first = await survivingZoneIndexes(compiled, [{ region: a }, { region: b }], counting);
+  expect(first).toEqual(await full([{ region: a }, { region: b }]));
+  const testedFirst = tested;
+
+  // b moves to c: a's answers are known, so only the zones a leaves are
+  // tested, and only against c.
+  tested = 0;
+  const moved = await survivingZoneIndexes(compiled, [{ region: a }, { region: c }], counting);
+  expect(moved).toEqual(await full([{ region: a }, { region: c }]));
+  expect(tested).toBe(first.length === 0 ? 0 : (await full([{ region: a }])).length);
+  expect(tested).toBeLessThan(testedFirst);
+
+  // Nothing changed: nothing is tested.
+  tested = 0;
+  await survivingZoneIndexes(compiled, [{ region: a }, { region: c }], counting);
+  expect(tested).toBe(0);
+});
