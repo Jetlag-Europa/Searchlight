@@ -1,11 +1,13 @@
 ---
 import Layout from "@/layouts/Layout.astro";
 import { Map } from "@/components/Map";
+import {
+    AnnotationToolbarAfterMap,
+    OptionDrawersAfterMap,
+} from "@/components/AfterMap";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { QuestionSidebar } from "@/components/QuestionSidebar";
 import { ZoneSidebar } from "@/components/ZoneSidebar";
-import { OptionDrawers } from "@/components/OptionDrawers";
-import { AnnotationToolbar } from "@/annotations";
 import { LocalSessionManager } from "@/components/LocalSessionManager";
 import { CalculatingIndicator } from "@/components/CalculatingIndicator";
 import { ZonesLeftIndicator } from "@/components/ZonesLeftIndicator";
@@ -53,12 +55,12 @@ import { ZonesLeftIndicator } from "@/components/ZonesLeftIndicator";
                             <div
                                 class="bottom-5 left-2 right-2 mb-2 absolute z-[1030] group-[.fullscreen]:hidden"
                             >
-                                <OptionDrawers client:only />
+                                <OptionDrawersAfterMap client:only="react" />
                             </div>
                             <div
                                 class="right-2 top-1/2 -translate-y-1/2 absolute z-[1030] group-[.fullscreen]:hidden max-h-[80vh] overflow-y-auto"
                             >
-                                <AnnotationToolbar client:only />
+                                <AnnotationToolbarAfterMap client:only="react" />
                             </div>
                             <Map
                                 className="w-full !h-full group-[.fullscreen]:w-full"
