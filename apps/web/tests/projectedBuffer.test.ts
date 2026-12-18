@@ -177,4 +177,22 @@ describe("buffers built in a local projection", () => {
     },
     120_000,
   );
+
+  it("draws a distance to points within 0.007% of it, so zones near the line fall right", async () => {
+    // Paris's airports, measured from 17.4 km away (a real question's distance).
+    const airports = turf.featureCollection([
+      turf.point([2.3794, 48.7262]),
+      turf.point([2.5479, 49.0097]),
+    ]);
+    const meters = 17356;
+    const buffer = await calculateBuffer({
+      kind: "radius",
+      geometry: airports,
+      distance: meters,
+      unit: "meters",
+      maxDeviation: bufferDeviation(meters, "meters"),
+    });
+    // ArcGIS's circles strayed up to 4.6 m at this distance.
+    expect(worstStray(buffer, toArcGIS(airports), meters)).toBeLessThan(1.3);
+  }, 60_000);
 });

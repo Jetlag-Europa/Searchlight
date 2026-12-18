@@ -114,11 +114,13 @@ const MAX_PROJECTED_SEGMENT = 1000;
 
 /**
  * How far inside the distance a planar buffer's edges may dip between their
- * vertices, relative to the distance: that of a circle drawn from 97
- * vertices, as ArcGIS's buffers were, so a buffer keeps its accuracy and
- * its size.
+ * vertices, relative to the distance: a quarter of what ArcGIS's 97-vertex
+ * circles dipped. A buffer is drawn half that far out, so its outline is
+ * within 0.007% of the distance either way (1.2 m at 17 km): a hiding zone
+ * a few metres either side of the line comes out on the right side, where
+ * ArcGIS's buffers, 4.6 m off at 17 km, could put it on either.
  */
-const PLANAR_SHORTFALL = 1 - Math.cos(Math.PI / 96);
+const PLANAR_SHORTFALL = (1 - Math.cos(Math.PI / 96)) / 4;
 // Projected coordinates are rounded to centimetres while buffering: Clipper
 // works on them as whole centimetres, as its decimal functions would (their
 // conversions each way, at every join, cost more than the joins).
