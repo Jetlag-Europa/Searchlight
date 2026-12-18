@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
 import { bufferDeviation } from "@/maps/geo-utils/bufferReach";
-import { densifyDrawn } from "@/maps/geo-utils/geodesy";
+import { densifyDrawn, distanceToGeometries } from "@/maps/geo-utils/geodesy";
 import { regionLines } from "@/maps/questions/operators/geometry";
 
 const belgium = JSON.parse(
@@ -174,6 +174,23 @@ describe("buffers built in a local projection", () => {
     },
     120_000,
   );
+
+  it("keeps a line too long a way off for any projection within 3 ft", () => {
+    // It becomes points along it, here as far apart as they may be.
+    const line = turf.lineString(densifyDrawn([PARIS, [2.75, 48.86]], 664));
+    const meters = turf.convertLength(75, "miles", "meters");
+    const buffer = calculateBuffer({
+      kind: "radius",
+      geometry: turf.featureCollection([line]),
+      distance: 75,
+      unit: "miles",
+    });
+    // The outline dips most where the points' circles meet, at its vertices.
+    const strays = buffer.geometry.coordinates
+      .flat(2)
+      .map((position) => distanceToGeometries([line.geometry], position) - meters);
+    expect(Math.min(...strays)).toBeGreaterThan(-0.3048 * 3);
+  });
 
   it("draws a distance to points within 0.007% of it, so zones near the line fall right", async () => {
     // Paris's airports, measured from 17.4 km away (a real question's distance).
