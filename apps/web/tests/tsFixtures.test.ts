@@ -1,89 +1,50 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import { defaultUnit } from "@/lib/context";
 import { questionSchema } from "@/maps/schema";
 
-describe("thermometer question schema", () => {
-  it("defaults enabled to true", () => {
-    const q = questionSchema.parse({
+it("defaults a thermometer to enabled and keeps an explicit false", () => {
+  const enabled = (extra: object) =>
+    questionSchema.parse({
       id: "thermometer",
-      data: { latA: 0, lngA: 0, latB: 1, lngB: 1, warmer: true },
-    });
-    expect(q.data.enabled).toBe(true);
-  });
-
-  it("accepts an explicit enabled: false", () => {
-    const q = questionSchema.parse({
-      id: "thermometer",
-      data: { latA: 0, lngA: 0, latB: 1, lngB: 1, warmer: true, enabled: false },
-    });
-    expect(q.data.enabled).toBe(false);
-  });
+      data: { latA: 0, lngA: 0, latB: 1, lngB: 1, warmer: true, ...extra },
+    }).data.enabled;
+  expect([enabled({}), enabled({ enabled: false })]).toEqual([true, false]);
 });
 
-describe("question schema", () => {
-  // Older sessions may still hold questions from the retired built-in
-  // catalogue; they no longer parse.
-  it.each([
-    ["matching", { type: "airport" }],
-    ["matching", { type: "zone" }],
-    ["matching", { type: "same-train-line" }],
-    ["measuring", { type: "mcdonalds" }],
-    ["measuring", { type: "museum-full" }],
-    ["tentacles", { locationType: "theme_park" }],
-  ] as const)("rejects the retired %s question %o", (id, data) => {
-    expect(questionSchema.safeParse({ id, data: { lat: 0, lng: 0, ...data } }).success).toBe(false);
-  });
+it.each([
+  // Older sessions may still hold questions from the retired built-in catalogue,
+  // and a matching question no longer defaults to an airport.
+  ["matching", {}, false],
+  ["matching", { type: "airport" }, false],
+  ["matching", { type: "zone" }, false],
+  ["matching", { type: "same-train-line" }, false],
+  ["measuring", { type: "mcdonalds" }, false],
+  ["measuring", { type: "museum-full" }, false],
+  ["tentacles", { locationType: "theme_park" }, false],
+  // Game and player-drawn questions.
+  ["matching", { type: "matching-zones" }, true],
+  ["matching", { type: "custom-zone", geo: null }, true],
+  ["matching", { type: "custom-points", geo: [] }, true],
+  ["measuring", { type: "custom-measure", geo: null }, true],
+  ["tentacles", { locationType: "tentacle-museums" }, true],
+] as const)("parses the %s question %o: %s", (id, data, ok) => {
+  expect(questionSchema.safeParse({ id, data: { lat: 0, lng: 0, ...data } }).success).toBe(ok);
+});
 
-  it("no longer defaults a matching question to an airport", () => {
-    expect(
-      questionSchema.safeParse({
-        id: "matching",
-        data: { lat: 0, lng: 0 },
-      }).success,
-    ).toBe(false);
-  });
-
-  it("starts a tentacle at 15 of the default unit", () => {
-    const previous = defaultUnit.get();
-    try {
-      for (const unit of ["miles", "meters"] as const) {
-        defaultUnit.set(unit);
-        const tentacle = questionSchema.parse({
-          id: "tentacles",
-          data: { lat: 0, lng: 0, locationType: "tentacle-museums" },
-        });
-        expect(tentacle.data).toMatchObject({ radius: 15, unit });
-      }
-    } finally {
-      defaultUnit.set(previous);
+it("starts a tentacle at 15 of the default unit, waiting for its answer", () => {
+  const previous = defaultUnit.get();
+  try {
+    for (const unit of ["miles", "meters"] as const) {
+      defaultUnit.set(unit);
+      const { data } = questionSchema.parse({
+        id: "tentacles",
+        data: { lat: 0, lng: 0, locationType: "tentacle-museums" },
+      });
+      expect(data).toMatchObject({ radius: 15, unit });
+      expect((data as { location?: unknown }).location).toBeUndefined();
     }
-  });
-
-  it("parses game and player-drawn questions", () => {
-    const tentacle = questionSchema.parse({
-      id: "tentacles",
-      data: { lat: 0, lng: 0, locationType: "tentacle-museums" },
-    });
-    expect(tentacle.data).toMatchObject({ radius: 15 });
-    // Waiting for its answer.
-    expect((tentacle.data as { location?: unknown }).location).toBeUndefined();
-    for (const data of [
-      { type: "matching-zones" },
-      { type: "custom-zone", geo: null },
-      { type: "custom-points", geo: [] },
-    ])
-      expect(
-        questionSchema.safeParse({
-          id: "matching",
-          data: { lat: 0, lng: 0, ...data },
-        }).success,
-      ).toBe(true);
-    expect(
-      questionSchema.safeParse({
-        id: "measuring",
-        data: { lat: 0, lng: 0, type: "custom-measure", geo: null },
-      }).success,
-    ).toBe(true);
-  });
+  } finally {
+    defaultUnit.set(previous);
+  }
 });
