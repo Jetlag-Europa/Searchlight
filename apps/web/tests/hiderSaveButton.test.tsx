@@ -31,41 +31,25 @@ import {
   unsavedChanges,
 } from "@/lib/context";
 
-const renderOptions = () => {
+afterEach(() => {
+  autoSave.set(true);
+  hiderMode.set(false);
+});
+
+it.each([
+  ["shows with auto-save off", false, true, 1],
+  ["hides with auto-save on, where edits apply at once", true, true, 0],
+  ["hides outside hider mode", false, false, 0],
+])("the hider location Save button %s", (_, auto, hiding, saveButtons) => {
+  autoSave.set(auto);
+  if (hiding) hiderMode.set({ latitude: 51.92, longitude: 4.48 });
   const html = renderToStaticMarkup(<OptionDrawers />);
-  return {
-    // The hider location editor's latitude field.
-    editor: html.includes('value="51.92"'),
-    saveButtons: html.match(/>Save<\/button>/g)?.length ?? 0,
-  };
-};
-
-describe("hider location Save button", () => {
-  afterEach(() => {
-    autoSave.set(true);
-    hiderMode.set(false);
-  });
-
-  it("shows with auto-save off", () => {
-    autoSave.set(false);
-    hiderMode.set({ latitude: 51.92, longitude: 4.48 });
-    expect(renderOptions()).toEqual({ editor: true, saveButtons: 1 });
-  });
-
-  it("hides with auto-save on, where edits apply at once", () => {
-    hiderMode.set({ latitude: 51.92, longitude: 4.48 });
-    expect(renderOptions()).toEqual({ editor: true, saveButtons: 0 });
-  });
-
-  it("hides outside hider mode", () => {
-    autoSave.set(false);
-    expect(renderOptions()).toEqual({ editor: false, saveButtons: 0 });
-  });
+  // The hider location editor's latitude field.
+  expect(html.includes('value="51.92"')).toBe(hiding);
+  expect(html.match(/>Save<\/button>/g)?.length ?? 0).toBe(saveButtons);
 });
 
 describe("unsaved changes with auto-save off", () => {
-  afterEach(() => autoSave.set(true));
-
   it("are marked by an edit and cleared by Save", () => {
     autoSave.set(false);
     questionModified();
