@@ -1,32 +1,19 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
-// env.ts reads process.env when it is first imported, so each test imports a
-// fresh copy.
-async function loadEnv() {
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+// env.ts reads process.env when it is first imported, so each case imports a fresh copy.
+test.each([
+  ["production", "1", /ENABLE_TEST_AUTH/],
+  ["development", "1", true],
+  ["production", "", false],
+])("NODE_ENV=%s with ENABLE_TEST_AUTH=%j", async (nodeEnv, testAuth, expected) => {
+  vi.stubEnv("NODE_ENV", nodeEnv);
+  vi.stubEnv("ENABLE_TEST_AUTH", testAuth);
   vi.resetModules();
-  return (await import("./env.js")).env;
-}
-
-describe("ENABLE_TEST_AUTH", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  test("refuses to start with test login when NODE_ENV is production", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("ENABLE_TEST_AUTH", "1");
-    await expect(loadEnv()).rejects.toThrow(/ENABLE_TEST_AUTH/);
-  });
-
-  test("allows test login outside production", async () => {
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("ENABLE_TEST_AUTH", "1");
-    expect((await loadEnv()).ENABLE_TEST_AUTH).toBe(true);
-  });
-
-  test("starts in production without test login", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("ENABLE_TEST_AUTH", "");
-    expect((await loadEnv()).ENABLE_TEST_AUTH).toBe(false);
-  });
+  const load = import("./env.js").then((m) => m.env.ENABLE_TEST_AUTH);
+  if (expected instanceof RegExp) await expect(load).rejects.toThrow(expected);
+  else expect(await load).toBe(expected);
 });
