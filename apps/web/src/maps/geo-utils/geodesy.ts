@@ -29,6 +29,8 @@ export function geodesicDestination(
 }
 
 export interface Projection {
+  /** Where it is centred, as [lng, lat]. */
+  center: [number, number];
   /** Meters east and north of the centre. */
   forward(position: Position): [number, number];
   reverse(x: number, y: number): [number, number];
@@ -41,6 +43,7 @@ export interface Projection {
  */
 export function azimuthalEquidistant([lng, lat]: Position): Projection {
   return {
+    center: [lng, lat],
     forward([lng2, lat2]) {
       const { s12, azi1 } = WGS84.Inverse(lat, lng, lat2, lng2, DISTANCE_AND_AZIMUTH);
       const azimuth = azi1! * DEGREE;

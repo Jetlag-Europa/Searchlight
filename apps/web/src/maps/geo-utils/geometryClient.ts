@@ -1,7 +1,19 @@
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
-import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
-import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
+import type {
+  BufferMergeRequest,
+  BufferPart,
+  BufferPartRequest,
+  BufferRequest,
+  DistanceRequest,
+} from "./bufferGeometry";
+import type {
+  BoundaryTargetRequest,
+  ClipRequest,
+  IntersectRequest,
+  MaskRequest,
+  UnionRequest,
+} from "./clipGeometry";
 import type * as GeometryRequests from "./geometryRequests";
 import type { GeometryRequest } from "./geometryRequests";
 import type { LineRegionRequest } from "./lineVoronoi";
@@ -141,6 +153,11 @@ function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
   return best!;
 }
 
+/** How many workers requests can run on side by side. */
+export function geometryWorkers(): number {
+  return onThisThread ? 1 : POOL_SIZE;
+}
+
 /**
  * Starts the geometry workers, so that loading their code overlaps with
  * loading the game rather than delaying its first map. Each one first runs
@@ -166,13 +183,26 @@ export function requestGeometry(
   request: BufferRequest,
   options?: RequestOptions,
 ): Promise<Feature<MultiPolygon>>;
+export function requestGeometry(
+  request: BufferPartRequest,
+  options?: RequestOptions,
+): Promise<BufferPart>;
+export function requestGeometry(
+  request: BufferMergeRequest,
+  options?: RequestOptions,
+): Promise<Feature<MultiPolygon>>;
 export function requestGeometry(request: DistanceRequest): Promise<number>;
 export function requestGeometry(request: BoundaryTargetRequest): Promise<GeometryResult>;
-export function requestGeometry(request: ClipRequest): Promise<GeometryResult>;
+export function requestGeometry(
+  request: ClipRequest,
+  options?: RequestOptions,
+): Promise<GeometryResult>;
 export function requestGeometry(
   request: UnionRequest,
   options?: RequestOptions,
 ): Promise<GeometryResult>;
+export function requestGeometry(request: IntersectRequest): Promise<GeometryResult>;
+export function requestGeometry(request: MaskRequest): Promise<Feature<Polygon>>;
 export function requestGeometry(
   request: LineRegionRequest,
   options?: RequestOptions,

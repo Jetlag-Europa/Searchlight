@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
+import { keptGeometry } from "./keptGeometry";
 import { polygonDifference, polygonIntersect, polygonUnion } from "./polygonOps";
 
 type Region = Feature<Polygon | MultiPolygon>;
@@ -11,16 +12,29 @@ const intersect = (features: Region[]) => polygonIntersect(features);
 const difference = (features: Region[]) => polygonDifference(features);
 const union = (features: Region[]) => polygonUnion(features);
 
-export interface ClipRequest {
+export type ClipRequest = {
   kind: "clip";
   mapData: FeatureCollection<Polygon | MultiPolygon>;
-  modifications: FeatureCollection<Polygon | MultiPolygon> | Region;
   within: boolean;
-}
+} & (
+  | { modifications: FeatureCollection<Polygon | MultiPolygon> | Region }
+  /** A region this worker keeps (see keepGeometry), in place of modifications. */
+  | { kept: string }
+);
 
 export interface UnionRequest {
   kind: "union";
   regions: Region[];
+}
+
+export interface IntersectRequest {
+  kind: "intersect";
+  regions: Region[];
+}
+
+export interface MaskRequest {
+  kind: "mask";
+  region: Region;
 }
 
 export interface BoundaryTargetRequest {
@@ -73,8 +87,19 @@ export function calculateUnion({ regions }: UnionRequest): Region | null {
   return union(regions);
 }
 
-export function calculateClip({ mapData, modifications, within }: ClipRequest): Region | null {
+export function calculateIntersect({ regions }: IntersectRequest): Region | null {
+  return intersect(regions);
+}
+
+/** The whole world but the region, as turf.mask draws it. */
+export function calculateMask({ region }: MaskRequest): Feature<Polygon> {
+  return turf.mask(region);
+}
+
+export function calculateClip(request: ClipRequest): Region | null {
+  const { mapData, within } = request;
   if (!mapData.features.length) return null;
+  const modifications = "kept" in request ? keptGeometry(request.kept) : request.modifications;
   const base = mapData.features.length === 1 ? mapData.features[0] : union(mapData.features);
   if (!base) return null;
   let constraint: Region | null;

@@ -15,7 +15,18 @@ import { describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 import type * as GeoUtils from "@/maps/geo-utils";
 import { arcBuffer } from "@/maps/geo-utils";
+import type * as SphericalVoronoi from "@/maps/geo-utils/sphericalVoronoi";
 import type * as Voronoi from "@/maps/geo-utils/voronoi";
+
+// The worker builds a diagram of the points with this, and draws only the
+// seeker's cell.
+vi.mock("@/maps/geo-utils/sphericalVoronoi", async (importActual) => {
+  const actual = await importActual<typeof SphericalVoronoi>();
+  return {
+    ...actual,
+    sphericalDiagram: vi.fn(actual.sphericalDiagram),
+  };
+});
 
 vi.mock("@/maps/geo-utils/voronoi", async (importActual) => {
   const actual = await importActual<typeof Voronoi>();
@@ -70,6 +81,7 @@ vi.mock("@/maps/geo-utils", async (importActual) => {
 import { filterZoneIndexes } from "@/maps/geo-utils/geometryClient";
 import { compiledGameAtom, setActiveGameDefinition } from "@/game-definition/store";
 import type { Region } from "@/maps/questions/operators/geometry";
+import { sphericalDiagram } from "@/maps/geo-utils/sphericalVoronoi";
 import { geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
 import {
   determineMatchingGeometry,
@@ -245,7 +257,7 @@ describe("Geometry Repairs & Regressions", () => {
         source: { kind: "dataset", datasetId: "consulates" },
       } as const;
       const seekerPt = points.features[0].geometry.coordinates;
-      const build = vi.mocked(geoSpatialVoronoiSafe);
+      const build = vi.mocked(sphericalDiagram);
       build.mockClear();
       const covers = (domain: BBox, area: BBox) =>
         domain[0] <= area[0] &&
@@ -264,9 +276,10 @@ describe("Geometry Repairs & Regressions", () => {
       });
       expect(res1).toBeDefined();
       expect(build).toHaveBeenCalledTimes(1);
-      expect(covers(build.mock.calls[0][1], narrow)).toBe(true);
+      const domain1 = build.mock.calls[0][1]!;
+      expect(covers(domain1, narrow)).toBe(true);
       // The worker hands back a copy of the seeker's cell.
-      expect(build.mock.results[0].value.features).toContainEqual(res1!.region);
+      expect(geoSpatialVoronoiSafe(points, domain1).features).toContainEqual(res1!.region);
 
       // Boundary 2: wide regional map
       const wide: BBox = [5.0, 50.0, 6.5, 51.5];
@@ -278,12 +291,13 @@ describe("Geometry Repairs & Regressions", () => {
         mapGeoData: mapGeoData2,
       });
       expect(res2).toBeDefined();
-      // The cells are built again for the wider domain, and the region
+      // The diagram is built again for the wider domain, and the region
       // comes from that build rather than the cached narrow one.
       expect(build).toHaveBeenCalledTimes(2);
-      expect(build.mock.calls[1][1]).not.toEqual(build.mock.calls[0][1]);
-      expect(covers(build.mock.calls[1][1], wide)).toBe(true);
-      expect(build.mock.results[1].value.features).toContainEqual(res2!.region);
+      const domain2 = build.mock.calls[1][1]!;
+      expect(domain2).not.toEqual(domain1);
+      expect(covers(domain2, wide)).toBe(true);
+      expect(geoSpatialVoronoiSafe(points, domain2).features).toContainEqual(res2!.region);
       // Far probe, nearest the seeker's consulate, covered by wide
       // regional map
       const farProbe = turf.point([5.3, 50.5]);

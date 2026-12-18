@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, MultiPolygon, Point, Polygon, Position } from "geojson";
 
+import { distinctSites, MERGE_METRES, sphericalDiagram } from "./sphericalVoronoi";
 import { cellOfSite, geoSpatialVoronoiSafe } from "./voronoi";
 import { WorkerCache } from "./workerCache";
 
@@ -17,11 +18,69 @@ export interface VoronoiCellRequest {
   position: Position;
 }
 
-const diagrams = new WorkerCache<{
-  cells: Feature<Polygon | MultiPolygon>[];
-  /** Each site's index among the points the cells were drawn for. */
-  sites: Map<unknown, number>;
-}>(4);
+/**
+ * The points' diagram, with cells drawn when asked for: a seeker needs only
+ * the cell of the site nearest them. The cells are geoSpatialVoronoiSafe's
+ * as long as each one drawn holds its site (its check); should one not, all
+ * of them are drawn its way, with its fallback.
+ */
+class PointDiagram {
+  private distinct: ReturnType<typeof distinctSites>;
+  private diagram?: ReturnType<typeof sphericalDiagram>;
+  private whole?: Feature<Polygon | MultiPolygon>[];
+
+  constructor(
+    private points: Feature<Point>[],
+    private domain: BBox,
+  ) {
+    this.distinct = distinctSites(points);
+    // Fewer than two distinct sites take geoSpatialVoronoiSafe's special
+    // cases.
+    if (this.distinct.filter(Boolean).length > 1) {
+      try {
+        this.diagram = sphericalDiagram(points, domain, this.distinct);
+      } catch {
+        // Drawn the other way below.
+      }
+    }
+  }
+
+  /** The cell of the nearest distinct site, as cellOfSite picks it. */
+  private drawn(position: Position): Feature<Polygon | MultiPolygon> | null | undefined {
+    if (!this.diagram) return undefined;
+    let found = -1;
+    let nearest = Infinity;
+    this.points.forEach((point, index) => {
+      if (!this.distinct[index]) return;
+      const metres = turf.distance(point, position, { units: "meters" });
+      if (metres < nearest) [found, nearest] = [index, metres];
+    });
+    if (nearest > MERGE_METRES + 1e-6) return null;
+    try {
+      const geometry = this.diagram.cell(found);
+      if (!geometry) return undefined;
+      const [lon, lat] = this.points[found].geometry.coordinates;
+      if (!turf.booleanPointInPolygon([lon - 360 * Math.round(lon / 360), lat], geometry)) {
+        return undefined;
+      }
+      return { type: "Feature", geometry, properties: { site: found } };
+    } catch {
+      return undefined;
+    }
+  }
+
+  cellAt(position: Position): Feature<Polygon | MultiPolygon> | null {
+    const cell = this.whole ? undefined : this.drawn(position);
+    if (cell !== undefined) return cell;
+    this.whole ??= geoSpatialVoronoiSafe(turf.featureCollection(this.points), this.domain).features;
+    const found = cellOfSite(this.whole, position);
+    if (!found) return null;
+    const site = this.points.indexOf(found.properties!.site);
+    return { ...found, properties: { ...found.properties, site } };
+  }
+}
+
+const diagrams = new WorkerCache<PointDiagram>(4);
 
 /**
  * cellOfSite among geoSpatialVoronoiSafe's cells of the points, or null. Its
@@ -33,11 +92,7 @@ export function calculateVoronoiCell({
   domain,
   position,
 }: VoronoiCellRequest): Feature<Polygon | MultiPolygon> | null {
-  const { cells, sites } = diagrams.get(key, domain, points.length, () => ({
-    cells: geoSpatialVoronoiSafe(turf.featureCollection(points), domain).features,
-    sites: new Map(points.map((point, index) => [point, index])),
-  }));
-  const cell = cellOfSite(cells, position);
-  if (!cell) return null;
-  return { ...cell, properties: { ...cell.properties, site: sites.get(cell.properties!.site) } };
+  return diagrams
+    .get(key, domain, points.length, () => new PointDiagram(points, domain))
+    .cellAt(position);
 }

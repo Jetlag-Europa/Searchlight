@@ -1,11 +1,27 @@
 import {
+  type BufferMergeRequest,
+  type BufferPartRequest,
   type BufferRequest,
   calculateBuffer,
+  calculateBufferMerge,
+  calculateBufferPart,
   calculateDistance,
   type DistanceRequest,
 } from "./bufferGeometry";
-import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
-import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
+import type {
+  BoundaryTargetRequest,
+  ClipRequest,
+  IntersectRequest,
+  MaskRequest,
+  UnionRequest,
+} from "./clipGeometry";
+import {
+  calculateBoundaryTarget,
+  calculateClip,
+  calculateIntersect,
+  calculateMask,
+  calculateUnion,
+} from "./clipGeometry";
 import { calculateLineRegion, type LineRegionRequest } from "./lineVoronoi";
 import {
   findRegionOverlaps,
@@ -25,11 +41,15 @@ export interface WarmUpRequest {
 /** Everything the geometry worker can be asked to work out. */
 export type GeometryRequest =
   | BoundaryTargetRequest
+  | BufferMergeRequest
+  | BufferPartRequest
   | BufferRequest
   | ClipRequest
   | DistanceRequest
   | FilterZoneRequest
+  | IntersectRequest
   | LineRegionRequest
+  | MaskRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
   | UnionRequest
@@ -48,6 +68,10 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return calculateClip(request);
     case "union":
       return calculateUnion(request);
+    case "intersect":
+      return calculateIntersect(request);
+    case "mask":
+      return calculateMask(request);
     case "boundaryTarget":
       return calculateBoundaryTarget(request);
     case "lineRegion":
@@ -60,6 +84,10 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return removeRegionOverlaps(request);
     case "distance":
       return calculateDistance(request);
+    case "bufferPart":
+      return calculateBufferPart(request);
+    case "bufferMerge":
+      return calculateBufferMerge(request);
     case "warmUp":
       return warmUp();
     default:
