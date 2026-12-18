@@ -4,6 +4,7 @@ import "leaflet-contextmenu";
 
 import { useStore } from "@nanostores/react";
 import * as turf from "@turf/turf";
+import type { GeoJsonObject } from "geojson";
 import * as L from "leaflet";
 import { onNotify } from "nanostores";
 import { Fragment, useEffect, useMemo, useRef } from "react";
@@ -67,7 +68,9 @@ import { filterZonesInWorker, SupersededError } from "@/maps/geo-utils/geometryC
 import { survivingZoneIndexes } from "@/maps/geo-utils/hidingZones";
 import {
   answerInput,
+  isOutlined,
   type MapResult,
+  outlineKey,
   planningPreviewKey,
   sameResult,
   standingResult,
@@ -291,7 +294,14 @@ export const Map = ({ className }: { className?: string }) => {
   // The framed game is a saved view, not yet confirmed by its loaded game.
   const provisionalViewRef = useRef(false);
   // What the map shows, to skip a refresh that would show the same.
-  const shownRef = useRef<(MapResult & { previews: L.GeoJSON[] }) | null>(null);
+  const shownRef = useRef<
+    | (MapResult & {
+        /** Each outline's layer, by outlineKey, in the list's order. */
+        previews: { key: string; layer: L.GeoJSON }[];
+        elimination: L.GeoJSON;
+      })
+    | null
+  >(null);
 
   const clearQuestionLayers = (targetMap: L.Map) => {
     shownRef.current = null;
@@ -389,12 +399,24 @@ export const Map = ({ className }: { className?: string }) => {
           mask: questionFinishedMapData.get(),
         });
       const previewKey = planningPreviewKey(snapshot, planning);
+      // An outline that depends on the same keeps its layer: moving one
+      // planned question works out only its own outline again.
+      // (This component is called Map: globalThis.Map is the collection.)
+      const keptPreviews = new globalThis.Map(
+        standing()?.previews.map(({ key, layer }) => [key, layer] as const),
+      );
+      const toOutline =
+        standing()?.previewKey === previewKey
+          ? []
+          : snapshot.filter(
+              (question) =>
+                isOutlined(question, planning) && !keptPreviews.has(outlineKey(question)),
+            );
       // New outlines are worked out alongside the regions. A question has
       // either a region or an outline, so they share no geometry requests.
-      let outlines =
-        standing()?.previewKey === previewKey
-          ? undefined
-          : determinePlanningPolygons(snapshot, planning);
+      const outlines = toOutline.length
+        ? determinePlanningPolygons(toOutline, planning)
+        : undefined;
       // Thrown, if it still matters, once the regions are done.
       outlines?.catch(() => {});
 
@@ -424,24 +446,47 @@ export const Map = ({ className }: { className?: string }) => {
 
       // Build the replacement off-map. Never clear the visible result
       // while awaiting geometry, or let an obsolete refresh publish layers.
-      let previews: L.GeoJSON[] = [];
+      let previews: { key: string; layer: L.GeoJSON }[] = [];
       if (shown?.previewKey === previewKey) {
         previews = shown.previews;
       } else {
-        outlines ??= determinePlanningPolygons(snapshot, planning);
-        const geometries = await outlines;
+        const geometries = outlines ? await outlines : [];
         if (!isCurrent()) return;
-        for (const [index, question] of snapshot.entries()) {
-          const geometry = geometries[index];
-          if (!geometry) continue;
-          // A question waiting for its answer is dashed.
-          const layer = L.geoJSON(
-            geometry,
-            isUnanswered(question) ? { style: { dashArray: "6 4" } } : undefined,
-          );
-          Object.assign(layer, { questionKey: question.key });
-          previews.push(layer);
+        const outlined = new globalThis.Map(
+          toOutline.map((question, index) => [question, geometries[index]]),
+        );
+        for (const question of snapshot) {
+          if (!isOutlined(question, planning)) continue;
+          const key = outlineKey(question);
+          let layer = keptPreviews.get(key);
+          const geometry = outlined.get(question);
+          if (!layer && geometry) {
+            // A question waiting for its answer is dashed.
+            layer = L.geoJSON(
+              geometry as GeoJsonObject,
+              isUnanswered(question) ? { style: { dashArray: "6 4" } } : undefined,
+            );
+            Object.assign(layer, { questionKey: question.key });
+          }
+          if (layer) previews.push({ key, layer });
         }
+      }
+
+      // The same answers with other outlines (a planned question moved):
+      // only the outlines change. They are put back under the mask in the
+      // list's order, as drawing the whole result again would.
+      if (shown && !answersChanged) {
+        const next = new Set(previews.map(({ layer }) => layer));
+        for (const { layer } of shown.previews) if (!next.has(layer)) layer.remove();
+        for (const { layer } of previews) {
+          if (map.hasLayer(layer)) layer.bringToFront();
+          else layer.addTo(map);
+        }
+        shown.elimination.bringToFront();
+        answerCards();
+        hidingZoneScale.set(zoneScaleAfter(snapshot));
+        shownRef.current = { ...shown, previewKey, previews };
+        return;
       }
 
       // Standalone regions already include the base boundary. Reuse them
@@ -459,7 +504,7 @@ export const Map = ({ className }: { className?: string }) => {
       Object.assign(elimination, { eliminationGeoJSON: true });
 
       clearQuestionLayers(map);
-      for (const preview of previews) preview.addTo(map);
+      for (const { layer } of previews) layer.addTo(map);
       elimination.addTo(map);
       renderedGameIdRef.current = activeGameId;
       answerCards();
@@ -472,6 +517,7 @@ export const Map = ({ className }: { className?: string }) => {
         mask: mapGeoData,
         previewKey,
         previews,
+        elimination,
       };
 
       // Not under the player's hands: after a marker drag, or while a
