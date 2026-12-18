@@ -78,6 +78,8 @@ function open(): Promise<IDBDatabase | null> {
       };
       request.onsuccess = () => {
         const db = request.result;
+        // Closed by the browser (its site data cleared, say): open it again.
+        db.onclose = () => (opened = undefined);
         // Another tab deleting or upgrading the store: let it.
         db.onversionchange = () => {
           db.close();
@@ -215,14 +217,19 @@ export async function clearStoredResults(): Promise<void> {
   generation++;
   pending.clear();
   touched.clear();
-  try {
+  const clear = async () => {
     const db = await open();
     if (!db) return;
     const tx = db.transaction([VALUES, META], "readwrite");
     tx.objectStore(VALUES).clear();
     tx.objectStore(META).clear();
     await settle(tx);
-  } catch {
-    // Nothing could be kept either.
-  }
+  };
+  // A stalled store doesn't hold up a logout: no read returns what it still
+  // holds to another account, and that account's first write drops it.
+  await timeout(
+    clear().catch(() => {}),
+    READ_TIMEOUT_MS,
+    undefined,
+  );
 }

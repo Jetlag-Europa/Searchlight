@@ -132,4 +132,28 @@ describe("kept map results", () => {
     await settle();
     expect((await reading).size).toBe(0);
   });
+
+  it("doesn't hold up a logout on a stalled store", async () => {
+    const { clearStoredResults } = await loadStore();
+    idb.stall = true;
+    let cleared = false;
+    void clearStoredResults().then(() => (cleared = true));
+    await settle();
+    expect(cleared).toBe(true);
+  });
+
+  it("opens the store again once the browser closed it", async () => {
+    const { clearStoredResults, keeper, keepResult, readResults } = await loadStore();
+    keepResult(keeper(), "a", 1);
+    await settle();
+    idb.closeConnections();
+    const reading = readResults(keeper(), ["a"]);
+    await settle();
+    expect((await reading).get("a")).toBe(1);
+    idb.closeConnections();
+    const clearing = clearStoredResults();
+    await settle();
+    await clearing;
+    expect(idb.stores.get("values")!.size).toBe(0);
+  });
 });

@@ -18,17 +18,33 @@ export class FakeIndexedDB {
   stall = false;
   /** Fails every open, as some privacy modes do. */
   refuseOpen = false;
+  private connections: { closed: boolean; onclose: Handler }[] = [];
+
+  /** Closes every connection, as a browser clearing site data does. */
+  closeConnections() {
+    for (const db of this.connections.splice(0)) {
+      db.closed = true;
+      db.onclose?.();
+    }
+  }
 
   open(): FakeRequest<unknown> {
     const request = new FakeRequest<unknown>();
     setTimeout(() => {
       if (this.refuseOpen) return request.onerror?.();
       const created = this.stores.size === 0;
-      request.result = {
+      const db = {
+        closed: false,
+        onclose: null as Handler,
         createObjectStore: (name: string) => this.stores.set(name, new Map()),
         close: () => {},
-        transaction: () => this.transaction(),
+        transaction: () => {
+          if (db.closed) throw new DOMException("closed", "InvalidStateError");
+          return this.transaction();
+        },
       };
+      this.connections.push(db);
+      request.result = db;
       if (created) request.onupgradeneeded?.();
       request.onsuccess?.();
     });
