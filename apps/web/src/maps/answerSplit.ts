@@ -5,8 +5,10 @@ import { regionData, standaloneRegion } from ".";
 import {
   type AnsweredRegion,
   type FilterZones,
-  hidingZoneCircles,
+  filterZoneSet,
   survivingZoneIndexes,
+  zoneId,
+  type ZoneSet,
 } from "./geo-utils/hidingZones";
 import type { Question, Questions } from "./schema";
 
@@ -78,14 +80,13 @@ export async function answerSplit(
   const surviving = await survivingZoneIndexes(compiled, answered, filterZones, isCurrent);
   if (!surviving) return undefined;
   const position = questions.findIndex(({ key }) => key === question.key);
-  const circles = hidingZoneCircles(
-    compiled,
-    zoneScaleAfter(questions, position < 0 ? undefined : position),
-  );
+  const stations = compiled.hidingZones.stations ?? [];
   // The map hides the zones the player disabled.
-  const zones = surviving
-    .map((index) => circles[index])
-    .filter((zone) => !disabledZones.includes(zone.properties.properties.id));
+  const zones: ZoneSet = {
+    compiled,
+    scale: zoneScaleAfter(questions, position < 0 ? undefined : position),
+    indexes: surviving.filter((index) => !disabledZones.includes(zoneId(stations[index]))),
+  };
 
   // Both answers are counted side by side: they share the question's
   // geometry through its caches, and differ only in the last clip.
@@ -98,7 +99,7 @@ export async function answerSplit(
       baseMapGeoData,
     );
     if (!isCurrent()) return undefined;
-    return (await filterZones(zones, [region])).length;
+    return (await filterZoneSet(filterZones, zones, [region])).length;
   });
   // The other is left unawaited when one fails.
   for (const count of counts) count.catch(() => {});

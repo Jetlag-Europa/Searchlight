@@ -12,7 +12,6 @@ import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
 import { isStationNameLength } from "@/lib/stationNameLength";
 import { isZoneSizeChange, zoneScaleAfter } from "@/lib/zoneSize";
 
-import { BLANK_GEOJSON } from "./api/constants";
 import {
   arcDistanceToPoint,
   GeometryWorkerError,
@@ -55,7 +54,6 @@ import {
 import { hiderifyThermometer, thermometerPlanningPolygon } from "./questions/thermometer";
 import {
   chainKeys,
-  keptOr,
   maskKey,
   nameResult,
   prepareResultStore,
@@ -712,59 +710,89 @@ export async function computePerQuestionRegions(
 // The region cache returns the same region for an unchanged question, so a
 // refresh starts again at the first region that changed.
 let regionChain: { region: unknown; upTo: FeatureCollection<any> }[] = [];
+// The mask last made, for the area it covers.
+let lastMask: { area: unknown; mask: Feature<any> | null } | undefined;
 
-/** The area every region leaves, or undefined without regions or when obsolete. */
-export async function intersectRegions(
+/**
+ * The area every region leaves (the play area `base` without regions) and
+ * the mask over the rest of the world, or undefined once obsolete. One worker
+ * request intersects the regions from the first one that changed and masks
+ * the result.
+ */
+export async function mapArea(
   regions: readonly { region: any }[],
+  base: FeatureCollection<any>,
   isCurrent: () => boolean = () => true,
-): Promise<FeatureCollection<any> | undefined> {
+): Promise<{ area: FeatureCollection<any>; mask: Feature<any> | null } | undefined> {
   let kept = 0;
   while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
   const chain = regionChain.slice(0, kept);
+  const changed = regions.slice(kept);
+  // What the kept regions leave; without regions, the play area.
+  const start = regions.length ? chain.at(-1)?.upTo : base;
+  if (!changed.length && start && lastMask?.area === start) {
+    regionChain = chain;
+    return { area: start, mask: lastMask.mask };
+  }
+  // What an earlier load kept (resultStore): each link of the chain after
+  // the first region, which is its own link, and the mask over the last.
   const owner = resultOwner();
-  // Intersections an earlier load kept, for the regions not intersected yet.
-  const keys =
-    kept < regions.length ? chainKeys(regions.map(({ region }) => resultName(region))) : [];
-  const wanted = keys.slice(kept).filter((key): key is string => key !== undefined);
-  const stored = wanted.length ? await readResults(wanted) : undefined;
-  if (stored && !isCurrent()) return undefined;
-  for (const [index, { region }] of regions.entries()) {
-    if (index < kept) continue;
-    let upTo = region;
-    if (chain.length) {
-      const key = keys[index];
-      upTo = key ? (stored?.get(key) as FeatureCollection<any> | undefined) : undefined;
-      if (!upTo) {
-        const intersection = await requestGeometry({
-          kind: "clip",
-          mapData: chain[chain.length - 1].upTo,
-          modifications: region,
-          within: true,
-        });
-        if (!isCurrent()) return undefined;
-        upTo = turf.featureCollection(intersection ? [intersection] : []);
-        if (key) storeResult(key, upTo, owner);
+  const keys = regions.length ? chainKeys(regions.map(({ region }) => resultName(region))) : [];
+  const areaKey = regions.length
+    ? (keys.at(-1) ?? (regions.length === 1 ? resultName(regions[0].region) : undefined))
+    : undefined;
+  const linkKeys = keys.slice(Math.max(kept, 1));
+  const wanted = areaKey ? [...linkKeys, maskKey(areaKey)] : [];
+  if (wanted.length && wanted.every((key) => key !== undefined)) {
+    const stored = await readResults(wanted as string[]);
+    if (!isCurrent()) return undefined;
+    if (wanted.every((key) => stored.has(key!))) {
+      for (const [index, { region }] of changed.entries()) {
+        const at = kept + index;
+        const upTo = at ? (stored.get(keys[at]!) as FeatureCollection<any>) : region;
+        if (at) nameResult(upTo, keys[at]!);
+        chain.push({ region, upTo });
       }
-      if (key) nameResult(upTo, key);
+      regionChain = chain;
+      const area = chain.at(-1)!.upTo;
+      const mask = stored.get(maskKey(areaKey!)) as Feature<any>;
+      lastMask = { area, mask };
+      return { area, mask };
+    }
+  }
+  const { areas, mask } = await requestGeometry({
+    kind: "mapArea",
+    start: start ?? null,
+    regions: changed.map(({ region }) => region),
+  });
+  if (!isCurrent()) return undefined;
+  let next = 0;
+  for (const [index, { region }] of changed.entries()) {
+    const at = kept + index;
+    const upTo = chain.length ? areas[next++] : region;
+    const key = keys[at];
+    if (at && key) {
+      storeResult(key, upTo, owner);
+      nameResult(upTo, key);
     }
     chain.push({ region, upTo });
   }
   regionChain = chain;
-  return chain.at(-1)?.upTo;
+  const area = regions.length ? chain.at(-1)!.upTo : base;
+  if (areaKey && mask) storeResult(maskKey(areaKey), mask, owner);
+  lastMask = { area, mask };
+  return { area, mask };
 }
 
 /**
- * The map's mask: the world outside the area the questions leave. Worked
- * out off the main thread (the same result as holedMask).
+ * The area every region leaves, as {@link mapArea} works it out, or undefined
+ * without regions or once obsolete.
  */
-export function maskOutside(remaining: FeatureCollection<any>) {
-  const name = resultName(remaining);
-  return keptOr(name === undefined ? undefined : maskKey(name), () =>
-    requestGeometry({
-      kind: "clip",
-      mapData: BLANK_GEOJSON as FeatureCollection<any>,
-      modifications: remaining,
-      within: false,
-    }),
-  );
+export async function intersectRegions(
+  regions: readonly { region: any }[],
+  isCurrent: () => boolean = () => true,
+): Promise<FeatureCollection<any> | undefined> {
+  if (!regions.length) return undefined;
+  return (await mapArea(regions, turf.featureCollection([]), isCurrent))?.area;
 }
+

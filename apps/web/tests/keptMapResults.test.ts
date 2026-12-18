@@ -73,8 +73,7 @@ async function load() {
   const map = async (questions: any[]) => {
     counted.requests = [];
     const regions = await maps.computePerQuestionRegions(questions, compiled.playArea, false);
-    const remaining = (await maps.intersectRegions(regions))!;
-    const mask = await maps.maskOutside(remaining);
+    const { area: remaining, mask } = (await maps.mapArea(regions, compiled.playArea))!;
     const surviving = await zones.survivingZoneIndexes(compiled, regions, client.filterZoneIndexes);
     const outlines = await maps.determinePlanningPolygons(
       questions.map((question) => ({ ...question, data: { ...question.data, drag: true } })),

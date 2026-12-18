@@ -22,20 +22,24 @@ export interface MapResult {
 }
 
 /**
- * The questions outlined on the map, by what their outlines depend on: those
- * waiting for an answer, and in planning mode the unlocked ones.
+ * Whether the map outlines a question: one waiting for an answer, and in
+ * planning mode an unlocked one.
  */
+export const isOutlined = (question: Questions[number], planning: boolean): boolean =>
+  !isZoneSizeChange(question) &&
+  question.data.enabled !== false &&
+  ((planning && !!question.data.drag) || isUnanswered(question));
+
+/** What a question's outline depends on. */
+export const outlineKey = (question: Questions[number]): string =>
+  JSON.stringify([question.key, question.id, regionData(question)]);
+
+/** The questions outlined on the map, by what their outlines depend on. */
 export function planningPreviewKey(questions: Questions, planning: boolean): string {
-  return JSON.stringify(
-    questions
-      .filter(
-        (question) =>
-          !isZoneSizeChange(question) &&
-          question.data.enabled !== false &&
-          ((planning && question.data.drag) || isUnanswered(question)),
-      )
-      .map((question) => [question.key, question.id, regionData(question)]),
-  );
+  return `[${questions
+    .filter((question) => isOutlined(question, planning))
+    .map(outlineKey)
+    .join(",")}]`;
 }
 
 /**

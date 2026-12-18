@@ -56,7 +56,7 @@ import {
   type ZoneDisplayStyle,
 } from "@/maps/geo-utils";
 import {
-  filterZoneIndexes,
+  filterZonesInWorker,
   requestGeometry,
   SupersededError,
 } from "@/maps/geo-utils/geometryClient";
@@ -308,7 +308,7 @@ const ZoneSidebarContent = () => {
         $compiledGame,
         $perQuestionMapData,
         $hidingZoneScale,
-        filterZoneIndexes,
+        filterZonesInWorker,
         isCurrent,
       );
     };

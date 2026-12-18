@@ -14,8 +14,10 @@ import type {
   MaskRequest,
   UnionRequest,
 } from "./clipGeometry";
+import { identityKey, setBounded } from "./cacheKeys";
 import type * as GeometryRequests from "./geometryRequests";
-import type { GeometryRequest } from "./geometryRequests";
+import type { GeometryRequest, MapArea, MapAreaRequest } from "./geometryRequests";
+import type { FilterZones, GameZoneFilterRequest } from "./hidingZones";
 import type { LineRegionRequest } from "./lineVoronoi";
 import type {
   RegionOverlaps,
@@ -87,6 +89,9 @@ const POOL_SIZE = Math.min(
 const pool: (PooledWorker | undefined)[] = Array.from({ length: POOL_SIZE }, () => undefined);
 // The worker each affinity last went to.
 const affinities = new Map<string, PooledWorker>();
+// The worker each supersede key last went to, for the last few keys.
+const lastForKey = new Map<string, PooledWorker>();
+const LAST_FOR_KEYS = 64;
 let nextId = 0;
 
 function startWorker(slot: number): PooledWorker {
@@ -129,13 +134,18 @@ function settled(pooled: PooledWorker, id: number, task: Task) {
 /**
  * The worker for a request. One with the same supersede key pending gets it,
  * so a newer request can replace an older one still waiting there, and one
- * that served the same affinity gets it while it runs. Otherwise the least
+ * that served the same affinity gets it while it runs. A request with a
+ * supersede key goes to the worker that last worked on that key while it is
+ * idle: it has the code for that kind of question compiled, which takes the
+ * first run on another worker several times as long. Otherwise the least
  * busy: a worker is started when every running one is busy.
  */
 function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
   if (supersede !== undefined) {
     const sharing = pool.find((pooled) => pooled?.keys.has(supersede));
     if (sharing) return sharing;
+    const previous = lastForKey.get(supersede);
+    if (previous && previous.pending.size === 0 && pool.includes(previous)) return previous;
   }
   if (affinity !== undefined) {
     const previous = affinities.get(affinity);
@@ -216,6 +226,11 @@ export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
+export function requestGeometry(
+  request: GameZoneFilterRequest,
+  options?: RequestOptions,
+): Promise<number[]>;
+export function requestGeometry(request: MapAreaRequest): Promise<MapArea>;
 export async function requestGeometry(
   request: GeometryRequest,
   options?: RequestOptions,
@@ -229,6 +244,7 @@ export async function requestGeometry(
     pooled.pending.set(id, task);
     if (supersede !== undefined) {
       pooled.keys.set(supersede, (pooled.keys.get(supersede) ?? 0) + 1);
+      setBounded(lastForKey, supersede, pooled, LAST_FOR_KEYS);
     }
     try {
       pooled.worker.postMessage({ id, request, supersede });
@@ -244,3 +260,22 @@ export function filterZoneIndexes(
 ): Promise<number[]> {
   return requestGeometry({ kind: "filterZone", circles, regions });
 }
+
+/**
+ * Filters a game's zones in a geometry worker, which draws them itself. The
+ * same worker gets every game's zones, so it draws each zone once.
+ */
+export const filterZonesInWorker: FilterZones = {
+  filterZoneSet: ({ compiled, scale, indexes }, regions) =>
+    requestGeometry(
+      {
+        kind: "filterGameZones",
+        key: String(identityKey(compiled.hidingZones)),
+        zones: compiled.hidingZones.stations ?? [],
+        scale,
+        indexes: [...indexes],
+        regions,
+      },
+      { affinity: "zones" },
+    ),
+};

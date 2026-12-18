@@ -62,3 +62,30 @@ describe("latest map refresh scheduling", () => {
     expect(published).toEqual(["remounted"]);
   });
 });
+
+describe("starting a refresh right away", () => {
+  it("starts a task in the call when nothing runs, and queues it behind a running one", async () => {
+    const queue = createLatestTask();
+    const executed: string[] = [];
+    const release = deferred();
+    const first = queue.request(
+      async () => {
+        executed.push("first");
+        await release.promise;
+      },
+      { now: true },
+    );
+    expect(executed).toEqual(["first"]);
+    queue.request(
+      async () => {
+        executed.push("second");
+      },
+      { now: true },
+    );
+    // The running task gives way first.
+    expect(executed).toEqual(["first"]);
+    await first;
+    expect(executed).toEqual(["first", "second"]);
+    release.resolve();
+  });
+});

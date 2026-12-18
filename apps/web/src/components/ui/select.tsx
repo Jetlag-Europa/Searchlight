@@ -5,6 +5,26 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 type Options<T extends string> = Partial<Record<T, string>>;
+
+// A component of its own, not one made in Select's render: a new component
+// type each render would remount every item whenever the select re-renders.
+const SelectOptions = <T extends string>({
+  options,
+  hints,
+  disabled,
+}: {
+  options: Options<T>;
+  hints?: Options<T>;
+  disabled?: boolean;
+}) =>
+  Object.entries(options).map(([value, children]) => (
+    <SelectItem
+      key={value}
+      hint={hints?.[value as T]}
+      {...{ disabled, value, children: children as string }}
+    />
+  ));
+
 const Select = <T extends string>({
   trigger,
   options,
@@ -30,10 +50,6 @@ const Select = <T extends string>({
     obj: Partial<Record<string, T>>,
     fn: (key: string, value: T) => React.ReactNode,
   ) => Object.entries(obj).map(([k, v]) => fn(k, v!));
-  const Options = ({ options, ...rest }: { options: Options<T>; disabled?: boolean }) =>
-    mapObj(options, (value, children) => (
-      <SelectItem key={value} hint={hints?.[value as T]} {...{ ...rest, value, children }} />
-    ));
   // Resolve the display label for the current value so SelectValue shows the
   // correct text even before the user has opened the dropdown (Radix only
   // captures item text after first open; passing children bypasses that).
@@ -56,13 +72,14 @@ const Select = <T extends string>({
         <SelectValue placeholder={placeholder}>{currentLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {options && <Options {...{ options }} />}
+        {options && <SelectOptions {...{ options, hints }} />}
         {groups &&
           mapObj(groups, (children, optionsOrConfig) => {
             return (
               <SelectGroup key={children}>
                 <SelectLabel {...{ children }} />
-                <Options
+                <SelectOptions
+                  hints={hints}
                   {...("options" in optionsOrConfig && typeof optionsOrConfig.options == "object"
                     ? optionsOrConfig
                     : {

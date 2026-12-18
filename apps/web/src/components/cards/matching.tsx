@@ -19,7 +19,6 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   resetScopedLoading,
   setScopedLoading,
   triggerLocalRefresh,
@@ -33,6 +32,7 @@ import type { MatchingQuestion } from "@/maps/schema";
 
 import { AnswerSplitPreview } from "./answerSplit";
 import { QuestionCard } from "./base";
+import { boardData, useQuestionList } from "./boardData";
 
 /** The name of the closest thing to the pin. */
 function useClosestName(data: MatchingQuestion) {
@@ -60,7 +60,6 @@ export const MatchingQuestionComponent = ({
 }) => {
   useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const $customInitPref = useStore(customInitPreference);
@@ -86,7 +85,12 @@ export const MatchingQuestionComponent = ({
     };
   }, [prefillScope]);
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
+  const asked = useQuestionList((list) =>
+    JSON.stringify(askedHints(list, "matching", questionKey)),
+  );
+  const hints = React.useMemo(() => JSON.parse(asked) as Record<string, string>, [asked]);
+  const edit = () => boardData(questionKey, data);
 
   // Starts a custom question blank or, copying custom points into a custom
   // zone, as the seeker's cell (see customSwitchStart).
@@ -96,7 +100,9 @@ export const MatchingQuestionComponent = ({
     if (copy) {
       setScopedLoading(prefillScope, true);
       try {
-        geo = await determineMatchingBoundary(data);
+        // Where the question is now: a kept select's `data` may be an
+        // earlier position's.
+        geo = await determineMatchingBoundary(edit());
       } catch (error) {
         console.error("Could not copy the question:", error);
       } finally {
@@ -111,8 +117,9 @@ export const MatchingQuestionComponent = ({
           : "Please draw the points on the map.",
       );
     }
-    (data as { geo?: unknown }).geo = geo ?? (type === "custom-zone" ? undefined : []);
-    questionModified((data.type = type));
+    const edited = edit();
+    (edited as { geo?: unknown }).geo = geo ?? (type === "custom-zone" ? undefined : []);
+    questionModified((edited.type = type));
   };
 
   let questionSpecific = <></>;
@@ -147,39 +154,10 @@ export const MatchingQuestionComponent = ({
       }
   }
 
-  return (
-    <QuestionCard
-      questionKey={questionKey}
-      label={label}
-      name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(data, name))}
-      sub={
-        compiled?.questionMap.get(data.type)?.label ??
-        (data.type === STATION_NAME_LENGTH ? "Station Name Length" : sub)
-      }
-      collapsed={data.collapsed}
-      setCollapsed={(collapsed) => {
-        data.collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
-      }}
-      locked={!data.drag}
-      setLocked={(locked) => questionModified((data.drag = !locked))}
-      enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((data.enabled = v))}
-    >
-      <CustomInitDialog
-        open={customDialogOpen}
-        onOpenChange={setCustomDialogOpen}
-        onBlank={async () => {
-          if (!pendingCustomType) return;
-          await switchToCustom(pendingCustomType, false);
-          setCustomDialogOpen(false);
-        }}
-        onPrefill={async () => {
-          if (!pendingCustomType) return;
-          await switchToCustom(pendingCustomType, true);
-          setCustomDialogOpen(false);
-        }}
-      />
+  // The type and answer show the same while the question moves. Their handlers edit
+  // it by its key (see boardData), so a kept one is still right.
+  const typeSelect = React.useMemo(
+    () => (
       <SidebarMenuItem className={MENU_ITEM_CLASSNAME}>
         <Select
           trigger="Matching Type"
@@ -190,7 +168,7 @@ export const MatchingQuestionComponent = ({
               [STATION_NAME_LENGTH]: "Station Name Length",
             }),
           }}
-          hints={askedHints($questions, "matching", questionKey)}
+          hints={hints}
           groups={{
             Custom: {
               disabled: false,
@@ -215,11 +193,75 @@ export const MatchingQuestionComponent = ({
 
             // A copy still in progress mustn't override this.
             prefillSeqRef.current++;
-            questionModified((data.type = value));
+            questionModified((edit().type = value));
           }}
           disabled={!data.drag || $isLoading}
         />
       </SidebarMenuItem>
+    ),
+    [compiled, hints, data.type, data.drag, $isLoading, $customInitPref],
+  );
+  const result = React.useMemo(
+    () => (
+      <div className="flex gap-2 items-center p-2">
+        <Label className={cn("font-semibold text-lg", $isLoading && "text-muted-foreground")}>
+          Result
+        </Label>
+        <ToggleGroup
+          className="grow"
+          type="single"
+          // Nothing pressed while it waits for its answer, which a locked card still takes.
+          value={data.same === undefined ? "" : data.same ? "same" : "different"}
+          onValueChange={(value) => {
+            if (value === "same") {
+              questionModified((edit().same = true));
+            } else if (value === "different") {
+              questionModified((edit().same = false));
+            }
+          }}
+          disabled={!!$hiderMode || (!data.drag && data.same !== undefined) || $isLoading}
+        >
+          <ToggleGroupItem value="different">Different</ToggleGroupItem>
+          <ToggleGroupItem value="same">Same</ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+    ),
+    [data.same, data.drag, $hiderMode, $isLoading],
+  );
+  return (
+    <QuestionCard
+      questionKey={questionKey}
+      label={label}
+      name={questionName(data)}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
+      sub={
+        compiled?.questionMap.get(data.type)?.label ??
+        (data.type === STATION_NAME_LENGTH ? "Station Name Length" : sub)
+      }
+      collapsed={data.collapsed}
+      setCollapsed={(collapsed) => {
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+      }}
+      locked={!data.drag}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
+      enabled={data.enabled ?? true}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
+    >
+      <CustomInitDialog
+        open={customDialogOpen}
+        onOpenChange={setCustomDialogOpen}
+        onBlank={async () => {
+          if (!pendingCustomType) return;
+          await switchToCustom(pendingCustomType, false);
+          setCustomDialogOpen(false);
+        }}
+        onPrefill={async () => {
+          if (!pendingCustomType) return;
+          await switchToCustom(pendingCustomType, true);
+          setCustomDialogOpen(false);
+        }}
+      />
+      {typeSelect}
       {questionSpecific}
 
       {data.type !== "custom-zone" && (
@@ -228,13 +270,14 @@ export const MatchingQuestionComponent = ({
           longitude={data.lng}
           colorName={data.color}
           onChange={(lat, lng) => {
+            const edited = edit();
             if (lat !== null) {
-              data.lat = lat;
+              edited.lat = lat;
             }
             if (lng !== null) {
-              data.lng = lng;
+              edited.lng = lng;
             }
-            if (autoLockQuestions.get()) data.drag = false;
+            if (autoLockQuestions.get()) edited.drag = false;
             questionModified();
           }}
           disabled={!data.drag || $isLoading}
@@ -251,28 +294,7 @@ export const MatchingQuestionComponent = ({
           {nameLength(seekersStation.name)} characters)
         </p>
       )}
-      <div className="flex gap-2 items-center p-2">
-        <Label className={cn("font-semibold text-lg", $isLoading && "text-muted-foreground")}>
-          Result
-        </Label>
-        <ToggleGroup
-          className="grow"
-          type="single"
-          // Nothing pressed while it waits for its answer, which a locked card still takes.
-          value={data.same === undefined ? "" : data.same ? "same" : "different"}
-          onValueChange={(value) => {
-            if (value === "same") {
-              questionModified((data.same = true));
-            } else if (value === "different") {
-              questionModified((data.same = false));
-            }
-          }}
-          disabled={!!$hiderMode || (!data.drag && data.same !== undefined) || $isLoading}
-        >
-          <ToggleGroupItem value="different">Different</ToggleGroupItem>
-          <ToggleGroupItem value="same">Same</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
+      {result}
       {/* The split counts zones by area; a name length answer rules them out by name. */}
       {data.type !== STATION_NAME_LENGTH && (
         <AnswerSplitPreview questionKey={questionKey} data={data} />
