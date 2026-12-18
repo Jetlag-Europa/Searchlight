@@ -1,20 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Loading a session's game: switches racing each other and the session, the
+// board kept across loads, the revisions kept for offline play, and storage
+// that throws.
 import type { GameDefinition, GameSessionSummary } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { FeatureCollection } from "geojson";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
 import {
-  applyGameDefinition,
-  currentGameId,
-  fetchGameCatalog,
-  leaveGame,
-  resetGameState,
-  switchToGame,
-} from "@/lib/games";
+  clearStoredRevisions,
+  MAX_STORED_REVISIONS,
+  readStoredRevision,
+  storeRevision,
+} from "@/game-definition/revisionCache";
 import {
   cacheRevisionDefinition,
   clearDefinitionCache,
   compiledGameAtom,
   getCachedRevisionDefinition,
+  loadGameDefinition,
   setActiveGameDefinition,
 } from "@/game-definition/store";
 import { activeSessionId, clearActiveSession, setActiveSession } from "@/lib/activeSession";
@@ -30,9 +33,19 @@ import {
   setDisabledStations,
   trainStations,
 } from "@/lib/context";
+import {
+  applyGameDefinition,
+  currentGameId,
+  fetchGameCatalog,
+  leaveGame,
+  resetGameState,
+  switchToGame,
+} from "@/lib/games";
 import { isQuestionSaveSuppressed } from "@/lib/questionSaveSuppress";
 import { hidingZoneCircles } from "@/maps/geo-utils";
 import type { Questions } from "@/maps/schema";
+
+import { deferred, memoryStorage } from "./helpers/W5b-fakes";
 
 const game = {
   id: "loading-game",
@@ -43,32 +56,29 @@ const game = {
   size: "medium",
 };
 
-function definition(radius: number): GameDefinition {
-  return {
-    id: game.id,
-    name: `Game ${radius}`,
-    serverId: game.serverId,
-    map: {
-      center: [0, 0],
-      playArea: { type: "FeatureCollection", features: [] },
+// Compiles: a play area and one hiding zone.
+const definition = (radius: number, name = `Game ${radius}`): GameDefinition => ({
+  id: game.id,
+  name,
+  serverId: game.serverId,
+  map: { center: [0, 0], playArea: { type: "FeatureCollection", features: [] } },
+  hidingZones: {
+    radius,
+    features: {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0, 0] },
+          properties: { name: "Station" },
+        },
+      ],
     },
-    hidingZones: {
-      radius,
-      features: {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [0, 0] },
-            properties: { name: "Station" },
-          },
-        ],
-      },
-    },
-  };
-}
+  },
+});
+const response = (radius: number) => new Response(JSON.stringify(definition(radius)));
 
-// A session playing `game`, pinned to a revision.
+// A session playing `game`, pinned to a revision; every switch loads it.
 const pinnedSession = {
   id: "session-one",
   name: "Session one",
@@ -76,247 +86,173 @@ const pinnedSession = {
   serverId: game.serverId,
   gameRevisionId: "revision-one",
 } as GameSessionSummary;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-function response(radius: number): Response {
-  return new Response(JSON.stringify(definition(radius)), { status: 200 });
-}
-
-// Every switch loads a session's pinned revision.
 const pinned = { revisionId: "revision-one", sessionId: "session-one" };
+const revisionTwo = { ...pinned, revisionId: "revision-two" };
 
-/** The game-wide hiding radius of the applied definition. */
 const appliedRadius = () => compiledGameAtom.get()?.hidingZones.baseRadius.value;
+const state = () => ({
+  radius: appliedRadius(),
+  ready: gameDefinitionReady.get(),
+  gameId: currentGameId.get(),
+});
+// fetch answers with each of `answers` in turn.
+const fetchOnce = (...answers: Promise<Response>[]) => {
+  const spy = vi.spyOn(globalThis, "fetch");
+  for (const answer of answers) spy.mockReturnValueOnce(answer);
+  return spy;
+};
 
-describe("game loading concurrency", () => {
-  beforeEach(() => {
-    vi.stubGlobal("sessionStorage", {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-    });
-    clearDefinitionCache();
-    clearActiveSession();
-    setActiveGameDefinition(null);
-    currentGameId.set("");
-  });
+let local: Map<string, string>;
+beforeEach(() => {
+  local = new Map();
+  vi.stubGlobal("localStorage", memoryStorage(local));
+  vi.stubGlobal("sessionStorage", memoryStorage());
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  clearDefinitionCache();
+  clearActiveSession();
+  setActiveGameDefinition(null);
+  currentGameId.set("");
+});
+afterEach(() => {
+  setDisabledStations([]);
+  leaveGame();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    clearDefinitionCache();
-    clearActiveSession();
-    setActiveGameDefinition(null);
-  });
+describe("switching games", () => {
+  const sessionThree = () => activeSessionId.set("session-three");
+  test.each([
+    ["the game is left", () => setActiveSession(pinnedSession), revisionTwo, leaveGame, false],
+    [
+      "its session is cleared",
+      () => activeSessionId.set("session-one"),
+      revisionTwo,
+      clearActiveSession,
+      false,
+    ],
+    [
+      "another session is active",
+      () => activeSessionId.set("session-zero"),
+      pinned,
+      sessionThree,
+      false,
+    ],
+    // A session load starts the game before it activates the session.
+    [
+      "its own session is activated",
+      () => activeSessionId.set("session-zero"),
+      pinned,
+      () => setActiveSession(pinnedSession),
+      true,
+    ],
+  ] as const)(
+    "a switch still loading when %s: applied %s",
+    async (_, before, to, meanwhile, applied) => {
+      before();
+      const request = deferred<Response>();
+      fetchOnce(request.promise);
+      const loaded = switchToGame(game, to);
+      meanwhile();
+      request.resolve(response(500));
+      expect(await loaded).toBe(applied);
+      expect(state()).toMatchObject({ radius: applied ? 500 : undefined, ready: applied });
+      if (meanwhile === leaveGame) expect(currentGameId.get()).toBe("");
+    },
+  );
 
-  it("leaving a game cancels its switch still loading", async () => {
-    setActiveSession(pinnedSession);
-    const request = deferred<Response>();
-    vi.spyOn(globalThis, "fetch").mockReturnValue(request.promise);
-    // A revision upgrade is loading when another session is selected.
-    const upgrade = switchToGame(game, {
-      revisionId: "revision-two",
-      sessionId: pinnedSession.id,
-    });
-    leaveGame();
-    request.resolve(response(900));
-    expect(await upgrade).toBe(false);
-    expect(compiledGameAtom.get()).toBeNull();
-    expect(gameDefinitionReady.get()).toBe(false);
-    expect(currentGameId.get()).toBe("");
-  });
-
-  it("reads a server's game catalog", async () => {
+  test("reads a server's game catalog", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
       String(input).includes("/games?")
-        ? Response.json({
-            games: [{ ...game, id: "other-game", serverId: "other" }],
-          })
+        ? Response.json({ games: [{ ...game, id: "other-game", serverId: "other" }] })
         : Response.json({ servers: [] }),
     );
     expect((await fetchGameCatalog("other")).map((entry) => entry.id)).toEqual(["other-game"]);
   });
 
-  it("gives concurrent callers one successful selection", async () => {
+  test("gives concurrent callers one successful selection", async () => {
     const request = deferred<Response>();
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockReturnValue(request.promise);
-    const first = switchToGame(game, pinned);
-    const second = switchToGame(game, pinned);
+    const fetchSpy = fetchOnce(request.promise);
+    const both = Promise.all([switchToGame(game, pinned), switchToGame(game, pinned)]);
     request.resolve(response(400));
-    expect(await Promise.all([first, second])).toEqual([true, true]);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(await both).toEqual([true, true]);
+    expect(fetchSpy).toHaveBeenCalledOnce();
     expect(String(fetchSpy.mock.calls[0][0])).toContain(
       "/revisions/revision-one?sessionId=session-one",
     );
-    expect(appliedRadius()).toBe(400);
-    expect(gameDefinitionReady.get()).toBe(true);
+    expect(state()).toMatchObject({ radius: 400, ready: true });
   });
 
-  it("reuses an in-flight target when selected again without allowing an intervening completion to overwrite it", async () => {
+  test("reuses a switch in flight selected again, which a switch in between doesn't overwrite", async () => {
+    const [first, other] = [deferred<Response>(), deferred<Response>()];
+    const fetchSpy = fetchOnce(first.promise, other.promise);
+    const firstLoad = switchToGame(game, pinned);
     const otherGame = { ...game, id: "other-game", gameKey: "other-key" };
-    const firstRequest = deferred<Response>();
-    const otherRequest = deferred<Response>();
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(firstRequest.promise)
-      .mockReturnValueOnce(otherRequest.promise);
-    const first = switchToGame(game, pinned);
-    const other = switchToGame(otherGame, pinned);
+    const otherLoad = switchToGame(otherGame, pinned);
     const latest = switchToGame(game, pinned);
-    firstRequest.resolve(response(600));
-    expect(await Promise.all([first, latest])).toEqual([false, true]);
-    otherRequest.resolve(response(900));
-    expect(await other).toBe(false);
-    expect(currentGameId.get()).toBe(game.id);
-    expect(appliedRadius()).toBe(600);
-    expect(gameDefinitionReady.get()).toBe(true);
+    first.resolve(response(600));
+    expect(await Promise.all([firstLoad, latest])).toEqual([false, true]);
+    other.resolve(response(900));
+    expect(await otherLoad).toBe(false);
+    expect(state()).toEqual({ radius: 600, ready: true, gameId: game.id });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("does not apply a pending revision after its active session is cleared", async () => {
-    activeSessionId.set("session-one");
-    const request = deferred<Response>();
-    vi.spyOn(globalThis, "fetch").mockReturnValue(request.promise);
-    const loaded = switchToGame(game, {
-      revisionId: "revision-two",
-      sessionId: "session-one",
-    });
-    clearActiveSession();
-    request.resolve(response(900));
-
-    expect(await loaded).toBe(false);
-    expect(compiledGameAtom.get()).toBeNull();
-    expect(gameDefinitionReady.get()).toBe(false);
-  });
-
-  // A session load starts the game before it activates the session.
-  it("applies a switch to the session it was for once that one is active", async () => {
-    activeSessionId.set("session-zero");
-    const request = deferred<Response>();
-    vi.spyOn(globalThis, "fetch").mockReturnValue(request.promise);
-    const loaded = switchToGame(game, pinned);
-    setActiveSession(pinnedSession);
-    request.resolve(response(500));
-
-    expect(await loaded).toBe(true);
-    expect(appliedRadius()).toBe(500);
-  });
-
-  it("does not apply a switch once another session is active", async () => {
-    activeSessionId.set("session-zero");
-    const request = deferred<Response>();
-    vi.spyOn(globalThis, "fetch").mockReturnValue(request.promise);
-    const loaded = switchToGame(game, pinned);
-    activeSessionId.set("session-three");
-    request.resolve(response(500));
-
-    expect(await loaded).toBe(false);
-    expect(compiledGameAtom.get()).toBeNull();
-  });
-
-  it("isolates session access for the same pinned revision, including fulfilled cache entries", async () => {
-    const firstRequest = deferred<Response>();
-    const secondRequest = deferred<Response>();
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(firstRequest.promise)
-      .mockReturnValueOnce(secondRequest.promise);
-    const firstOptions = {
-      revisionId: "revision-one",
-      sessionId: "session-one",
-    };
-    const secondOptions = {
-      revisionId: "revision-one",
-      sessionId: "session-two",
-    };
-    const first = switchToGame(game, firstOptions);
-    const second = switchToGame(game, secondOptions);
-    secondRequest.resolve(response(700));
-    expect(await second).toBe(true);
-    firstRequest.resolve(response(300));
-    expect(await first).toBe(false);
+  test.each([
+    ["sessions", { ...pinned, sessionId: "session-two" }],
+    ["revisions", revisionTwo],
+  ])("keeps concurrent loads for other %s apart, kept ones too", async (_, other) => {
+    const [first, second] = [deferred<Response>(), deferred<Response>()];
+    const fetchSpy = fetchOnce(first.promise, second.promise);
+    const firstLoad = switchToGame(game, pinned);
+    const secondLoad = switchToGame(game, other);
+    second.resolve(response(700));
+    expect(await secondLoad).toBe(true);
+    first.resolve(response(300));
+    expect(await firstLoad).toBe(false);
     expect(appliedRadius()).toBe(700);
-    expect(await switchToGame(game, firstOptions)).toBe(true);
-    expect(appliedRadius()).toBe(300);
-    expect(await switchToGame(game, secondOptions)).toBe(true);
-    expect(appliedRadius()).toBe(700);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps concurrent revisions isolated", async () => {
-    const firstRequest = deferred<Response>();
-    const secondRequest = deferred<Response>();
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(firstRequest.promise)
-      .mockReturnValueOnce(secondRequest.promise);
-    const revisionTwo = { ...pinned, revisionId: "revision-two" };
-    const first = switchToGame(game, pinned);
-    const second = switchToGame(game, revisionTwo);
-    secondRequest.resolve(response(800));
-    expect(await second).toBe(true);
-    firstRequest.resolve(response(200));
-    expect(await first).toBe(false);
-    expect(appliedRadius()).toBe(800);
     expect(await switchToGame(game, pinned)).toBe(true);
-    expect(appliedRadius()).toBe(200);
-    expect(fetchSpy.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-      `/games/${game.id}/revisions/revision-one`,
-      `/games/${game.id}/revisions/revision-two`,
+    expect(appliedRadius()).toBe(300);
+    expect(await switchToGame(game, other)).toBe(true);
+    expect(appliedRadius()).toBe(700);
+    expect(fetchSpy.mock.calls.map(([url]) => String(url).split("/games/")[1])).toEqual([
+      `${game.id}/revisions/revision-one?sessionId=session-one`,
+      `${game.id}/revisions/${other.revisionId}?sessionId=${other.sessionId}`,
     ]);
   });
 
-  it("clears stale game state after failure and evicts the failed request for retry", async () => {
+  test("clears stale game state after failure and evicts the failed request for retry", async () => {
     applyGameDefinition(definition(100));
-    const failedRequest = deferred<Response>();
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(failedRequest.promise)
-      .mockResolvedValueOnce(response(900));
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const failed = switchToGame(game, pinned);
-    failedRequest.reject(new Error("Connection lost"));
-    expect(await failed).toBe(false);
-    expect(compiledGameAtom.get()).toBeNull();
-    expect(trainStations.get()).toEqual([]);
-    expect(mapGeoJSON.get()).toBeNull();
+    const failed = deferred<Response>();
+    const fetchSpy = fetchOnce(failed.promise, Promise.resolve(response(900)));
+    const failing = switchToGame(game, pinned);
+    failed.reject(new Error("Connection lost"));
+    expect(await failing).toBe(false);
+    expect([compiledGameAtom.get(), trainStations.get(), mapGeoJSON.get()]).toEqual([
+      null,
+      [],
+      null,
+    ]);
     expect(gameDefinitionReady.get()).toBe(false);
     expect(await switchToGame(game, pinned)).toBe(true);
-    expect(appliedRadius()).toBe(900);
-    expect(gameDefinitionReady.get()).toBe(true);
+    expect(state()).toMatchObject({ radius: 900, ready: true });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("hides unsupported questions without publishing them as a local edit", () => {
-    const radius = { id: "radius", data: { lat: 1, lng: 2 } };
-    const custom = {
-      id: "matching",
-      data: { type: "custom-points", lat: 1, lng: 2 },
-    };
-    questions.set([radius, custom] as unknown as Questions);
-    try {
-      // A session load applies the definition while the outgoing session
-      // is still active; the filtered list must not be saved into it.
-      applyGameDefinition(definition(100));
-      expect(questions.get()).toEqual([custom]);
-      expect(isQuestionSaveSuppressed(questions.get())).toBe(true);
-      // The player's next edit publishes a new list, which still saves.
-      expect(isQuestionSaveSuppressed([...questions.get()])).toBe(false);
-    } finally {
-      questions.set([]);
-    }
+  test("hides unsupported questions without publishing them as a local edit", () => {
+    const custom = { id: "matching", data: { type: "custom-points", lat: 1, lng: 2 } };
+    questions.set([{ id: "radius", data: { lat: 1, lng: 2 } }, custom] as unknown as Questions);
+    // A session load applies the definition while the outgoing session is
+    // still active; the filtered list must not be saved into it.
+    applyGameDefinition(definition(100));
+    expect(questions.get()).toEqual([custom]);
+    expect(isQuestionSaveSuppressed(questions.get())).toBe(true);
+    // The player's next edit publishes a new list, which still saves.
+    expect(isQuestionSaveSuppressed([...questions.get()])).toBe(false);
+    questions.set([]);
   });
 
-  it("uses the game-wide radius even when a zone with ID 0 has its own", () => {
+  test("uses the game-wide radius even when a zone with ID 0 has its own", () => {
     const zoned = definition(400);
     zoned.hidingZones.unit = "kilometers";
     Object.assign(zoned.hidingZones.features.features[0], {
@@ -335,147 +271,316 @@ describe("game loading concurrency", () => {
     expect(turf.distance([west, 0], [east, 0])).toBeCloseTo(4, 1);
   });
 
-  it("bounds session-scoped full definitions while retaining recently visited revisions", () => {
-    for (let index = 0; index < 5; index++) {
-      cacheRevisionDefinition(game.id, `revision-${index}`, definition(index), `session-${index}`);
-    }
-    expect(getCachedRevisionDefinition(game.id, "revision-0", "session-0")).toBeUndefined();
-    expect(getCachedRevisionDefinition(game.id, "revision-1", "session-1")).toBeDefined();
-    expect(getCachedRevisionDefinition(game.id, "revision-2", "session-2")).toBeDefined();
-    cacheRevisionDefinition(game.id, "revision-5", definition(5), "session-5");
-    expect(getCachedRevisionDefinition(game.id, "revision-3", "session-3")).toBeUndefined();
-    expect(getCachedRevisionDefinition(game.id, "revision-1", "session-1")).toBeDefined();
-  });
-});
-
-describe("leaving a game", () => {
-  beforeEach(() => {
-    vi.stubGlobal("sessionStorage", {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-    });
+  test("bounds session-scoped full definitions while retaining recently visited revisions", () => {
+    const cache = (i: number) =>
+      cacheRevisionDefinition(game.id, `revision-${i}`, definition(i), `session-${i}`);
+    const cached = (i: number) =>
+      getCachedRevisionDefinition(game.id, `revision-${i}`, `session-${i}`) !== undefined;
+    for (let i = 0; i < 5; i++) cache(i);
+    expect([0, 1, 2].map(cached)).toEqual([false, true, true]);
+    cache(5);
+    expect([3, 1].map(cached)).toEqual([false, true]);
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    setActiveGameDefinition(null);
-  });
-
-  it("clears the game's board, so a failed session switch leaves no other game behind", () => {
+  test("leaving clears the game's board, so a failed session switch leaves no other game", () => {
     applyGameDefinition(definition(500));
     currentGameId.set(game.id);
     trainStations.set(hidingZoneCircles(compiledGameAtom.get()!));
     expect(trainStations.get()).not.toEqual([]);
     expect(polyGeoJSON.get()).not.toBeNull();
-
     resetGameState();
-
-    expect(compiledGameAtom.get()).toBeNull();
-    expect(gameDefinitionReady.get()).toBe(false);
-    expect(polyGeoJSON.get()).toBeNull();
-    expect(mapGeoJSON.get()).toBeNull();
+    expect([compiledGameAtom.get(), polyGeoJSON.get(), mapGeoJSON.get()]).toEqual([
+      null,
+      null,
+      null,
+    ]);
     expect(trainStations.get()).toEqual([]);
-    expect(currentGameId.get()).toBe("");
+    expect(state()).toMatchObject({ ready: false, gameId: "" });
   });
 });
 
 describe("keeping the board", () => {
-  const overlay: FeatureCollection = {
-    type: "FeatureCollection",
-    features: [],
-  };
-  // This tab's sessionStorage, and the localStorage all tabs share.
-  let tabStorage: Map<string, string>;
-  let sharedStorage: Map<string, string>;
-  const storage = (store: Map<string, string>) => ({
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => store.set(key, value),
-    removeItem: (key: string) => store.delete(key),
-  });
-
+  const overlay: FeatureCollection = { type: "FeatureCollection", features: [] };
   beforeEach(() => {
-    tabStorage = new Map();
-    sharedStorage = new Map();
-    vi.stubGlobal("sessionStorage", storage(tabStorage));
-    vi.stubGlobal("localStorage", storage(sharedStorage));
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => response(500));
-    clearDefinitionCache();
     setActiveSession(pinnedSession);
   });
 
-  afterEach(() => {
-    setDisabledStations([]);
-    leaveGame();
-    clearActiveSession();
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-    clearDefinitionCache();
-  });
-
-  it("keeps the disabled zones when the session's game loads again", async () => {
+  test("keeps the disabled zones when the session's game loads again", async () => {
     expect(await switchToGame(game, pinned)).toBe(true);
     expect(appliedRadius()).toBe(500);
     setDisabledStations(["a", "b"]);
-
     // Reloading the session loads its game again.
     expect(await switchToGame(game, pinned)).toBe(true);
     expect(disabledStations.get()).toEqual(["a", "b"]);
   });
 
-  it("keeps the overlay and zone display for the same game only", async () => {
+  test("keeps the overlay and zone display for the same game only, and not once it's left", async () => {
+    const board = () => [
+      permanentOverlay.get(),
+      displayHidingZones.get(),
+      displayHidingZonesStyle.get(),
+    ];
+    const draw = () => {
+      permanentOverlay.set(overlay);
+      displayHidingZones.set(false);
+      displayHidingZonesStyle.set("stations");
+    };
     await switchToGame(game, pinned);
-    permanentOverlay.set(overlay);
-    displayHidingZones.set(false);
-    displayHidingZonesStyle.set("stations");
-
-    // A revision upgrade keeps the game.
-    expect(
-      await switchToGame(game, {
-        revisionId: "revision-two",
-        sessionId: pinnedSession.id,
-      }),
-    ).toBe(true);
-    expect(permanentOverlay.get()).toEqual(overlay);
-    expect(displayHidingZones.get()).toBe(false);
-    expect(displayHidingZonesStyle.get()).toBe("stations");
-
-    await switchToGame({ id: "other-game" }, pinned);
-    expect(permanentOverlay.get()).toBeNull();
-    expect(displayHidingZones.get()).toBe(true);
-    expect(displayHidingZonesStyle.get()).toBe("zones");
-  });
-
-  it("keeps the zone display when another tab loads another game", async () => {
-    await switchToGame(game, pinned);
-    displayHidingZonesStyle.set("stations");
-    // Another tab's game.
-    sharedStorage.set("boardGameId", "other-game");
-
-    await switchToGame(game, pinned);
-    expect(displayHidingZonesStyle.get()).toBe("stations");
-  });
-
-  it("keeps a new tab's zone display once another tab loads another game", async () => {
-    // A new tab takes the last tab's game.
-    sharedStorage.set("boardGameId", game.id);
-    await switchToGame(game, pinned);
-    displayHidingZonesStyle.set("stations");
-    sharedStorage.set("boardGameId", "other-game");
-
-    await switchToGame(game, pinned);
-    expect(displayHidingZonesStyle.get()).toBe("stations");
-  });
-
-  it("clears the overlay when leaving the game", async () => {
-    await switchToGame(game, pinned);
-    permanentOverlay.set(overlay);
-    displayHidingZones.set(false);
-
+    draw();
     leaveGame();
     expect(permanentOverlay.get()).toBeNull();
-
     await switchToGame(game, pinned);
     expect(displayHidingZones.get()).toBe(true);
+    draw();
+    // A revision upgrade keeps the game.
+    expect(await switchToGame(game, revisionTwo)).toBe(true);
+    expect(board()).toEqual([overlay, false, "stations"]);
+    await switchToGame({ id: "other-game" }, pinned);
+    expect(board()).toEqual([null, true, "zones"]);
+  });
+
+  // A new tab takes the last tab's game.
+  test.each([false, true])(
+    "keeps the zone display when another tab loads another game (a new tab: %s)",
+    async (newTab) => {
+      if (newTab) local.set("boardGameId", game.id);
+      await switchToGame(game, pinned);
+      displayHidingZonesStyle.set("stations");
+      local.set("boardGameId", "other-game");
+      await switchToGame(game, pinned);
+      expect(displayHidingZonesStyle.get()).toBe("stations");
+    },
+  );
+});
+
+// Node has no Cache API: this keeps responses in memory.
+const urlOf = (r: RequestInfo | URL) =>
+  typeof r === "string" ? r : r instanceof URL ? r.href : r.url;
+class FakeCache {
+  readonly entries = new Map<string, Response>();
+  async put(r: RequestInfo | URL, response: Response) {
+    this.entries.set(urlOf(r), response);
+  }
+  async match(r: RequestInfo | URL) {
+    return this.entries.get(urlOf(r))?.clone();
+  }
+  async keys() {
+    return [...this.entries.keys()].map((url) => new Request(url));
+  }
+  async delete(r: RequestInfo | URL) {
+    return this.entries.delete(urlOf(r));
+  }
+}
+class FakeCacheStorage {
+  readonly caches = new Map<string, FakeCache>();
+  async open(name: string) {
+    if (!this.caches.has(name)) this.caches.set(name, new FakeCache());
+    return this.caches.get(name)!;
+  }
+  async keys() {
+    return [...this.caches.keys()];
+  }
+  async delete(name: string) {
+    return this.caches.delete(name);
+  }
+}
+
+describe("kept game revisions", () => {
+  let storage: FakeCacheStorage;
+  const entries = () => [...storage.caches.values()].flatMap((c) => [...c.entries.keys()]);
+  const json = (name: string) => JSON.stringify(definition(1, name));
+  const store = (revision: string) => storeRevision("game", revision, json(revision));
+  const kept = async (revision: string) => (await readStoredRevision("game", revision))?.name;
+  const fill = async () => {
+    for (let i = 1; i <= MAX_STORED_REVISIONS; i++) await store(`r${i}`);
+  };
+  const revisions = () => storage.open("searchlight-game-revisions-v1");
+
+  beforeEach(() => {
+    local.set("taibled-authed-user", "u1");
+    vi.stubGlobal("caches", (storage = new FakeCacheStorage()));
+  });
+
+  // Storing `revision`, the call to the cache's `method` waits until
+  // `meanwhile` has run: keys() lists after the wait, put() stores before it.
+  async function meanwhileIn(method: "keys" | "put", revision: string, meanwhile: () => unknown) {
+    const cache = await revisions();
+    const real = (cache[method] as (...args: unknown[]) => Promise<unknown>).bind(cache);
+    const [reached, goOn] = [deferred(), deferred()];
+    vi.spyOn(
+      cache as unknown as Record<string, () => Promise<unknown>>,
+      method,
+    ).mockImplementationOnce(async (...args: unknown[]) => {
+      const stored = method === "put" ? await real(...args) : undefined;
+      reached.resolve();
+      await goOn.promise;
+      return method === "put" ? stored : real(...args);
+    });
+    const acting = store(revision);
+    await reached.promise;
+    await meanwhile();
+    goOn.resolve();
+    await acting;
+  }
+
+  test("keep only the most recently used ones", async () => {
+    await fill();
+    // The oldest is read again, as a session still playing it would.
+    expect(await kept("r1")).toBe("r1");
+    await store("new");
+    expect(await Promise.all(["r1", "r2", "new"].map(kept))).toEqual(["r1", undefined, "new"]);
+    expect(entries()).toHaveLength(MAX_STORED_REVISIONS);
+  });
+
+  test("drop an unreadable copy", async () => {
+    await store("r1");
+    const [cache] = storage.caches.values();
+    cache.entries.set([...cache.entries.keys()][0], new Response("{not json"));
+    expect(await kept("r1")).toBeUndefined();
+    expect(entries()).toHaveLength(0);
+  });
+
+  test("aren't kept once nobody is logged in here", async () => {
+    local.delete("taibled-authed-user");
+    await store("r1");
+    expect(entries()).toHaveLength(0);
+  });
+
+  const denied = () => Promise.reject(new DOMException("denied"));
+  test.each([
+    ["without the Cache API", undefined],
+    ["when it refuses", { open: denied, keys: denied }],
+  ])("are skipped %s", async (_, caches) => {
+    vi.stubGlobal("caches", caches);
+    await store("r1");
+    expect(await kept("r1")).toBeUndefined();
+    await clearStoredRevisions();
+  });
+
+  test("survive another store finishing while one cleans up", async () => {
+    await meanwhileIn("keys", "r1", () => store("r2"));
+    expect(await Promise.all(["r1", "r2"].map(kept))).toEqual(["r1", "r2"]);
+  });
+
+  // r2's copy is in the cache, but its tab hasn't gone on yet when r1's
+  // store (in another tab) cleans up.
+  test("survive another tab's store, whose index it may see late", async () => {
+    await meanwhileIn("put", "r2", () => store("r1"));
+    expect(await Promise.all(["r1", "r2"].map(kept))).toEqual(["r1", "r2"]);
+  });
+
+  test("keep no more than that when the index can't be written", async () => {
+    await fill();
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    await store("new");
+    expect(entries()).toHaveLength(MAX_STORED_REVISIONS);
+    expect(await kept("new")).toBe("new");
+  });
+
+  test("keep the one a session reads while a store makes room", async () => {
+    await fill();
+    // Storing r5 pushes r1 out, but r1 is read (made recent) meanwhile.
+    await meanwhileIn("keys", "r5", () => kept("r1"));
+    expect(await Promise.all(["r1", "r5"].map(kept))).toEqual(["r1", "r5"]);
+    expect(entries()).toHaveLength(MAX_STORED_REVISIONS);
+  });
+
+  test("survive a full disk as a no-op", async () => {
+    vi.spyOn(await revisions(), "put").mockRejectedValue(
+      new DOMException("full", "QuotaExceededError"),
+    );
+    await expect(store("r1")).resolves.toBeUndefined();
+  });
+
+  describe("loading a session's revision", () => {
+    const load = () => loadGameDefinition("game", "r1", "s1");
+    const served = (body: string) =>
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body));
+
+    test("keeps what the server sent and reads it back without it", async () => {
+      const fetchSpy = served(json("served"));
+      expect(await load()).toEqual(definition(1, "served"));
+      // Stored in the background.
+      await vi.waitFor(async () => expect(await kept("r1")).toBe("served"));
+      // A reload, with the server out of reach.
+      clearDefinitionCache();
+      fetchSpy.mockRejectedValue(new TypeError("Failed to fetch"));
+      expect(await load()).toEqual(definition(1, "served"));
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
+    test("loads a kept copy that makes no game again, and keeps the new one", async () => {
+      // A zone that isn't a feature: compiling it throws.
+      const broken = {
+        ...definition(1),
+        hidingZones: { features: { type: "FeatureCollection", features: [null] } },
+      };
+      await storeRevision("game", "r1", JSON.stringify(broken));
+      const fetchSpy = served(json("fixed"));
+      expect(await load()).toEqual(definition(1, "fixed"));
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      await vi.waitFor(async () => expect(await kept("r1")).toBe("fixed"));
+    });
+
+    test("doesn't keep a download that finishes after another account logged in", async () => {
+      const request = deferred<Response>();
+      const fetchSpy = fetchOnce(request.promise);
+      const loading = load();
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+      // u1 logs out (in another tab, say), and u2 logs in.
+      local.delete("taibled-authed-user");
+      await clearStoredRevisions();
+      local.set("taibled-authed-user", "u2");
+      request.resolve(new Response(json("u1's game")));
+      await loading;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(entries()).toHaveLength(0);
+    });
+
+    test("never keeps an error", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response("Bad gateway", { status: 502 }));
+      await expect(load()).rejects.toThrow("502");
+      expect(await kept("r1")).toBeUndefined();
+      clearDefinitionCache();
+      fetchSpy.mockRejectedValue(new TypeError("Failed to fetch"));
+      await expect(load()).rejects.toThrow();
+    });
+  });
+});
+
+describe("storage that throws", () => {
+  beforeEach(() => vi.resetModules());
+  afterEach(() => vi.stubGlobal("sessionStorage", memoryStorage()));
+
+  // Privacy modes and blocked site data make the storage getter itself
+  // throw, which a `typeof sessionStorage` check does not catch.
+  test("loads the game module when sessionStorage access throws", async () => {
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+    expect((await import("@/lib/games")).currentGameId.get()).toBe("");
+  });
+
+  test("switches games when sessionStorage writes throw", async () => {
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      },
+      removeItem: () => {},
+    });
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    const fresh = await import("@/lib/games");
+    const loaded = fresh.switchToGame(game, pinned);
+    expect(fresh.currentGameId.get()).toBe(game.id);
+    expect(await loaded).toBe(false);
   });
 });

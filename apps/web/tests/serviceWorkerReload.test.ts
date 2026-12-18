@@ -1,207 +1,117 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
 
-vi.mock("react-toastify", () => ({
-  toast: vi.fn(),
-}));
+vi.mock("react-toastify", () => ({ toast: vi.fn() }));
+vi.mock("virtual:pwa-register", () => ({ registerSW: vi.fn(() => vi.fn()) }));
 
-vi.mock("virtual:pwa-register", () => ({
-  registerSW: vi.fn(() => vi.fn()),
-}));
+import { createServiceWorkerReloader, RELOAD_FALLBACK_MS } from "@/lib/serviceWorker";
 
-import {
-  createServiceWorkerReloader,
-  RELOAD_FALLBACK_MS,
-  type WaitingWorker,
-} from "@/lib/serviceWorker";
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
 
-interface FakeWaitingWorker extends WaitingWorker {
-  setState(state: ServiceWorkerState): void;
-}
-
-function createWaitingWorker(initialState: ServiceWorkerState = "installed"): FakeWaitingWorker {
-  let state = initialState;
+// A waiting worker in `state`, and a tab's reloader for it.
+function tab({
+  controlled = false,
+  state = "installed" as ServiceWorkerState | null,
+  editingElsewhere = false,
+} = {}) {
   const listeners = new Set<() => void>();
-  return {
-    get state() {
-      return state;
-    },
-    addEventListener(_type, listener) {
-      listeners.add(listener);
-    },
-    removeEventListener(_type, listener) {
-      listeners.delete(listener);
-    },
-    setState(next) {
-      state = next;
-      for (const listener of [...listeners]) {
-        listener();
-      }
-    },
+  const waiting = state && {
+    state,
+    addEventListener: (_: string, listener: () => void) => void listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => void listeners.delete(listener),
   };
+  const updateServiceWorker = vi.fn();
+  const reloadPage = vi.fn();
+  const reloader = createServiceWorkerReloader({
+    hasController: controlled,
+    isEditingInOtherTab: () => editingElsewhere,
+    getWaiting: () => waiting,
+    updateServiceWorker,
+    reloadPage,
+  });
+  const becomes = (next: ServiceWorkerState) => {
+    waiting!.state = next;
+    for (const listener of [...listeners]) listener();
+  };
+  return { reloader, becomes, updateServiceWorker, reloadPage };
 }
 
-describe("serviceWorker update reload", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
+test("reloads a controlled tab once on controllerchange, not again when the worker activates", () => {
+  const { reloader, becomes, updateServiceWorker, reloadPage } = tab({ controlled: true });
+  reloader.onUpdateAvailable();
+  reloader.reload();
+  expect(updateServiceWorker.mock.calls).toEqual([[true]]);
+  expect(reloadPage).not.toHaveBeenCalled();
+  reloader.onControllerChange();
+  expect(reloadPage).toHaveBeenCalledOnce();
+  becomes("activated");
+  vi.advanceTimersByTime(RELOAD_FALLBACK_MS * 2);
+  expect(reloadPage).toHaveBeenCalledOnce();
+});
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+// A Shift+Reloaded tab has no controller, and controllerchange never fires.
+test("reloads an uncontrolled tab once the waiting worker activates", () => {
+  const { reloader, becomes, updateServiceWorker, reloadPage } = tab();
+  reloader.onUpdateAvailable();
+  reloader.reload();
+  expect(updateServiceWorker.mock.calls).toEqual([[true]]);
+  becomes("activating");
+  expect(reloadPage).not.toHaveBeenCalled();
+  becomes("activated");
+  expect(reloadPage).toHaveBeenCalledOnce();
+  // The fallback timer is cleared.
+  vi.advanceTimersByTime(RELOAD_FALLBACK_MS * 2);
+  expect(reloadPage).toHaveBeenCalledOnce();
+});
 
-  it("reloads a controlled tab once on controllerchange without double reloading when waiting activates", () => {
-    const waiting = createWaitingWorker("installed");
-    const updateServiceWorker = vi.fn();
-    const reloadPage = vi.fn();
-    const reloader = createServiceWorkerReloader({
-      hasController: true,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => waiting,
-      updateServiceWorker,
-      reloadPage,
-    });
+test("reloads an uncontrolled tab after a timeout if the waiting worker stays stuck", () => {
+  const { reloader, becomes, updateServiceWorker, reloadPage } = tab();
+  reloader.onUpdateAvailable();
+  reloader.reload();
+  expect(updateServiceWorker).toHaveBeenCalledWith(true);
+  vi.advanceTimersByTime(RELOAD_FALLBACK_MS - 1);
+  expect(reloadPage).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(reloadPage).toHaveBeenCalledOnce();
+  // A late activation doesn't reload again.
+  becomes("activated");
+  expect(reloadPage).toHaveBeenCalledOnce();
+});
 
-    reloader.onUpdateAvailable();
-    reloader.reload();
-    expect(updateServiceWorker).toHaveBeenCalledTimes(1);
-    expect(updateServiceWorker).toHaveBeenCalledWith(true);
-    expect(reloadPage).not.toHaveBeenCalled();
-
-    reloader.onControllerChange();
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-
-    // Waiting worker finishing activation and timer elapsing must not reload again.
-    waiting.setState("activated");
-    vi.advanceTimersByTime(RELOAD_FALLBACK_MS * 2);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("reloads an uncontrolled (Shift+Reloaded) tab once waiting activates even if controllerchange never fires", () => {
-    const waiting = createWaitingWorker("installed");
-    const updateServiceWorker = vi.fn();
-    const reloadPage = vi.fn();
-    const reloader = createServiceWorkerReloader({
-      hasController: false,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => waiting,
-      updateServiceWorker,
-      reloadPage,
-    });
-
-    reloader.onUpdateAvailable();
-    reloader.reload();
-    expect(updateServiceWorker).toHaveBeenCalledTimes(1);
-    expect(updateServiceWorker).toHaveBeenCalledWith(true);
-    expect(reloadPage).not.toHaveBeenCalled();
-
-    waiting.setState("activating");
-    expect(reloadPage).not.toHaveBeenCalled();
-
-    waiting.setState("activated");
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-
-    // Fallback timer should be cleared and never trigger a second reload.
-    vi.advanceTimersByTime(RELOAD_FALLBACK_MS * 2);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("reloads an uncontrolled tab via fallback timeout if waiting stays stuck", () => {
-    const waiting = createWaitingWorker("installed");
-    const updateServiceWorker = vi.fn();
-    const reloadPage = vi.fn();
-    const reloader = createServiceWorkerReloader({
-      hasController: false,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => waiting,
-      updateServiceWorker,
-      reloadPage,
-    });
-
-    reloader.onUpdateAvailable();
+test.each(["activated", "redundant"] as const)(
+  "reloads at once if the waiting worker is %s already",
+  (state) => {
+    const { reloader, updateServiceWorker, reloadPage } = tab({ state });
     reloader.reload();
     expect(updateServiceWorker).toHaveBeenCalledWith(true);
-
-    vi.advanceTimersByTime(RELOAD_FALLBACK_MS - 1);
-    expect(reloadPage).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(1);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-
-    // Late activation must not reload a second time.
-    waiting.setState("activated");
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("reloads immediately if waiting already transitioned to activated or redundant", () => {
-    const waiting = createWaitingWorker("activated");
-    const updateServiceWorker = vi.fn();
-    const reloadPage = vi.fn();
-    const reloader = createServiceWorkerReloader({
-      hasController: false,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => waiting,
-      updateServiceWorker,
-      reloadPage,
-    });
-
-    reloader.reload();
-    expect(updateServiceWorker).toHaveBeenCalledWith(true);
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+    expect(reloadPage).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
-  });
+  },
+);
 
-  it("reloads immediately without calling updateServiceWorker when no waiting worker exists", () => {
-    const updateServiceWorker = vi.fn();
-    const reloadPage = vi.fn();
-    const reloader = createServiceWorkerReloader({
-      hasController: false,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => null,
-      updateServiceWorker,
-      reloadPage,
-    });
+test("reloads at once, once, without updating when no worker waits", () => {
+  const { reloader, updateServiceWorker, reloadPage } = tab({ state: null });
+  reloader.reload();
+  reloader.reload();
+  expect(updateServiceWorker).not.toHaveBeenCalled();
+  expect(reloadPage).toHaveBeenCalledOnce();
+});
 
-    reloader.reload();
-    expect(updateServiceWorker).not.toHaveBeenCalled();
-    expect(reloadPage).toHaveBeenCalledTimes(1);
+test("doesn't reload on the first install, nor a tab that lost the session, unless Reload is tapped", () => {
+  // The first install claims an uncontrolled page without reloading it; an
+  // update taking over later reloads it.
+  const firstInstall = tab({ state: null });
+  firstInstall.reloader.onControllerChange();
+  expect(firstInstall.reloadPage).not.toHaveBeenCalled();
+  firstInstall.reloader.onControllerChange();
+  expect(firstInstall.reloadPage).toHaveBeenCalledOnce();
 
-    reloader.reload();
-    expect(reloadPage).toHaveBeenCalledTimes(1);
-  });
-
-  it("preserves existing controllerchange guards for first install and editingInOtherTab", () => {
-    const reloadFirstInstall = vi.fn();
-    const firstInstall = createServiceWorkerReloader({
-      hasController: false,
-      isEditingInOtherTab: () => false,
-      getWaiting: () => null,
-      updateServiceWorker: vi.fn(),
-      reloadPage: reloadFirstInstall,
-    });
-
-    // First install claims an uncontrolled page without reloading it.
-    firstInstall.onControllerChange();
-    expect(reloadFirstInstall).not.toHaveBeenCalled();
-    // A subsequent update takeover reloads once.
-    firstInstall.onControllerChange();
-    expect(reloadFirstInstall).toHaveBeenCalledTimes(1);
-
-    const reloadOtherTab = vi.fn();
-    const otherTab = createServiceWorkerReloader({
-      hasController: true,
-      isEditingInOtherTab: () => true,
-      getWaiting: () => createWaitingWorker("installed"),
-      updateServiceWorker: vi.fn(),
-      reloadPage: reloadOtherTab,
-    });
-
-    // Another tab taking over does not reload a tab that lost edit ownership.
-    otherTab.onControllerChange();
-    expect(reloadOtherTab).not.toHaveBeenCalled();
-
-    // Tapping Reload in this tab overrides editingInOtherTab.
-    otherTab.reload();
-    otherTab.onControllerChange();
-    expect(reloadOtherTab).toHaveBeenCalledTimes(1);
-  });
+  // Another tab took over editing: its update doesn't reload this one.
+  const otherTab = tab({ controlled: true, editingElsewhere: true });
+  otherTab.reloader.onControllerChange();
+  expect(otherTab.reloadPage).not.toHaveBeenCalled();
+  // Tapping Reload in this tab does.
+  otherTab.reloader.reload();
+  otherTab.reloader.onControllerChange();
+  expect(otherTab.reloadPage).toHaveBeenCalledOnce();
 });
