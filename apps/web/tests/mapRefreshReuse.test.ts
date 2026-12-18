@@ -1,5 +1,3 @@
-import "./arcgisNode";
-
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -12,8 +10,10 @@ import {
   computePerQuestionRegions,
   hiderifyQuestion,
   intersectRegions,
+  mapArea,
   standaloneRegion,
 } from "@/maps";
+import { BLANK_GEOJSON } from "@/maps/api/constants";
 import type * as GeoUtils from "@/maps/geo-utils";
 import { calculateClip } from "@/maps/geo-utils/clipGeometry";
 import { questionSchema } from "@/maps/schema";
@@ -26,8 +26,10 @@ vi.mock("@/maps/geo-utils", async (importActual) => {
   return {
     ...actual,
     requestGeometry: async (request: any, options: any) => {
-      if (request.kind === "clip" && request.within) clips++;
-      if (request.modifications === slowRegion)
+      // Each region after the first is intersected with the area before it.
+      if (request.kind === "mapArea")
+        clips += request.regions.length - (request.start ? 0 : Math.min(1, request.regions.length));
+      if (request.regions?.includes(slowRegion))
         await new Promise((resolve) => setTimeout(resolve, 20));
       return (actual.requestGeometry as any)(request, options);
     },
@@ -110,8 +112,18 @@ it("intersects only from the first changed question on, with the same result", a
   const refresh = async () => {
     const regions = await regionsOf(questions);
     clips = 0;
-    const area = await intersectRegions(regions);
+    const result = await mapArea(regions, base);
+    const area = result?.area;
     expect(area).toEqual(fromScratch(regions));
+    // The world but that area, as the map used to mask it in a request of its own.
+    expect(result?.mask).toEqual(
+      calculateClip({
+        kind: "clip",
+        mapData: BLANK_GEOJSON as any,
+        modifications: area!,
+        within: false,
+      }),
+    );
     // The hider's own spot always remains.
     expect(area?.features).toHaveLength(1);
     return clips;
@@ -141,6 +153,8 @@ it("intersects only from the first changed question on, with the same result", a
   expect(await refresh()).toBe(count - 1);
 
   expect(await intersectRegions([])).toBeUndefined();
+  // The map's area without regions is the play area.
+  expect((await mapArea([], base))?.area).toBe(base);
 }, 120_000);
 
 it("keeps every region when the hider moves without changing an answer", async () => {

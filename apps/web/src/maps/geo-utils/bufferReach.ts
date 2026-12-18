@@ -1,7 +1,7 @@
 import * as turf from "@turf/turf";
-import type { BBox, Feature } from "geojson";
+import type { BBox, Feature, FeatureCollection } from "geojson";
 
-// Kept apart from bufferGeometry.ts, which needs ArcGIS's browser WASM.
+// Kept apart from bufferGeometry.ts, which only the geometry worker loads.
 
 /**
  * How far a buffer of `distance` may stray from the true curve: 3 ft, or
@@ -58,4 +58,21 @@ export function featuresReaching(features: Feature[], bbox: BBox, km: number): n
     }
   });
   return indexes;
+}
+
+// A buffer takes some 10 to 50 milliseconds per thousand vertices, more the
+// longer the distance is than its edges. Each share repeats the measuring
+// and the setup, so shares smaller than this save less than they cost.
+const SHARE_VERTICES = 2000;
+
+/**
+ * How many workers to share a buffer of the geometry out between (see
+ * BufferPartRequest), up to `workers`: one per SHARE_VERTICES vertices.
+ */
+export function bufferShares(geometry: FeatureCollection, workers: number): number {
+  let vertices = 0;
+  turf.coordEach(geometry, () => {
+    vertices++;
+  });
+  return Math.max(1, Math.min(workers, Math.floor(vertices / SHARE_VERTICES)));
 }

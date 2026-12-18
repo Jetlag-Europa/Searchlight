@@ -2,9 +2,10 @@ import type { Evaluator } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson";
 
-import { arcBuffer, arcBufferToPoint, arcDistanceToPoint } from "@/maps/geo-utils";
+import { arcBuffer, arcBufferToPoint, arcDistanceToPoint, modifyMapData } from "@/maps/geo-utils";
 import { bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { pointToLineDistance } from "@/maps/geo-utils/lineDistance";
 
 import {
   borderNetwork,
@@ -154,7 +155,8 @@ export async function measureToTargets(
     if (geometry.type === "Point") {
       distance = turf.distance(point, geometry);
     } else if (geometry.type === "LineString") {
-      distance = turf.pointToLineDistance(point, geometry);
+      // Exact when nearer than the nearest so far, all that is asked.
+      distance = pointToLineDistance(point.geometry.coordinates, geometry.coordinates, nearest);
     } else if (geometry.type === "Polygon") {
       // A drawn custom measure can hold areas, measured from their
       // edge and 0 inside, as the map's buffers measure them.
@@ -245,7 +247,7 @@ async function getContainingRegionTargetGeometry(
 ): Promise<Region | null> {
   const seekerLines = await boundaryLinesAt(source, data.lat, data.lng);
   if (!seekerLines) return null;
-  // Use the same ArcGIS geodetic metric that constructs the boundary
+  // Use the same geodetic metric (geodesy.ts) that constructs the boundary
   // buffers; Turf's spherical distance can differ by over 100 m here.
   const threshold = await cachedGeometry(
     source,
@@ -282,6 +284,8 @@ async function getContainingRegionTargetGeometry(
         threshold,
         "miles",
         bufferDeviation(threshold, "miles"),
+        undefined,
+        true,
       );
     }
     const buffers = await Promise.all(
@@ -349,12 +353,7 @@ export async function evaluateMeasuringOperator(params: MeasuringEvaluationParam
     if (!targetGeometry) {
       return closer ? turf.featureCollection([]) : mapGeoData;
     }
-    return requestGeometry({
-      kind: "clip",
-      mapData: mapGeoData,
-      modifications: targetGeometry,
-      within: closer,
-    });
+    return modifyMapData(mapGeoData, targetGeometry, closer);
   }
   const buffer = await determineMeasuringGeometry(params);
   if (!buffer) return mapGeoData;
@@ -362,10 +361,5 @@ export async function evaluateMeasuringOperator(params: MeasuringEvaluationParam
   if (isEmptyBuffer(buffer)) {
     return closer ? turf.featureCollection([]) : mapGeoData;
   }
-  return requestGeometry({
-    kind: "clip",
-    mapData: mapGeoData,
-    modifications: buffer,
-    within: closer,
-  });
+  return modifyMapData(mapGeoData, buffer, closer);
 }

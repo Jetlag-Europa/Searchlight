@@ -49,13 +49,14 @@ import {
   extractStationName,
   hidingZoneLayer,
   lngLatToText,
+  regionMask,
   safeUnion,
   sameZones,
   survivingHidingZones,
   type ZoneDisplayStyle,
 } from "@/maps/geo-utils";
 import {
-  filterZoneIndexes,
+  filterZonesInWorker,
   requestGeometry,
   SupersededError,
 } from "@/maps/geo-utils/geometryClient";
@@ -307,7 +308,7 @@ const ZoneSidebarContent = () => {
         $compiledGame,
         $perQuestionMapData,
         $hidingZoneScale,
-        filterZoneIndexes,
+        filterZonesInWorker,
         isCurrent,
       );
     };
@@ -709,7 +710,9 @@ async function selectionProcess(
   ];
 
   const mapData = turf.featureCollection([
-    safeUnion(turf.featureCollection([...$questionFinishedMapData.features, turf.mask(station)])),
+    await safeUnion(
+      turf.featureCollection([...$questionFinishedMapData.features, await regionMask(station)]),
+    ),
   ]);
 
   if (!isCurrent()) return;

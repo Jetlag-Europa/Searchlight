@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
 import { bufferDeviation } from "@/maps/geo-utils/bufferReach";
+import { densify } from "@/maps/geo-utils/geodesy";
 import { ringsToMultiPolygon } from "@/maps/geo-utils/polygonRings";
 import { regionLines } from "@/maps/questions/operators/geometry";
 
@@ -39,15 +40,18 @@ function worstStray(
   targets: unionTypes.GeometryUnion[],
   meters: number,
 ): number {
-  const outline = turf.coordAll(buffer);
-  const step = Math.max(1, Math.floor(outline.length / 150));
+  // Ring by ring: an edge only joins vertices of the same ring.
+  const rings =
+    buffer.geometry.type === "Polygon"
+      ? buffer.geometry.coordinates
+      : buffer.geometry.coordinates.flat();
+  const edges = rings.flatMap((ring) => ring.slice(1).map((end, i) => [ring[i], end]));
+  const step = Math.max(1, Math.floor(edges.length / 150));
   let worst = 0;
-  for (let i = 0; i + 1 < outline.length; i += step) {
+  for (let i = 0; i < edges.length; i += step) {
+    const [start, end] = edges[i];
     // Vertices and the middles of edges, where chords fall short.
-    for (const [lng, lat] of [
-      outline[i],
-      [(outline[i][0] + outline[i + 1][0]) / 2, (outline[i][1] + outline[i + 1][1]) / 2],
-    ]) {
+    for (const [lng, lat] of [start, [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2]]) {
       const point = new Point({ longitude: lng, latitude: lat });
       const distance = Math.min(
         ...targets.map((target) =>
@@ -131,5 +135,64 @@ describe("buffers built in a local projection", () => {
       expect(turf.area(piece) / (Math.PI * 1e8)).toBeCloseTo(1, 2);
     }
     expect(worstStray(buffer, toArcGIS(points), 10_000)).toBeLessThan(1);
+  }, 60_000);
+
+  const LISBON = [-9.14, 38.72];
+  const MOSCOW = [37.62, 55.75];
+  const ROME = [12.5, 41.9];
+  const PARIS = [2.35, 48.86];
+  const BERLIN = [13.4, 52.52];
+
+  // Geodesics between the places, with a vertex every kilometre or two.
+  it.each([
+    ["a line", 6, turf.featureCollection([turf.lineString(densify([LISBON, MOSCOW], 2000))])],
+    [
+      "a polygon",
+      3,
+      turf.featureCollection([turf.polygon([densify([LISBON, MOSCOW, ROME, LISBON], 2000)])]),
+    ],
+    // Too far for any projection: circles around the vertices
+    ["a line", 200, turf.featureCollection([turf.lineString(densify([PARIS, BERLIN], 1000))])],
+  ])(
+    "buffers %s spread over a continent geodesically, at %d miles",
+    async (_, miles, geometry) => {
+      const meters = turf.convertLength(miles, "miles", "meters");
+      const deviation = turf.convertLength(bufferDeviation(miles, "miles"), "miles", "meters");
+      const buffer = await calculateBuffer({
+        kind: "radius",
+        geometry,
+        distance: miles,
+        unit: "miles",
+        maxDeviation: bufferDeviation(miles, "miles"),
+      });
+      expect(worstStray(buffer, toArcGIS(geometry), meters)).toBeLessThanOrEqual(deviation);
+      const geodesic = geodesicBuffer(geometry, miles);
+      const apart =
+        turf.area(turf.difference(turf.featureCollection([buffer, geodesic])) ?? turf.polygon([])) +
+        turf.area(turf.difference(turf.featureCollection([geodesic, buffer])) ?? turf.polygon([]));
+      const outline = turf.length(turf.polygonToLine(geodesic) as never, {
+        units: "meters",
+      });
+      expect(apart / outline).toBeLessThan(deviation);
+    },
+    120_000,
+  );
+
+  it("draws a distance to points within 0.007% of it, so zones near the line fall right", async () => {
+    // Paris's airports, measured from 17.4 km away (a real question's distance).
+    const airports = turf.featureCollection([
+      turf.point([2.3794, 48.7262]),
+      turf.point([2.5479, 49.0097]),
+    ]);
+    const meters = 17356;
+    const buffer = await calculateBuffer({
+      kind: "radius",
+      geometry: airports,
+      distance: meters,
+      unit: "meters",
+      maxDeviation: bufferDeviation(meters, "meters"),
+    });
+    // ArcGIS's circles strayed up to 4.6 m at this distance.
+    expect(worstStray(buffer, toArcGIS(airports), meters)).toBeLessThan(1.3);
   }, 60_000);
 });

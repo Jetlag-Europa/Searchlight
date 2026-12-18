@@ -1,11 +1,14 @@
 ---
 import Layout from "@/layouts/Layout.astro";
 import { Map } from "@/components/Map";
+import {
+    AnnotationToolbarAfterMap,
+    OptionDrawersAfterMap,
+    QuestionConflictsAfterMap,
+} from "@/components/AfterMap";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { QuestionSidebar } from "@/components/QuestionSidebar";
 import { ZoneSidebar } from "@/components/ZoneSidebar";
-import { OptionDrawers } from "@/components/OptionDrawers";
-import { AnnotationToolbar } from "@/annotations";
 import { AuthGuard } from "@/components/AuthGuard";
 import { SessionManager } from "@/components/SessionManager";
 import { SyncIndicator } from "@/components/SyncIndicator";
@@ -13,9 +16,108 @@ import { CalculatingIndicator } from "@/components/CalculatingIndicator";
 import { ZonesLeftIndicator } from "@/components/ZonesLeftIndicator";
 import { PreferencesSync } from "@/components/PreferencesSync";
 import { SessionUpgradeBanner } from "@/components/SessionUpgradeBanner";
-import { QuestionConflicts } from "@/components/QuestionConflicts";
+
+const apiBase = import.meta.env.PUBLIC_API_BASE;
 ---
-<Layout className="bg-jetlag">
+<Layout className="bg-jetlag" board>
+    <!--
+        Start the first load's requests now, not once the page's code has
+        arrived (seconds, on a phone): who is signed in, the session this tab
+        last had (or the one a link just opened), its state, and its game
+        once the server has answered for the session, unless this browser
+        kept that. The code takes each over where it would have made it
+        (lib/bootRequests.ts), checks the answers as its own, and drops what
+        it can't use: the state, if edits queued here have to be sent first.
+        The storage keys and URLs are the ones lib/activeSession.ts,
+        SessionManager, lib/sessionState.ts, game-definition/api.ts and
+        game-definition/revisionCache.ts use: one that differs only means
+        the code makes that request itself.
+        In the <head>, before the stylesheets, so that it doesn't wait for
+        them.
+    -->
+    <script slot="head-start" define:vars={{ apiBase }}>
+        (() => {
+            if (!apiBase) return;
+            const requests = (window.__searchlightBoot = {});
+            const get = (name, url) => {
+                const controller = new AbortController();
+                const response = fetch(url, { credentials: "include", signal: controller.signal });
+                // Whoever takes it over handles a failure.
+                response.catch(() => {});
+                const request = { url, response, abort: () => controller.abort() };
+                requests[name] = request;
+                return request;
+            };
+            get("me", `${apiBase}/me`);
+
+            let sessionId = null;
+            let kept = [];
+            try {
+                const own = sessionStorage.getItem("taibled-active-session");
+                sessionId =
+                    localStorage.getItem("taibled-pending-link-session") ||
+                    (own !== null ? own : localStorage.getItem("taibled-last-session"));
+                kept = JSON.parse(localStorage.getItem("taibled-kept-revisions") || "[]");
+            } catch {
+                // Storage this page can't read: the code finds nothing either.
+            }
+            if (!sessionId) return;
+            const session = `${apiBase}/sessions/${sessionId}`;
+
+            get("session", session)
+                .response.then((res) => (res.ok ? res.clone().json() : null))
+                .then((details) => {
+                    if (
+                        details?.id !== sessionId ||
+                        typeof details.gameId !== "string" ||
+                        typeof details.gameRevisionId !== "string"
+                    ) {
+                        return;
+                    }
+                    const gameId = encodeURIComponent(details.gameId);
+                    const revisionId = encodeURIComponent(details.gameRevisionId);
+                    // Read and parsed now, while the page's code loads.
+                    const parse = (res) =>
+                        res.text().then((json) => ({ json, value: JSON.parse(json) }));
+                    const key = `https://game-revisions.invalid/${gameId}/${revisionId}`;
+                    if (Array.isArray(kept) && kept.includes(key)) {
+                        const response = caches
+                            .open("searchlight-game-revisions-v1")
+                            .then((cache) => cache.match(key));
+                        const request = { url: key, response, abort: () => {} };
+                        request.parsed = response.then((res) => res && parse(res));
+                        request.parsed.catch(() => {});
+                        requests.keptRevision = request;
+                        return;
+                    }
+                    const url = new URL(`${apiBase}/games/${gameId}/revisions/${revisionId}`, location.href);
+                    url.searchParams.set("sessionId", sessionId);
+                    // Set before the code that takes it over reads the
+                    // response: it waits for it after this does.
+                    const request = get("revision", url.toString());
+                    request.response
+                        .then((res) => {
+                            if (!res.ok) return;
+                            request.parsed = parse(res);
+                            request.parsed.catch(() => {});
+                        })
+                        .catch(() => {});
+                })
+                .catch(() => {});
+
+            // The cursor is read before the lists, so it never claims more
+            // than they have (see loadSessionContent).
+            get("cursor", `${session}/events/cursor`)
+                .response.then((res) => {
+                    if (!res.ok) return;
+                    get("strokes", `${session}/strokes`);
+                    get("questions", `${session}/questions`);
+                    get("sessionAgain", session);
+                })
+                .catch(() => {});
+        })();
+    </script>
+
     <!--
         Auth loading overlay — visible immediately (no JS required).
         AuthGuard removes it once /me responds 200, so map content
@@ -51,7 +153,7 @@ import { QuestionConflicts } from "@/components/QuestionConflicts";
     <CalculatingIndicator client:only="react" />
 
     <!-- QuestionConflicts asks which version to keep when this player's edits met another's; its chip goes in the conflicts slot -->
-    <QuestionConflicts client:only="react" />
+    <QuestionConflictsAfterMap client:only="react" />
 
     <!-- The board; SessionManager makes it inert while the session picker is open or a session loads -->
     <div id="map-board" class="contents">
@@ -98,12 +200,12 @@ import { QuestionConflicts } from "@/components/QuestionConflicts";
                             <div
                                 class="bottom-5 left-2 right-2 mb-2 absolute z-[1030] group-[.fullscreen]:hidden"
                             >
-                                <OptionDrawers client:only />
+                                <OptionDrawersAfterMap client:only="react" />
                             </div>
                             <div
                                 class="right-2 top-1/2 -translate-y-1/2 absolute z-[1030] group-[.fullscreen]:hidden max-h-[80vh] overflow-y-auto"
                             >
-                                <AnnotationToolbar client:only />
+                                <AnnotationToolbarAfterMap client:only="react" />
                             </div>
                             <Map
                                 className="w-full !h-full group-[.fullscreen]:w-full"
@@ -120,3 +222,11 @@ import { QuestionConflicts } from "@/components/QuestionConflicts";
         </SidebarProvider>
     </div>
 </Layout>
+
+<script>
+    // The map's questions are worked out in a worker: it loads its code
+    // while the session loads, not after.
+    import { prewarmGeometry } from "@/maps/geo-utils/geometryClient";
+
+    prewarmGeometry();
+</script>

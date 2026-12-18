@@ -3,6 +3,7 @@ import { validateGameDefinition, type GameDefinition } from "@searchlight/shared
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from "geojson";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as GeoUtils from "@/maps/geo-utils";
+import type * as SphericalVoronoi from "@/maps/geo-utils/sphericalVoronoi";
 import type * as Voronoi from "@/maps/geo-utils/voronoi";
 
 // Spy where both the main thread and the geometry worker's line partition
@@ -12,6 +13,16 @@ vi.mock("@/maps/geo-utils/voronoi", async (importActual) => {
   return {
     ...actual,
     geoSpatialVoronoiSafe: vi.fn(actual.geoSpatialVoronoiSafe),
+  };
+});
+
+// The line partition and the point cells build their diagram with this,
+// and draw only the cells they need.
+vi.mock("@/maps/geo-utils/sphericalVoronoi", async (importActual) => {
+  const actual = await importActual<typeof SphericalVoronoi>();
+  return {
+    ...actual,
+    sphericalDiagram: vi.fn(actual.sphericalDiagram),
   };
 });
 
@@ -75,6 +86,7 @@ import {
   standaloneRegion,
 } from "@/maps";
 import { arcBufferToPoint, arcDistanceToPoint, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
+import { sphericalDiagram } from "@/maps/geo-utils/sphericalVoronoi";
 import {
   matchingQuestionSchema,
   measuringQuestionSchema,
@@ -192,7 +204,7 @@ describe("compiled planning and evaluation geometry", () => {
     );
     expect(turf.booleanPointInPolygon(sites.features[0], different)).toBe(false);
     expect(turf.booleanPointInPolygon(sites.features[1], different)).toBe(true);
-    expect(geoSpatialVoronoiSafe).toHaveBeenCalledTimes(1);
+    expect(sphericalDiagram).toHaveBeenCalledTimes(1);
   });
 
   it("previews line matching and treats separate parts of one MultiLineString as one answer", async () => {
@@ -213,7 +225,7 @@ describe("compiled planning and evaluation geometry", () => {
     expect(turf.booleanPointInPolygon(turf.point([-0.019, 0]), result)).toBe(true);
     expect(turf.booleanPointInPolygon(turf.point([0.019, 0]), result)).toBe(true);
     expect(turf.booleanPointInPolygon(turf.point([0, 0]), result)).toBe(false);
-    expect(geoSpatialVoronoiSafe).toHaveBeenCalledTimes(1);
+    expect(sphericalDiagram).toHaveBeenCalledTimes(1);
   });
 
   it("previews all parts of a containing polygon, and outside all regions remains a matching category", async () => {

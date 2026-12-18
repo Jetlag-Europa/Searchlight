@@ -4,7 +4,14 @@ import type { Polygon } from "geojson";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
-import { hidingZoneCircles, sameZones, survivingHidingZones } from "@/maps/geo-utils";
+import {
+  calculateFilterZoneIndexes,
+  filterZonesInWorker,
+  hidingZoneCircles,
+  sameZones,
+  survivingHidingZones,
+  survivingZoneIndexes,
+} from "@/maps/geo-utils";
 
 const district: Polygon = {
   type: "Polygon",
@@ -244,4 +251,110 @@ it("draws circles from each zone's resolved radius", () => {
     );
     expect(radiusMeters).toBeCloseTo(expectedMeters, 0);
   }
+});
+
+it("counts the zones once for the same regions, as the zone list and the cards ask", async () => {
+  const compiled = compileGameDefinition(game);
+  const region = turf.featureCollection([turf.polygon(district.coordinates)]);
+  let counts = 0;
+  const filterZones = (circles: unknown[]) => {
+    counts++;
+    return circles.map((_, i) => i).slice(1);
+  };
+  const answered = [{ region }];
+  const [first, second] = await Promise.all([
+    survivingZoneIndexes(compiled, answered, filterZones),
+    survivingZoneIndexes(compiled, [{ region, zoneScale: 1 }], filterZones),
+  ]);
+  expect(first).toEqual([1]);
+  expect(second).toEqual([1]);
+  expect(counts).toBe(1);
+  // Another region is counted afresh, and an obsolete count gives nothing.
+  const other = turf.featureCollection([turf.polygon(district.coordinates)]);
+  expect(await survivingZoneIndexes(compiled, [{ region: other }], filterZones, () => false)).toBe(
+    undefined,
+  );
+  expect(counts).toBe(2);
+});
+
+it("keeps the same zones when the worker draws them itself", async () => {
+  // A grid of stations, some in the district, some near its edge.
+  const stations = Array.from({ length: 48 }, (_, i) => ({
+    type: "Feature",
+    id: `s${i}`,
+    geometry: {
+      type: "Point",
+      coordinates: [10.1 + (i % 8) * 0.05, 50.1 + Math.floor(i / 8) * 0.05],
+    },
+    properties: { name: `S${i}`, ...(i % 3 ? {} : { tier: "tram" }) },
+  }));
+  const compiled = compileGameDefinition({
+    ...game,
+    hidingZones: {
+      ...game.hidingZones,
+      features: {
+        type: "FeatureCollection",
+        features: [...stations, ...(game.hidingZones as any).features.features],
+      },
+    },
+  } as unknown as GameDefinition);
+  const inDistrict = turf.featureCollection([turf.polygon(district.coordinates)]);
+  const around = turf.featureCollection([turf.circle([10.3, 50.3], 9, { units: "kilometers" })]);
+  for (const answered of [
+    [{ region: inDistrict }],
+    [{ region: inDistrict }, { region: around, zoneScale: 3 }],
+    [{ region: around, zoneScale: 0.5 }],
+  ]) {
+    const here = await survivingZoneIndexes(compiled, answered, calculateFilterZoneIndexes);
+    expect(here!.length).toBeGreaterThan(0);
+    expect(here!.length).toBeLessThan(stations.length);
+    expect(await survivingZoneIndexes(compiled, answered, filterZonesInWorker)).toEqual(here);
+  }
+});
+
+it("tests a changed question's region only against the zones the others leave", async () => {
+  // A row of zones; each region is a band that keeps a run of them.
+  const stations = Array.from({ length: 12 }, (_, i) => ({
+    type: "Feature",
+    properties: { name: `Z${i}` },
+    geometry: { type: "Point", coordinates: [10 + i * 0.05, 50] },
+  }));
+  const compiled = compileGameDefinition({
+    ...game,
+    hidingZones: {
+      radius: 500,
+      unit: "meters",
+      features: { type: "FeatureCollection", features: stations },
+    },
+  } as unknown as GameDefinition);
+  const band = (west: number, east: number) =>
+    turf.featureCollection([turf.bboxPolygon([west, 49.9, east, 50.1])]);
+  let tested = 0;
+  const counting = (circles: Parameters<typeof calculateFilterZoneIndexes>[0], regions: any) => {
+    tested += circles.length * regions.length;
+    return calculateFilterZoneIndexes(circles, regions);
+  };
+  const a = band(9.9, 10.42);
+  const b = band(10.12, 10.7);
+  const c = band(10.17, 10.33);
+  const full = (regions: any[]) =>
+    survivingZoneIndexes(compiled, regions, calculateFilterZoneIndexes);
+
+  const first = await survivingZoneIndexes(compiled, [{ region: a }, { region: b }], counting);
+  expect(first).toEqual(await full([{ region: a }, { region: b }]));
+  const testedFirst = tested;
+
+  // b moves to c: a's answers are known, so only the zones a leaves are
+  // tested, and only against c.
+  tested = 0;
+  const moved = await survivingZoneIndexes(compiled, [{ region: a }, { region: c }], counting);
+  expect(moved).toEqual(await full([{ region: a }, { region: c }]));
+  expect(first!.length).toBeGreaterThan(0);
+  expect(tested).toBe((await full([{ region: a }]))!.length);
+  expect(tested).toBeLessThan(testedFirst);
+
+  // Nothing changed: nothing is tested.
+  tested = 0;
+  await survivingZoneIndexes(compiled, [{ region: a }, { region: c }], counting);
+  expect(tested).toBe(0);
 });

@@ -18,7 +18,6 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   resetScopedLoading,
   setScopedLoading,
   triggerLocalRefresh,
@@ -30,6 +29,7 @@ import { getLocationsForTentacleQuestion } from "@/maps/questions/tentacles";
 import type { TentacleQuestion } from "@/maps/schema";
 
 import { QuestionCard } from "./base";
+import { boardData, useQuestionList } from "./boardData";
 
 export const TentacleQuestionComponent = ({
   data,
@@ -42,7 +42,6 @@ export const TentacleQuestionComponent = ({
 }) => {
   // Hider mode and Auto save off answer in place: show it (and the lock).
   useStore(triggerLocalRefresh);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const compiled = useStore(compiledGameAtom);
@@ -68,23 +67,16 @@ export const TentacleQuestionComponent = ({
     };
   }, [prefillScope]);
 
-  const label = defaultQuestionLabel($questions, questionKey);
-  return (
-    <QuestionCard
-      questionKey={questionKey}
-      label={label}
-      name={questionName(data)}
-      setName={(name) => questionModified(setQuestionName(data, name))}
-      sub={compiled?.questionMap.get(data.locationType)?.label ?? sub}
-      collapsed={data.collapsed}
-      setCollapsed={(collapsed) => {
-        data.collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
-      }}
-      locked={!data.drag}
-      setLocked={(locked) => questionModified((data.drag = !locked))}
-      enabled={data.enabled ?? true}
-      setEnabled={(v) => questionModified((data.enabled = v))}
-    >
+  const label = useQuestionList((list) => defaultQuestionLabel(list, questionKey));
+  const asked = useQuestionList((list) =>
+    JSON.stringify(askedHints(list, "tentacles", questionKey)),
+  );
+  const hints = useMemo(() => JSON.parse(asked) as Record<string, string>, [asked]);
+  const edit = () => boardData(questionKey, data);
+  // The radius and kind of place show the same while the question moves. Their handlers
+  // edit it by its key (see boardData), so a kept one is still right.
+  const radiusInput = useMemo(
+    () => (
       <SidebarMenuItem>
         <div className={cn(MENU_ITEM_CLASSNAME, "gap-2 flex flex-row")}>
           <Input
@@ -95,23 +87,28 @@ export const TentacleQuestionComponent = ({
               // Keep the last radius while the field is cleared.
               const radius = parseFloat(e.target.value);
               if (isNaN(radius)) return;
-              questionModified((data.radius = radius));
+              questionModified((edit().radius = radius));
             }}
             disabled={!data.drag || $isLoading}
           />
           <UnitSelect
             unit={data.unit}
-            onChange={(unit) => questionModified((data.unit = unit))}
+            onChange={(unit) => questionModified((edit().unit = unit))}
             disabled={!data.drag || $isLoading}
           />
         </div>
       </SidebarMenuItem>
+    ),
+    [data.radius, data.unit, data.drag, $isLoading],
+  );
+  const typeSelect = useMemo(
+    () => (
       <SidebarMenuItem className={MENU_ITEM_CLASSNAME}>
         <Select
           trigger="Location Type"
           value={data.locationType}
           options={Object.fromEntries(compiledTentacles.map((q) => [q.id, q.label]))}
-          hints={askedHints($questions, "tentacles", questionKey)}
+          hints={hints}
           groups={{
             Custom: {
               disabled: false,
@@ -125,10 +122,13 @@ export const TentacleQuestionComponent = ({
             if (value === "custom") {
               setScopedLoading(prefillScope, true);
               try {
-                const priorLocations = await getLocationsForTentacleQuestion(data);
+                // Where the question is now: a kept select's `data` may be
+                // an earlier position's.
+                const priorLocations = await getLocationsForTentacleQuestion(edit());
                 if (prefillSeqRef.current !== currentSeq) return;
-                data.locationType = "custom";
-                data.places = priorLocations.features.map((x) => ({
+                const edited = edit();
+                edited.locationType = "custom";
+                edited.places = priorLocations.features.map((x) => ({
                   ...x,
                   properties: {
                     ...x.properties,
@@ -136,13 +136,14 @@ export const TentacleQuestionComponent = ({
                   },
                 }));
                 // A new kind of place: the question waits for its answer again.
-                data.location = undefined;
+                edited.location = undefined;
               } finally {
                 setScopedLoading(prefillScope, false);
               }
             } else {
-              data.location = undefined;
-              data.locationType = value;
+              const edited = edit();
+              edited.location = undefined;
+              edited.locationType = value;
             }
             if (prefillSeqRef.current === currentSeq) {
               questionModified();
@@ -151,6 +152,27 @@ export const TentacleQuestionComponent = ({
           disabled={!data.drag || $isLoading}
         />
       </SidebarMenuItem>
+    ),
+    [compiled, hints, data.locationType, data.drag, $isLoading],
+  );
+  return (
+    <QuestionCard
+      questionKey={questionKey}
+      label={label}
+      name={questionName(data)}
+      setName={(name) => questionModified(setQuestionName(edit(), name))}
+      sub={compiled?.questionMap.get(data.locationType)?.label ?? sub}
+      collapsed={data.collapsed}
+      setCollapsed={(collapsed) => {
+        edit().collapsed = collapsed; // Doesn't trigger a re-render so no need for questionModified
+      }}
+      locked={!data.drag}
+      setLocked={(locked) => questionModified((edit().drag = !locked))}
+      enabled={data.enabled ?? true}
+      setEnabled={(v) => questionModified((edit().enabled = v))}
+    >
+      {radiusInput}
+      {typeSelect}
       {data.locationType === "custom" && data.drag && (
         <>
           <p className="px-2 mb-1 text-center text-orange-500">
@@ -179,13 +201,14 @@ export const TentacleQuestionComponent = ({
         longitude={data.lng}
         colorName={data.color}
         onChange={(lat, lng) => {
+          const edited = edit();
           if (lat !== null) {
-            data.lat = lat;
+            edited.lat = lat;
           }
           if (lng !== null) {
-            data.lng = lng;
+            edited.lng = lng;
           }
-          if (autoLockQuestions.get()) data.drag = false;
+          if (autoLockQuestions.get()) edited.drag = false;
           questionModified();
         }}
         disabled={!data.drag || $isLoading}
@@ -213,6 +236,7 @@ export const TentacleQuestionComponent = ({
         >
           <TentacleLocationSelector
             data={data}
+            questionKey={questionKey}
             promise={locationsPromise}
             // A locked card still takes its first answer.
             disabled={(!data.drag && data.location !== undefined) || $isLoading}
@@ -232,10 +256,12 @@ function getFeatureKey(feature: Feature<Point>): string {
 
 const TentacleLocationSelector = ({
   data,
+  questionKey,
   promise,
   disabled,
 }: {
   data: TentacleQuestion;
+  questionKey: number;
   promise: Promise<{ features: Feature[] }>;
   disabled: boolean;
 }) => {
@@ -277,7 +303,7 @@ const TentacleLocationSelector = ({
     data.location &&
     !filteredFeatures.some((f) => featuresMatch(f, data.location))
   ) {
-    data.location = undefined;
+    boardData(questionKey, data).location = undefined;
     questionModified();
   }
 
@@ -332,11 +358,12 @@ const TentacleLocationSelector = ({
       }}
       value={currentValue}
       onValueChange={(value) => {
+        const edited = boardData(questionKey, data);
         if (value === "false") {
-          data.location = false;
+          edited.location = false;
         } else {
           const found = filteredFeatures.find((feature) => getFeatureKey(feature) === value);
-          data.location = found
+          edited.location = found
             ? {
                 ...found,
                 properties: {

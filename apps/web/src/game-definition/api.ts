@@ -1,5 +1,6 @@
 import type { GameDefinition, GameImportResponse } from "@searchlight/shared";
 
+import { takeBootRequest } from "@/lib/bootRequests";
 import { startLoadDeadline } from "@/lib/loadDeadline";
 
 // Only for a download that has hung: the largest games take minutes on a slow
@@ -96,10 +97,14 @@ async function downloadGameRevision(
   if (sessionId) {
     url.searchParams.set("sessionId", sessionId);
   }
-  const res = await fetch(url.toString(), {
-    credentials: "include",
-    signal,
-  });
+  // The page may have started it already, for the session it opens with,
+  // and parsed it as it came.
+  const early = takeBootRequest("revision", url.toString(), signal);
+  const res = await ((early?.response as Promise<Response> | undefined) ??
+    fetch(url.toString(), {
+      credentials: "include",
+      signal,
+    }));
 
   if (!res.ok) {
     if (typeof revision === "string" && isNaN(Number(revision))) {
@@ -117,6 +122,10 @@ async function downloadGameRevision(
     throw new Error(`Failed to fetch revision ${revision}: ${res.status}`);
   }
 
+  if (early?.parsed) {
+    const { json, value } = await early.parsed;
+    return { definition: value as GameDefinition, json };
+  }
   const json = await res.text();
   return { definition: JSON.parse(json) as GameDefinition, json };
 }

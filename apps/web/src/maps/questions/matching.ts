@@ -137,12 +137,12 @@ export const hiderifyMatching = async (question: MatchingQuestion) => {
     const adjusted = await adjustPerMatching(asked, $mapGeoJSON);
     // Nothing drawn yet: nothing to answer from.
     if (adjusted === $mapGeoJSON) return question;
-    feature = holedMask(adjusted!);
+    feature = await holedMask(adjusted!);
   } catch {
     try {
       feature = await adjustPerMatching(asked, {
         type: "FeatureCollection",
-        features: [holedMask($mapGeoJSON)],
+        features: [await holedMask($mapGeoJSON)],
       });
     } catch {
       return question;

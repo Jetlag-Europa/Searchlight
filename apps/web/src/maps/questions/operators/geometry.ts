@@ -11,9 +11,13 @@ import type {
   Position,
 } from "geojson";
 
+import { lineDistanceBound, pointToLineDistance } from "@/maps/geo-utils/lineDistance";
+
 export type Region = Feature<Polygon | MultiPolygon>;
 
 export interface GeometrySource {
+  /** Tells sources apart in the geometry workers' caches. */
+  id: number;
   points: Feature<Point>[];
   regions: Region[];
   /**
@@ -39,6 +43,7 @@ export interface GeometrySource {
 // immutable collection/array identity within the same scope.
 const scopes = new WeakMap<object, WeakMap<object, GeometrySource>>();
 const POSITION_CACHE_LIMIT = 32;
+let sourceCount = 0;
 const BUFFER_CACHE_LIMIT = 4;
 
 export function geometrySource(
@@ -96,6 +101,7 @@ export function geometrySource(
     }
   }
   const source: GeometrySource = {
+    id: ++sourceCount,
     points: [],
     regions: [],
     noOverlaps: dataset?.noOverlaps === true,
@@ -202,19 +208,30 @@ export function regionLines(region: Region): FeatureCollection<LineString> {
  * border two neighbours share is buffered once instead of twice.
  */
 export function borderNetwork(regions: Region[]): Feature<MultiLineString> {
-  const key = (a: Position, b: Position) => {
-    const p = `${a[0]},${a[1]}`;
-    const q = `${b[0]},${b[1]}`;
-    return p < q ? `${p} ${q}` : `${q} ${p}`;
+  // Vertices are told apart as they print, and an edge by its ends' numbers
+  // whichever way it runs: one string per vertex rather than per edge.
+  const vertices = new Map<string, number>();
+  const vertex = ([x, y]: Position) => {
+    const name = `${x},${y}`;
+    let number = vertices.get(name);
+    if (number === undefined) vertices.set(name, (number = vertices.size));
+    return number;
   };
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   const paths: Position[][] = [];
   for (const region of regions) {
-    for (const line of regionLines(region).features) {
-      const ring = line.geometry.coordinates;
+    const polygons =
+      region.geometry.type === "Polygon"
+        ? [region.geometry.coordinates]
+        : region.geometry.coordinates;
+    // The rings in regionLines' order.
+    for (const ring of polygons.flat()) {
       let path: Position[] = [];
+      let from = ring.length ? vertex(ring[0]) : 0;
       for (let i = 0; i + 1 < ring.length; i++) {
-        const edge = key(ring[i], ring[i + 1]);
+        const to = vertex(ring[i + 1]);
+        const edge = from < to ? from * 2 ** 26 + to : to * 2 ** 26 + from;
+        from = to;
         if (seen.has(edge)) {
           if (path.length > 1) paths.push(path);
           path = [];
@@ -234,20 +251,32 @@ export function containingRegion(regions: Region[], point: Feature<Point>): Regi
   return regions.find((region) => turf.booleanPointInPolygon(point, region));
 }
 
+/**
+ * The line nearest the point, by turf.pointToLineDistance: the first of
+ * those equally near. Lines are measured nearest first by a bound on their
+ * distance, until the bound rules out the rest.
+ */
 export function nearestLine(
   lines: GeometrySource["lines"],
   point: Feature<Point>,
 ): Feature | undefined {
-  let nearest: Feature | undefined;
+  const position = point.geometry.coordinates;
+  const bounds = lines.map(({ line }) => lineDistanceBound(position, line.geometry.coordinates));
+  const order = lines.map((_, index) => index).sort((i, j) => bounds[i] - bounds[j]);
+  let nearest = -1;
   let distance = Infinity;
-  for (const { source, line } of lines) {
-    const candidate = turf.pointToLineDistance(point, line, {
-      units: "kilometers",
-    });
-    if (candidate < distance) {
-      nearest = source;
+  for (const index of order) {
+    // Not even one as near as the nearest yet can be among the rest.
+    if (bounds[index] > distance) break;
+    const candidate = pointToLineDistance(
+      position,
+      lines[index].line.geometry.coordinates,
+      distance,
+    );
+    if (candidate < distance || (candidate === distance && index < nearest)) {
+      nearest = index;
       distance = candidate;
     }
   }
-  return nearest;
+  return lines[nearest]?.source;
 }

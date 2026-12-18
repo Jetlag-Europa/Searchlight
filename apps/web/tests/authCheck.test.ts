@@ -4,7 +4,13 @@ const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 vi.stubGlobal("window", new EventTarget());
 
-import { authCheckOutcome, authRetryDelay, offlinePlayer, watchAuth } from "@/lib/authCheck";
+import {
+  authCheckOutcome,
+  authRetryDelay,
+  offlinePlayer,
+  signedInAs,
+  watchAuth,
+} from "@/lib/authCheck";
 
 describe("/me outcome", () => {
   test("only a 401 signs the visitor out", () => {
@@ -114,6 +120,14 @@ describe("watching /me", () => {
     expect(handlers.unreachable).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(handlers.signedIn).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps the answer that signed in, for the preferences it has", async () => {
+    mockFetch.mockResolvedValueOnce(answer(200));
+    stop = watchAuth("/me", handlers);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signedInAs("u1")).toEqual(me);
+    expect(signedInAs("u2")).toBeUndefined();
   });
 
   test("checks again right away when the device comes back online", async () => {

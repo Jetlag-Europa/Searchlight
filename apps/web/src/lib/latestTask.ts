@@ -19,7 +19,10 @@ export function createLatestTask() {
         interrupt = wake;
         // The obsolete task still finishes its current IO. Its isCurrent
         // guard prevents publication, but it no longer delays the next job.
-        const work = Promise.resolve().then(() => next.task(() => next.generation === generation));
+        // Started right away, not a microtask later (see request's `now`).
+        const work = new Promise<void>((resolve) =>
+          resolve(next.task(() => next.generation === generation)),
+        );
         try {
           await Promise.race([work, interrupted]);
         } catch (error) {
@@ -34,10 +37,16 @@ export function createLatestTask() {
   }
 
   return {
-    request(task: Task): Promise<void> {
+    /**
+     * Runs `task` once the running one has given way. With `now`, a task
+     * that finds nothing running starts in this call, up to its first
+     * await, rather than a microtask later, which coalesces updates in the
+     * same render.
+     */
+    request(task: Task, { now = false }: { now?: boolean } = {}): Promise<void> {
       pending = { task, generation: ++generation };
       interrupt?.();
-      // A microtask coalesces updates in the same render.
+      if (now) running ??= drain();
       return (running ??= Promise.resolve().then(drain));
     },
     cancel() {

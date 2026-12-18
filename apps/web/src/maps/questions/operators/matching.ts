@@ -3,8 +3,9 @@ import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import { compiledGameAtom } from "@/game-definition/store";
-import { cellOfSite, geoSpatialVoronoiSafe, safeUnion } from "@/maps/geo-utils";
+import { safeUnion } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { lineDistanceBound, pointToLineDistance } from "@/maps/geo-utils/lineDistance";
 
 import {
   cachedGeometry,
@@ -89,10 +90,10 @@ function resolvePlayAreaBbox(
   ];
 }
 /**
- * The seeker's nearest line's region, built once per layer in the geometry
- * worker. The sampled partition can misplace a boundary by up to a sample
- * step, so between lines closer than that it can put the seeker in another
- * line's cell; the seeker's own position is then added back.
+ * The seeker's nearest line's region. The sampled partition can misplace a
+ * boundary by up to a sample step, so between lines closer than that it can
+ * put the seeker in another line's cell; the seeker's own position is then
+ * added back.
  */
 async function nearestLineRegion(
   source: GeometrySource,
@@ -101,30 +102,33 @@ async function nearestLineRegion(
   domainBbox: BBox,
 ): Promise<Region | undefined> {
   const domainKey = domainBbox.map((value) => value.toFixed(4)).join(",");
-  const cells = await cachedGeometry(
+  // The partition is built once per layer, in the first domain with this
+  // key, and kept in the worker that built it: each line's region is all
+  // that comes back.
+  const domain = await cachedGeometry(
     source,
     `matching:line-voronoi:${domainKey}`,
-    () =>
-      requestGeometry({
-        kind: "lineVoronoi",
-        lines: source.lines.map(({ featureOrdinal, line }) => ({
-          featureOrdinal,
-          line,
-        })),
-        domain: domainBbox,
-      }),
+    () => domainBbox,
     true,
   );
+  const key = `line-voronoi:${source.id}:${domainKey}`;
   const region = await cachedGeometry(
     source,
     `matching:line:${featureOrdinal}:${domainKey}`,
-    async () =>
-      cells[featureOrdinal]?.length
-        ? requestGeometry({
-            kind: "union",
-            regions: cells[featureOrdinal],
-          })
-        : null,
+    () =>
+      requestGeometry(
+        {
+          kind: "lineRegion",
+          key,
+          lines: source.lines.map(({ featureOrdinal, line }) => ({
+            featureOrdinal,
+            line,
+          })),
+          domain,
+          featureOrdinal,
+        },
+        { affinity: key },
+      ),
     true,
   );
   if (!region) return undefined;
@@ -138,13 +142,16 @@ async function nearestLineRegion(
       // next-nearest lines is nearer the seeker's line than any other.
       let own = Infinity;
       let other = Infinity;
+      const position = seekerPoint.geometry.coordinates;
       for (const part of source.lines) {
-        const distance = turf.pointToLineDistance(seekerPoint, part.line, { units: "kilometers" });
-        if (part.featureOrdinal === featureOrdinal) {
-          own = Math.min(own, distance);
-        } else {
-          other = Math.min(other, distance);
-        }
+        const isOwn = part.featureOrdinal === featureOrdinal;
+        const nearest = isOwn ? own : other;
+        const coordinates = part.line.geometry.coordinates;
+        // Only a part nearer than the nearest so far changes anything.
+        if (lineDistanceBound(position, coordinates) > nearest) continue;
+        const distance = pointToLineDistance(position, coordinates, nearest);
+        if (isOwn) own = Math.min(own, distance);
+        else other = Math.min(other, distance);
       }
       const radius = (other - own) / 2;
       if (!(radius > 0)) return region;
@@ -196,10 +203,35 @@ export async function determineMatchingGeometry(
       const nearest = turf.nearestPoint(seekerPoint, turf.featureCollection(source.points));
       const domainBbox = resolvePlayAreaBbox(mapGeoData, [...source.points, seekerPoint]);
       const domainKey = `${domainBbox[0].toFixed(4)},${domainBbox[1].toFixed(4)},${domainBbox[2].toFixed(4)},${domainBbox[3].toFixed(4)}`;
-      const voronoi = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () =>
-        geoSpatialVoronoiSafe(turf.featureCollection(source.points), domainBbox),
-      );
-      const region = cellOfSite(voronoi.features, nearest.geometry.coordinates);
+      // The cells are drawn in the first domain with this key, and kept in
+      // the worker that drew them: only the seeker's comes back.
+      const voronoi = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () => ({
+        domain: domainBbox,
+        cells: new Map<string, Promise<Region | undefined>>(),
+      }));
+      const [lng, lat] = nearest.geometry.coordinates;
+      let pending = voronoi.cells.get(`${lng},${lat}`);
+      if (!pending) {
+        const key = `point-voronoi:${source.id}:${domainKey}`;
+        pending = requestGeometry(
+          {
+            kind: "voronoiCell",
+            key,
+            points: source.points,
+            domain: voronoi.domain,
+            position: nearest.geometry.coordinates,
+          },
+          { affinity: key },
+        ).then((cell) => {
+          // The worker names the cell's site by its index.
+          if (!cell) return undefined;
+          cell.properties!.site = source.points[cell.properties!.site as number];
+          return cell;
+        });
+        voronoi.cells.set(`${lng},${lat}`, pending);
+        pending.catch(() => voronoi.cells.delete(`${lng},${lat}`));
+      }
+      const region = await pending;
       return region ? { region, sameInside: true } : undefined;
     }
 

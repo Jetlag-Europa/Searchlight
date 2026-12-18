@@ -1,5 +1,7 @@
 import type { MeResponse } from "@searchlight/shared";
 
+import { takeBootResponse } from "@/lib/bootRequests";
+
 export type AuthCheckOutcome = "signed-in" | "signed-out" | "unreachable";
 
 /**
@@ -34,6 +36,14 @@ export function authRetryDelay(failures: number): number {
   return Math.min(RETRY_MIN_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS);
 }
 
+// What /me last answered, when it verified the login.
+let lastSignedIn: MeResponse | undefined;
+
+/** /me's answer that verified `userId`, if that was the last one. */
+export function signedInAs(userId: string): MeResponse | undefined {
+  return lastSignedIn?.user.discordId === userId ? lastSignedIn : undefined;
+}
+
 interface AuthHandlers {
   signedIn: (data: MeResponse) => void;
   signedOut: () => void;
@@ -62,10 +72,12 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     let status: number | undefined;
     let data: MeResponse | undefined;
     try {
-      const res = await fetch(meUrl, {
-        credentials: "include",
-        signal: current.signal,
-      });
+      // The first check takes over the one the page started, if any.
+      const res = await (takeBootResponse("me", meUrl, current.signal) ??
+        fetch(meUrl, {
+          credentials: "include",
+          signal: current.signal,
+        }));
       if (res.ok) data = (await res.json()) as MeResponse;
       status = res.status;
     } catch (err) {
@@ -92,6 +104,7 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
       handlers.unreachable();
       retryTimer = setTimeout(() => void check(), delay);
     } else {
+      lastSignedIn = data;
       handlers.signedIn(data);
     }
   };

@@ -7,13 +7,19 @@ import { pwaInfo } from "virtual:pwa-info";
 
 export interface Props {
     className?: string;
+    /**
+     * A map board (/map, /local). Its code doesn't wait for the fonts, and
+     * the build inlines its stylesheets and preloads its islands' modules
+     * (bootBoards in astro.config.mjs).
+     */
+    board?: boolean;
 }
 
-const { className } = Astro.props;
+const { className, board = false } = Astro.props;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-board={board ? "" : undefined}>
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -32,6 +38,11 @@ const { className } = Astro.props;
                 location.replace(location.href.replace('http:', 'https:'));
             }
         </script>
+        <!--
+            Scripts that must not wait for the stylesheets below: a script
+            after a stylesheet runs only once it has loaded.
+        -->
+        <slot name="head-start" />
         <link
             rel="icon"
             type="image/x-icon"
@@ -72,12 +83,23 @@ const { className } = Astro.props;
         <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <!-- With CORS, so the service worker can keep it (src/sw.ts, which
-             fetches the same URL as it installs) -->
-        <link
-            href={FONT_STYLESHEET_URL}
-            rel="stylesheet"
-            crossorigin
-        />
+             fetches the same URL as it installs). A stylesheet holds up the
+             scripts after it until it loads, and this one comes from
+             another server: on a board, whose text all comes from its
+             scripts, it applies once it has loaded instead. -->
+        {
+            board ? (
+                <link
+                    href={FONT_STYLESHEET_URL}
+                    rel="stylesheet"
+                    crossorigin
+                    media="print"
+                    onload="this.media='all'"
+                />
+            ) : (
+                <link href={FONT_STYLESHEET_URL} rel="stylesheet" crossorigin />
+            )
+        }
         <meta name="generator" content={Astro.generator} />
         <!-- HTML Meta Tags -->
         <title>Custom Map Generator for JLTG H&S</title>

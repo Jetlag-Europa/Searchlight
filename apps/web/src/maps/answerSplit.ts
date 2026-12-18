@@ -5,8 +5,10 @@ import { regionData, standaloneRegion } from ".";
 import {
   type AnsweredRegion,
   type FilterZones,
-  hidingZoneCircles,
+  filterZoneSet,
   survivingZoneIndexes,
+  zoneId,
+  type ZoneSet,
 } from "./geo-utils/hidingZones";
 import type { Question, Questions } from "./schema";
 
@@ -78,17 +80,17 @@ export async function answerSplit(
   const surviving = await survivingZoneIndexes(compiled, answered, filterZones, isCurrent);
   if (!surviving) return undefined;
   const position = questions.findIndex(({ key }) => key === question.key);
-  const circles = hidingZoneCircles(
-    compiled,
-    zoneScaleAfter(questions, position < 0 ? undefined : position),
-  );
+  const stations = compiled.hidingZones.stations ?? [];
   // The map hides the zones the player disabled.
-  const zones = surviving
-    .map((index) => circles[index])
-    .filter((zone) => !disabledZones.includes(zone.properties.properties.id));
+  const zones: ZoneSet = {
+    compiled,
+    scale: zoneScaleAfter(questions, position < 0 ? undefined : position),
+    indexes: surviving.filter((index) => !disabledZones.includes(zoneId(stations[index]))),
+  };
 
-  const split: AnswerSplit[] = [];
-  for (const answer of answers) {
+  // Both answers are counted side by side: they share the question's
+  // geometry through its caches, and differ only in the last clip.
+  const counts = answers.map(async (answer) => {
     // Without its key, its requests don't supersede the map's for the
     // question, or each other. It may still share, through the geometry
     // caches, a request of the map's that a newer one supersedes.
@@ -97,9 +99,15 @@ export async function answerSplit(
       baseMapGeoData,
     );
     if (!isCurrent()) return undefined;
-    const kept = await filterZones(zones, [region]);
-    if (!isCurrent()) return undefined;
-    split.push({ label: answer.label, zones: kept.length });
+    return (await filterZoneSet(filterZones, zones, [region])).length;
+  });
+  // The other is left unawaited when one fails.
+  for (const count of counts) count.catch(() => {});
+  const split: AnswerSplit[] = [];
+  for (const [index, { label }] of answers.entries()) {
+    const kept = await counts[index];
+    if (kept === undefined || !isCurrent()) return undefined;
+    split.push({ label, zones: kept });
   }
   return split;
 }

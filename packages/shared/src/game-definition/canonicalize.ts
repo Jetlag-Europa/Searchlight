@@ -1,4 +1,5 @@
-import { type GameDefinition, resolveGameDefinitionId } from "./schema.js";
+import { resolveGameDefinitionId } from "./ids.js";
+import type { GameDefinition } from "./schema.js";
 
 /**
  * Computes SHA-256 of a UTF-8 string without Node built-ins.

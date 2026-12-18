@@ -20,4 +20,10 @@ describe("formatDistance", () => {
     expect(formatDistance(128, "miles")).toBe("420 ft");
     expect(formatDistance(1609.344 * 3.45678, "miles")).toBe("3.457 mi");
   });
+
+  it("separates thousands as the English locale does", () => {
+    for (const meters of [0, 7, 999, 1000, 12_345, 999_999, 1_000_000, 123_456_789, -4321]) {
+      expect(formatDistance(meters, "meters")).toBe(`${meters.toLocaleString("en")} m`);
+    }
+  });
 });

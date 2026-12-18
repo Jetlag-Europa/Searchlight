@@ -1,5 +1,3 @@
-import "leaflet.gridlayer.googlemutant";
-
 import { useStore } from "@nanostores/react";
 import L from "leaflet";
 import { type ReactNode, useEffect, useState } from "react";
@@ -11,6 +9,7 @@ import {
   type GoogleLook,
   googleLook,
   googleMapDrawn,
+  googleMapsProblem,
   googleMapTypeOf,
   googleStandingIn,
   HIDE_PLACES_STYLES,
@@ -67,7 +66,7 @@ function googleLayer(): L.GridLayer {
     bounds: WORLD_BOUNDS,
     // Google's own copyright comes with the map; this is ours, as on the
     // other basemaps.
-    attribution: "Powered by Esri and Turf.js",
+    attribution: "Powered by Turf.js",
     // Hidden when the browser prints the page (globals.css).
     className: "google-basemap",
   }) as L.GridLayer;
@@ -186,7 +185,16 @@ export const GoogleBasemap = ({
     let mounted = true;
     let stopWaiting = () => {};
     googleStandingIn.set(true);
-    loadGoogleMapsApi()
+    // GoogleMutant only for a map that shows Google, with Google's API.
+    Promise.all([
+      loadGoogleMapsApi(),
+      // Its chunk can fail to load too (a page left open across a deploy):
+      // say so, as for the API, instead of keeping CARTO without a word.
+      import("leaflet.gridlayer.googlemutant").catch((error) => {
+        if (!googleMapsProblem.get()) googleMapsProblem.set("load-failed");
+        throw error;
+      }),
+    ])
       .then(() => {
         if (!mounted) return;
         const googleMutant = googleLayer() as any;

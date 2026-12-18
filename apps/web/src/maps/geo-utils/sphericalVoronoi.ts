@@ -9,7 +9,7 @@ import type {
 } from "geojson";
 import { orient2d, orient3d } from "robust-predicates";
 
-type Vector = [number, number, number];
+export type Vector = [number, number, number];
 
 type LonLat = [number, number];
 
@@ -171,88 +171,121 @@ function lcg(seed: number) {
 
 interface Hull {
   /** Each face's three sites, counterclockwise seen from outside. */
-  faces: number[];
+  faces: Int32Array;
   /** adjacent[3f + k] is the face across f's edge from corner k to k + 1. */
-  adjacent: number[];
-  alive: boolean[];
+  adjacent: Int32Array;
+  /** 1 for the faces still on the hull. */
+  alive: Uint8Array;
+}
+
+/** A copy of the array, `length` long, the rest zeros. */
+function grown<T extends Int32Array | Uint8Array>(array: T, length: number): T {
+  const copy = new (array.constructor as new (length: number) => T)(length);
+  copy.set(array);
+  return copy;
 }
 
 /**
  * The convex hull of the sites' unit vectors, or null when they are all
  * coplanar. Its faces are the spherical Delaunay triangles. Sites are added
  * in shuffled order, each pending site waiting on one face it sees, and every
- * visibility test is Shewchuk's exact orient3d.
+ * visibility test is Shewchuk's exact orient3d. Faces live in typed arrays
+ * and each face's waiting sites in a linked list: a layer's samples make
+ * tens of thousands of faces, and arrays of arrays that size are slow.
  */
 function convexHull(sites: Vector[]): Hull | null {
-  const ids = sites.map((_, i) => i);
+  const n = sites.length;
+  const xyz = new Float64Array(3 * n);
+  sites.forEach((site, i) => xyz.set(site, 3 * i));
   // Negative when d is above face (a, b, c), counterclockwise from above.
-  const orient = (a: number, b: number, c: number, d: number) => {
-    const [p, q, r, s] = [sites[a], sites[b], sites[c], sites[d]];
-    // Spelled out: spreading the vectors makes large builds twice as slow.
-    return orient3d(p[0], p[1], p[2], q[0], q[1], q[2], r[0], r[1], r[2], s[0], s[1], s[2]);
-  };
+  const orient = (a: number, b: number, c: number, d: number) =>
+    orient3d(
+      xyz[3 * a],
+      xyz[3 * a + 1],
+      xyz[3 * a + 2],
+      xyz[3 * b],
+      xyz[3 * b + 1],
+      xyz[3 * b + 2],
+      xyz[3 * c],
+      xyz[3 * c + 1],
+      xyz[3 * c + 2],
+      xyz[3 * d],
+      xyz[3 * d + 1],
+      xyz[3 * d + 2],
+    );
 
   // Start from a tetrahedron of well-spread sites.
-  const i0 = ids[0];
+  const i0 = 0;
   let i1 = i0;
   let best = 0;
-  for (const i of ids) {
+  for (let i = 0; i < n; i++) {
     const gap = sub(sites[i], sites[i0]);
     if (dot(gap, gap) > best) [i1, best] = [i, dot(gap, gap)];
   }
   let i2 = i0;
   best = 0;
   const axis = sub(sites[i1], sites[i0]);
-  for (const i of ids) {
+  for (let i = 0; i < n; i++) {
     const normal = cross(axis, sub(sites[i], sites[i0]));
     if (dot(normal, normal) > best) [i2, best] = [i, dot(normal, normal)];
   }
   if (best === 0) return null;
   let i3 = -1;
   best = 0;
-  for (const i of ids) {
+  for (let i = 0; i < n; i++) {
     const volume = Math.abs(orient(i0, i1, i2, i));
     if (volume > best) [i3, best] = [i, volume];
   }
   if (i3 < 0) return null;
   // Put i3 below face (i0, i1, i2).
   if (orient(i0, i1, i2, i3) < 0) [i1, i2] = [i2, i1];
-  const faces = [i0, i1, i2, i0, i3, i1, i1, i3, i2, i2, i3, i0];
-  const adjacent = [1, 2, 3, 3, 2, 0, 1, 3, 0, 2, 1, 0];
-  const alive = [true, true, true, true];
-  const pending: (number[] | undefined)[] = [];
-  const mark = [0, 0, 0, 0];
+
+  // Room for the faces made; grown when they run out.
+  let capacity = Math.max(64, 8 * n);
+  let faces = new Int32Array(3 * capacity);
+  let adjacent = new Int32Array(3 * capacity);
+  let alive = new Uint8Array(capacity);
+  // mark[f] === stamp: f is visible from the site being added;
+  // stamp + 1: it is not.
+  let mark = new Int32Array(capacity);
+  // The first site waiting on each face, and the next after each site.
+  let waiting = new Int32Array(capacity).fill(-1);
+  const nextWaiting = new Int32Array(n).fill(-1);
+  faces.set([i0, i1, i2, i0, i3, i1, i1, i3, i2, i2, i3, i0]);
+  adjacent.set([1, 2, 3, 3, 2, 0, 1, 3, 0, 2, 1, 0]);
+  alive.fill(1, 0, 4);
+  let count = 4;
   const sees = (f: number, site: number) =>
     orient(faces[3 * f], faces[3 * f + 1], faces[3 * f + 2], site) < 0;
 
-  const waitingFace = new Int32Array(sites.length).fill(-1);
-  const added = new Uint8Array(sites.length);
+  const waitingFace = new Int32Array(n).fill(-1);
+  const added = new Uint8Array(n);
   added[i0] = added[i1] = added[i2] = added[i3] = 1;
   const wait = (site: number, candidates: number[]) => {
     waitingFace[site] = -1;
     for (const f of candidates) {
       if (!sees(f, site)) continue;
       waitingFace[site] = f;
-      (pending[f] ??= []).push(site);
+      nextWaiting[site] = waiting[f];
+      waiting[f] = site;
       return;
     }
   };
-  for (const i of ids) if (!added[i]) wait(i, [0, 1, 2, 3]);
+  const first = [0, 1, 2, 3];
+  for (let i = 0; i < n; i++) if (!added[i]) wait(i, first);
 
-  const order = ids.slice();
-  const random = lcg(0x9e3779b9 ^ ids.length);
+  const order = Array.from({ length: n }, (_, i) => i);
+  const random = lcg(0x9e3779b9 ^ n);
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
 
-  // mark[f] === stamp: f is visible from the site being added;
-  // stamp + 1: it is not.
   let stamp = 0;
   const visible: number[] = [];
   const horizon: number[] = []; // (u, v, face beyond) per horizon edge
   const created: number[] = [];
-  const faceFrom = new Int32Array(sites.length);
+  const faceFrom = new Int32Array(n);
   for (const p of order) {
     if (added[p] || waitingFace[p] < 0) continue;
     added[p] = 1;
@@ -273,14 +306,27 @@ function convexHull(sites: Vector[]): Hull | null {
         }
       }
     }
+    if (count + horizon.length / 3 > capacity) {
+      capacity = 2 * (count + horizon.length / 3);
+      faces = grown(faces, 3 * capacity);
+      adjacent = grown(adjacent, 3 * capacity);
+      alive = grown(alive, capacity);
+      mark = grown(mark, capacity);
+      const more = new Int32Array(capacity).fill(-1);
+      more.set(waiting);
+      waiting = more;
+    }
     // Cone the horizon to p.
     for (let h = 0; h < horizon.length; h += 3) {
-      const [u, v, g] = [horizon[h], horizon[h + 1], horizon[h + 2]];
-      const f = alive.length;
-      faces.push(u, v, p);
-      adjacent.push(g, -1, -1);
-      alive.push(true);
-      mark.push(0);
+      const u = horizon[h];
+      const v = horizon[h + 1];
+      const g = horizon[h + 2];
+      const f = count++;
+      faces[3 * f] = u;
+      faces[3 * f + 1] = v;
+      faces[3 * f + 2] = p;
+      adjacent[3 * f] = g;
+      alive[f] = 1;
       for (let k = 0; k < 3; k++) {
         if (faces[3 * g + k] === v) adjacent[3 * g + k] = f;
       }
@@ -293,42 +339,60 @@ function convexHull(sites: Vector[]): Hull | null {
       adjacent[3 * next + 2] = f;
     }
     for (const f of visible) {
-      alive[f] = false;
-      for (const site of pending[f] ?? []) {
+      alive[f] = 0;
+      // Which face a site waits on does not depend on the order they
+      // are woken in.
+      for (let site = waiting[f]; site >= 0; ) {
+        const next = nextWaiting[site];
         if (!added[site]) wait(site, created);
+        site = next;
       }
-      pending[f] = undefined;
+      waiting[f] = -1;
     }
   }
-  return { faces, adjacent, alive };
+  return {
+    faces: faces.subarray(0, 3 * count),
+    adjacent: adjacent.subarray(0, 3 * count),
+    alive: alive.subarray(0, count),
+  };
 }
 
-/** Each site's cell, from the faces around it in the hull. */
+/**
+ * Each site's cell, from the faces around it in the hull, walked when first
+ * asked for; undefined for a site the hull left out.
+ */
 function hullCells({ faces, adjacent, alive }: Hull, sites: Vector[]) {
-  // A face's outward normal is the centre of its empty circumcircle.
-  const centres: Vector[] = [];
+  const count = alive.length;
+  // A face's outward normal is the centre of its empty circumcircle. Dead
+  // faces get none, but a place in the array, which keeps it packed.
+  const centres: (Vector | null)[] = [];
   const faceAt = new Int32Array(sites.length).fill(-1);
-  alive.forEach((isAlive, f) => {
-    if (!isAlive) return;
-    const [a, b, c] = faces.slice(3 * f, 3 * f + 3);
-    centres[f] = normalize(cross(sub(sites[b], sites[a]), sub(sites[c], sites[a])));
+  for (let f = 0; f < count; f++) {
+    if (!alive[f]) {
+      centres.push(null);
+      continue;
+    }
+    const [a, b, c] = [faces[3 * f], faces[3 * f + 1], faces[3 * f + 2]];
+    centres.push(normalize(cross(sub(sites[b], sites[a]), sub(sites[c], sites[a]))));
     faceAt[a] = faceAt[b] = faceAt[c] = f;
-  });
+  }
   // Nearly cocircular sites, such as samples along a line, give corners
   // that should coincide but that rounding scatters, so that an edge can
   // run backwards along its bisector, and polygon clipping fails on the
   // tiny loop that leaves. Collapse such an edge onto one corner, until
   // none is left.
-  const { root, join } = groups(alive.length);
+  const { root, join } = groups(count);
+  const roundingSquared = ROUNDING_EDGE * ROUNDING_EDGE;
   for (let collapsed = true; collapsed; ) {
     collapsed = false;
-    alive.forEach((isAlive, f) => {
-      for (let k = 0; isAlive && k < 3; k++) {
+    for (let f = 0; f < count; f++) {
+      for (let k = 0; alive[f] && k < 3; k++) {
         const g = adjacent[3 * f + k];
-        const [from, to] = [centres[root(f)], centres[root(g)]];
-        if (root(f) === root(g) || chord(from, to) > ROUNDING_EDGE) {
-          continue;
-        }
+        const [rootF, rootG] = [root(f), root(g)];
+        if (rootF === rootG) continue;
+        const [from, to] = [centres[rootF]!, centres[rootG]!];
+        const [dx, dy, dz] = [from[0] - to[0], from[1] - to[1], from[2] - to[2]];
+        if (dx * dx + dy * dy + dz * dz > roundingSquared) continue;
         // The edge from f's centre to g's has site i on its left and
         // site j on its right.
         const [j, i] = [faces[3 * f + k], faces[3 * f + ((k + 1) % 3)]];
@@ -337,32 +401,31 @@ function hullCells({ faces, adjacent, alive }: Hull, sites: Vector[]) {
           collapsed = true;
         }
       }
-    });
+    }
   }
-  alive.forEach((isAlive, f) => {
-    if (isAlive) centres[f] = centres[root(f)];
-  });
-  const cells: Cell[] = [];
-  faceAt.forEach((start, i) => {
-    if (start < 0) return;
+  for (let f = 0; f < count; f++) {
+    if (alive[f]) centres[f] = centres[root(f)];
+  }
+  return (i: number): Cell | undefined => {
+    const start = faceAt[i];
+    if (start < 0) return undefined;
     // Walk counterclockwise round the site, from each face to the one
     // across its edge from the previous corner to the site.
     const corners: Vector[] = [];
     const neighbours: number[] = [];
     let f = start;
     do {
-      if (corners.length === alive.length) {
+      if (corners.length === count) {
         throw new Error("Spherical Voronoi: broken hull");
       }
-      const k = faces.indexOf(i, 3 * f) - 3 * f;
+      const k = faces[3 * f] === i ? 0 : faces[3 * f + 1] === i ? 1 : 2;
       const previous = 3 * f + ((k + 2) % 3);
-      corners.push(centres[f]);
+      corners.push(centres[f]!);
       neighbours.push(faces[previous]);
       f = adjacent[previous];
     } while (f !== start);
-    cells[i] = { corners, neighbours };
-  });
-  return cells;
+    return { corners, neighbours };
+  };
 }
 
 /** Orients a cell counterclockwise round its site. */
@@ -767,6 +830,55 @@ const WORLD: Polygon = {
 };
 
 /**
+ * The spherical Voronoi diagram of the points, drawn a cell at a time (see
+ * geoSpatialVoronoi): `cell(i)` is the geometry of point i's cell, or null.
+ * Building it costs about half as much as drawing every cell, so a caller
+ * that needs only some cells, such as one line's out of a whole layer's
+ * samples, draws just those. `sites` is distinctSites(points), when the
+ * caller has it already.
+ */
+export function sphericalDiagram(
+  points: Feature<Point>[],
+  domain?: BBox,
+  sites: (Vector | null)[] = distinctSites(points),
+): { cell(i: number): Polygon | MultiPolygon | null } {
+  // Each point's index among the distinct sites, or -1.
+  const index = new Int32Array(points.length).fill(-1);
+  const kept: Vector[] = [];
+  sites.forEach((site, i) => {
+    if (!site) return;
+    index[i] = kept.length;
+    kept.push(site);
+  });
+  let cellAt: (k: number) => Cell | undefined = () => undefined;
+  if (kept.length === 2) {
+    const cells = hemispheres(kept);
+    cellAt = (k) => cells[k];
+  } else if (kept.length > 2) {
+    // Three sites always lie in one plane, so their hull is flat.
+    const hull = kept.length > 3 ? convexHull(kept) : null;
+    if (hull) {
+      cellAt = hullCells(hull, kept);
+    } else {
+      const cells = coplanarCells(kept);
+      cellAt = (k) => cells[k];
+    }
+  }
+  const fine = domain ? Math.max(FINE, DOMAIN_SHARE * extent(domain)) : FINE;
+  const tolerance: Tolerance = (middle, halfLength) =>
+    domain ? Math.max(fine, (angleToBox(middle, domain) - halfLength) * TOLERANCE_GROWTH) : FINE;
+  return {
+    cell(i) {
+      const k = index[i];
+      if (k < 0) return null;
+      if (kept.length === 1) return WORLD;
+      const cell = cellAt(k);
+      return cell ? cellGeometry(cellBoundary(k, cell, kept, tolerance)) : null;
+    },
+  };
+}
+
+/**
  * The spherical Voronoi diagram of the points: one feature per point, in
  * order, whose geometry is the part of the Earth nearer that point than any
  * other, with the point as `properties.site`. A point that is not a valid
@@ -784,42 +896,14 @@ const WORLD: Polygon = {
 export const geoSpatialVoronoi = (
   points: FeatureCollection<Point>,
   domain?: BBox,
+  sites?: (Vector | null)[],
 ): FeatureCollection<Polygon | MultiPolygon | null> => {
-  // The distinct sites, in input order, and where each came from.
-  const ids: number[] = [];
-  const sites: Vector[] = [];
-  distinctSites(points.features).forEach((site, i) => {
-    if (!site) return;
-    ids.push(i);
-    sites.push(site);
-  });
-  let cells: Cell[] = [];
-  if (sites.length === 2) {
-    cells = hemispheres(sites);
-  } else if (sites.length > 2) {
-    // Three sites always lie in one plane, so their hull is flat.
-    const hull = sites.length > 3 ? convexHull(sites) : null;
-    cells = hull ? hullCells(hull, sites) : coplanarCells(sites);
-  }
-  const fine = domain ? Math.max(FINE, DOMAIN_SHARE * extent(domain)) : FINE;
-  const tolerance: Tolerance = (middle, halfLength) =>
-    domain ? Math.max(fine, (angleToBox(middle, domain) - halfLength) * TOLERANCE_GROWTH) : FINE;
-  const geometries = new Map<number, Polygon | MultiPolygon | null>();
-  ids.forEach((id, k) => {
-    geometries.set(
-      id,
-      sites.length === 1
-        ? WORLD
-        : cells[k]
-          ? cellGeometry(cellBoundary(k, cells[k], sites, tolerance))
-          : null,
-    );
-  });
+  const diagram = sphericalDiagram(points.features, domain, sites);
   return {
     type: "FeatureCollection",
     features: points.features.map((site, i) => ({
       type: "Feature",
-      geometry: geometries.get(i) ?? null,
+      geometry: diagram.cell(i),
       properties: { site },
     })),
   };

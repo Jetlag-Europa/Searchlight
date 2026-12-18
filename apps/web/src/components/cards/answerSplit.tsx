@@ -16,7 +16,9 @@ import { createLatestTask } from "@/lib/latestTask";
 import { ruledOutZones } from "@/lib/stationNameLength";
 import { zoneScaleAfter } from "@/lib/zoneSize";
 import { type AnswerSplit, answerSplit, splitInputs } from "@/maps/answerSplit";
-import { filterZoneIndexes, SupersededError } from "@/maps/geo-utils/geometryClient";
+import { filterZonesInWorker, SupersededError } from "@/maps/geo-utils/geometryClient";
+
+import { useQuestionList } from "./boardData";
 
 /**
  * How many hiding zones each answer would leave, on an unlocked question in
@@ -33,7 +35,6 @@ export const AnswerSplitPreview = ({
 }) => {
   const $planningMode = useStore(planningModeEnabled);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const compiled = useStore(compiledGameAtom);
   const ready = useStore(gameDefinitionReady);
   const $resultsPending = useStore(resultsPending);
@@ -50,8 +51,15 @@ export const AnswerSplitPreview = ({
     answers: AnswerSplit[] | null;
   }>();
 
-  const position = $questions.findIndex(({ key }) => key === questionKey);
-  const question = $questions[position];
+  // Cards edit their data in place, so compare by value. Empty once the
+  // question is gone.
+  const questionInputs = useQuestionList((list) => {
+    const position = list.findIndex(({ key }) => key === questionKey);
+    const question = list[position];
+    return question
+      ? JSON.stringify([question.id, splitInputs(question), zoneScaleAfter(list, position)])
+      : "";
+  });
   const shown =
     $planningMode &&
     $hiderMode === false &&
@@ -60,7 +68,7 @@ export const AnswerSplitPreview = ({
     ready &&
     !!compiled?.hidingZones.stations?.length &&
     !!boundary &&
-    !!question;
+    questionInputs !== "";
 
   // Each map refresh publishes a new list, mostly of the same regions.
   // Only a changed region calls for a new count. This question's own
@@ -78,10 +86,7 @@ export const AnswerSplitPreview = ({
     answered.current = others;
   }
 
-  // Cards edit their data in place, so compare by value.
-  const inputs = shown
-    ? JSON.stringify([question.id, splitInputs(question), zoneScaleAfter($questions, position)])
-    : "";
+  const inputs = shown ? questionInputs : "";
   const basis = [inputs, answered.current, $ruledOut, compiled, boundary];
   const current =
     split?.basis.length === basis.length &&
@@ -94,15 +99,20 @@ export const AnswerSplitPreview = ({
     // Wait for a dragged marker or a typed radius to settle.
     const timer = setTimeout(() => {
       void task.request(async (isCurrent) => {
+        // The list now has the same inputs (they would have rescheduled
+        // the count otherwise).
+        const list = questions.get();
+        const question = list.find(({ key }) => key === questionKey);
+        if (!question) return;
         const count = () =>
           answerSplit(
             question,
-            $questions,
+            list,
             compiled,
             answered.current,
             $ruledOut,
             boundary,
-            filterZoneIndexes,
+            filterZonesInWorker,
             isCurrent,
           );
         try {

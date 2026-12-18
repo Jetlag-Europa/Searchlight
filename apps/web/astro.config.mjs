@@ -1,8 +1,4 @@
 // @ts-check
-import { createReadStream, readFileSync } from "node:fs";
-import { copyFile, mkdir } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import react from "@astrojs/react";
@@ -30,35 +26,95 @@ const leafletDrawSideEffectImport = {
   },
 };
 
-// ArcGIS's projection engine, a WASM file the geometry worker loads for
-// geodesic questions, is served with the app instead of from js.arcgis.com:
-// the service worker precaches it, so questions work without a connection,
-// and it is the very build of the installed @arcgis/core. Its path names
-// that version, so it can be cached as immutable like the rest of /_astro/.
-const arcgisDir = dirname(createRequire(import.meta.url).resolve("@arcgis/core/package.json"));
-const arcgisVersion = JSON.parse(readFileSync(join(arcgisDir, "package.json"), "utf8")).version;
-const ARCGIS_ASSETS_PATH = `/_astro/arcgis-${arcgisVersion}`;
-const PE_WASM = "esri/geometry/support/pe-wasm.wasm";
-
-/** @returns {import("astro").AstroIntegration} */
-function arcgisAssets() {
-  const source = join(arcgisDir, "assets", PE_WASM);
+// The map boards (/map, /local; Layout's `board`) start the way a phone
+// needs. An island's script imports its component only once it runs, after
+// the page's stylesheets, and each module then asks for its own imports: a
+// round trip for every level of the graph (five on /map) before the map can
+// start. So the board lists every module that its eagerly hydrated islands
+// and its scripts import, directly or not, as a modulepreload in its <head>,
+// and the browser fetches them all at once while the HTML still loads.
+// Imports that wait for something (import()) stay out, as do islands that
+// hydrate later (client:idle, client:visible). Its stylesheets come inlined
+// in the HTML: they'd otherwise share the connection with those modules and
+// hold up the first paint, and they cost a round trip of their own.
+function bootBoards() {
+  /** @type {Map<string, string[]>} chunk file → the chunks it imports statically */
+  const imports = new Map();
+  let base = "/";
   return {
-    name: "searchlight:arcgis-assets",
+    name: "searchlight:boot-boards",
     hooks: {
-      "astro:server:setup": ({ server }) => {
-        server.middlewares.use(`${ARCGIS_ASSETS_PATH}/${PE_WASM}`, (_req, res) => {
-          res.setHeader("Content-Type", "application/wasm");
-          createReadStream(source)
-            .on("error", () => res.writeHead(404).end())
-            .pipe(res);
+      /** @param {{ config: import("astro").AstroConfig, updateConfig: (c: object) => void }} options */
+      "astro:config:setup": ({ config, updateConfig }) => {
+        base = config.base.endsWith("/") ? config.base : `${config.base}/`;
+        updateConfig({
+          vite: {
+            plugins: [
+              {
+                name: "searchlight:module-graph",
+                applyToEnvironment: (/** @type {{ name: string }} */ env) => env.name === "client",
+                /** @param {unknown} _ @param {Record<string, any>} bundle */
+                generateBundle(_, bundle) {
+                  for (const chunk of Object.values(bundle)) {
+                    if (chunk.type === "chunk") imports.set(chunk.fileName, chunk.imports);
+                  }
+                },
+              },
+            ],
+          },
         });
       },
-      // Before the service worker's precache list is made
+      // Before the PWA integration's, which lists the pages' revisions in
+      // the service worker's precache.
+      /** @param {{ dir: URL }} options */
       "astro:build:done": async ({ dir }) => {
-        const target = fileURLToPath(new URL(`.${ARCGIS_ASSETS_PATH}/${PE_WASM}`, dir));
-        await mkdir(dirname(target), { recursive: true });
-        await copyFile(source, target);
+        const { readFile, readdir, writeFile } = await import("node:fs/promises");
+        const root = fileURLToPath(dir);
+        const pages = (await readdir(root, { recursive: true })).filter((f) => f.endsWith(".html"));
+        for (const page of pages) {
+          const file = `${root}/${page}`;
+          let html = await readFile(file, "utf8");
+          if (!/<html\b[^>]*\sdata-board[\s>=]/.test(html)) continue;
+
+          /** @type {string[]} */
+          const islands = [];
+          for (const [island] of html.matchAll(/<astro-island\b[^>]*>/g)) {
+            const client = /\sclient="([^"]+)"/.exec(island)?.[1];
+            if (client !== "load" && client !== "only") continue;
+            for (const [, url] of island.matchAll(/\s(?:component|renderer)-url="([^"]+)"/g)) {
+              islands.push(url);
+            }
+          }
+          const scripts = [
+            ...html.matchAll(/<script\b[^>]*\stype="module"[^>]*\ssrc="([^"]+)"/g),
+          ].map(([, url]) => url);
+          /** @type {Set<string>} */
+          const modules = new Set();
+          const visit = (/** @type {string} */ fileName) => {
+            if (modules.has(fileName) || !imports.has(fileName)) return;
+            modules.add(fileName);
+            for (const dep of imports.get(fileName) ?? []) visit(dep);
+          };
+          for (const url of [...islands, ...scripts]) {
+            if (url.startsWith(base)) visit(url.slice(base.length));
+          }
+          // The scripts themselves are in the <head> already.
+          for (const url of scripts) modules.delete(url.slice(base.length));
+
+          for (const [link, href] of html.matchAll(
+            /<link rel="stylesheet" href="([^"]+\.css)">/g,
+          )) {
+            if (!href.startsWith(base)) continue;
+            const css = await readFile(`${root}/${href.slice(base.length)}`, "utf8");
+            if (css.includes("</style")) continue;
+            // A function, so a `$` in the CSS isn't read as a replacement pattern.
+            html = html.replace(link, () => `<style>${css}</style>`);
+          }
+          const links = [...modules]
+            .map((fileName) => `<link rel="modulepreload" href="${base}${fileName}">`)
+            .join("");
+          await writeFile(file, html.replace("</head>", `${links}</head>`));
+        }
       },
     },
   };
@@ -77,8 +133,7 @@ export default defineConfig({
   compressHTML: true,
   integrations: [
     react(),
-    // Before AstroPWA, whose build:done precaches what it copies
-    arcgisAssets(),
+    bootBoards(),
     AstroPWA({
       // src/sw.ts, built with the precache list injected.
       strategies: "injectManifest",
@@ -98,7 +153,7 @@ export default defineConfig({
         target: BROWSERS,
         // The plugin adds the manifest itself.
         globPatterns: [
-          "**/*.{js,css,html,png,svg,ico,wasm}",
+          "**/*.{js,css,html,png,svg,ico}",
           // The in-game alarm
           "Mountain Audio - Alarm.mp3",
         ],
@@ -111,9 +166,6 @@ export default defineConfig({
           "create/**",
           "_astro/GameCreator*.js",
         ],
-        // Above Workbox's 2 MB default: ArcGIS's projection engine
-        // WASM is 2.8 MB.
-        maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
         manifestTransforms: [
           // Pages by the URL the server shows them at (src/sw.ts
           // finds them by it).
@@ -186,16 +238,24 @@ export default defineConfig({
     }),
   ],
   vite: {
-    define: {
-      // src/maps/geo-utils/geometry.worker.ts
-      __ARCGIS_ASSETS_PATH__: JSON.stringify(ARCGIS_ASSETS_PATH),
-    },
     plugins: [leafletDrawSideEffectImport],
+    // Names this build: results the map keeps on the device were worked out
+    // by one build's code, and another's don't read them (maps/resultStore.ts).
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
     // The dev server pre-bundles react-leaflet-draw, outside Vite's plugins.
     optimizeDeps: {
       rolldownOptions: { plugins: [leafletDrawSideEffectImport] },
     },
     build: {
+      rolldownOptions: {
+        treeshake: {
+          // @searchlight/shared does nothing on import, but its package
+          // doesn't say so: without this, a page that uses one helper from
+          // it also gets the TypeBox schema and its validator.
+          moduleSideEffects: (/** @type {string} */ id) =>
+            /[\\/]packages[\\/]shared[\\/]dist[\\/]/.test(id) ? false : undefined,
+        },
+      },
       target: BROWSERS,
       cssTarget: BROWSERS,
     },
@@ -215,9 +275,8 @@ export default defineConfig({
     worker: {
       format: "es",
       // One file: Safari evaluates a module worker's entry a second
-      // time when a split chunk imports it, so ArcGIS's lazily loaded
-      // operators would run against a copy whose projection engine
-      // was never loaded.
+      // time when a split chunk imports it, so a lazily loaded chunk
+      // would run against a second copy of the worker's state.
       rolldownOptions: { output: { codeSplitting: false } },
     },
   },

@@ -1,15 +1,29 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, LineString, MultiPolygon, Point, Polygon, Position } from "geojson";
 
+import { calculateUnion } from "./clipGeometry";
+import { pointToLineDistance } from "./lineDistance";
+import { distinctSites, sphericalDiagram } from "./sphericalVoronoi";
 import { domainBoxes, geoSpatialVoronoiSafe } from "./voronoi";
+import { WorkerCache } from "./workerCache";
 
 type Region = Feature<Polygon | MultiPolygon>;
 
 export interface LineVoronoiRequest {
-  kind: "lineVoronoi";
   /** Every part of a layer's lines, tagged with the feature it belongs to. */
   lines: { featureOrdinal: number; line: Feature<LineString> }[];
   domain: BBox;
+}
+
+/** The part of the domain nearer one line feature than any other. */
+export interface LineRegionRequest extends LineVoronoiRequest {
+  kind: "lineRegion";
+  /**
+   * Names the lines and the domain, so the worker can reuse the partition
+   * it built for them. Send these requests with the key as their affinity.
+   */
+  key: string;
+  featureOrdinal: number;
 }
 
 // Nearest-line regions are approximated by the Voronoi cells of points sampled
@@ -29,17 +43,22 @@ function bboxGapKm(a: BBox, b: BBox): number {
   return Math.hypot(dx * 111.32 * Math.cos((lat * Math.PI) / 180), dy * 110.57);
 }
 
-/** Distance from a few of `from`'s vertices to `to`. */
-function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>) {
+/**
+ * Distance from a few of `from`'s vertices to `to`, as Turf measures it, when
+ * at most `within`; otherwise some distance over `within`.
+ */
+function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>, within: number) {
   const coords = from.geometry.coordinates;
   const step = Math.max(1, (coords.length - 1) / 6);
   let distance = Infinity;
   for (let k = 0; k < coords.length; k += step) {
     distance = Math.min(
       distance,
-      turf.pointToLineDistance(turf.point(coords[Math.round(k)]), to, {
-        units: "kilometers",
-      }),
+      pointToLineDistance(
+        coords[Math.round(k)],
+        to.geometry.coordinates,
+        Math.min(distance, within),
+      ),
     );
   }
   return distance;
@@ -55,7 +74,11 @@ export function lineSampleStep(lines: LineVoronoiRequest["lines"]): number {
       if (bboxGapKm(boxes[i], boxes[j]) >= separation) continue;
       const first = lines[i].line;
       const second = lines[j].line;
-      const gap = Math.min(vertexDistanceKm(first, second), vertexDistanceKm(second, first));
+      // Exact when under the separation, which is all that matters here.
+      const gap = Math.min(
+        vertexDistanceKm(first, second, separation),
+        vertexDistanceKm(second, first, separation),
+      );
       // Lines that cross or touch have a straight bisector where they
       // meet, which samples at any step approximate to within a step.
       // Only lines that run close without meeting need finer samples.
@@ -118,6 +141,18 @@ function clipCell(cell: Region, boxes: BBox[]): Region[] {
   return parts;
 }
 
+/** Each line feature's samples, tagged with the feature's ordinal. */
+function lineSamples(lines: LineVoronoiRequest["lines"]): Feature<Point>[] {
+  const step = lineSampleStep(lines);
+  const samples: Feature<Point>[] = [];
+  for (const { featureOrdinal, line } of lines) {
+    for (const position of samplePositions(line.geometry.coordinates, step)) {
+      samples.push(turf.point(position, { featureOrdinal }));
+    }
+  }
+  return samples;
+}
+
 /**
  * Partition the domain by nearest line. The result holds the Voronoi cells of
  * each line feature's samples clipped to the domain, indexed by feature
@@ -126,13 +161,7 @@ function clipCell(cell: Region, boxes: BBox[]): Region[] {
  * make that union slow.
  */
 export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): Region[][] {
-  const step = lineSampleStep(lines);
-  const samples: Feature<Point>[] = [];
-  for (const { featureOrdinal, line } of lines) {
-    for (const position of samplePositions(line.geometry.coordinates, step)) {
-      samples.push(turf.point(position, { featureOrdinal }));
-    }
-  }
+  const samples = lineSamples(lines);
   const boxes = domainBoxes(domain);
   const cells: Region[][] = [];
   for (const cell of geoSpatialVoronoiSafe(turf.featureCollection(samples), domain).features) {
@@ -141,4 +170,84 @@ export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): Reg
     (cells[ordinal] ??= []).push(...clipCell(cell, boxes));
   }
   return cells;
+}
+
+/**
+ * The nearest-line partition, with each feature's cells drawn when first
+ * asked for: a seeker needs only their own line's region, and drawing every
+ * sample's cell would cost as much again as building the diagram. The cells
+ * are calculateLineVoronoi's, as long as each one drawn holds its sample;
+ * should one not (geoSpatialVoronoiSafe's check), the whole partition is
+ * built its way instead, with its fallback.
+ */
+class LinePartition {
+  private samples: Feature<Point>[];
+  private distinct: ReturnType<typeof distinctSites>;
+  private diagram?: ReturnType<typeof sphericalDiagram>;
+  /** Each feature's sample indexes. */
+  private byFeature: number[][] = [];
+  private boxes: BBox[];
+  private whole?: Region[][];
+
+  constructor(private request: LineVoronoiRequest) {
+    this.samples = lineSamples(request.lines);
+    this.distinct = distinctSites(this.samples);
+    this.boxes = domainBoxes(request.domain);
+    this.samples.forEach((sample, index) => {
+      (this.byFeature[sample.properties!.featureOrdinal as number] ??= []).push(index);
+    });
+    // Fewer than two distinct samples take geoSpatialVoronoiSafe's
+    // special cases.
+    if (this.distinct.filter(Boolean).length > 1) {
+      try {
+        this.diagram = sphericalDiagram(this.samples, request.domain, this.distinct);
+      } catch {
+        // Built the other way below.
+      }
+    }
+  }
+
+  private cellsOf(featureOrdinal: number): Region[] | undefined {
+    if (!this.diagram) return undefined;
+    const parts: Region[] = [];
+    try {
+      for (const index of this.byFeature[featureOrdinal] ?? []) {
+        if (!this.distinct[index]) continue;
+        const geometry = this.diagram.cell(index);
+        if (!geometry) return undefined;
+        const cell = turf.feature(geometry);
+        const [lon, lat] = this.samples[index].geometry.coordinates;
+        if (!turf.booleanPointInPolygon([lon - 360 * Math.round(lon / 360), lat], cell)) {
+          return undefined;
+        }
+        parts.push(...clipCell(cell, this.boxes));
+      }
+    } catch {
+      return undefined;
+    }
+    return parts;
+  }
+
+  region(featureOrdinal: number): Region | null {
+    let own = this.whole ? undefined : this.cellsOf(featureOrdinal);
+    if (!own) {
+      this.whole ??= calculateLineVoronoi(this.request);
+      own = this.whole[featureOrdinal];
+    }
+    return own?.length ? calculateUnion({ kind: "union", regions: own }) : null;
+  }
+}
+
+// The partition takes most of a second for a large layer, and runs to
+// megabytes: it stays in the worker that built it, for the next seeker.
+const partitions = new WorkerCache<LinePartition>(2);
+
+/**
+ * The region of the line feature `featureOrdinal`: the union of its cells in
+ * calculateLineVoronoi's partition, or null without any.
+ */
+export function calculateLineRegion(request: LineRegionRequest): Region | null {
+  return partitions
+    .get(request.key, request.domain, request.lines.length, () => new LinePartition(request))
+    .region(request.featureOrdinal);
 }
