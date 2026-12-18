@@ -183,13 +183,22 @@ function signedArea(path: PathD): number {
   return sum;
 }
 
-/** The rings' union, joined two by two so each join stays small. */
+// Pieces are joined this many at a time, neighbours first. One join of
+// eight costs less than three rounds of joining pairs, as each round reads
+// every path again; joining many more at once leaves too much overlap to
+// untangle in one go.
+const JOIN_AT_ONCE = 8;
+
+/** The rings' union, joined a few at a time so each join stays small. */
 function unionAll(parts: Paths64[]): Paths64 {
   let level = parts.filter((part) => part.length);
   while (level.length > 1) {
     const next: Paths64[] = [];
-    for (let i = 0; i < level.length; i += 2) {
-      next.push(i + 1 < level.length ? union(level[i], level[i + 1], FillRule.NonZero) : level[i]);
+    for (let i = 0; i < level.length; i += JOIN_AT_ONCE) {
+      const group = level.slice(i, i + JOIN_AT_ONCE);
+      // Every ring is wound positively round what it covers, so with the
+      // nonzero rule their union is wherever any of them covers.
+      next.push(group.length === 1 ? group[0] : union(group.flat(), FillRule.NonZero));
     }
     level = next;
   }
