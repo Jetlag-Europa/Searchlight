@@ -151,11 +151,9 @@ export function prewarmGeometry(): void {
   if (onThisThread || typeof Worker === "undefined") return;
   pool.forEach((pooled, slot) => {
     if (pooled) return;
-    pooled = startWorker(slot);
-    const id = ++nextId;
-    // Nothing waits for it, and a worker that fails it is replaced anyway.
-    pooled.pending.set(id, { resolve: () => {}, reject: () => {} });
-    pooled.worker.postMessage({ id, request: { kind: "warmUp" } });
+    // Nothing waits for it: it gives way to the first real request, so
+    // the worker counts as free.
+    startWorker(slot).worker.postMessage({ id: ++nextId, request: { kind: "warmUp" } });
   });
 }
 

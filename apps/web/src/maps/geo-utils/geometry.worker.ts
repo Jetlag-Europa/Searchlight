@@ -1,6 +1,7 @@
 import esriConfig from "@arcgis/core/config.js";
 
 import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
+import { warmUp } from "./warmUp";
 import { createJobQueue, type WorkerJob } from "./workerQueue";
 
 // ArcGIS's assets (its projection engine WASM) come with the app, so geodesic
@@ -23,6 +24,13 @@ const enqueue = createJobQueue<GeometryRequest>({
   receivePending: () => new Promise((resolve) => setTimeout(resolve, 0)),
 });
 
+// Warming up gives way to the first real request.
+let requests = 0;
 self.onmessage = (event: MessageEvent<WorkerJob<GeometryRequest>>) => {
+  if (event.data.request.kind === "warmUp") {
+    void warmUp(() => requests > 0).catch(() => {});
+    return;
+  }
+  requests++;
   enqueue(event.data);
 };
