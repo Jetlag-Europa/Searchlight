@@ -120,3 +120,11 @@ import { QuestionConflicts } from "@/components/QuestionConflicts";
         </SidebarProvider>
     </div>
 </Layout>
+
+<script>
+    // The geometry workers load their code while the session loads, not
+    // when the first question needs them.
+    import { prewarmGeometry } from "@/maps/geo-utils/geometryClient";
+
+    prewarmGeometry();
+</script>

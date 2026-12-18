@@ -15,13 +15,13 @@ import {
 import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
 
 type GeometryResult = Feature<Polygon | MultiPolygon> | null;
-type Reply = { id: number } & ({ result: unknown } | { error: string } | { superseded: true });
+type Reply = { result: unknown } | { error: string };
 
 export interface RequestOptions {
   /**
    * Identifies who is asking, such as one question. A newer request with
-   * the same key makes this one obsolete: if the worker has not started it
-   * yet, it is skipped and its promise rejects with a SupersededError.
+   * the same key makes this one obsolete: if no worker has started it yet,
+   * its promise rejects with a SupersededError at once.
    */
   supersede?: string;
 }
@@ -49,41 +49,111 @@ function loadInlineBuffer(): Promise<typeof BufferGeometry> {
 // Start loading now so the first buffer doesn't wait for it.
 if (onThisThread) loadInlineBuffer().catch(() => {});
 
-let worker: Worker | undefined;
-let nextId = 0;
-const pending = new Map<
-  number,
-  {
-    resolve: (result: unknown) => void;
-    reject: (error: Error) => void;
-  }
->();
+type GeometryRequest =
+  | BoundaryTargetRequest
+  | BufferRequest
+  | ClipRequest
+  | DistanceRequest
+  | FilterZoneRequest
+  | LineVoronoiRequest
+  | RegionOverlapsRequest
+  | RemoveRegionOverlapsRequest
+  | UnionRequest;
 
-function getWorker(): Worker {
-  if (!worker) {
-    worker = new Worker(new URL("./geometry.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = (event: MessageEvent<Reply>) => {
-      const reply = event.data;
-      const task = pending.get(reply.id);
-      if (!task) return;
-      pending.delete(reply.id);
-      if ("error" in reply) task.reject(new Error(reply.error));
-      else if ("superseded" in reply) task.reject(new SupersededError());
-      else task.resolve(reply.result);
-    };
-    const fail = () => {
-      worker?.terminate();
-      worker = undefined;
-      const error = new GeometryWorkerError("Geometry worker failed; retry the calculation");
-      for (const task of pending.values()) task.reject(error);
-      pending.clear();
-    };
-    worker.onerror = fail;
-    worker.onmessageerror = fail;
+interface Job {
+  request: GeometryRequest;
+  supersede?: string;
+  resolve: (result: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+/** A geometry worker and the one job it is working on, if any. */
+interface Slot {
+  worker: Worker;
+  job?: Job;
+}
+
+// Questions are worked out side by side, one job per worker at a time. One
+// core is left for the page; each worker loads its own copy of the geometry
+// code, so a few are enough.
+const POOL_SIZE = Math.min(
+  4,
+  Math.max(1, ((typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2) - 1),
+);
+const slots: (Slot | undefined)[] = Array.from({ length: POOL_SIZE }, () => undefined);
+// Jobs waiting for a worker, oldest first.
+const queue: Job[] = [];
+
+function startWorker(index: number): Slot {
+  const worker = new Worker(new URL("./geometry.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  const slot: Slot = { worker };
+  worker.onmessage = (event: MessageEvent<Reply>) => {
+    const job = slot.job;
+    if (!job) return;
+    slot.job = undefined;
+    const reply = event.data;
+    if ("error" in reply) job.reject(new Error(reply.error));
+    else job.resolve(reply.result);
+    dispatch();
+  };
+  // Only the job this worker had is lost. Another worker is started when
+  // one is needed.
+  const fail = () => {
+    worker.terminate();
+    if (slots[index] === slot) slots[index] = undefined;
+    const job = slot.job;
+    slot.job = undefined;
+    job?.reject(new GeometryWorkerError("Geometry worker failed; retry the calculation"));
+    dispatch();
+  };
+  worker.onerror = fail;
+  worker.onmessageerror = fail;
+  slots[index] = slot;
+  return slot;
+}
+
+function idleSlot(): Slot | undefined {
+  const idle = slots.find((slot) => slot && !slot.job);
+  if (idle) return idle;
+  const free = slots.indexOf(undefined);
+  return free < 0 ? undefined : startWorker(free);
+}
+
+/**
+ * Hands waiting jobs to idle workers, oldest first. A job waits while
+ * another with its supersede key is running: a seeker dragged several times
+ * then waits for one buffer, not every one.
+ */
+function dispatch(): void {
+  for (let index = 0; index < queue.length; ) {
+    const { supersede } = queue[index];
+    if (supersede !== undefined && slots.some((slot) => slot?.job?.supersede === supersede)) {
+      index++;
+      continue;
+    }
+    const slot = idleSlot();
+    if (!slot) return;
+    const job = queue.splice(index, 1)[0];
+    try {
+      slot.worker.postMessage(job.request);
+      slot.job = job;
+    } catch (error) {
+      job.reject(error as Error);
+    }
   }
-  return worker;
+}
+
+/**
+ * Starts the geometry workers, so that they load their code while the game
+ * loads rather than delaying its first map.
+ */
+export function prewarmGeometry(): void {
+  if (onThisThread || typeof Worker === "undefined") return;
+  slots.forEach((slot, index) => {
+    if (!slot) startWorker(index);
+  });
 }
 
 export function requestGeometry(
@@ -106,16 +176,7 @@ export function requestGeometry(
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
 export async function requestGeometry(
-  request:
-    | BoundaryTargetRequest
-    | BufferRequest
-    | ClipRequest
-    | DistanceRequest
-    | FilterZoneRequest
-    | LineVoronoiRequest
-    | RegionOverlapsRequest
-    | RemoveRegionOverlapsRequest
-    | UnionRequest,
+  request: GeometryRequest,
   options?: RequestOptions,
 ): Promise<unknown> {
   if (onThisThread) {
@@ -131,25 +192,19 @@ export async function requestGeometry(
     if (request.kind === "distance") return buffer.calculateDistance(request);
     return buffer.calculateBuffer(request);
   }
-  const activeWorker = getWorker();
+  const { supersede } = options ?? {};
   return new Promise((resolve, reject) => {
-    const id = ++nextId;
-    pending.set(id, {
-      resolve: resolve as (result: unknown) => void,
-      reject,
-    });
-    try {
-      activeWorker.postMessage({
-        id,
-        request,
-        supersede: options?.supersede,
-      });
-    } catch (error) {
-      pending.delete(id);
-      reject(error);
+    if (supersede !== undefined) {
+      for (let index = queue.length - 1; index >= 0; index--) {
+        if (queue[index].supersede !== supersede) continue;
+        queue.splice(index, 1)[0].reject(new SupersededError());
+      }
     }
+    queue.push({ request, supersede, resolve, reject });
+    dispatch();
   });
 }
+
 export function filterZoneIndexes(
   circles: Feature<Polygon | MultiPolygon>[],
   regions: FeatureCollection<Polygon | MultiPolygon>[],
