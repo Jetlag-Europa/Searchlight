@@ -140,9 +140,11 @@ async function hiderifyCompiledQuestion(
       if (!targets?.features.length) return Infinity;
       return arcDistanceToPoint(targets, lat, lng, "miles");
     };
-    data.hiderCloser =
-      (await distance(hiderPos.latitude, hiderPos.longitude)) <
-      (await distance(data.lat, data.lng));
+    const [hider, seeker] = await Promise.all([
+      distance(hiderPos.latitude, hiderPos.longitude),
+      distance(data.lat, data.lng),
+    ]);
+    data.hiderCloser = hider < seeker;
   } else if (questionDef.family === "tentacle") {
     if (!hasTentacleRadius(data)) return;
     // Answer from the circle and sites the map is clipped with.
@@ -261,6 +263,23 @@ export const hiderifyQuestion = async (question: Question) => {
   return question;
 };
 
+/**
+ * Each promise's value, in order. Like awaiting them one after another, the
+ * first rejection in that order is thrown, but they all run side by side.
+ */
+async function inOrder<T>(promises: Promise<T>[]): Promise<T[]> {
+  // The rest are left unawaited when one rejects.
+  for (const promise of promises) promise.catch(() => {});
+  const values: T[] = [];
+  for (const promise of promises) values.push(await promise);
+  return values;
+}
+
+/** Answers every question for hider mode, in place, side by side. */
+export async function hiderifyQuestions(questions: Question[]): Promise<void> {
+  await inOrder(questions.map(hiderifyQuestion));
+}
+
 export const determinePlanningPolygon = async (
   question: Question,
   planningModeEnabled: boolean,
@@ -293,6 +312,10 @@ export const determinePlanningPolygon = async (
     }
   }
 };
+
+/** Every question's planning outline (see determinePlanningPolygon), side by side. */
+export const determinePlanningPolygons = (questions: Question[], planningModeEnabled: boolean) =>
+  inOrder(questions.map((question) => determinePlanningPolygon(question, planningModeEnabled)));
 
 /**
  * How far a point (the seeker's, unless given another) is from what a
@@ -408,12 +431,12 @@ export async function adjustMapGeoDataForQuestion(question: any, mapGeoData: any
 
 /**
  * What a question leaves possible on its own, as a feature collection: it is
- * evaluated against a fresh copy of the base boundary, independent of the
- * other questions.
+ * evaluated against the base boundary, independent of the other questions.
+ * No evaluator changes the boundary it is given (the workers get copies), so
+ * the questions share it, and one that rules nothing out returns it.
  */
 export async function standaloneRegion(question: any, baseMapGeoData: any): Promise<any> {
-  const base = structuredClone(baseMapGeoData);
-  const region = await adjustMapGeoDataForQuestion(question, base);
+  const region = await adjustMapGeoDataForQuestion(question, baseMapGeoData);
   if (!region || region.type !== "FeatureCollection") {
     return {
       type: "FeatureCollection",
@@ -472,6 +495,11 @@ export async function computePerQuestionRegions(
   const cache = regionCacheFor(baseMapGeoData);
   const used = new Map<string, any>();
 
+  // Every question is worked out at once, so the geometry workers can share
+  // them out; the results are taken in order, as one at a time gave them.
+  // The same question twice is worked out once.
+  const evaluations = new Map<string, Promise<{ region: any } | { error: unknown }>>();
+  const asked: { index: number; question: Question; key: string }[] = [];
   for (const [index, question] of questions.entries()) {
     // `enabled` lives on most (not all) members of the question.data union;
     // narrow locally until the shared base type lands (see Bucket 1 cleanup).
@@ -485,11 +513,28 @@ export async function computePerQuestionRegions(
     if (isUnanswered(question) || isStationNameLength(question)) continue;
 
     const key = JSON.stringify([question.id, regionData(question)]);
-    let region = cache.get(key);
-    try {
-      region ??= await standaloneRegion(question, baseMapGeoData);
+    asked.push({ index, question, key });
+    if (evaluations.has(key)) continue;
+    const cached = cache.get(key);
+    evaluations.set(
+      key,
+      cached !== undefined
+        ? Promise.resolve({ region: cached })
+        : standaloneRegion(question, baseMapGeoData).then(
+            (region) => ({ region }),
+            (error: unknown) => ({ error }),
+          ),
+    );
+  }
+
+  for (const { index, question, key } of asked) {
+    const evaluation = await evaluations.get(key)!;
+    let region: any;
+    if ("region" in evaluation) {
+      region = evaluation.region;
       used.set(key, region);
-    } catch (error) {
+    } else {
+      const { error } = evaluation;
       if (error instanceof SupersededError || error instanceof GeometryWorkerError) throw error;
       // A malformed question eliminates nothing (uncached, so it's
       // retried) rather than stopping the map for every question.

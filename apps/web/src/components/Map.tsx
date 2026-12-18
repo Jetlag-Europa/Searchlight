@@ -58,8 +58,8 @@ import { cn } from "@/lib/utils";
 import { zoneScaleAfter } from "@/lib/zoneSize";
 import {
   computePerQuestionRegions,
-  determinePlanningPolygon,
-  hiderifyQuestion,
+  determinePlanningPolygons,
+  hiderifyQuestions,
   intersectRegions,
 } from "@/maps";
 import { BLANK_GEOJSON } from "@/maps/api";
@@ -375,11 +375,28 @@ export const Map = ({ className }: { className?: string }) => {
       }
       if (mapGeoJSON.get() !== mapGeoData) mapGeoJSON.set(mapGeoData);
       if (hider !== false) {
-        for (const question of snapshot) {
-          await hiderifyQuestion(question);
-          if (!isCurrent()) return;
-        }
+        await hiderifyQuestions(snapshot);
+        if (!isCurrent()) return;
       }
+
+      // A rename, a lock toggle or a teammate's list with the same
+      // answers leaves the regions and outlines as they are: keep the
+      // map, its zones and its view.
+      const inputs = [map, activeGameId, mapGeoData, compiled];
+      const standing = () =>
+        standingResult(shownRef.current, inputs, {
+          answered: perQuestionMapData.get(),
+          mask: questionFinishedMapData.get(),
+        });
+      const previewKey = planningPreviewKey(snapshot, planning);
+      // New outlines are worked out alongside the regions. A question has
+      // either a region or an outline, so they share no geometry work.
+      let outlines =
+        standing()?.previewKey === previewKey
+          ? undefined
+          : determinePlanningPolygons(snapshot, planning);
+      // Thrown, if it still matters, once the regions are done.
+      outlines?.catch(() => {});
 
       const perQuestionRegions = await computePerQuestionRegions(
         snapshot,
@@ -389,15 +406,7 @@ export const Map = ({ className }: { className?: string }) => {
       );
       if (!isCurrent()) return;
 
-      // A rename, a lock toggle or a teammate's list with the same
-      // answers leaves the regions and outlines as they are: keep the
-      // map, its zones and its view.
-      const inputs = [map, activeGameId, mapGeoData, compiled];
-      const shown = standingResult(shownRef.current, inputs, {
-        answered: perQuestionMapData.get(),
-        mask: questionFinishedMapData.get(),
-      });
-      const previewKey = planningPreviewKey(snapshot, planning);
+      const shown = standing();
       if (shown && sameResult(shown, perQuestionRegions, previewKey)) {
         answerCards();
         hidingZoneScale.set(zoneScaleAfter(snapshot));
@@ -413,9 +422,11 @@ export const Map = ({ className }: { className?: string }) => {
       if (shown?.previewKey === previewKey) {
         previews = shown.previews;
       } else {
-        for (const question of snapshot) {
-          const geometry = await determinePlanningPolygon(question, planning);
-          if (!isCurrent()) return;
+        outlines ??= determinePlanningPolygons(snapshot, planning);
+        const geometries = await outlines;
+        if (!isCurrent()) return;
+        for (const [index, question] of snapshot.entries()) {
+          const geometry = geometries[index];
           if (!geometry) continue;
           // A question waiting for its answer is dashed.
           const layer = L.geoJSON(
