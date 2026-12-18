@@ -247,7 +247,7 @@ async function getContainingRegionTargetGeometry(
 ): Promise<Region | null> {
   const seekerLines = await boundaryLinesAt(source, data.lat, data.lng);
   if (!seekerLines) return null;
-  // Use the same ArcGIS geodetic metric that constructs the boundary
+  // Use the same geodetic metric (geodesy.ts) that constructs the boundary
   // buffers; Turf's spherical distance can differ by over 100 m here.
   const threshold = await cachedGeometry(
     source,
