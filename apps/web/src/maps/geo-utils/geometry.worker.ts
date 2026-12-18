@@ -13,6 +13,7 @@ import {
   removeRegionOverlaps,
   type RemoveRegionOverlapsRequest,
 } from "./regionOverlaps";
+import { warmUp } from "./warmUp";
 import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
 
 type GeometryRequest =
@@ -44,11 +45,18 @@ async function calculate(request: GeometryRequest): Promise<unknown> {
   return calculateBuffer(request);
 }
 
+let requests = 0;
+
 // The client sends one request at a time (geometryClient.ts queues the rest).
 self.onmessage = async (event: MessageEvent<GeometryRequest>) => {
+  requests++;
   try {
     self.postMessage({ result: await calculate(event.data) });
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }
 };
+
+// The workers start with the page (prewarmGeometry): get their code compiled
+// before the first questions come in.
+if ("WorkerGlobalScope" in globalThis) void warmUp(() => requests > 0).catch(() => {});
