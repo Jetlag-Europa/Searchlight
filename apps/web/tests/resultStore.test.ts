@@ -10,6 +10,7 @@ import {
   MAX_STORED_RESULTS,
   READ_TIMEOUT_MS,
   readResults,
+  resultOwner,
   resultScope,
   storeResult,
   survivorsKey,
@@ -223,6 +224,25 @@ describe("readResults and storeResult", () => {
     local.set(STORED_USER_KEY, "user-2");
     await settle();
     expect(idb.records("searchlight-map-results", "values").size).toBe(0);
+  });
+
+  it("doesn't keep what was started for another account, or before a clear", async () => {
+    const before = resultOwner();
+    local.set(STORED_USER_KEY, "user-2");
+    storeResult("k1", region(1), before);
+    local.set(STORED_USER_KEY, "user-1");
+    const cleared = clearStoredResults();
+    await settle();
+    await cleared;
+    storeResult("k2", region(2), before);
+    await settle();
+    expect(idb.records("searchlight-map-results", "values").size).toBe(0);
+  });
+
+  it("doesn't wait for the store before anything was kept here", async () => {
+    // Opens only once asked to keep something.
+    expect((await readResults(["k1"])).size).toBe(0);
+    expect(idb.databases.size).toBe(0);
   });
 
   it("forgets everything on logout, including writes still queued", async () => {

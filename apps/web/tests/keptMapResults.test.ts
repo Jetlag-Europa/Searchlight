@@ -89,7 +89,7 @@ async function load() {
     context.hiderMode.set(false);
     return questions;
   };
-  return { compiled, map, answer, kept };
+  return { compiled, map, answer, kept, maps, store, context };
 }
 
 // Written once the map is quiet (see resultStore.ts).
@@ -185,4 +185,23 @@ it("forgets the map on logout", async () => {
   local.set(STORED_USER_KEY, "user-1");
   const after = await (await load()).map(structuredClone(questions));
   expect(after.requests.length).toBeGreaterThan(0);
+}, 60_000);
+
+it("doesn't keep an outline the game changed under", async () => {
+  const first = await load();
+  const questions = (await first.answer(session(first.compiled as any))).map((question) => ({
+    ...question,
+    data: { ...question.data, drag: true },
+  }));
+  const outlines = first.maps.determinePlanningPolygons(questions, true);
+  // Another revision of the game is applied while the outlines are read.
+  counted.revision = "rev-2";
+  first.store.setActiveGameDefinition(structuredClone(definition));
+  const compiled = first.store.compiledGameAtom.get()!;
+  first.context.polyGeoJSON.set(compiled.playArea);
+  first.context.mapGeoJSON.set(compiled.playArea);
+  await outlines;
+  await written();
+  const kept = [...idb.records("searchlight-map-results", "values").values()];
+  expect(kept.filter((record) => record.full.includes("\noutline\n"))).toEqual([]);
 }, 60_000);

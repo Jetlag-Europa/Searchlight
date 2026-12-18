@@ -61,6 +61,7 @@ import {
   prepareResultStore,
   readResults,
   resultName,
+  resultOwner,
   resultScope,
   storeResult,
   survivorsKey,
@@ -344,11 +345,18 @@ export async function determinePlanningPolygons(
   questions: Question[],
   planningModeEnabled: boolean,
 ) {
+  // The inputs the keys name, taken with them.
+  const inputs = () => [
+    compiledGameAtom.get(),
+    polyGeoJSON.get(),
+    mapGeoJSON.get(),
+    revisionOf(activeGameDefinitionAtom.get()),
+  ];
+  const before = inputs();
+  const owner = resultOwner();
   const keys = outlineKeys(questions, planningModeEnabled);
   const wanted = keys.filter((key): key is string => key !== undefined);
   const stored = wanted.length ? await readResults(wanted) : undefined;
-  const inputs = () => [compiledGameAtom.get(), polyGeoJSON.get(), mapGeoJSON.get()];
-  const before = inputs();
   return inOrder(
     questions.map((question, index) => {
       const key = keys[index];
@@ -361,7 +369,7 @@ export async function determinePlanningPolygons(
         outline.then(
           (value) => {
             if (value && inputs().every((input, i) => input === before[i])) {
-              storeResult(key, value);
+              storeResult(key, value, owner);
             }
           },
           () => {},
@@ -607,6 +615,7 @@ export async function computePerQuestionRegions(
   const poly = polyGeoJSON.get();
   const revision = revisionOf(activeGameDefinitionAtom.get());
   const scope = resultScope(revision, compiled, baseMapGeoData, poly);
+  const owner = resultOwner();
   // The zone filter keys its results by the game's revision.
   if (scope && revision) nameResult(compiled, revision);
   const fullKey = (key: string) => `${scope}\n${key}`;
@@ -664,17 +673,15 @@ export async function computePerQuestionRegions(
       region = evaluation.region;
       used.set(key, region);
       if (scope && region && typeof region === "object") {
-        nameResult(region, fullKey(key));
-        // Kept only if worked out from the inputs its key names: those of
-        // the game and boundary still in place now it's done.
-        if (
-          evaluated.delete(key) &&
+        // Named, and kept, only if worked out from the inputs its key names:
+        // those of the game and boundary still in place now it's done.
+        const worked = evaluated.has(key);
+        const unchanged =
           compiledGameAtom.get() === compiled &&
           polyGeoJSON.get() === poly &&
-          revisionOf(activeGameDefinitionAtom.get()) === revision
-        ) {
-          storeResult(fullKey(key), region);
-        }
+          revisionOf(activeGameDefinitionAtom.get()) === revision;
+        if (!worked || unchanged) nameResult(region, fullKey(key));
+        if (worked && unchanged) storeResult(fullKey(key), region, owner);
       }
     } else {
       const { error } = evaluation;
@@ -714,6 +721,7 @@ export async function intersectRegions(
   let kept = 0;
   while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
   const chain = regionChain.slice(0, kept);
+  const owner = resultOwner();
   // Intersections an earlier load kept, for the regions not intersected yet.
   const keys =
     kept < regions.length ? chainKeys(regions.map(({ region }) => resultName(region))) : [];
@@ -735,7 +743,7 @@ export async function intersectRegions(
         });
         if (!isCurrent()) return undefined;
         upTo = turf.featureCollection(intersection ? [intersection] : []);
-        if (key) storeResult(key, upTo);
+        if (key) storeResult(key, upTo, owner);
       }
       if (key) nameResult(upTo, key);
     }

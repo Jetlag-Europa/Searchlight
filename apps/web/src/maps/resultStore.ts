@@ -1,6 +1,6 @@
 import { STORED_USER_KEY } from "@/lib/activeSession";
 import { HANDOVER_MS, resultsPending } from "@/lib/calculating";
-import { readStorage } from "@/lib/safeStorage";
+import { readStorage, removeStorage, writeStorage } from "@/lib/safeStorage";
 
 // The map's results for a session's questions, kept on the device so the next
 // load (a reload, reopening the app, switching back to the session) reads them
@@ -42,8 +42,9 @@ export const READ_TIMEOUT_MS = 1000;
 // Written once the map (and its zones) have been quiet this long, so the
 // copying doesn't hold up the zones that follow the map.
 const WRITE_QUIET_MS = HANDOVER_MS;
-// If they never seem to be, after this long.
-const WRITE_FALLBACK_MS = 10_000;
+// Which account this device has kept results for. Set once some are, so a
+// load before then (a first one) doesn't wait for the store to open.
+const KEPT_FOR_KEY = "taibled-kept-map-results";
 
 /** The build that works the results out; another build's don't apply. */
 function buildId(): string | undefined {
@@ -55,6 +56,17 @@ function buildId(): string | undefined {
 /** The account results are kept for, if one is stored. */
 function currentOwner(): string | null {
   return readStorage("localStorage", STORED_USER_KEY) || null;
+}
+
+/** Who results worked out from now are for: see {@link storeResult}. */
+export interface ResultOwner {
+  owner: string | null;
+  generation: number;
+}
+
+/** Taken as work starts, so its result isn't kept for whoever is logged in when it ends. */
+export function resultOwner(): ResultOwner {
+  return { owner: currentOwner(), generation };
 }
 
 // 53-bit string hash (cyrb53).
@@ -183,10 +195,11 @@ export function survivorsKey(
  */
 export async function keptOr<T>(full: string | undefined, work: () => Promise<T>): Promise<T> {
   if (full === undefined) return work();
+  const owner = resultOwner();
   const stored = (await readResults([full])).get(full);
   if (stored !== undefined) return stored as T;
   const value = await work();
-  if (value !== undefined && value !== null) storeResult(full, value);
+  if (value !== undefined && value !== null) storeResult(full, value, owner);
   return value;
 }
 
@@ -302,6 +315,8 @@ export async function readResults(
   if (!unread.length) return found;
   // A new load reads ahead afresh.
   if (ahead.length) readAhead = undefined;
+  // Nothing kept for this account yet: not worth waiting for the store.
+  if (readStorage("localStorage", KEPT_FOR_KEY) !== owner) return found;
   const started = generation;
   const store = await within(openStore(), OPEN_TIMEOUT_MS);
   // Nothing asked for is kept (a first load, a new answer): no transaction.
@@ -354,11 +369,12 @@ let flushScheduled = false;
 /**
  * Keep `value` as the result for `full` (a full key, scope included), once
  * the map has drawn. `value` must not change afterwards: it is copied only
- * when written.
+ * when written. `from` is whom the work was for, as it started: if another
+ * account is stored now, or the results were cleared since, it isn't kept.
  */
-export function storeResult(full: string, value: unknown): void {
-  const owner = currentOwner();
-  if (!owner || !buildId()) return;
+export function storeResult(full: string, value: unknown, from = resultOwner()): void {
+  const { owner } = from;
+  if (!owner || owner !== currentOwner() || from.generation !== generation || !buildId()) return;
   pending.set(full, { owner, value });
   scheduleFlush();
 }
@@ -373,21 +389,17 @@ function scheduleFlush(): void {
   flushScheduled = true;
   // Copying results into IndexedDB takes main-thread time: not while the
   // map (or its zones) is still being worked out and drawn.
-  const fallback = setTimeout(() => go(true), WRITE_FALLBACK_MS);
   let quiet: ReturnType<typeof setTimeout> | undefined;
   const wait = (busy: boolean) => {
     clearTimeout(quiet);
-    if (!busy) quiet = setTimeout(() => go(false), WRITE_QUIET_MS);
+    if (!busy) quiet = setTimeout(go, WRITE_QUIET_MS);
   };
   const unsubscribe = resultsPending.listen(wait);
   wait(resultsPending.get());
-  function go(force: boolean) {
-    clearTimeout(fallback);
-    clearTimeout(quiet);
+  function go() {
     unsubscribe();
     whenIdle(() => {
-      const ready = force || !resultsPending.get();
-      void (ready ? flush() : Promise.resolve()).finally(() => {
+      void (resultsPending.get() ? Promise.resolve() : flush()).finally(() => {
         flushScheduled = false;
         if (pending.size || touched.size) scheduleFlush();
       });
@@ -467,7 +479,10 @@ async function flush(): Promise<void> {
     return;
   }
   for (const key of written.values()) store.keys.add(key);
-  if (written.size) await prune(store, owner);
+  if (written.size) {
+    writeStorage("localStorage", KEPT_FOR_KEY, owner);
+    await prune(store, owner);
+  }
 }
 
 /** Drops other accounts' results and the least recently used beyond the bounds. */
@@ -510,6 +525,7 @@ async function prune(store: OpenStore, owner: string): Promise<void> {
 export async function clearStoredResults(): Promise<void> {
   generation++;
   readAhead = undefined;
+  removeStorage("localStorage", KEPT_FOR_KEY);
   pending.clear();
   touched.clear();
   try {
