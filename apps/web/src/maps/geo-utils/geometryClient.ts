@@ -3,16 +3,14 @@ import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson"
 import type * as BufferGeometry from "./bufferGeometry";
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
 import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
-import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
-import { calculateLineVoronoi, type LineVoronoiRequest } from "./lineVoronoi";
-import {
-  findRegionOverlaps,
-  type RegionOverlaps,
-  type RegionOverlapsRequest,
-  removeRegionOverlaps,
-  type RemoveRegionOverlapsRequest,
+import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
+import type { LineVoronoiRequest } from "./lineVoronoi";
+import type {
+  RegionOverlaps,
+  RegionOverlapsRequest,
+  RemoveRegionOverlapsRequest,
 } from "./regionOverlaps";
-import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
+import type { FilterZoneRequest } from "./zoneFilter";
 
 type GeometryResult = Feature<Polygon | MultiPolygon> | null;
 type Reply = { result: unknown } | { error: string };
@@ -48,17 +46,6 @@ function loadInlineBuffer(): Promise<typeof BufferGeometry> {
 }
 // Start loading now so the first buffer doesn't wait for it.
 if (onThisThread) loadInlineBuffer().catch(() => {});
-
-type GeometryRequest =
-  | BoundaryTargetRequest
-  | BufferRequest
-  | ClipRequest
-  | DistanceRequest
-  | FilterZoneRequest
-  | LineVoronoiRequest
-  | RegionOverlapsRequest
-  | RemoveRegionOverlapsRequest
-  | UnionRequest;
 
 interface Job {
   request: GeometryRequest;
@@ -179,19 +166,7 @@ export async function requestGeometry(
   request: GeometryRequest,
   options?: RequestOptions,
 ): Promise<unknown> {
-  if (onThisThread) {
-    if (request.kind === "clip") return calculateClip(request);
-    if (request.kind === "union") return calculateUnion(request);
-    if (request.kind === "boundaryTarget") return calculateBoundaryTarget(request);
-    if (request.kind === "lineVoronoi") return calculateLineVoronoi(request);
-    if (request.kind === "regionOverlaps") return findRegionOverlaps(request);
-    if (request.kind === "removeRegionOverlaps") return removeRegionOverlaps(request);
-    if (request.kind === "filterZone")
-      return calculateFilterZoneIndexes(request.circles, request.regions);
-    const buffer = await loadInlineBuffer();
-    if (request.kind === "distance") return buffer.calculateDistance(request);
-    return buffer.calculateBuffer(request);
-  }
+  if (onThisThread) return calculateGeometry(request, await loadInlineBuffer());
   const { supersede } = options ?? {};
   return new Promise((resolve, reject) => {
     if (supersede !== undefined) {
