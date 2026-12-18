@@ -174,7 +174,13 @@ export default defineConfig({
       // One file: Safari evaluates a module worker's entry a second
       // time when a split chunk imports it, so a lazily loaded chunk
       // would run against a second copy of the worker's state.
-      rolldownOptions: { output: { codeSplitting: false } },
+      rolldownOptions: {
+        output: { codeSplitting: false },
+        // Class fields as assignments, not a defineProperty call each
+        // (BROWSERS predate class fields): Clipper2 makes many small
+        // objects, and the calls took 15% of the worker's time.
+        transform: { assumptions: { setPublicClassFields: true } },
+      },
     },
   },
   devToolbar: {
