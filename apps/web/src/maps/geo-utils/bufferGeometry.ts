@@ -2,12 +2,12 @@ import * as turf from "@turf/turf";
 import {
   EndType,
   FillRule,
-  inflatePathsD,
+  inflatePaths,
   JoinType,
+  type Path64,
   type PathD,
-  type PathsD,
-  type PointD,
-  unionD,
+  type Paths64,
+  union,
 } from "clipper2-ts";
 import type {
   BBox,
@@ -119,8 +119,13 @@ const MAX_PROJECTED_SEGMENT = 1000;
  * its size.
  */
 const PLANAR_SHORTFALL = 1 - Math.cos(Math.PI / 96);
-// Projected coordinates are rounded to centimetres while buffering.
-const PLANAR_PRECISION = 2;
+// Projected coordinates are rounded to centimetres while buffering: Clipper
+// works on them as whole centimetres, as its decimal functions would (their
+// conversions each way, at every join, cost more than the joins).
+const PLANAR_SCALE = 100;
+/** Meters to whole centimetres, rounded as Clipper rounds. */
+const toPlanar = (value: number) =>
+  value > 0 ? Math.round(value * PLANAR_SCALE) : -Math.round(-value * PLANAR_SCALE) + 0;
 // Lines are buffered in pieces of this many vertices, then put together. A
 // long line buffered whole folds over itself at every bend once the
 // distance is much longer than its segments, and untangling that costs far
@@ -179,37 +184,54 @@ function signedArea(path: PathD): number {
 }
 
 /** The rings' union, joined two by two so each join stays small. */
-function unionAll(parts: PathsD[]): PathsD {
+function unionAll(parts: Paths64[]): Paths64 {
   let level = parts.filter((part) => part.length);
   while (level.length > 1) {
-    const next: PathsD[] = [];
+    const next: Paths64[] = [];
     for (let i = 0; i < level.length; i += 2) {
-      next.push(
-        i + 1 < level.length
-          ? unionD(level[i], level[i + 1], FillRule.NonZero, PLANAR_PRECISION)
-          : level[i],
-      );
+      next.push(i + 1 < level.length ? union(level[i], level[i + 1], FillRule.NonZero) : level[i]);
     }
     level = next;
   }
   return level[0] ?? [];
 }
 
-/** A line (or points), projected a vertex at a time as pieces of it are needed. */
+/**
+ * A line (or points), projected a vertex at a time as pieces of it are
+ * needed: in meters, and in whole centimetres for Clipper.
+ */
 class ProjectedLine {
-  private projected: (PointD | undefined)[] = [];
+  private projected: (PathD[number] | undefined)[] = [];
+  private planar: (Path64[number] | undefined)[] = [];
   constructor(
     readonly vertices: Position[],
     private projection: Projection,
   ) {}
 
+  private at(i: number) {
+    let point = this.projected[i];
+    if (!point) {
+      const [x, y] = this.projection.forward(this.vertices[i]);
+      point = this.projected[i] = { x, y };
+    }
+    return point;
+  }
+
+  /** In meters. */
   path(start = 0, end = this.vertices.length): PathD {
     const path: PathD = [];
+    for (let i = start; i < end; i++) path.push(this.at(i));
+    return path;
+  }
+
+  /** In whole centimetres. */
+  planarPath(start = 0, end = this.vertices.length): Path64 {
+    const path: Path64 = [];
     for (let i = start; i < end; i++) {
-      let point = this.projected[i];
+      let point = this.planar[i];
       if (!point) {
-        const [x, y] = this.projection.forward(this.vertices[i]);
-        point = this.projected[i] = { x, y };
+        const { x, y } = this.at(i);
+        point = this.planar[i] = { x: toPlanar(x), y: toPlanar(y) };
       }
       path.push(point);
     }
@@ -308,25 +330,31 @@ const pieceWeight = (piece: Piece) =>
  * within `tolerance` inside the distance. A polygon's area is the area
  * itself, which its rings' pieces then widen.
  */
-function bufferPiece(piece: Piece, distance: number, tolerance: number): PathsD {
-  const offset = (paths: PathsD) =>
-    inflatePathsD(paths, distance, JoinType.Round, EndType.Round, 2, PLANAR_PRECISION, tolerance);
-  if ("points" in piece) return offset(piece.points.path().map((point) => [point]));
-  if ("line" in piece) return offset([piece.line.path(piece.start, piece.end)]);
+function bufferPiece(piece: Piece, distance: number, tolerance: number): Paths64 {
+  const offset = (paths: Paths64) =>
+    inflatePaths(
+      paths,
+      distance * PLANAR_SCALE,
+      JoinType.Round,
+      EndType.Round,
+      2,
+      tolerance * PLANAR_SCALE,
+    );
+  if ("points" in piece) return offset(piece.points.planarPath().map((point) => [point]));
+  if ("line" in piece) return offset([piece.line.planarPath(piece.start, piece.end)]);
   // With the outer ring counterclockwise and holes clockwise, overlapping
   // polygons add up and holes cut out.
-  return unionD(
+  return union(
     piece.area.map((ring, index) => {
-      const path = ring.path();
-      return (index === 0) === signedArea(path) < 0 ? path.reverse() : path;
+      const path = ring.planarPath();
+      return (index === 0) === signedArea(ring.path()) < 0 ? path.reverse() : path;
     }),
     FillRule.NonZero,
-    PLANAR_PRECISION,
   );
 }
 
-/** The pieces' planar buffer (see bufferPiece), joined two by two. */
-function planarBuffer(pieces: Piece[], distance: number, tolerance: number): PathsD {
+/** The pieces' planar buffer (see bufferPiece), joined two by two, in whole centimetres. */
+function planarBuffer(pieces: Piece[], distance: number, tolerance: number): Paths64 {
   return unionAll(pieces.map((piece) => bufferPiece(piece, distance, tolerance)));
 }
 
@@ -388,10 +416,15 @@ function projectedBuffer(
 }
 
 /** A planar buffer back in latitude and longitude, as MultiPolygon coordinates. */
-function unprojected(buffered: PathsD, projection: Projection, maxEdge = Infinity) {
+function unprojected(buffered: Paths64, projection: Projection, maxEdge = Infinity) {
   // Clipper runs outer rings counterclockwise, ringsToMultiPolygon takes
   // them clockwise, as ArcGIS ran them.
-  const rings = buffered.map((path) => {
+  const rings = buffered.map((planar) => {
+    // Multiplied, not divided, as Clipper's decimal functions scale back.
+    const path = planar.map(({ x, y }) => ({
+      x: x * (1 / PLANAR_SCALE),
+      y: y * (1 / PLANAR_SCALE),
+    }));
     const ring: Position[] = [];
     path.forEach(({ x, y }, i) => {
       const { x: nextX, y: nextY } = path[(i + 1) % path.length];
@@ -659,7 +692,10 @@ export interface BufferPartRequest {
   parts: number;
 }
 
-/** A share's planar buffer, a ring per array of x, y pairs; or the whole buffer. */
+/**
+ * A share's planar buffer, a ring per array of x, y pairs in whole
+ * centimetres; or the whole buffer.
+ */
 export type BufferPart =
   | { center: [number, number]; rings: Float64Array[] }
   | { whole: Feature<MultiPolygon> }
@@ -716,9 +752,9 @@ function mergedBuffer(parts: BufferPart[]): Feature<MultiPolygon> {
   if (whole) return whole.whole;
   const shares = parts.filter((part) => "rings" in part);
   if (!shares.length) return turf.multiPolygon([]);
-  const toPaths = (rings: Float64Array[]): PathsD =>
+  const toPaths = (rings: Float64Array[]): Paths64 =>
     rings.map((ring) => {
-      const path: PathD = [];
+      const path: Path64 = [];
       for (let i = 0; i < ring.length; i += 2) path.push({ x: ring[i], y: ring[i + 1] });
       return path;
     });
