@@ -35,6 +35,7 @@
     "astro": "7.4.1",
     "autoprefixer": "^10.6.1",
     "class-variance-authority": "^0.7.1",
+    "clipper2-ts": "3.0.0",
     "clsx": "^2.1.1",
     "cmdk": "1.0.4",
     "leaflet": "^1.9.4",
