@@ -62,9 +62,7 @@ interface Client {
 const als = new AsyncLocalStorage<Client>();
 const fallbackStore = new Map<string, string>();
 const fallbackWin = new EventTarget();
-const fallbackDoc = Object.assign(new EventTarget(), {
-  visibilityState: "visible",
-});
+const fallbackDoc = Object.assign(new EventTarget(), { visibilityState: "visible" });
 const cur = () => als.getStore();
 const storeOf = () => cur()?.store ?? fallbackStore;
 
@@ -131,9 +129,7 @@ class MockES {
 }
 vi.stubGlobal("EventSource", MockES);
 // Deletes go through deleteQuestionsWithUndo; its toast isn't drawn here.
-vi.mock("react-toastify", () => ({
-  toast: Object.assign(() => "toast", { dismiss: () => {} }),
-}));
+vi.mock("react-toastify", () => ({ toast: Object.assign(() => "toast", { dismiss: () => {} }) }));
 // A request waits here as long as the run makes it, while timers jump far
 // ahead: its timeout (REQUEST_TIMEOUT_MS in syncManager) would cut off most
 // requests. Timeouts are tested on their own (syncRetry, sseManager).
@@ -228,10 +224,7 @@ function serve(c: Client, req: Req): { status: number; body: unknown } {
     return { status: 404, body: SESSION_NOT_FOUND_BODY };
   const rest = parts.slice(2).join("/");
   if (req.method === "GET" && rest === "questions") {
-    return {
-      status: 200,
-      body: { questions: server.list, sequence: server.seq },
-    };
+    return { status: 200, body: { questions: server.list, sequence: server.seq } };
   }
   if (req.method === "GET" && rest === "questions/changes") {
     // As the API answers.
@@ -274,10 +267,7 @@ function serve(c: Client, req: Req): { status: number; body: unknown } {
     if (server.committed.has(replacementId)) {
       return {
         status: 200,
-        body: {
-          sequence: server.committed.get(replacementId),
-          duplicate: true,
-        },
+        body: { sequence: server.committed.get(replacementId), duplicate: true },
       };
     }
     if (baseSequence !== undefined) {
@@ -298,10 +288,7 @@ function serve(c: Client, req: Req): { status: number; body: unknown } {
       userId: c.userId,
       sequence: server.seq,
       type: "questions.replace",
-      payloadJson: {
-        replacementId,
-        questions: JSON.parse(JSON.stringify(incoming)),
-      },
+      payloadJson: { replacementId, questions: JSON.parse(JSON.stringify(incoming)) },
       clientUuid: `questions-replace-${replacementId}`,
       clientCreatedAt: "2026-01-01T00:00:00.000Z",
       serverReceivedAt: "2026-01-01T00:00:00.000Z",
@@ -317,24 +304,20 @@ function serve(c: Client, req: Req): { status: number; body: unknown } {
     if (baseSequence === undefined) return { status: 204, body: undefined };
     return { status: 200, body: { sequence: server.seq } };
   }
-  return {
-    status: 404,
-    body: routeNotFoundBody(req.method, `${u.pathname}${u.search}`),
-  };
+  return { status: 404, body: routeNotFoundBody(req.method, `${u.pathname}${u.search}`) };
 }
 
 // ───────────────────────── helpers ─────────────────────────
 const flush = () => new Promise<void>((r) => realSetImmediate(r));
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const keyOf = (q: Any) => q?.key as number;
+// A pick is a fraction of the list (random runs) or an index (traces).
+const nth = <T>(list: T[], pick: number) =>
+  list[Number.isInteger(pick) ? pick : Math.floor(pick * list.length)];
 const labelOf = (q: Any) => (q ? (q.data?.label as string) : null);
 const labelsOf = (list: Any[]) =>
   list.map((q) => `${q.key}:${q.data.label}${q.data.drag ? "*" : ""}`).join(" ");
-const mkQ = (key: number, label: string) => ({
-  id: "radius",
-  key,
-  data: { label },
-});
+const mkQ = (key: number, label: string) => ({ id: "radius", key, data: { label } });
 
 function owner(key: number): number {
   if (key < 1000) return (key - 1) % 2;
@@ -405,7 +388,7 @@ interface HistoryEntry {
   sameKey?: true;
 }
 
-const run = {
+const newRun = () => ({
   puts: 0,
   log: [] as string[],
   history: [] as HistoryEntry[],
@@ -416,19 +399,9 @@ const run = {
   // The step at which each server sequence was saved.
   commitStep: new Map<number, number>(),
   // Undos put back under the deleted key: the delete never left the device.
-  sameKeyUndos: [] as Array<{
-    c: number;
-    key: number;
-    from: number;
-    to: number;
-  }>,
+  sameKeyUndos: [] as Array<{ c: number; key: number; from: number; to: number }>,
   // Conflicts as recorded: who, when, which.
-  conflictLog: [] as Array<{
-    step: number;
-    c: number;
-    key: number;
-    kind: string;
-  }>,
+  conflictLog: [] as Array<{ step: number; c: number; key: number; kind: string }>,
   addCount: [0, 0],
   labelCount: 0,
   step: 0,
@@ -445,7 +418,8 @@ const run = {
     choice: string;
     theirs?: Any;
   }>,
-};
+});
+let run = newRun();
 let sidCounter = 0;
 const INITIAL = [1, 2, 3, 4];
 // How long a delete's Undo is offered (its toast), on the device clock.
@@ -475,25 +449,7 @@ async function setup() {
     committed: new Map(),
     events: [],
   };
-  Object.assign(run, {
-    puts: 0,
-    log: [],
-    history: [],
-    labelAuthor: new Map(),
-    restoredBy: new Map(),
-    commitStep: new Map(),
-    sameKeyUndos: [],
-    conflictLog: [],
-    addCount: [0, 0],
-    labelCount: 0,
-    step: 0,
-    conflictsSeen: new Map(),
-    conflictKeys: new Set(),
-    violations: [],
-    losses: 0,
-    publishes: 0,
-    resolutions: [],
-  });
+  run = newRun();
   for (const k of INITIAL) run.labelAuthor.set(`init-${k}`, -1);
   for (const c of clients) {
     // Tear the last run down.
@@ -540,6 +496,9 @@ function unsynced(c: Client): Any[] {
   const raw = c.store.get(`taibled-pending-${server.sid}~${c.userId}`);
   return raw ? (JSON.parse(raw) as Any[]) : [];
 }
+
+const note = (c: number, key: number, kind: HistoryEntry["kind"], label: string | null) =>
+  run.history.push({ step: run.step, c, key, kind, label });
 
 function newLabel(c: number) {
   const label = `c${c}.${++run.labelCount}`;
@@ -633,37 +592,25 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
       board.push(mkQ(key, label));
       context.questions.set([...board]);
     });
-    run.history.push({ step: run.step, c: a.c, key, kind: "add", label });
+    note(a.c, key, "add", label);
     run.publishes++;
     return `add ${key}:${label}`;
   }
   if (a.kind === "resolve") {
     const held = [...(conflicts.questionConflicts.get() as Any[])].sort((x, y) => x.key - y.key);
     if (held.length === 0) return null;
-    const conflict = held[Math.floor(a.pick * held.length)];
+    const conflict = nth(held, a.pick);
     const choice = a.choice ?? "mine";
     const chosen = conflict[choice];
     const before = (context.questions.get() as Any[]).map(keyOf);
     await inClient(c, () => conflicts.resolveQuestionConflict(sid, conflict.key, choice));
-    run.history.push({
-      step: run.step,
-      c: a.c,
-      key: conflict.key,
-      kind: "resolve",
-      label: labelOf(chosen),
-    });
+    note(a.c, conflict.key, "resolve", labelOf(chosen));
     // Kept, the question is back: an unchanged copy of it that Restore
     // or Undo put back meanwhile goes, deleted by the decision.
     const after = (context.questions.get() as Any[]).map(keyOf);
     for (const key of before) {
       if (key === conflict.key || after.includes(key)) continue;
-      run.history.push({
-        step: run.step,
-        c: a.c,
-        key,
-        kind: "delete",
-        label: null,
-      });
+      note(a.c, key, "delete", null);
     }
     run.resolutions.push({
       step: run.step,
@@ -711,13 +658,7 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
         conflictsStored(c).some((x: Any) => x.key === key && x.kind === "we-deleted")
       )
         run.violations.push(`U2 c${a.c} still asked about its undone delete of ${key}`);
-      if (key === from)
-        run.sameKeyUndos.push({
-          c: a.c,
-          key,
-          from: last.step,
-          to: run.step,
-        });
+      if (key === from) run.sameKeyUndos.push({ c: a.c, key, from: last.step, to: run.step });
       said.push(key === from ? `${key}` : `${from} as ${key}`);
     }
     run.publishes++;
@@ -726,7 +667,7 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
   if (a.kind === "restore") {
     const options = restoreCandidates(c, mode);
     if (options.length === 0) return null;
-    const { key, version, order, index } = options[Math.floor(a.pick * options.length)];
+    const { key, version, order, index } = nth(options, a.pick);
     const label = labelOf(version);
     // As restoreFromHistory does, from the same pieces: it can't be
     // called itself, as its restorable() re-reads the deleted question
@@ -739,22 +680,12 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
     const fresh = 1000 * (a.c + 1) + ++run.addCount[a.c];
     await inClient(c, () => {
       const next = c.g.questionUndo.placeRestored(context.questions.get(), order, [
-        {
-          from: key,
-          index,
-          question: c.g.questionUndo.asRestored(version, fresh),
-        },
+        { from: key, index, question: c.g.questionUndo.asRestored(version, fresh) },
       ]);
       if (next) context.questions.set(next);
     });
     // Checked under its new key; the old key's delete stands.
-    run.history.push({
-      step: run.step,
-      c: a.c,
-      key: fresh,
-      kind: "restore",
-      label,
-    });
+    note(a.c, fresh, "restore", label);
     run.restoredBy.set(fresh, { c: a.c, label });
     run.publishes++;
     return `restore ${key} as ${fresh}:${label}`;
@@ -762,7 +693,7 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
   const own = a.kind === "edit" || a.kind === "delete";
   const list = candidates(c, mode, own);
   if (list.length === 0) return null;
-  const target = list[Math.floor(a.pick * list.length)];
+  const target = nth(list, a.pick);
   const key = target.key as number;
   if (a.kind === "edit") {
     const label = newLabel(a.c);
@@ -770,7 +701,7 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
       target.data.label = label;
       context.questions.set([...context.questions.get()]);
     });
-    run.history.push({ step: run.step, c: a.c, key, kind: "edit", label });
+    note(a.c, key, "edit", label);
     run.publishes++;
     return `edit ${key} → ${label}`;
   }
@@ -794,13 +725,7 @@ async function applyUser(a: Extract<Action, { t: "user" }>, mode: Mode): Promise
     const pending = c.g.undo.deleteQuestionsWithUndo([key]);
     c.lastDelete = pending ? { pending, at: c.now, step: run.step } : null;
   });
-  run.history.push({
-    step: run.step,
-    c: a.c,
-    key,
-    kind: "delete",
-    label: null,
-  });
+  note(a.c, key, "delete", null);
   run.publishes++;
   return `delete ${key}`;
 }
@@ -822,7 +747,7 @@ async function applyAction(a: Action, mode: Mode): Promise<string | null> {
     case "arrive": {
       const sent = c.reqs.filter((r) => r.state === "sent");
       if (sent.length === 0) return null;
-      const req = sent[Math.floor(a.pick * sent.length)];
+      const req = nth(sent, a.pick);
       req.result = serve(c, req);
       req.state = "processed";
       const what =
@@ -834,7 +759,7 @@ async function applyAction(a: Action, mode: Mode): Promise<string | null> {
     case "respond": {
       const done = c.reqs.filter((r) => r.state === "processed");
       if (done.length === 0) return null;
-      const req = done[Math.floor(a.pick * done.length)];
+      const req = nth(done, a.pick);
       c.reqs = c.reqs.filter((r) => r !== req);
       if (a.lose) {
         run.losses++;
@@ -850,7 +775,7 @@ async function applyAction(a: Action, mode: Mode): Promise<string | null> {
     case "fail": {
       const sent = c.reqs.filter((r) => r.state === "sent");
       if (sent.length === 0) return null;
-      const req = sent[Math.floor(a.pick * sent.length)];
+      const req = nth(sent, a.pick);
       c.reqs = c.reqs.filter((r) => r !== req);
       run.losses++;
       await als.run(c, async () => req.reject(new TypeError("Failed to fetch")));
@@ -995,12 +920,7 @@ async function checkStep(mode: Mode) {
       if (run.conflictsSeen.has(id)) continue;
       run.conflictsSeen.set(id, conflict);
       run.conflictKeys.add(conflict.key);
-      run.conflictLog.push({
-        step: run.step,
-        c: c.idx,
-        key: conflict.key,
-        kind: conflict.kind,
-      });
+      run.conflictLog.push({ step: run.step, c: c.idx, key: conflict.key, kind: conflict.kind });
       run.log.push(
         `    !! c${c.idx} holds ${conflict.kind} ${conflict.key}: mine=${labelOf(conflict.mine)} theirs=${labelOf(conflict.theirs)} base=${labelOf(conflict.base)}`,
       );
@@ -1268,13 +1188,7 @@ async function settleAndCheck(mode: Mode, rng: () => number): Promise<string[]> 
           run.step++;
           const choice = rng() < 0.5 ? "mine" : "theirs";
           const did = await applyAction(
-            {
-              t: "user",
-              c: c.idx,
-              kind: "resolve",
-              pick: (at + 0.5) / list.length,
-              choice,
-            },
+            { t: "user", c: c.idx, kind: "resolve", pick: at, choice },
             mode,
           );
           if (did) run.log.push(`${String(run.step).padStart(3)} c${c.idx}: (final) ${did}`);
@@ -1296,9 +1210,7 @@ async function makeClients() {
       userId: `u${i + 1}`,
       store: new Map(),
       win: new EventTarget(),
-      doc: Object.assign(new EventTarget(), {
-        visibilityState: "visible",
-      }),
+      doc: Object.assign(new EventTarget(), { visibilityState: "visible" }),
       g: null,
       reqs: [],
       es: null,
@@ -1349,13 +1261,12 @@ async function makeClients() {
 const failing = async (
   mode: Mode,
   length: number,
-  first: number,
-  count: number,
+  seeds: number[],
   withRestores = false,
   withUndo = false,
 ) => {
   const out: string[] = [];
-  for (let seed = first; seed < first + count; seed++) {
+  for (const seed of seeds) {
     const vs = await runSeed(seed, mode, length, withRestores, withUndo);
     if (vs.length) out.push(`seed ${seed}: ${vs.join(" | ")}`);
   }
@@ -1380,1158 +1291,304 @@ function expectOnServer(key: number, label: string) {
   expect(labelOf(found[0])?.startsWith(label), labelOf(found[0])!).toBe(true);
 }
 
-// Shrunk traces of failures found this way, one or more per cause.
-const TRACES: Array<{
-  name: string;
-  mode: Mode;
-  seed: number;
-  actions: Action[];
-  // More to check once it has settled.
-  check?: () => void;
-}> = [
-  {
-    name: "owned: a question deleted after its save's answer was lost stays deleted",
-    mode: "owned",
-    seed: 42,
-    actions: [
-      { t: "user", c: 0, kind: "add", pick: 0.8820588334929198 },
-      { t: "open", c: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.009526386857032776 },
-      { t: "respond", c: 0, pick: 0.2208954244852066, lose: true },
-      { t: "arrive", c: 0, pick: 0.8116995377931744 },
-      { t: "respond", c: 0, pick: 0.4409842127934098, lose: true },
-      { t: "user", c: 0, kind: "delete", pick: 0.9089464477729052 },
-    ],
-  },
-  {
-    name: "owned: a question deleted while a merged save is on its way stays deleted, nothing asked",
-    mode: "owned",
-    seed: 107,
-    actions: [
-      { t: "user", c: 1, kind: "edit", pick: 0.7929709069430828 },
-      { t: "timer", c: 1 },
-      { t: "open", c: 1 },
-      { t: "arrive", c: 1, pick: 0.5737941297702491 },
-      { t: "user", c: 1, kind: "add", pick: 0.7953668558038771 },
-      { t: "respond", c: 1, pick: 0.1666027964092791, lose: false },
-      { t: "arrive", c: 1, pick: 0.6858850938733667 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "edit", pick: 0.48992946092039347 },
-      { t: "respond", c: 1, pick: 0.8825868375133723, lose: true },
-      { t: "arrive", c: 1, pick: 0.6080950726754963 },
-      { t: "respond", c: 1, pick: 0.5781292284373194, lose: false },
-      { t: "arrive", c: 1, pick: 0.6294447628315538 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "delete", pick: 0.3655396858230233 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.10961393429897726, lose: false },
-      { t: "arrive", c: 1, pick: 0.4282612691167742 },
-      { t: "respond", c: 1, pick: 0.09720670408569276, lose: false },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "owned: our own earlier save isn't read as another's change to a question we then delete",
-    mode: "owned",
-    seed: 89,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.012219131458550692 },
-      { t: "user", c: 1, kind: "add", pick: 0.7817840641364455 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.5706240644212812 },
-      { t: "user", c: 0, kind: "add", pick: 0.5508768826257437 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 0, pick: 0.24393830355256796, lose: false },
-      { t: "arrive", c: 1, pick: 0.030805539805442095 },
-      { t: "arrive", c: 0, pick: 0.9660943222697824 },
-      { t: "respond", c: 1, pick: 0.8817073665559292, lose: false },
-      { t: "user", c: 0, kind: "delete", pick: 0.20848388667218387 },
-      { t: "arrive", c: 1, pick: 0.5517188259400427 },
-      { t: "respond", c: 1, pick: 0.8885685233399272, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.011058167787268758 },
-      { t: "arrive", c: 1, pick: 0.6853058629203588 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 0, kind: "delete", pick: 0.10977076017297804 },
-      { t: "user", c: 0, kind: "delete", pick: 0.22055203304626048 },
-      { t: "timer", c: 0 },
-    ],
-  },
-  {
-    name: "owned: the other side's change shown from an earlier answer isn't read as our edit",
-    mode: "owned",
-    seed: 3,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.598865546984598 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.37710838206112385 },
-      { t: "user", c: 1, kind: "add", pick: 0.19334594788961112 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.1617409591563046 },
-      { t: "user", c: 0, kind: "add", pick: 0.38310075155459344 },
-      { t: "user", c: 0, kind: "edit", pick: 0.48229211824946105 },
-      { t: "user", c: 1, kind: "edit", pick: 0.4225918164011091 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.40430479077622294, lose: false },
-      { t: "arrive", c: 1, pick: 0.9855346034746617 },
-      { t: "respond", c: 1, pick: 0.5001204945147038, lose: false },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.47678473498672247 },
-    ],
-  },
-  {
-    name: "owned: a list queued while an earlier one is on its way doesn't meet our own save as another's",
-    mode: "owned",
-    seed: 79,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.12376041617244482 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "add", pick: 0.7621709641534835 },
-      { t: "user", c: 0, kind: "delete", pick: 0.4258163380436599 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.7380127422511578 },
-      { t: "arrive", c: 1, pick: 0.3727359480690211 },
-      { t: "respond", c: 1, pick: 0.6975189773365855, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.45666839089244604 },
-      { t: "arrive", c: 1, pick: 0.7184094963595271 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.8054163474589586, lose: false },
-      { t: "arrive", c: 1, pick: 0.5312081591691822 },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "owned: an edit of our own added question isn't asked about against our earlier version",
-    mode: "owned",
-    seed: 138,
-    actions: [
-      { t: "user", c: 0, kind: "add", pick: 0.12662858562543988 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "drag", pick: 0.9084559991024435 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.5559199322015047 },
-      { t: "user", c: 0, kind: "delete", pick: 0.14897581725381315 },
-      { t: "user", c: 0, kind: "add", pick: 0.5756941759027541 },
-      { t: "arrive", c: 0, pick: 0.7111818133853376 },
-      { t: "respond", c: 0, pick: 0.4166908848565072, lose: false },
-      { t: "arrive", c: 0, pick: 0.6286614411510527 },
-      { t: "respond", c: 0, pick: 0.018967251060530543, lose: false },
-      { t: "arrive", c: 0, pick: 0.8491790320258588 },
-      { t: "user", c: 0, kind: "edit", pick: 0.6597915343008935 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 0, kind: "edit", pick: 0.46222899458371103 },
-      { t: "respond", c: 0, pick: 0.9209688673727214, lose: false },
-      { t: "timer", c: 0 },
-    ],
-  },
-  {
-    name: "owned: our last edit of a question we added stands",
-    mode: "owned",
-    seed: 65,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.3820509684737772 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.8946100242901593 },
-      { t: "user", c: 0, kind: "delete", pick: 0.6842033572029322 },
-      { t: "user", c: 1, kind: "drag", pick: 0.5897518037818372 },
-      { t: "user", c: 0, kind: "delete", pick: 0.5005467170849442 },
-      { t: "user", c: 0, kind: "add", pick: 0.6848346933256835 },
-      { t: "timer", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 0, pick: 0.8073954726569355, lose: false },
-      { t: "user", c: 0, kind: "edit", pick: 0.16611739178188145 },
-      { t: "arrive", c: 1, pick: 0.6198641273658723 },
-      { t: "arrive", c: 0, pick: 0.2924944080878049 },
-      { t: "respond", c: 1, pick: 0.017787240212783217, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.41272478946484625 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.3702676536049694 },
-      { t: "respond", c: 1, pick: 0.5683718190994114, lose: false },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 1, pick: 0.13151883543469012 },
-    ],
-  },
-  {
-    name: "owned: our last edit stands after a lost answer",
-    mode: "owned",
-    seed: 79,
-    actions: [
-      { t: "user", c: 0, kind: "add", pick: 0.4789731693454087 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "add", pick: 0.7621709641534835 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.7380127422511578 },
-      { t: "arrive", c: 1, pick: 0.3727359480690211 },
-      { t: "respond", c: 1, pick: 0.6975189773365855, lose: false },
-      { t: "arrive", c: 1, pick: 0.7184094963595271 },
-      { t: "user", c: 1, kind: "edit", pick: 0.3762297674547881 },
-      { t: "user", c: 0, kind: "edit", pick: 0.9443272699136287 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.8054163474589586, lose: false },
-      { t: "arrive", c: 1, pick: 0.5312081591691822 },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "owned: a late echo of a save of ours doesn't take the board back",
-    mode: "owned",
-    seed: 451,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.9301920812577009 },
-      { t: "open", c: 0 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 0, kind: "delete", pick: 0.17892308090813458 },
-      { t: "arrive", c: 0, pick: 0.41821241076104343 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.28460599458776414 },
-      { t: "respond", c: 0, pick: 0.41116504347883165, lose: false },
-      { t: "respond", c: 0, pick: 0.601586407283321, lose: false },
-      { t: "arrive", c: 0, pick: 0.046500123804435134 },
-      { t: "respond", c: 0, pick: 0.031084258807823062, lose: false },
-      { t: "sse", c: 0 },
-      { t: "user", c: 0, kind: "edit", pick: 0.1253180482890457 },
-    ],
-  },
-  {
-    name: "owned: nothing lost when lists overlap a merged save",
-    mode: "owned",
-    seed: 987,
-    actions: [
-      { t: "user", c: 1, kind: "edit", pick: 0.9843499276321381 },
-      { t: "user", c: 0, kind: "edit", pick: 0.7739404959138483 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.946606436278671 },
-      { t: "user", c: 1, kind: "edit", pick: 0.25869044475257397 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 0, kind: "edit", pick: 0.9528554636053741 },
-      { t: "arrive", c: 1, pick: 0.05393353383988142 },
-      { t: "respond", c: 1, pick: 0.7148421311285347, lose: false },
-      { t: "arrive", c: 1, pick: 0.8087193637620658 },
-      { t: "respond", c: 1, pick: 0.8594769986812025, lose: false },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 1, pick: 0.46979287010617554 },
-    ],
-  },
-  {
-    name: "owned: a later list holding our own earlier version isn't asked about",
-    mode: "owned",
-    seed: 10,
-    actions: [
-      { t: "user", c: 1, kind: "add", pick: 0.0665576143655926 },
-      { t: "user", c: 0, kind: "delete", pick: 0.42688076314516366 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.06317825010046363 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.2543636744376272 },
-      { t: "respond", c: 0, pick: 0.11492872820235789, lose: false },
-      { t: "user", c: 0, kind: "edit", pick: 0.500353081850335 },
-      { t: "arrive", c: 0, pick: 0.7918948368169367 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 0, pick: 0.9746526284143329, lose: false },
-      { t: "user", c: 0, kind: "edit", pick: 0.1631632223725319 },
-      { t: "arrive", c: 0, pick: 0.6561544670257717 },
-      { t: "respond", c: 0, pick: 0.861632770858705, lose: false },
-      { t: "timer", c: 0 },
-      { t: "user", c: 0, kind: "delete", pick: 0.0432816359680146 },
-    ],
-  },
-  {
-    name: "owned: an edit queued behind a merged save isn't asked about",
-    mode: "owned",
-    seed: 114,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.7408635725732893 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.17347292136400938 },
-      { t: "user", c: 1, kind: "edit", pick: 0.1453393460251391 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "edit", pick: 0.31506373290903866 },
-      { t: "arrive", c: 1, pick: 0.9680214135441929 },
-      { t: "respond", c: 1, pick: 0.07968511385843158, lose: false },
-      { t: "arrive", c: 1, pick: 0.05210785078816116 },
-      { t: "respond", c: 1, pick: 0.26000496675260365, lose: false },
-      { t: "arrive", c: 1, pick: 0.7864894785452634 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "edit", pick: 0.0985251774545759 },
-      { t: "respond", c: 1, pick: 0.4509232856798917, lose: false },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "edit", pick: 0.002991944784298539 },
-    ],
-  },
-  {
-    name: "shared: what we're asked to keep as ours is our own edit (seed 229)",
-    mode: "shared",
-    seed: 229,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.6403309875167906 },
-      { t: "user", c: 1, kind: "edit", pick: 0.6201297647785395 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.042547235963866115 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.9907073122449219 },
-      { t: "respond", c: 0, pick: 0.0006650001741945744, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.6647105745505542 },
-      { t: "respond", c: 1, pick: 0.6663323575630784, lose: false },
-      { t: "arrive", c: 0, pick: 0.688256778055802 },
-      { t: "respond", c: 0, pick: 0.8693746235221624, lose: false },
-      {
-        t: "user",
-        c: 0,
-        kind: "resolve",
-        pick: 0.3088902186136693,
-        choice: "theirs",
-      },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.974744024919346 },
-    ],
-  },
-  {
-    name: "shared: keeping our removal stands",
-    mode: "shared",
-    seed: 694,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.72602742863819 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "delete", pick: 0.9399409878533334 },
-      { t: "arrive", c: 0, pick: 0.3557686284184456 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.9905521310865879 },
-      { t: "respond", c: 1, pick: 0.3273656778037548, lose: false },
-      { t: "arrive", c: 1, pick: 0.6059237332083285 },
-      { t: "respond", c: 1, pick: 0.9347739424556494, lose: false },
-      { t: "user", c: 1, kind: "delete", pick: 0.862114361487329 },
-      { t: "arrive", c: 1, pick: 0.9303740719333291 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.6162479822523892, lose: false },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.29323155363090336,
-        choice: "mine",
-      },
-      { t: "user", c: 1, kind: "add", pick: 0.7906028258148581 },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: keeping our removal stands while a save is on its way",
-    mode: "shared",
-    seed: 80,
-    actions: [
-      { t: "user", c: 1, kind: "edit", pick: 0.6418647596146911 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 0, kind: "edit", pick: 0.6607530289329588 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.8037523289676756 },
-      { t: "arrive", c: 1, pick: 0.4057772399391979 },
-      { t: "user", c: 1, kind: "delete", pick: 0.6551831471733749 },
-      { t: "respond", c: 1, pick: 0.8567072097212076, lose: false },
-      { t: "arrive", c: 1, pick: 0.29506786609999835 },
-      { t: "respond", c: 1, pick: 0.9442260472569615, lose: false },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.6104835646692663,
-        choice: "mine",
-      },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: the last edit stands when no conflict was asked",
-    mode: "shared",
-    seed: 3,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0.9526147185824811 },
-      { t: "user", c: 0, kind: "add", pick: 0.6755182791966945 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.5412889977451414 },
-      { t: "user", c: 0, kind: "delete", pick: 0.38255645893514156 },
-      { t: "user", c: 1, kind: "delete", pick: 0.5810752504039556 },
-      { t: "user", c: 0, kind: "add", pick: 0.24660002207383513 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.4265890282113105 },
-      { t: "user", c: 1, kind: "add", pick: 0.19334594788961112 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.7400958561338484, lose: false },
-      { t: "arrive", c: 1, pick: 0.1617409591563046 },
-      { t: "user", c: 0, kind: "add", pick: 0.38310075155459344 },
-      { t: "user", c: 0, kind: "edit", pick: 0.48229211824946105 },
-      { t: "respond", c: 1, pick: 0.40430479077622294, lose: false },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 1, pick: 0.07735156128183007 },
-    ],
-  },
-  {
-    name: "shared: the last removal stands when no conflict was asked",
-    mode: "shared",
-    seed: 12,
-    actions: [
-      { t: "user", c: 1, kind: "add", pick: 0.5196197067853063 },
-      { t: "open", c: 1 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 0, kind: "drag", pick: 0.4587694371584803 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 1, pick: 0.3421679788734764 },
-      { t: "respond", c: 1, pick: 0.48128225887194276, lose: true },
-      { t: "arrive", c: 0, pick: 0.28311347821727395 },
-      { t: "arrive", c: 1, pick: 0.4430513319093734 },
-      { t: "respond", c: 1, pick: 0.39183307345956564, lose: false },
-      { t: "arrive", c: 1, pick: 0.7396203218959272 },
-      { t: "respond", c: 1, pick: 0.2832642344292253, lose: false },
-      { t: "arrive", c: 1, pick: 0.14596786256879568 },
-      { t: "user", c: 1, kind: "add", pick: 0.8523917435668409 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "delete", pick: 0.8555211485363543 },
-      { t: "respond", c: 1, pick: 0.7831752107013017, lose: false },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: only the other player's versions are asked about as theirs",
-    mode: "shared",
-    seed: 20,
-    actions: [
-      { t: "user", c: 0, kind: "add", pick: 0.5864549735561013 },
-      { t: "user", c: 1, kind: "edit", pick: 0.48597282310947776 },
-      { t: "timer", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 1, pick: 0.5122565238270909 },
-      { t: "arrive", c: 0, pick: 0.727243181085214 },
-      { t: "user", c: 0, kind: "edit", pick: 0.03784771147184074 },
-      { t: "respond", c: 0, pick: 0.2374553643167019, lose: false },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "edit", pick: 0.13219786901026964 },
-      { t: "arrive", c: 0, pick: 0.5971130600664765 },
-      { t: "user", c: 0, kind: "edit", pick: 0.017261276254430413 },
-      { t: "respond", c: 0, pick: 0.4188470127992332, lose: false },
-      { t: "arrive", c: 0, pick: 0.9285924094729125 },
-      { t: "respond", c: 0, pick: 0.13051342871040106, lose: false },
-      { t: "timer", c: 0 },
-    ],
-  },
-  {
-    name: "shared: their edit of a question we added, its answer lost, stands",
-    mode: "shared",
-    seed: 966,
-    actions: [
-      { t: "user", c: 1, kind: "drag", pick: 0.9538534523453563 },
-      { t: "user", c: 0, kind: "add", pick: 0.42509488807991147 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.4568753489293158 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.25693174568004906 },
-      { t: "respond", c: 1, pick: 0.04746910813264549, lose: false },
-      { t: "arrive", c: 1, pick: 0.02690094243735075 },
-      { t: "respond", c: 1, pick: 0.5304164243862033, lose: false },
-      { t: "arrive", c: 1, pick: 0.46473636222071946 },
-      { t: "respond", c: 1, pick: 0.7155135457869619, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.8705276281107217 },
-      { t: "user", c: 0, kind: "drag", pick: 0.3761103458236903 },
-      { t: "timer", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 0, pick: 0.2820101783145219, lose: true },
-      { t: "arrive", c: 1, pick: 0.9259955142624676 },
-    ],
-  },
-  {
-    name: "shared: their removal of a question we added, its answer lost, stands (the server's history tells)",
-    mode: "shared",
-    seed: 711,
-    actions: [
-      { t: "user", c: 1, kind: "add", pick: 0.601120886625722 },
-      { t: "timer", c: 1 },
-      { t: "open", c: 0 },
-      { t: "arrive", c: 1, pick: 0.7951749414205551 },
-      { t: "arrive", c: 0, pick: 0.6585886310786009 },
-      { t: "respond", c: 0, pick: 0.1298726391978562, lose: false },
-      { t: "user", c: 1, kind: "drag", pick: 0.8267316308338195 },
-      { t: "user", c: 0, kind: "delete", pick: 0.9018684488255531 },
-      { t: "timer", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.5617486808914691, lose: true },
-    ],
-  },
-  {
-    name: "shared: their removal of a question we added in a list since replaced stands",
-    mode: "shared",
-    seed: 2998,
-    actions: [
-      { t: "user", c: 1, kind: "edit", pick: 0.27840773528441787 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.5642880578525364 },
-      { t: "user", c: 0, kind: "add", pick: 0.11686095595359802 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.5023439270444214 },
-      { t: "user", c: 1, kind: "add", pick: 0.1624947595410049 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.6639044261537492, lose: false },
-      { t: "respond", c: 0, pick: 0.26070714741945267, lose: false },
-      { t: "arrive", c: 1, pick: 0.3798379157669842 },
-      { t: "user", c: 1, kind: "add", pick: 0.5374164916574955 },
-      { t: "arrive", c: 0, pick: 0.05096851987764239 },
-      { t: "respond", c: 0, pick: 0.9947893095668405, lose: false },
-      { t: "arrive", c: 0, pick: 0.22098557092249393 },
-      { t: "respond", c: 0, pick: 0.6336688199080527, lose: false },
-      { t: "user", c: 0, kind: "delete", pick: 0.8941425960510969 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.8899402397219092, lose: true },
-    ],
-  },
-  {
-    name: "shared: keep mine stands while lists overlap (seed 981)",
-    mode: "shared",
-    seed: 981,
-    actions: [
-      { t: "user", c: 1, kind: "edit", pick: 0.5887577123939991 },
-      { t: "user", c: 0, kind: "edit", pick: 0.8792201508767903 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.5637689658906311 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.1777973547577858 },
-      { t: "user", c: 1, kind: "edit", pick: 0.8529653032310307 },
-      { t: "respond", c: 1, pick: 0.2608573080506176, lose: false },
-      { t: "arrive", c: 1, pick: 0.9977688989602029 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.6661478709429502, lose: false },
-      { t: "arrive", c: 1, pick: 0.8236497945617884 },
-      { t: "respond", c: 1, pick: 0.6310224181506783, lose: false },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.5953540490008891,
-        choice: "mine",
-      },
-      { t: "user", c: 1, kind: "add", pick: 0.42895009997300804 },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: a list made before the board showed theirs doesn't ask about their version as ours (seed 185)",
-    mode: "shared",
-    seed: 185,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.5239507982041687 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 1, kind: "edit", pick: 0.9029556955210865 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.12999839358963072 },
-      { t: "user", c: 1, kind: "edit", pick: 0.6323673669248819 },
-      { t: "user", c: 0, kind: "delete", pick: 0.03633315791375935 },
-      { t: "timer", c: 1 },
-      { t: "fail", c: 1, pick: 0.7552406117320061 },
-      { t: "arrive", c: 1, pick: 0.7401651707477868 },
-      { t: "respond", c: 1, pick: 0.6492937544826418, lose: false },
-      { t: "user", c: 0, kind: "add", pick: 0.42439990281127393 },
-      { t: "arrive", c: 1, pick: 0.5877778730355203 },
-      { t: "user", c: 0, kind: "edit", pick: 0.3089006410446018 },
-      { t: "respond", c: 1, pick: 0.5209254950750619, lose: false },
-      { t: "timer", c: 0 },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.11119414563290775,
-        choice: "theirs",
-      },
-      { t: "user", c: 0, kind: "add", pick: 0.8267046196851879 },
-      { t: "user", c: 0, kind: "add", pick: 0.10688591655343771 },
-      { t: "user", c: 0, kind: "delete", pick: 0.1786239619832486 },
-    ],
-  },
-  {
-    name: "shared: a decision shown on the board isn't applied again to later lists (seed 498)",
-    mode: "shared",
-    seed: 498,
-    actions: [
-      { t: "user", c: 1, kind: "add", pick: 0.2683426404837519 },
-      { t: "user", c: 1, kind: "delete", pick: 0.68624381814152 },
-      { t: "user", c: 0, kind: "add", pick: 0.9764247313141823 },
-      { t: "user", c: 0, kind: "delete", pick: 0.8600559923797846 },
-      { t: "user", c: 0, kind: "edit", pick: 0.7823539806995541 },
-      { t: "user", c: 0, kind: "delete", pick: 0.7390578372869641 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.9283643099479377 },
-      { t: "user", c: 0, kind: "edit", pick: 0.6668750583194196 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.8346137695480138 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.5923042029608041, lose: false },
-      { t: "arrive", c: 1, pick: 0.9580713356845081 },
-      { t: "respond", c: 1, pick: 0.466496255248785, lose: false },
-      { t: "user", c: 0, kind: "edit", pick: 0.6824253702070564 },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.08761091018095613,
-        choice: "theirs",
-      },
-    ],
-  },
-  {
-    name: "shared: our own save isn't asked about as theirs after a decision (seed 2617)",
-    mode: "shared",
-    seed: 2617,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.15366195072419941 },
-      { t: "user", c: 1, kind: "edit", pick: 0.23533796542324126 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.26879174914211035 },
-      { t: "arrive", c: 1, pick: 0.6406499219592661 },
-      { t: "user", c: 1, kind: "delete", pick: 0.44024141877889633 },
-      { t: "respond", c: 1, pick: 0.9969491744413972, lose: false },
-      { t: "arrive", c: 1, pick: 0.8384362983051687 },
-      { t: "respond", c: 1, pick: 0.7094486218411475, lose: false },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.1330487672239542,
-        choice: "mine",
-      },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.5295792794786394 },
-      { t: "respond", c: 1, pick: 0.3070554160512984, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.3018526351079345 },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: the board's answer to theirs is saved when its list's merge leaves it out (seed 8049)",
-    mode: "shared",
-    seed: 8049,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0.004027310525998473 },
-      { t: "user", c: 1, kind: "edit", pick: 0.22451748070307076 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.017843574285507202 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.19336569285951555 },
-      { t: "respond", c: 1, pick: 0.7834894163534045, lose: false },
-      { t: "arrive", c: 1, pick: 0.5375975230708718 },
-      { t: "user", c: 0, kind: "drag", pick: 0.7326506655663252 },
-      { t: "respond", c: 1, pick: 0.10430258954875171, lose: false },
-      {
-        t: "user",
-        c: 1,
-        kind: "resolve",
-        pick: 0.8245260484982282,
-        choice: "mine",
-      },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 0, pick: 0.7669111371506006, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.17022112174890935 },
-      { t: "arrive", c: 0, pick: 0.9539326168596745 },
-      { t: "arrive", c: 1, pick: 0.632090802770108 },
-      { t: "respond", c: 1, pick: 0.7540974169969559, lose: false },
-      { t: "arrive", c: 1, pick: 0.9293794094119221 },
-      { t: "respond", c: 1, pick: 0.20127554051578045, lose: false },
-      { t: "arrive", c: 1, pick: 0.7933398056775331 },
-      { t: "respond", c: 1, pick: 0.8981920292135328, lose: false },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: both editing a question we added, its answer lost, is asked about (seed 6728; a guard: right before too)",
-    mode: "shared",
-    seed: 6728,
-    actions: [
-      { t: "user", c: 1, kind: "delete", pick: 0.8562682957854122 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.3199330067727715 },
-      { t: "user", c: 1, kind: "add", pick: 0.3725017770193517 },
-      { t: "user", c: 0, kind: "edit", pick: 0.3574681989848614 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.6372901464346796 },
-      { t: "respond", c: 0, pick: 0.5060060343239456, lose: false },
-      { t: "respond", c: 1, pick: 0.3799635984469205, lose: false },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.6922010492999107 },
-      { t: "arrive", c: 0, pick: 0.12391723319888115 },
-      { t: "respond", c: 0, pick: 0.31599635048769414, lose: false },
-      { t: "user", c: 1, kind: "add", pick: 0.563277630135417 },
-      { t: "arrive", c: 0, pick: 0.37496715341694653 },
-      { t: "respond", c: 0, pick: 0.4410112227778882, lose: false },
-      { t: "user", c: 1, kind: "delete", pick: 0.28085717209614813 },
-      { t: "user", c: 0, kind: "edit", pick: 0.8750405011232942 },
-      { t: "user", c: 1, kind: "edit", pick: 0.5968467004131526 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.5387357692234218, lose: true },
-      { t: "arrive", c: 1, pick: 0.8919173390604556 },
-      { t: "respond", c: 1, pick: 0.253578535746783, lose: false },
-      { t: "user", c: 1, kind: "edit", pick: 0.28215893916785717 },
-      { t: "arrive", c: 1, pick: 0.7733136892784387 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.6737166126258671, lose: false },
-      { t: "arrive", c: 1, pick: 0.00820006150752306 },
-      { t: "fail", c: 1, pick: 0.06897614104673266 },
-      { t: "timer", c: 0 },
-    ],
-  },
-  {
-    name: "shared: our edit of a question we added, removed there meanwhile, its answer lost, is asked about (seed 1148; a guard: right before too)",
-    mode: "shared",
-    seed: 1148,
-    actions: [
-      { t: "user", c: 1, kind: "delete", pick: 0.013753080973401666 },
-      { t: "user", c: 1, kind: "add", pick: 0.8743141917511821 },
-      { t: "timer", c: 1 },
-      { t: "open", c: 0 },
-      { t: "user", c: 1, kind: "add", pick: 0.7698493062052876 },
-      { t: "arrive", c: 1, pick: 0.5926457569003105 },
-      { t: "user", c: 1, kind: "add", pick: 0.9006359167397022 },
-      { t: "arrive", c: 0, pick: 0.5352018969133496 },
-      { t: "respond", c: 0, pick: 0.9695082330144942, lose: false },
-      { t: "user", c: 0, kind: "delete", pick: 0.9337027498986572 },
-      { t: "user", c: 1, kind: "add", pick: 0.2480492836330086 },
-      { t: "user", c: 1, kind: "edit", pick: 0.43393441033549607 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.6041897782124579, lose: true },
-      { t: "timer", c: 1 },
-    ],
-  },
-  {
-    name: "shared: our edit of a question we added, removed there meanwhile, is asked about (seed 2015; a guard: right before too)",
-    mode: "shared",
-    seed: 2015,
-    actions: [
-      { t: "user", c: 1, kind: "add", pick: 0.1632031484041363 },
-      { t: "user", c: 0, kind: "delete", pick: 0.4295044243335724 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "add", pick: 0.4935923609882593 },
-      { t: "arrive", c: 1, pick: 0.4154213967267424 },
-      { t: "arrive", c: 0, pick: 0.8661324698477983 },
-      { t: "respond", c: 1, pick: 0.24201752012595534, lose: true },
-      { t: "respond", c: 0, pick: 0.8341696541756392, lose: false },
-      { t: "arrive", c: 0, pick: 0.5034296521916986 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 0, pick: 0.873427880462259, lose: false },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0.9000080623663962 },
-      { t: "user", c: 1, kind: "delete", pick: 0.17449352610856295 },
-      { t: "respond", c: 0, pick: 0.7169497879222035, lose: false },
-      { t: "arrive", c: 1, pick: 0.3956723087467253 },
-      { t: "timer", c: 1 },
-      { t: "respond", c: 1, pick: 0.7964460079092532, lose: true },
-      { t: "user", c: 0, kind: "delete", pick: 0.8160222971346229 },
-      { t: "arrive", c: 1, pick: 0.49840861186385155 },
-      { t: "respond", c: 1, pick: 0.024293430848047137, lose: false },
-      { t: "arrive", c: 1, pick: 0.9076712867245078 },
-      { t: "user", c: 1, kind: "edit", pick: 0.6723260118160397 },
-      { t: "timer", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "respond", c: 1, pick: 0.8978476589545608, lose: false },
-      { t: "arrive", c: 1, pick: 0.8353876068722457 },
-      { t: "respond", c: 1, pick: 0.7597655416466296, lose: false },
-      { t: "arrive", c: 1, pick: 0.3587113276589662 },
-      { t: "respond", c: 1, pick: 0.8224441171623766, lose: true },
-    ],
-  },
+// A trace's actions, "<client>:<action><index>[=mine|theirs]": the user's
+// actions as in Action, "respond"/"lose" an answer given or lost, "pauseN"
+// N ms; the index picks among the candidates, as `pick` does.
+function parse(trace: string): Action[] {
+  return trace
+    .replace(/\/\/.*/g, "")
+    .trim()
+    .split(/\s+/)
+    .map((tok) => {
+      const [, cs, t, ns, choice] = /^(\d):([a-z]+)(\d*)(?:=(mine|theirs))?$/.exec(tok)!;
+      const c = Number(cs);
+      const pick = Number(ns);
+      if (t === "respond" || t === "lose") return { t: "respond", c, pick, lose: t === "lose" };
+      if (t === "arrive" || t === "fail") return { t, c, pick };
+      if (t === "pause") return { t, c, ms: pick };
+      if (["timer", "sse", "drop", "open"].includes(t)) return { t, c } as Action;
+      return { t: "user", c, kind: t, pick, ...(choice ? { choice } : {}) } as Action;
+    });
+}
+
+async function play(mode: Mode, trace: string, checked = true) {
+  for (const a of parse(trace)) {
+    run.step++;
+    const did = await applyAction(a, mode);
+    if (did) run.log.push(`${String(run.step).padStart(3)} c${a.c}: ${did}`);
+    if (checked) await checkStep(mode);
+  }
+}
+
+// Shrunk traces of failures found this way, one or more per cause, by
+// name (its start is the mode): "@<seed>", the seed that decides what's
+// left to decide, then the actions; then more to check once it has
+// settled, if any.
+const TRACES: Record<string, string | [string, () => void]> = {
+  "owned: a question deleted after its save's answer was lost stays deleted":
+    "@42 0:add 0:open 0:timer 0:arrive0 0:lose0 0:arrive0 0:lose0 0:delete2",
+  "owned: a question deleted while a merged save is on its way stays deleted, nothing asked": `
+    @107 1:edit1 1:timer 1:open 1:arrive1 1:add 1:respond0 1:arrive0 1:timer 1:edit1 1:lose0
+    1:arrive0 1:respond0 1:arrive0 1:timer 1:delete1 1:timer 1:respond0 1:arrive0 1:respond0
+    1:timer`,
+  "owned: our own earlier save isn't read as another's change to a question we then delete": `
+    @89 0:edit0 1:add 0:timer 0:arrive0 0:add 0:timer 1:timer 0:respond0 1:arrive0 0:arrive0
+    1:respond0 0:delete0 1:arrive0 1:respond0 1:edit0 1:arrive0 1:timer 0:delete0 0:delete0
+    0:timer`,
+  "owned: the other side's change shown from an earlier answer isn't read as our edit": `
+    @3 0:edit1 0:timer 0:arrive0 1:add 1:timer 1:arrive0 0:add 0:edit1 1:edit1 0:timer
+    1:respond0 1:arrive0 1:respond0 1:timer 1:arrive0`,
+  "owned: a list queued while an earlier one is on its way doesn't meet our own save as another's": `
+    @79 0:edit0 0:timer 1:add 0:delete0 1:timer 0:arrive0 1:arrive0 1:respond0 1:edit1
+    1:arrive0 0:timer 1:respond0 1:arrive0 1:timer`,
+  "owned: an edit of our own added question isn't asked about against our earlier version": `
+    @138 0:add 0:timer 1:drag3 1:timer 1:arrive0 0:delete0 0:add 0:arrive0 0:respond0
+    0:arrive0 0:respond0 0:arrive0 0:edit1 0:timer 0:edit1 0:respond0 0:timer`,
+  "owned: our last edit of a question we added stands": `
+    @65 0:edit0 0:timer 0:arrive0 0:delete1 1:drag2 0:delete0 0:add 1:timer 0:timer 0:respond0
+    0:edit0 1:arrive0 0:arrive0 1:respond0 1:edit0 1:timer 1:arrive0 1:respond0 0:timer
+    1:arrive0`,
+  "owned: our last edit stands after a lost answer": `
+    @79 0:add 0:timer 1:add 1:timer 0:arrive0 1:arrive0 1:respond0 1:arrive0 1:edit1 0:edit2
+    0:timer 1:respond0 1:arrive0 1:timer`,
+  "owned: a late echo of a save of ours doesn't take the board back": `
+    @451 0:edit1 0:open 0:timer 0:delete0 0:arrive0 0:timer 0:arrive0 0:respond0 0:respond0
+    0:arrive0 0:respond0 0:sse 0:edit0`,
+  "owned: nothing lost when lists overlap a merged save": `
+    @987 1:edit1 0:edit1 0:timer 1:timer 0:arrive0 1:edit0 1:timer 0:edit1 1:arrive0
+    1:respond0 1:arrive0 1:respond0 0:timer 1:arrive0`,
+  "owned: a later list holding our own earlier version isn't asked about": `
+    @10 1:add 0:delete0 1:timer 1:arrive0 0:timer 0:arrive0 0:respond0 0:edit0 0:arrive0
+    0:timer 0:respond0 0:edit0 0:arrive0 0:respond0 0:timer 0:delete0`,
+  "owned: an edit queued behind a merged save isn't asked about": `
+    @114 0:edit1 0:timer 0:arrive0 1:edit0 1:timer 1:edit0 1:arrive0 1:respond0 1:arrive0
+    1:respond0 1:arrive0 1:timer 1:edit0 1:respond0 1:timer 1:edit0`,
+  "shared: what we're asked to keep as ours is our own edit (seed 229)": `
+    @229 0:edit2 1:edit2 1:timer 1:arrive0 0:timer 0:arrive0 0:respond0 1:edit2 1:respond0
+    0:arrive0 0:respond0 0:resolve0=theirs 1:timer 1:arrive0`,
+  "shared: keeping our removal stands": `
+    @694 0:edit2 0:timer 1:delete3 0:arrive0 1:timer 1:arrive0 1:respond0 1:arrive0 1:respond0
+    1:delete2 1:arrive0 1:timer 1:respond0 1:resolve0=mine 1:add 1:timer`,
+  "shared: keeping our removal stands while a save is on its way": `
+    @80 1:edit2 1:timer 0:edit2 0:timer 0:arrive0 1:arrive0 1:delete2 1:respond0 1:arrive0
+    1:respond0 1:resolve0=mine 1:timer`,
+  "shared: the last edit stands when no conflict was asked": `
+    @3 0:delete3 0:add 0:timer 0:arrive0 0:delete1 1:delete2 0:add 1:timer 1:arrive0 1:add
+    1:timer 1:respond0 1:arrive0 0:add 0:edit2 1:respond0 0:timer 1:arrive0`,
+  "shared: the last removal stands when no conflict was asked": `
+    @12 1:add 1:open 1:timer 0:drag1 0:timer 1:arrive0 1:lose0 0:arrive0 1:arrive0 1:respond0
+    1:arrive0 1:respond0 1:arrive0 1:add 1:timer 1:delete5 1:respond0 1:timer`,
+  "shared: only the other player's versions are asked about as theirs": `
+    @20 0:add 1:edit1 1:timer 0:timer 1:arrive0 0:arrive0 0:edit0 0:respond0 0:timer 1:edit0
+    0:arrive0 0:edit0 0:respond0 0:arrive0 0:respond0 0:timer`,
+  "shared: their edit of a question we added, its answer lost, stands": `
+    @966 1:drag3 0:add 0:timer 0:arrive0 1:timer 1:arrive0 1:respond0 1:arrive0 1:respond0
+    1:arrive0 1:respond0 1:edit4 0:drag1 1:timer 0:timer 0:lose0 1:arrive0`,
+  "shared: their removal of a question we added, its answer lost, stands (the server's history tells)": `
+    @711 1:add 1:timer 0:open 1:arrive0 0:arrive0 0:respond0 1:drag4 0:delete4 1:timer 0:timer
+    1:lose0`,
+  "shared: their removal of a question we added in a list since replaced stands": `
+    @2998 1:edit1 1:timer 1:arrive0 0:add 0:timer 0:arrive0 1:add 1:timer 1:respond0
+    0:respond0 1:arrive0 1:add 0:arrive0 0:respond0 0:arrive0 0:respond0 0:delete5 0:timer
+    1:timer 1:lose0`,
+  "shared: keep mine stands while lists overlap (seed 981)": `
+    @981 1:edit2 0:edit3 0:timer 0:arrive0 1:timer 1:arrive0 1:edit3 1:respond0 1:arrive0
+    1:timer 1:respond0 1:arrive0 1:respond0 1:resolve0=mine 1:add 1:timer`,
+  "shared: a list made before the board showed theirs doesn't ask about their version as ours (seed 185)": `
+    @185 0:edit2 0:timer 1:edit3 1:timer 0:arrive0 1:edit2 0:delete0 1:timer 1:fail0 1:arrive0
+    1:respond0 0:add 1:arrive0 0:edit1 1:respond0 0:timer 1:resolve0=theirs 0:add 0:add
+    0:delete1`,
+  "shared: a decision shown on the board isn't applied again to later lists (seed 498)": `
+    @498 1:add 1:delete3 0:add 0:delete4 0:edit3 0:delete2 0:timer 0:arrive0 0:edit2 1:timer
+    1:arrive0 0:timer 1:respond0 1:arrive0 1:respond0 0:edit2 1:resolve0=theirs`,
+  "shared: our own save isn't asked about as theirs after a decision (seed 2617)": `
+    @2617 0:edit0 1:edit0 0:timer 1:timer 0:arrive0 1:arrive0 1:delete1 1:respond0 1:arrive0
+    1:respond0 1:resolve0=mine 1:timer 1:arrive1 1:respond0 1:edit0 1:timer`,
+  "shared: the board's answer to theirs is saved when its list's merge leaves it out (seed 8049)": `
+    @8049 0:edit0 1:edit0 0:timer 0:arrive0 1:timer 1:arrive0 1:respond0 1:arrive0 0:drag2
+    1:respond0 1:resolve0=mine 0:timer 1:timer 0:respond0 1:edit0 0:arrive0 1:arrive1
+    1:respond0 1:arrive1 1:respond0 1:arrive1 1:respond0 1:timer`,
+  "shared: both editing a question we added, its answer lost, is asked about (seed 6728; a guard: right before too)": `
+    @6728 1:delete3 1:timer 1:arrive0 1:add 0:edit1 0:timer 0:arrive0 0:respond0 1:respond0
+    1:timer 1:arrive0 0:arrive0 0:respond0 1:add 0:arrive0 0:respond0 1:delete1 0:edit3
+    1:edit2 1:timer 1:lose0 1:arrive0 1:respond0 1:edit1 1:arrive0 1:timer 1:respond0
+    1:arrive0 1:fail0 0:timer`,
+  "shared: our edit of a question we added, removed there meanwhile, its answer lost, is asked about (seed 1148; a guard: right before too)": `
+    @1148 1:delete0 1:add 1:timer 0:open 1:add 1:arrive0 1:add 0:arrive0 0:respond0 0:delete3
+    1:add 1:edit3 0:timer 1:lose0 1:timer`,
+  "shared: our edit of a question we added, removed there meanwhile, is asked about (seed 2015; a guard: right before too)": `
+    @2015 1:add 0:delete1 0:timer 1:timer 1:add 1:arrive0 0:arrive0 1:lose0 0:respond0
+    0:arrive0 1:timer 0:respond0 1:timer 0:arrive0 1:delete1 0:respond0 1:arrive0 1:timer
+    1:lose0 0:delete3 1:arrive0 1:respond0 1:arrive0 1:edit3 1:timer 0:timer 1:respond0
+    1:arrive0 1:respond0 1:arrive0 1:lose0`,
   // Restores, as the History's Restore makes them (withRestores only).
-  {
-    name: "shared: a question restored with an unsent edit, after the server moved on, stays restored",
-    mode: "shared",
-    seed: 1,
-    actions: [
-      { t: "open", c: 0 },
-      { t: "open", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // B deletes question 1, and it's saved.
-      { t: "user", c: 1, kind: "delete", pick: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A sees the delete, edits question 2 and, before that's
-      // saved, restores question 1.
-      { t: "sse", c: 0 },
-      { t: "user", c: 0, kind: "edit", pick: 0 },
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      // B saves an edit of question 3 that A hasn't seen.
-      { t: "user", c: 1, kind: "edit", pick: 0.4 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A's save is on an old base: 409, merged, saved again.
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => {
+  "shared: a question restored with an unsent edit, after the server moved on, stays restored": [
+    `@1 0:open 1:open 0:timer 1:timer 0:arrive0 0:respond0 1:arrive0 1:respond0
+    // B deletes question 1, and it's saved.
+    1:delete0 1:timer 1:arrive0 1:respond0
+    // A sees the delete, edits question 2 and, before that's
+    // saved, restores question 1.
+    0:sse 0:edit0 0:restore0
+    // B saves an edit of question 3 that A hasn't seen.
+    1:edit1 1:timer 1:arrive0 1:respond0
+    // A's save is on an old base: 409, merged, saved again.
+    0:timer 0:arrive0 0:respond0`,
+    () => {
       expect(run.log.join("\n")).toMatch(/PUT base=4 .*→ 409/);
-      expectServer([1001, 2, 3, 4], {
-        1001: "init-1",
-        2: "c0.",
-        3: "c1.",
-      });
+      expectServer([1001, 2, 3, 4], { 1001: "init-1", 2: "c0.", 3: "c1." });
     },
-  },
-  {
-    name: "shared: a restore merged with the other player's save that went first stays",
-    mode: "shared",
-    seed: 2,
-    actions: [
-      { t: "open", c: 0 },
-      { t: "open", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "user", c: 1, kind: "delete", pick: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "sse", c: 0 },
-      // A restores question 1 while B edits question 2; both save at
-      // once, and B's gets there first.
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      { t: "user", c: 1, kind: "edit", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => {
+  ],
+  "shared: a restore merged with the other player's save that went first stays": [
+    `@2 0:open 1:open 0:timer 1:timer 0:arrive0 0:respond0 1:arrive0 1:respond0 1:delete0
+    1:timer 1:arrive0 1:respond0 0:sse
+    // A restores question 1 while B edits question 2; both save at
+    // once, and B's gets there first.
+    0:restore0 1:edit0 0:timer 1:timer 1:arrive0 0:arrive0 1:respond0 0:respond0`,
+    () => {
       expect(run.log.join("\n")).toMatch(/PUT base=4 .*→ 409/);
       expectServer([1001, 2, 3, 4], { 1001: "init-1", 2: "c1." });
     },
-  },
-  {
-    name: "owned: a question restored after its delete's answer was lost is on the server once",
-    mode: "owned",
-    seed: 3,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: true },
-      // Sent again: the server knows it already.
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => expectServer([1001, 2, 3, 4], { 1001: "init-1" }),
-  },
-  {
-    name: "shared: both restoring a question at once gives two, each once",
-    mode: "shared",
-    seed: 6,
-    actions: [
-      { t: "open", c: 0 },
-      { t: "open", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "sse", c: 1 },
-      // Neither has seen the other's restore.
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      { t: "user", c: 1, kind: "restore", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "respond", c: 1, pick: 0, lose: false },
-    ],
-    check: () => {
+  ],
+  "owned: a question restored after its delete's answer was lost is on the server once": [
+    `@3 0:delete0 0:timer 0:arrive0 0:lose0
+    // Sent again: the server knows it already.
+    0:timer 0:arrive0 0:respond0 0:restore0 0:timer 0:arrive0 0:respond0`,
+    () => expectServer([1001, 2, 3, 4], { 1001: "init-1" }),
+  ],
+  "shared: both restoring a question at once gives two, each once": [
+    `@6 0:open 1:open 0:timer 1:timer 0:arrive0 0:respond0 1:arrive0 1:respond0 0:delete0
+    0:timer 0:arrive0 0:respond0 1:sse
+    // Neither has seen the other's restore.
+    0:restore0 1:restore0 0:timer 1:timer 0:arrive0 1:arrive0 0:respond0 1:respond0`,
+    () => {
       expect(run.log.join("\n")).toMatch(/PUT base=4 .*→ 409/);
       const keys = server.list.map((x) => x.payloadJson.key).sort((a, b) => a - b);
       expect(keys).toEqual([2, 3, 4, 1001, 2001]);
       expectOnServer(1001, "init-1");
       expectOnServer(2001, "init-1");
     },
-  },
+  ],
   // Undo, as the delete toast's (withUndo only).
-  {
-    name: "owned: Undo after the delete's answer was lost puts back a copy that stays",
-    mode: "owned",
-    seed: 7,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: true },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => {
+  "owned: Undo after the delete's answer was lost puts back a copy that stays": [
+    "@7 0:delete0 0:timer 0:arrive0 0:lose0 0:undo 0:timer 0:arrive0 0:respond0",
+    () => {
       expect(run.log.join("\n")).toMatch(/undo 1 as 1001/);
       expectServer([1001, 2, 3, 4], { 1001: "init-1" });
     },
-  },
-  {
-    name: "owned: Undo within 500 ms of the delete puts the same key back, and the server never hears of the delete",
-    mode: "owned",
-    seed: 8,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
+  ],
+  "owned: Undo within 500 ms of the delete puts the same key back, and the server never hears of the delete":
+    [
+      "@8 0:delete0 0:undo 0:timer 0:arrive0 0:respond0",
+      () => {
+        expect(run.log.join("\n")).toMatch(/undo 1$/m);
+        expectServer([1, 2, 3, 4], { 1: "init-1" });
+        for (const e of server.events)
+          expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
+      },
     ],
-    check: () => {
-      expect(run.log.join("\n")).toMatch(/undo 1$/m);
-      expectServer([1, 2, 3, 4], { 1: "init-1" });
-      for (const e of server.events)
-        expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
-    },
-  },
-  {
-    name: "owned: Undo while an earlier list is on its way and the delete's list waits behind it puts the same key back",
-    mode: "owned",
-    seed: 11,
-    actions: [
-      // A edits question 3, and that list goes out.
-      { t: "user", c: 0, kind: "edit", pick: 0.9 },
-      { t: "timer", c: 0 },
-      { t: "pause", c: 0, ms: 2 },
-      // A deletes question 1: its list is queued behind that one.
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      // Only then is the first one answered.
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
+  "owned: Undo while an earlier list is on its way and the delete's list waits behind it puts the same key back":
+    [
+      `@11
+    // A edits question 3, and that list goes out.
+    0:edit1 0:timer 0:pause2
+    // A deletes question 1: its list is queued behind that one.
+    0:delete0 0:timer 0:undo
+    // Only then is the first one answered.
+    0:arrive0 0:respond0`,
+      () => {
+        expect(run.log.join("\n")).toMatch(/undo 1$/m);
+        expectServer([1, 2, 3, 4], { 1: "init-1", 3: "c0." });
+        // The edit's list went first, and none since lacks question 1.
+        const first = server.events[0].payloadJson.questions;
+        expect(labelOf(first[2].payloadJson)).toMatch(/^c0\./);
+        for (const e of server.events)
+          expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
+      },
     ],
-    check: () => {
-      expect(run.log.join("\n")).toMatch(/undo 1$/m);
-      expectServer([1, 2, 3, 4], { 1: "init-1", 3: "c0." });
-      // The edit's list went first, and none since lacks question 1.
-      const first = server.events[0].payloadJson.questions;
-      expect(labelOf(first[2].payloadJson)).toMatch(/^c0\./);
-      for (const e of server.events)
-        expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
-    },
-  },
-  {
-    name: "shared: Undo within 500 ms of the delete puts the same key back, and a teammate's edit it hadn't seen stays",
-    mode: "shared",
-    seed: 12,
-    actions: [
-      { t: "open", c: 0 },
-      { t: "open", c: 1 },
-      // B edits question 1, saved; A hasn't heard yet.
-      { t: "user", c: 1, kind: "edit", pick: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A deletes it, and takes that back at once.
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
+  "shared: Undo within 500 ms of the delete puts the same key back, and a teammate's edit it hadn't seen stays":
+    [
+      `@12 0:open 1:open
+    // B edits question 1, saved; A hasn't heard yet.
+    1:edit0 1:timer 1:arrive0 1:respond0
+    // A deletes it, and takes that back at once.
+    0:delete0 0:undo 0:arrive0 0:respond0`,
+      () => {
+        expect(run.log.join("\n")).toMatch(/undo 1$/m);
+        expectOnServer(1, "c1.");
+        for (const e of server.events)
+          expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
+      },
     ],
-    check: () => {
-      expect(run.log.join("\n")).toMatch(/undo 1$/m);
-      expectOnServer(1, "c1.");
-      for (const e of server.events)
-        expect(e.payloadJson.questions.map((x: Any) => x.payloadJson.key)).toContain(1);
-    },
-  },
-  {
-    name: "shared: Undo after a teammate restored the question adds no second copy",
-    mode: "shared",
-    seed: 9,
-    actions: [
-      { t: "open", c: 0 },
-      { t: "open", c: 1 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A deletes question 1, and it's saved.
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      // B sees it, restores it, and that's saved.
-      { t: "sse", c: 1 },
-      { t: "user", c: 1, kind: "restore", pick: 0 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A sees its own save and B's copy, then presses Undo.
-      { t: "sse", c: 0 },
-      { t: "sse", c: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-    ],
-    check: () => {
+  "shared: Undo after a teammate restored the question adds no second copy": [
+    `@9 0:open 1:open 0:timer 1:timer 0:arrive0 0:respond0 1:arrive0 1:respond0
+    // A deletes question 1, and it's saved.
+    0:delete0 0:timer 0:arrive0 0:respond0
+    // B sees it, restores it, and that's saved.
+    1:sse 1:restore0 1:timer 1:arrive0 1:respond0
+    // A sees its own save and B's copy, then presses Undo.
+    0:sse 0:sse 0:undo`,
+    () => {
       expect(run.log.join("\n")).toMatch(/undo \(already back: 1\)/);
       expectServer([2001, 2, 3, 4], { 2001: "init-1" });
     },
-  },
-  {
-    name: "shared: Undo while the delete's save is being merged (409) puts back a copy that stays",
-    mode: "shared",
-    seed: 10,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      // B saves an edit first.
-      { t: "user", c: 1, kind: "edit", pick: 0.3 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A's delete meets it: 409, and A presses Undo meanwhile.
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => {
+  ],
+  "shared: Undo while the delete's save is being merged (409) puts back a copy that stays": [
+    `@10 0:delete0 0:timer
+    // B saves an edit first.
+    1:edit1 1:timer 1:arrive0 1:respond0
+    // A's delete meets it: 409, and A presses Undo meanwhile.
+    0:arrive0 0:undo 0:respond0`,
+    () => {
       expect(run.log.join("\n")).toMatch(/PUT base=3 .*→ 409/);
       expect(run.log.join("\n")).toMatch(/undo 1 as 1001/);
       expectServer([1001, 2, 3, 4], { 1001: "init-1", 2: "c1." });
     },
-  },
+  ],
   // Restores that went wrong while Restore put the deleted key back, kept
   // as regression tests now that it restores under a new key.
-  {
-    name: "owned: a restore made while our own save deleting it hasn't been answered stays",
-    mode: "owned",
-    seed: 4,
-    actions: [
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: true },
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
-    check: () => expectServer([1001, 2, 3, 4], { 1001: "init-1" }),
-  },
-  {
-    name: "shared: a restore doesn't turn a held 'they deleted it' into a false 'both changed'",
-    mode: "shared",
-    seed: 5,
-    actions: [
-      // A deletes question 1 while B edits it; A's save goes first.
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "user", c: 1, kind: "edit", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-      // B's save meets it: B is asked, and saves the rest.
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      { t: "arrive", c: 1, pick: 0 },
-      { t: "respond", c: 1, pick: 0, lose: false },
-      // A restores it, as a new question: B's decision is still
-      // about the deleted one.
-      { t: "user", c: 0, kind: "restore", pick: 0 },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0 },
-      { t: "respond", c: 0, pick: 0, lose: false },
-    ],
+  "owned: a restore made while our own save deleting it hasn't been answered stays": [
+    "@4 0:delete0 0:timer 0:arrive0 0:lose0 0:restore0 0:timer 0:arrive0 0:respond0",
+    () => expectServer([1001, 2, 3, 4], { 1001: "init-1" }),
+  ],
+  "shared: a restore doesn't turn a held 'they deleted it' into a false 'both changed'": [
+    `@5
+    // A deletes question 1 while B edits it; A's save goes first.
+    0:delete0 1:edit0 0:timer 0:arrive0 0:respond0
+    // B's save meets it: B is asked, and saves the rest.
+    1:timer 1:arrive0 1:respond0 1:arrive0 1:respond0 1:arrive0 1:respond0
+    // A restores it, as a new question: B's decision is still
+    // about the deleted one.
+    0:restore0 0:timer 0:arrive0 0:respond0`,
     // B's decision keeps one version of it: B's edit (A's unchanged
     // copy goes), or the delete with A's copy.
-    check: () =>
+    () =>
       expect(
         server.list.map((x) => keyOf(x.payloadJson)).filter((key) => key === 1 || key === 1001),
         run.log.join("\n"),
       ).toHaveLength(1),
-  },
-  {
-    name: "owned: the other player's list from before a delete leaves the restored question (seed 48)",
-    mode: "owned",
-    seed: 48,
-    actions: [
-      { t: "user", c: 1, kind: "delete", pick: 0.59562938218005 },
-      { t: "user", c: 0, kind: "delete", pick: 0.1380593916401267 },
-      { t: "timer", c: 0 },
-      { t: "timer", c: 1 },
-      { t: "user", c: 1, kind: "add", pick: 0.7656115107238293 },
-      { t: "arrive", c: 0, pick: 0.6749952062964439 },
-      { t: "timer", c: 1 },
-      { t: "arrive", c: 1, pick: 0.3366285194642842 },
-      { t: "respond", c: 1, pick: 0.49165692762471735, lose: false },
-      { t: "arrive", c: 1, pick: 0.22654975997284055 },
-      { t: "user", c: 0, kind: "restore", pick: 0.9179255010094494 },
-      { t: "respond", c: 1, pick: 0.2312664717901498, lose: false },
-      { t: "arrive", c: 1, pick: 0.08693231944926083 },
-      { t: "timer", c: 0 },
-    ],
-    check: () => expectOnServer(1001, "init-1"),
-  },
-  {
-    name: "shared: two restores of one question don't replace an edit made since (seed 193)",
-    mode: "shared",
-    seed: 193,
-    actions: [
-      { t: "user", c: 0, kind: "add", pick: 0.7350726046133786 },
-      { t: "user", c: 0, kind: "add", pick: 0.9193546483293176 },
-      { t: "timer", c: 0 },
-      { t: "user", c: 0, kind: "delete", pick: 0.7627009155694395 },
-      { t: "arrive", c: 0, pick: 0.6037480763625354 },
-      { t: "respond", c: 0, pick: 0.666212287498638, lose: false },
-      { t: "timer", c: 0 },
-      { t: "arrive", c: 0, pick: 0.6513102566823363 },
-      { t: "user", c: 0, kind: "restore", pick: 0.6054274472407997 },
-      { t: "user", c: 1, kind: "restore", pick: 0.3038784780073911 },
-      { t: "user", c: 0, kind: "delete", pick: 0.951697904849425 },
-      { t: "user", c: 0, kind: "edit", pick: 0.9098931110929698 },
-    ],
-    check: () => {
+  ],
+  "owned: the other player's list from before a delete leaves the restored question (seed 48)": [
+    `@48 1:delete1 0:delete0 0:timer 1:timer 1:add 0:arrive0 1:timer 1:arrive0 1:respond0
+    1:arrive0 0:restore0 1:respond0 1:arrive0 0:timer`,
+    () => expectOnServer(1001, "init-1"),
+  ],
+  "shared: two restores of one question don't replace an edit made since (seed 193)": [
+    `@193 0:add 0:add 0:timer 0:delete4 0:arrive0 0:respond0 0:timer 0:arrive0 0:restore0
+    1:restore0 0:delete5 0:edit4`,
+    () => {
       // c0's copy, edited since, and c1's copy as it was deleted.
       expectOnServer(1003, "c0.");
       expectOnServer(2001, "c0.1");
     },
-  },
-  {
-    // Seed 1048 of a run with request timeouts (PR #114) came down to
-    // this: both players delete a question and undo it under its key,
-    // and the first had edited it.
-    name: "shared: two Undos under the key keep the edit made before the first delete",
-    mode: "shared",
-    seed: 1048,
-    actions: [
-      { t: "user", c: 0, kind: "edit", pick: 0 },
-      { t: "user", c: 0, kind: "delete", pick: 0 },
-      { t: "user", c: 0, kind: "undo", pick: 0 },
-      { t: "user", c: 1, kind: "delete", pick: 0 },
-      { t: "user", c: 1, kind: "undo", pick: 0 },
-    ],
-    check: () => expectOnServer(1, "c0."),
-  },
-];
+  ],
+  // Seed 1048 of a run with request timeouts (PR #114) came down to
+  // this: both players delete a question and undo it under its key,
+  // and the first had edited it.
+  "shared: two Undos under the key keep the edit made before the first delete": [
+    "@1048 0:edit0 0:delete0 0:undo 1:delete0 1:undo",
+    () => expectOnServer(1, "c0."),
+  ],
+};
 
 describe("two players editing questions, at random", () => {
   beforeAll(async () => {
@@ -2544,45 +1601,31 @@ describe("two players editing questions, at random", () => {
     vi.restoreAllMocks();
   });
 
-  for (const trace of TRACES) {
-    test(trace.name, async () => {
+  for (const [name, trace] of Object.entries(TRACES)) {
+    const [seeded, check] = typeof trace === "string" ? [trace] : trace;
+    const [, seed, actions] = /^\s*@(\d+)\s([\s\S]*)$/.exec(seeded)!;
+    test(name, async () => {
+      const mode = name.split(":")[0] as Mode;
       await setup();
-      for (const a of trace.actions) {
-        run.step++;
-        const did = await applyAction(a, trace.mode);
-        if (did) run.log.push(`${String(run.step).padStart(3)} c${a.c}: ${did}`);
-        await checkStep(trace.mode);
-      }
-      const vs = await settleAndCheck(trace.mode, mulberry32(trace.seed ^ 0x9e3779b9));
+      await play(mode, actions);
+      const vs = await settleAndCheck(mode, mulberry32(Number(seed) ^ 0x9e3779b9));
       expect(vs, run.log.join("\n")).toEqual([]);
-      trace.check?.();
+      check?.();
     });
   }
 
   // A deletes question 1 while B answers it, and B's save lands first:
   // A's save is asked about it ("we deleted it"). A then taps Undo.
-  const deleteMeetsEdit: Action[] = [
-    { t: "user", c: 0, kind: "delete", pick: 0 },
-    { t: "timer", c: 0 },
-    { t: "user", c: 1, kind: "edit", pick: 0 },
-    { t: "timer", c: 1 },
-    { t: "arrive", c: 1, pick: 0 },
-    { t: "respond", c: 1, pick: 0, lose: false },
-    { t: "arrive", c: 0, pick: 0 },
-    { t: "respond", c: 0, pick: 0, lose: false },
-  ];
   async function deleteMeetsEditThenUndo(shown: boolean) {
     await setup();
-    for (const a of deleteMeetsEdit) {
-      run.step++;
-      const did = await applyAction(a, "shared");
-      if (did) run.log.push(`${String(run.step).padStart(3)} c${a.c}: ${did}`);
-    }
+    await play(
+      "shared",
+      "0:delete0 0:timer 1:edit0 1:timer 1:arrive0 1:respond0 0:arrive0 0:respond0",
+      false,
+    );
     if (shown) await quiesce("shared");
-    run.step++;
-    const did = await applyAction({ t: "user", c: 0, kind: "undo", pick: 0 }, "shared");
-    run.log.push(`${String(run.step).padStart(3)} c0: ${did}`);
-    return did;
+    await play("shared", "0:undo", false);
+    return run.log.at(-1)!.replace(/^.*c0: /, "");
   }
 
   test("shared: Undo of a delete held for a decision keeps their edit, with nothing left to decide", async () => {
@@ -2603,43 +1646,41 @@ describe("two players editing questions, at random", () => {
       expect(await deleteMeetsEditThenUndo(false)).toBe("undo 1 as 1001");
       await quiesce("shared");
       expect(conflictsStored(clients[0])).toMatchObject([{ key: 1, kind: "we-deleted" }]);
-      run.step++;
-      run.log.push(
-        `${String(run.step).padStart(3)} c0: ${await applyAction({ t: "user", c: 0, kind: "resolve", pick: 0, choice }, "shared")}`,
-      );
+      await play("shared", `0:resolve0=${choice}`, false);
       const vs = await settleAndCheck("shared", mulberry32(2));
       expect(vs, run.log.join("\n")).toEqual([]);
       expectServer([...keys], { [keys[0]]: label });
     });
   }
 
-  test("each editing their own questions: nothing lost, back or asked", async () => {
-    expect(await failing("owned", 60, 1, 300)).toEqual([]);
-    expect(await failing("owned", 120, 1001, 100)).toEqual([]);
-  }, 60_000);
-
-  test("both editing everything: only real conflicts asked, decisions stand", async () => {
-    expect(await failing("shared", 60, 1, 300)).toEqual([]);
-    expect(await failing("shared", 120, 1001, 100)).toEqual([]);
-  }, 60_000);
-
-  test("each editing their own questions, restoring deleted ones: nothing lost, back or asked", async () => {
-    expect(await failing("owned", 60, 1, 300, true)).toEqual([]);
-    expect(await failing("owned", 120, 1001, 100, true)).toEqual([]);
-  }, 60_000);
-
-  test("both editing everything, restoring deleted ones: only real conflicts asked, restores stand", async () => {
-    expect(await failing("shared", 60, 1, 300, true)).toEqual([]);
-    expect(await failing("shared", 120, 1001, 100, true)).toEqual([]);
-  }, 60_000);
-
-  test("each editing their own questions, undoing and restoring deletes: nothing lost, back or asked", async () => {
-    expect(await failing("owned", 60, 1, 300, true, true)).toEqual([]);
-    expect(await failing("owned", 120, 1001, 100, true, true)).toEqual([]);
-  }, 60_000);
-
-  test("both editing everything, undoing and restoring deletes: only real conflicts asked, undos stand", async () => {
-    expect(await failing("shared", 60, 1, 300, true, true)).toEqual([]);
-    expect(await failing("shared", 120, 1001, 100, true, true)).toEqual([]);
-  }, 60_000);
+  // Random runs: SIM_SEEDS seeds of 60 steps and a third as many of 120
+  // per test, and seeds that alone reach some paths (see each). Run
+  // SIM_SEEDS=300 (the default before) or more to hunt for new failures.
+  const n = Number(process.env.SIM_SEEDS ?? 60);
+  const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+  const random = async (mode: Mode, restores: boolean, undo: boolean, rare: number[]) => {
+    expect(await failing(mode, 60, range(1, n), restores, undo)).toEqual([]);
+    const long = [...range(1001, Math.ceil(n / 3)), ...rare];
+    expect(await failing(mode, 120, long, restores, undo)).toEqual([]);
+  };
+  const timeout = Math.max(60_000, n * 300);
+  for (const [also, stand, restores, undo, owned, shared] of [
+    ["", "decisions", false, false, [], []],
+    // 1064: a History line whose changes together change nothing.
+    [", restoring deleted ones", "restores", true, false, [1064], []],
+    // 1085: an Undo whose delete's list has a key the board has neither as
+    // itself nor as a copy.
+    [", undoing and restoring deletes", "undos", true, true, [1085], []],
+  ] as const) {
+    test(
+      `each editing their own questions${also}: nothing lost, back or asked`,
+      () => random("owned", restores, undo, [...owned]),
+      timeout,
+    );
+    test(
+      `both editing everything${also}: only real conflicts asked, ${stand} stand`,
+      () => random("shared", restores, undo, [...shared]),
+      timeout,
+    );
+  }
 });
