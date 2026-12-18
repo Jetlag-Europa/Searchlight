@@ -1,18 +1,17 @@
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
-import type * as BufferGeometry from "./bufferGeometry";
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
 import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
-import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
-import { calculateLineVoronoi, type LineVoronoiRequest } from "./lineVoronoi";
-import {
-  findRegionOverlaps,
-  type RegionOverlaps,
-  type RegionOverlapsRequest,
-  removeRegionOverlaps,
-  type RemoveRegionOverlapsRequest,
+import type * as GeometryRequests from "./geometryRequests";
+import type { GeometryRequest } from "./geometryRequests";
+import type { LineRegionRequest } from "./lineVoronoi";
+import type {
+  RegionOverlaps,
+  RegionOverlapsRequest,
+  RemoveRegionOverlapsRequest,
 } from "./regionOverlaps";
-import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
+import type { VoronoiCellRequest } from "./voronoiCell";
+import type { FilterZoneRequest } from "./zoneFilter";
 
 type GeometryResult = Feature<Polygon | MultiPolygon> | null;
 type Reply = { id: number } & ({ result: unknown } | { error: string } | { superseded: true });
@@ -24,6 +23,11 @@ export interface RequestOptions {
    * yet, it is skipped and its promise rejects with a SupersededError.
    */
   supersede?: string;
+  /**
+   * Requests with the same affinity go to the same worker while it runs,
+   * so that it can reuse what it built for an earlier one.
+   */
+  affinity?: string;
 }
 
 /** A newer request with the same supersede key replaced this one. */
@@ -41,13 +45,11 @@ export class GeometryWorkerError extends Error {}
 // this thread. Every browser has a Worker: their build leaves this path out,
 // with the ArcGIS code it would load.
 const onThisThread = import.meta.env.MODE === "test" && typeof Worker === "undefined";
-let inlineBuffer: Promise<typeof BufferGeometry> | undefined;
-function loadInlineBuffer(): Promise<typeof BufferGeometry> {
-  inlineBuffer ??= import("./bufferGeometry");
-  return inlineBuffer;
+let inline: Promise<typeof GeometryRequests> | undefined;
+function loadInline(): Promise<typeof GeometryRequests> {
+  inline ??= import("./geometryRequests");
+  return inline;
 }
-// Start loading now so the first buffer doesn't wait for it.
-if (onThisThread) loadInlineBuffer().catch(() => {});
 
 interface Task {
   resolve: (result: unknown) => void;
@@ -71,6 +73,8 @@ const POOL_SIZE = Math.min(
   Math.max(1, ((typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2) - 1),
 );
 const pool: (PooledWorker | undefined)[] = Array.from({ length: POOL_SIZE }, () => undefined);
+// The worker each affinity last went to.
+const affinities = new Map<string, PooledWorker>();
 let nextId = 0;
 
 function startWorker(slot: number): PooledWorker {
@@ -112,13 +116,18 @@ function settled(pooled: PooledWorker, id: number, task: Task) {
 
 /**
  * The worker for a request. One with the same supersede key pending gets it,
- * so a newer request can replace an older one still waiting there. Otherwise
- * the least busy: a worker is started when every running one is busy.
+ * so a newer request can replace an older one still waiting there, and one
+ * that served the same affinity gets it while it runs. Otherwise the least
+ * busy: a worker is started when every running one is busy.
  */
-function workerFor(supersede: string | undefined): PooledWorker {
+function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
   if (supersede !== undefined) {
     const sharing = pool.find((pooled) => pooled?.keys.has(supersede));
     if (sharing) return sharing;
+  }
+  if (affinity !== undefined) {
+    const previous = affinities.get(affinity);
+    if (previous && pool.includes(previous)) return previous;
   }
   let best: PooledWorker | undefined;
   for (const pooled of pool) {
@@ -126,8 +135,9 @@ function workerFor(supersede: string | undefined): PooledWorker {
   }
   if (!best || best.pending.size > 0) {
     const free = pool.indexOf(undefined);
-    if (free >= 0) return startWorker(free);
+    if (free >= 0) best = startWorker(free);
   }
+  if (affinity !== undefined) affinities.set(affinity, best!);
   return best!;
 }
 
@@ -154,41 +164,25 @@ export function requestGeometry(
   options?: RequestOptions,
 ): Promise<GeometryResult>;
 export function requestGeometry(
-  request: LineVoronoiRequest,
-): Promise<Feature<Polygon | MultiPolygon>[][]>;
+  request: LineRegionRequest,
+  options?: RequestOptions,
+): Promise<GeometryResult>;
+export function requestGeometry(
+  request: VoronoiCellRequest,
+  options?: RequestOptions,
+): Promise<GeometryResult>;
 export function requestGeometry(request: RegionOverlapsRequest): Promise<RegionOverlaps>;
 export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
 export async function requestGeometry(
-  request:
-    | BoundaryTargetRequest
-    | BufferRequest
-    | ClipRequest
-    | DistanceRequest
-    | FilterZoneRequest
-    | LineVoronoiRequest
-    | RegionOverlapsRequest
-    | RemoveRegionOverlapsRequest
-    | UnionRequest,
+  request: GeometryRequest,
   options?: RequestOptions,
 ): Promise<unknown> {
-  if (onThisThread) {
-    if (request.kind === "clip") return calculateClip(request);
-    if (request.kind === "union") return calculateUnion(request);
-    if (request.kind === "boundaryTarget") return calculateBoundaryTarget(request);
-    if (request.kind === "lineVoronoi") return calculateLineVoronoi(request);
-    if (request.kind === "regionOverlaps") return findRegionOverlaps(request);
-    if (request.kind === "removeRegionOverlaps") return removeRegionOverlaps(request);
-    if (request.kind === "filterZone")
-      return calculateFilterZoneIndexes(request.circles, request.regions);
-    const buffer = await loadInlineBuffer();
-    if (request.kind === "distance") return buffer.calculateDistance(request);
-    return buffer.calculateBuffer(request);
-  }
+  if (onThisThread) return (await loadInline()).calculateGeometry(request);
   const supersede = options?.supersede;
-  const pooled = workerFor(supersede);
+  const pooled = workerFor(options);
   return new Promise((resolve, reject) => {
     const id = ++nextId;
     const task: Task = { resolve: resolve as (result: unknown) => void, reject, supersede };

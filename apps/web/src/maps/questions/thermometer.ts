@@ -3,8 +3,7 @@ import * as turf from "@turf/turf";
 import type { BBox } from "geojson";
 
 import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
-import { safeUnion } from "@/maps/geo-utils";
-import { polygonIntersect } from "@/maps/geo-utils/polygonOps";
+import { modifyMapData } from "@/maps/geo-utils";
 import { geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
 import type { ThermometerQuestion } from "@/maps/schema";
 
@@ -34,17 +33,15 @@ const thermometerCells = (question: ThermometerQuestion, around: (AllGeoJSON | n
   return a && b ? { a, b } : null;
 };
 
-export const adjustPerThermometer = (question: ThermometerQuestion, mapData: any) => {
+export const adjustPerThermometer = async (question: ThermometerQuestion, mapData: any) => {
   if (mapData === null) return;
 
   const cells = thermometerCells(question, [mapData]);
   if (!cells) return mapData;
 
-  if (question.warmer) {
-    return polygonIntersect([safeUnion(mapData), cells.b]);
-  } else {
-    return polygonIntersect([safeUnion(mapData), cells.a]);
-  }
+  // Cutting a large play area to the cell takes tens of milliseconds: the
+  // worker does it, as it does every question's clip.
+  return modifyMapData(mapData, question.warmer ? cells.b : cells.a, true);
 };
 
 export const hiderifyThermometer = (question: ThermometerQuestion) => {

@@ -1,15 +1,28 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, LineString, MultiPolygon, Point, Polygon, Position } from "geojson";
 
+import { calculateUnion } from "./clipGeometry";
+import { pointToLineDistance } from "./lineDistance";
 import { domainBoxes, geoSpatialVoronoiSafe } from "./voronoi";
+import { WorkerCache } from "./workerCache";
 
 type Region = Feature<Polygon | MultiPolygon>;
 
 export interface LineVoronoiRequest {
-  kind: "lineVoronoi";
   /** Every part of a layer's lines, tagged with the feature it belongs to. */
   lines: { featureOrdinal: number; line: Feature<LineString> }[];
   domain: BBox;
+}
+
+/** The part of the domain nearer one line feature than any other. */
+export interface LineRegionRequest extends LineVoronoiRequest {
+  kind: "lineRegion";
+  /**
+   * Names the lines and the domain, so the worker can reuse the partition
+   * it built for them. Send these requests with the key as their affinity.
+   */
+  key: string;
+  featureOrdinal: number;
 }
 
 // Nearest-line regions are approximated by the Voronoi cells of points sampled
@@ -29,17 +42,22 @@ function bboxGapKm(a: BBox, b: BBox): number {
   return Math.hypot(dx * 111.32 * Math.cos((lat * Math.PI) / 180), dy * 110.57);
 }
 
-/** Distance from a few of `from`'s vertices to `to`. */
-function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>) {
+/**
+ * Distance from a few of `from`'s vertices to `to`, as Turf measures it, when
+ * at most `within`; otherwise some distance over `within`.
+ */
+function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>, within: number) {
   const coords = from.geometry.coordinates;
   const step = Math.max(1, (coords.length - 1) / 6);
   let distance = Infinity;
   for (let k = 0; k < coords.length; k += step) {
     distance = Math.min(
       distance,
-      turf.pointToLineDistance(turf.point(coords[Math.round(k)]), to, {
-        units: "kilometers",
-      }),
+      pointToLineDistance(
+        coords[Math.round(k)],
+        to.geometry.coordinates,
+        Math.min(distance, within),
+      ),
     );
   }
   return distance;
@@ -55,7 +73,11 @@ export function lineSampleStep(lines: LineVoronoiRequest["lines"]): number {
       if (bboxGapKm(boxes[i], boxes[j]) >= separation) continue;
       const first = lines[i].line;
       const second = lines[j].line;
-      const gap = Math.min(vertexDistanceKm(first, second), vertexDistanceKm(second, first));
+      // Exact when under the separation, which is all that matters here.
+      const gap = Math.min(
+        vertexDistanceKm(first, second, separation),
+        vertexDistanceKm(second, first, separation),
+      );
       // Lines that cross or touch have a straight bisector where they
       // meet, which samples at any step approximate to within a step.
       // Only lines that run close without meeting need finer samples.
@@ -141,4 +163,20 @@ export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): Reg
     (cells[ordinal] ??= []).push(...clipCell(cell, boxes));
   }
   return cells;
+}
+
+// The partition takes most of a second for a large layer, and runs to
+// megabytes: it stays in the worker that built it, for the next seeker.
+const partitions = new WorkerCache<Region[][]>(2);
+
+/**
+ * The region of the line feature `featureOrdinal`: the union of its cells in
+ * calculateLineVoronoi's partition, or null without any.
+ */
+export function calculateLineRegion(request: LineRegionRequest): Region | null {
+  const cells = partitions.get(request.key, request.domain, request.lines.length, () =>
+    calculateLineVoronoi(request),
+  );
+  const own = cells[request.featureOrdinal];
+  return own?.length ? calculateUnion({ kind: "union", regions: own }) : null;
 }

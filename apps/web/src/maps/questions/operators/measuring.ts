@@ -5,6 +5,7 @@ import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon } from "g
 import { arcBuffer, arcBufferToPoint, arcDistanceToPoint } from "@/maps/geo-utils";
 import { bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { pointToLineDistance } from "@/maps/geo-utils/lineDistance";
 
 import {
   borderNetwork,
@@ -154,7 +155,8 @@ export async function measureToTargets(
     if (geometry.type === "Point") {
       distance = turf.distance(point, geometry);
     } else if (geometry.type === "LineString") {
-      distance = turf.pointToLineDistance(point, geometry);
+      // Exact when nearer than the nearest so far, all that is asked.
+      distance = pointToLineDistance(point.geometry.coordinates, geometry.coordinates, nearest);
     } else if (geometry.type === "Polygon") {
       // A drawn custom measure can hold areas, measured from their
       // edge and 0 inside, as the map's buffers measure them.

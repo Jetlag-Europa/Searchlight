@@ -75,6 +75,17 @@ describe("geometry worker pool", () => {
     expect(tagsOf(FakeWorker.started[2])).toEqual(["q1 at C"]);
   });
 
+  it("sends a request to the worker that served its affinity", async () => {
+    const { requestGeometry } = await loadClient();
+    void requestGeometry(request("lines"), { affinity: "layer" });
+    FakeWorker.started[0].reply("lines");
+    void requestGeometry(request("busy"));
+    // The first worker is busy now, but it holds the layer's partition.
+    void requestGeometry(request("lines again"), { affinity: "layer" });
+    await Promise.resolve();
+    expect(FakeWorker.started.map(tagsOf)).toEqual([["lines", "busy", "lines again"]]);
+  });
+
   it("fails only the crashed worker's requests", async () => {
     const { GeometryWorkerError, requestGeometry } = await loadClient();
     const lost = requestGeometry(request("lost"));
