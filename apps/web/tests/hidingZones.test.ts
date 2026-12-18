@@ -4,7 +4,12 @@ import type { Polygon } from "geojson";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
-import { hidingZoneCircles, sameZones, survivingHidingZones } from "@/maps/geo-utils";
+import {
+  hidingZoneCircles,
+  sameZones,
+  survivingHidingZones,
+  survivingZoneIndexes,
+} from "@/maps/geo-utils";
 
 const district: Polygon = {
   type: "Polygon",
@@ -244,4 +249,28 @@ it("draws circles from each zone's resolved radius", () => {
     );
     expect(radiusMeters).toBeCloseTo(expectedMeters, 0);
   }
+});
+
+it("counts the zones once for the same regions, as the zone list and the cards ask", async () => {
+  const compiled = compileGameDefinition(game);
+  const region = turf.featureCollection([turf.polygon(district.coordinates)]);
+  let counts = 0;
+  const filterZones = (circles: unknown[]) => {
+    counts++;
+    return circles.map((_, i) => i).slice(1);
+  };
+  const answered = [{ region }];
+  const [first, second] = await Promise.all([
+    survivingZoneIndexes(compiled, answered, filterZones),
+    survivingZoneIndexes(compiled, [{ region, zoneScale: 1 }], filterZones),
+  ]);
+  expect(first).toEqual([1]);
+  expect(second).toEqual([1]);
+  expect(counts).toBe(1);
+  // Another region is counted afresh, and an obsolete count gives nothing.
+  const other = turf.featureCollection([turf.polygon(district.coordinates)]);
+  expect(await survivingZoneIndexes(compiled, [{ region: other }], filterZones, () => false)).toBe(
+    undefined,
+  );
+  expect(counts).toBe(2);
 });

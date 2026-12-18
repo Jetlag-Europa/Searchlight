@@ -265,7 +265,8 @@ describe("Geometry Repairs & Regressions", () => {
       expect(res1).toBeDefined();
       expect(build).toHaveBeenCalledTimes(1);
       expect(covers(build.mock.calls[0][1], narrow)).toBe(true);
-      expect(build.mock.results[0].value.features).toContain(res1!.region);
+      // The worker hands back a copy of the seeker's cell.
+      expect(build.mock.results[0].value.features).toContainEqual(res1!.region);
 
       // Boundary 2: wide regional map
       const wide: BBox = [5.0, 50.0, 6.5, 51.5];
@@ -282,7 +283,7 @@ describe("Geometry Repairs & Regressions", () => {
       expect(build).toHaveBeenCalledTimes(2);
       expect(build.mock.calls[1][1]).not.toEqual(build.mock.calls[0][1]);
       expect(covers(build.mock.calls[1][1], wide)).toBe(true);
-      expect(build.mock.results[1].value.features).toContain(res2!.region);
+      expect(build.mock.results[1].value.features).toContainEqual(res2!.region);
       // Far probe, nearest the seeker's consulate, covered by wide
       // regional map
       const farProbe = turf.point([5.3, 50.5]);

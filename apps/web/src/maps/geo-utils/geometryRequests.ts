@@ -1,0 +1,68 @@
+import {
+  type BufferRequest,
+  calculateBuffer,
+  calculateDistance,
+  type DistanceRequest,
+} from "./bufferGeometry";
+import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
+import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
+import { calculateLineRegion, type LineRegionRequest } from "./lineVoronoi";
+import {
+  findRegionOverlaps,
+  type RegionOverlapsRequest,
+  removeRegionOverlaps,
+  type RemoveRegionOverlapsRequest,
+} from "./regionOverlaps";
+import { calculateVoronoiCell, type VoronoiCellRequest } from "./voronoiCell";
+import { warmUp } from "./warmUp";
+import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
+
+/** Has a fresh worker compile its code ahead of the map's requests. */
+export interface WarmUpRequest {
+  kind: "warmUp";
+}
+
+/** Everything the geometry worker can be asked to work out. */
+export type GeometryRequest =
+  | BoundaryTargetRequest
+  | BufferRequest
+  | ClipRequest
+  | DistanceRequest
+  | FilterZoneRequest
+  | LineRegionRequest
+  | RegionOverlapsRequest
+  | RemoveRegionOverlapsRequest
+  | UnionRequest
+  | VoronoiCellRequest
+  | WarmUpRequest;
+
+/**
+ * Works out a request, as the geometry worker does. The unit tests, which
+ * run in Node without workers, call it on their own thread.
+ */
+export async function calculateGeometry(request: GeometryRequest): Promise<unknown> {
+  switch (request.kind) {
+    case "filterZone":
+      return calculateFilterZoneIndexes(request.circles, request.regions);
+    case "clip":
+      return calculateClip(request);
+    case "union":
+      return calculateUnion(request);
+    case "boundaryTarget":
+      return calculateBoundaryTarget(request);
+    case "lineRegion":
+      return calculateLineRegion(request);
+    case "voronoiCell":
+      return calculateVoronoiCell(request);
+    case "regionOverlaps":
+      return findRegionOverlaps(request);
+    case "removeRegionOverlaps":
+      return removeRegionOverlaps(request);
+    case "distance":
+      return calculateDistance(request);
+    case "warmUp":
+      return warmUp();
+    default:
+      return calculateBuffer(request);
+  }
+}
