@@ -19,7 +19,11 @@ export function createLatestTask() {
         interrupt = wake;
         // The obsolete task still finishes its current IO. Its isCurrent
         // guard prevents publication, but it no longer delays the next job.
-        const work = Promise.resolve().then(() => next.task(() => next.generation === generation));
+        // Started in this microtask, not the next: a request made ahead of
+        // React's render (see Map) then starts its work ahead of it too.
+        const work = new Promise<void>((resolve) =>
+          resolve(next.task(() => next.generation === generation)),
+        );
         try {
           await Promise.race([work, interrupted]);
         } catch (error) {

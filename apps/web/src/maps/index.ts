@@ -566,29 +566,54 @@ export async function computePerQuestionRegions(
 // The region cache returns the same region for an unchanged question, so a
 // refresh starts again at the first region that changed.
 let regionChain: { region: unknown; upTo: FeatureCollection<any> }[] = [];
+// The mask last made, for the area it covers.
+let lastMask: { area: unknown; mask: Feature<any> | null } | undefined;
 
-/** The area every region leaves, or undefined without regions or when obsolete. */
+/**
+ * The area every region leaves (the play area `base` without regions) and
+ * the mask over the rest of the world, or undefined once obsolete. One worker
+ * request intersects the regions from the first one that changed and masks
+ * the result.
+ */
+export async function mapArea(
+  regions: readonly { region: any }[],
+  base: FeatureCollection<any>,
+  isCurrent: () => boolean = () => true,
+): Promise<{ area: FeatureCollection<any>; mask: Feature<any> | null } | undefined> {
+  let kept = 0;
+  while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
+  const chain = regionChain.slice(0, kept);
+  const changed = regions.slice(kept);
+  // What the kept regions leave; without regions, the play area.
+  const start = regions.length ? chain.at(-1)?.upTo : base;
+  if (!changed.length && start && lastMask?.area === start) {
+    regionChain = chain;
+    return { area: start, mask: lastMask.mask };
+  }
+  const { areas, mask } = await requestGeometry({
+    kind: "mapArea",
+    start: start ?? null,
+    regions: changed.map(({ region }) => region),
+  });
+  if (!isCurrent()) return undefined;
+  let next = 0;
+  for (const { region } of changed) {
+    chain.push({ region, upTo: chain.length ? areas[next++] : region });
+  }
+  regionChain = chain;
+  const area = regions.length ? chain.at(-1)!.upTo : base;
+  lastMask = { area, mask };
+  return { area, mask };
+}
+
+/**
+ * The area every region leaves, as {@link mapArea} works it out, or undefined
+ * without regions or once obsolete.
+ */
 export async function intersectRegions(
   regions: readonly { region: any }[],
   isCurrent: () => boolean = () => true,
 ): Promise<FeatureCollection<any> | undefined> {
-  let kept = 0;
-  while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
-  const chain = regionChain.slice(0, kept);
-  for (const { region } of regions.slice(kept)) {
-    let upTo = region;
-    if (chain.length) {
-      const intersection = await requestGeometry({
-        kind: "clip",
-        mapData: chain[chain.length - 1].upTo,
-        modifications: region,
-        within: true,
-      });
-      if (!isCurrent()) return undefined;
-      upTo = turf.featureCollection(intersection ? [intersection] : []);
-    }
-    chain.push({ region, upTo });
-  }
-  regionChain = chain;
-  return chain.at(-1)?.upTo;
+  if (!regions.length) return undefined;
+  return (await mapArea(regions, turf.featureCollection([]), isCurrent))?.area;
 }

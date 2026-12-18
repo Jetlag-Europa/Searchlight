@@ -3,7 +3,7 @@ import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson"
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
 import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
 import type * as GeometryRequests from "./geometryRequests";
-import type { GeometryRequest } from "./geometryRequests";
+import type { GeometryRequest, MapArea, MapAreaRequest } from "./geometryRequests";
 import type { LineRegionRequest } from "./lineVoronoi";
 import type {
   RegionOverlaps,
@@ -186,6 +186,7 @@ export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
+export function requestGeometry(request: MapAreaRequest): Promise<MapArea>;
 export async function requestGeometry(
   request: GeometryRequest,
   options?: RequestOptions,

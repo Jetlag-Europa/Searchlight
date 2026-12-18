@@ -4,8 +4,8 @@ import "leaflet-contextmenu";
 
 import { useStore } from "@nanostores/react";
 import * as turf from "@turf/turf";
-import type { FeatureCollection, Polygon } from "geojson";
 import * as L from "leaflet";
+import { onNotify } from "nanostores";
 import { Fragment, useEffect, useMemo, useRef } from "react";
 import { MapContainer, ScaleControl, TileLayer } from "react-leaflet";
 import { toast } from "react-toastify";
@@ -60,10 +60,9 @@ import {
   computePerQuestionRegions,
   determinePlanningPolygons,
   hiderifyQuestions,
-  intersectRegions,
+  mapArea,
 } from "@/maps";
-import { BLANK_GEOJSON } from "@/maps/api";
-import { requestGeometry, SupersededError } from "@/maps/geo-utils/geometryClient";
+import { SupersededError } from "@/maps/geo-utils/geometryClient";
 import {
   answerInput,
   type MapResult,
@@ -260,7 +259,6 @@ const ADD_QUESTION_MENU_ITEMS = [
 ];
 
 export const Map = ({ className }: { className?: string }) => {
-  const $questions = useStore(questions);
   const $isLocalBoard = useStore(isLocalBoard);
   const googleMapsEnabled = googleMapsAvailable && !$isLocalBoard;
   const $chosenBasemap = useStore(baseTileLayer);
@@ -440,23 +438,14 @@ export const Map = ({ className }: { className?: string }) => {
 
       // Standalone regions already include the base boundary. Reuse them
       // rather than evaluating every question a second time for the map.
-      const intersected = await intersectRegions(perQuestionRegions, isCurrent);
-      if (!isCurrent()) return;
-      if (intersected) mapGeoData = intersected;
-
-      // Mask the remaining area off the main thread (same result as
-      // holedMask) and keep the unmasked area for auto-zoom.
-      const remaining = mapGeoData!;
-      const mask = await requestGeometry({
-        kind: "clip",
-        mapData: BLANK_GEOJSON as FeatureCollection<Polygon>,
-        modifications: remaining,
-        within: false,
-      });
-      if (!isCurrent()) return;
+      // The worker masks the remaining area too (same result as holedMask);
+      // the unmasked area is kept for auto-zoom.
+      const area = await mapArea(perQuestionRegions, mapGeoData, isCurrent);
+      if (!area || !isCurrent()) return;
+      const remaining = area.area;
       mapGeoData = {
         type: "FeatureCollection",
-        features: [mask!],
+        features: [area.mask!],
       };
       const elimination = L.geoJSON(mapGeoData);
       Object.assign(elimination, { eliminationGeoJSON: true });
@@ -669,11 +658,22 @@ export const Map = ({ className }: { className?: string }) => {
     return () => resizeObserver.disconnect();
   }, [map]);
 
+  // A new question list starts the refresh before the islands draw it:
+  // onNotify runs ahead of the stores' listeners, which schedule React's
+  // render, so the geometry workers start on it while the cards and markers
+  // are drawn.
+  useEffect(
+    () =>
+      onNotify(questions, () => {
+        void refreshQueue.request(refreshQuestions);
+      }),
+    [map],
+  );
+
   useEffect(() => {
     void refreshQueue.request(refreshQuestions);
     return () => refreshQueue.cancel();
   }, [
-    $questions,
     map,
     $hiderMode,
     $planningMode,

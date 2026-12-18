@@ -1,3 +1,8 @@
+import * as turf from "@turf/turf";
+import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+
+import { BLANK_GEOJSON } from "@/maps/api/constants";
+
 import {
   type BufferRequest,
   calculateBuffer,
@@ -22,6 +27,60 @@ export interface WarmUpRequest {
   kind: "warmUp";
 }
 
+type Area = FeatureCollection<Polygon | MultiPolygon>;
+
+/**
+ * The area the questions leave on the map, and the mask over the rest of the
+ * world, in one request rather than a round trip for each step.
+ */
+export interface MapAreaRequest {
+  kind: "mapArea";
+  /**
+   * The area the regions before `regions` leave. Null to start from the
+   * first region; without regions, the play area.
+   */
+  start: Area | null;
+  /** The regions to intersect it with, in order. */
+  regions: Area[];
+}
+
+export interface MapArea {
+  /**
+   * The area after each region: intersected with the one before it, so
+   * without an entry for the first region when there was no `start`.
+   */
+  areas: Area[];
+  /** The world but the area left at the end. */
+  mask: Feature<Polygon | MultiPolygon> | null;
+}
+
+export function calculateMapArea({ start, regions }: MapAreaRequest): MapArea {
+  const areas: Area[] = [];
+  let area = start;
+  for (const region of regions) {
+    if (!area) {
+      area = region;
+      continue;
+    }
+    const intersection = calculateClip({
+      kind: "clip",
+      mapData: area,
+      modifications: region,
+      within: true,
+    });
+    area = turf.featureCollection(intersection ? [intersection] : []);
+    areas.push(area);
+  }
+  if (!area) throw new Error("A map area needs a start or a region");
+  const mask = calculateClip({
+    kind: "clip",
+    mapData: BLANK_GEOJSON as Area,
+    modifications: area,
+    within: false,
+  });
+  return { areas, mask };
+}
+
 /** Everything the geometry worker can be asked to work out. */
 export type GeometryRequest =
   | BoundaryTargetRequest
@@ -30,6 +89,7 @@ export type GeometryRequest =
   | DistanceRequest
   | FilterZoneRequest
   | LineRegionRequest
+  | MapAreaRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
   | UnionRequest
@@ -46,6 +106,8 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
       return calculateFilterZoneIndexes(request.circles, request.regions);
     case "clip":
       return calculateClip(request);
+    case "mapArea":
+      return calculateMapArea(request);
     case "union":
       return calculateUnion(request);
     case "boundaryTarget":
