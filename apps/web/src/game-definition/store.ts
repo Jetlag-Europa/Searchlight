@@ -114,6 +114,15 @@ function compiles(definition: GameDefinition): boolean {
   }
 }
 
+function precompile(definition: GameDefinition): void {
+  if (compiledDefinitionCache.has(definition)) return;
+  try {
+    compiledDefinitionCache.set(definition, compileGameDefinition(definition));
+  } catch {
+    // Reported when it's applied.
+  }
+}
+
 // Sessions load pinned revisions, which never change, so they can be cached.
 const revisionDefinitionCache = new Map<string, GameDefinition>();
 const pendingDefinitions = new Map<string, Promise<GameDefinition>>();
@@ -195,7 +204,13 @@ export function loadGameDefinition(
       if (stored && compiles(stored)) return stored;
       if (stored) await dropStoredRevision(gameId, revisionId);
       const { definition, json } = await fetchGameRevisionJSON(gameId, revisionId, sessionId);
-      void storeRevision(gameId, revisionId, json, owner);
+      // Compiled now, while the load may still wait for the session's
+      // state, rather than as the game is applied. One that doesn't compile
+      // fails there, as before.
+      precompile(definition);
+      // Kept once the game has been applied: copying MBs into the Cache
+      // API needn't hold that up.
+      setTimeout(() => void storeRevision(gameId, revisionId, json, owner));
       return definition;
     })
     .then((definition) => {

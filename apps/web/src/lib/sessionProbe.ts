@@ -1,5 +1,6 @@
 import type { GameSessionSummary } from "@searchlight/shared";
 
+import { takeBootResponse } from "@/lib/bootRequests";
 import { isSessionSummary } from "@/lib/eventQueue";
 import { sessionUnavailableStatus } from "@/lib/sessionUnavailable";
 
@@ -27,11 +28,14 @@ export async function fetchSessionDetails(
   signal?: AbortSignal,
 ): Promise<SessionDetails> {
   let res: Response;
+  const url = `${API_BASE}/sessions/${sessionId}`;
   try {
-    res = await fetch(`${API_BASE}/sessions/${sessionId}`, {
-      credentials: "include",
-      signal,
-    });
+    // The page's first load takes over the request the page started.
+    res = await (takeBootResponse("session", url, signal) ??
+      fetch(url, {
+        credentials: "include",
+        signal,
+      }));
   } catch {
     return RETRY;
   }

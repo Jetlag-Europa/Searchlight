@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import {
   compiledGameAtom,
   filterSupportedQuestions,
+  loadGameDefinition,
   setActiveGameDefinition,
 } from "@/game-definition/store";
 import {
@@ -45,6 +46,7 @@ import {
   verifiedUserId,
 } from "@/lib/activeSession";
 import { createBackoffRetry } from "@/lib/backoffRetry";
+import { BOOT_SESSION_STATE, dropBootRequests } from "@/lib/bootRequests";
 import {
   gameDefinitionReady,
   hiderMode,
@@ -1300,8 +1302,12 @@ export function SessionManager() {
 
   // On mount: start sync manager and restore or show picker
   useEffect(() => {
+    if (!authUserId) return;
     // Taken over by another tab: only Use here (a reload) takes it back.
-    if (!authUserId || editingInOtherTab.get()) return;
+    if (editingInOtherTab.get()) {
+      dropBootRequests();
+      return;
+    }
     const generation = ++sessionLoadGenerationRef.current;
     const isCurrent = () => generation === sessionLoadGenerationRef.current;
     const cleanup = () => {
@@ -1335,6 +1341,9 @@ export function SessionManager() {
     // A session the user just started or joined from /play or /join.
     // Offline, it waits for /me.
     const pendingLinkSession = readStorage("localStorage", "taibled-pending-link-session");
+    // The requests the page started for the first load (see loadSession)
+    // aren't for an offline board, which waits for /me.
+    if (offline) dropBootRequests();
     if (pendingLinkSession && offline) return cleanup;
     if (pendingLinkSession) {
       removeStorage("localStorage", "taibled-pending-link-session");
@@ -1348,6 +1357,7 @@ export function SessionManager() {
           await loadSession(details.session);
           return;
         }
+        dropBootRequests();
         setShowPicker(true);
         if (details.kind === "signedOut") {
           saySignInExpired();
@@ -1364,6 +1374,7 @@ export function SessionManager() {
 
     const storedId = activeSessionId.get();
     if (!storedId) {
+      dropBootRequests();
       // The picker needs the server.
       if (!offline) setShowPicker(true);
       return cleanup;
@@ -1454,6 +1465,7 @@ export function SessionManager() {
         await loadSession(details.session);
         return;
       }
+      dropBootRequests();
       setLoading(false);
       if (details.kind === "unavailable") {
         console.warn(
@@ -1532,6 +1544,18 @@ export function SessionManager() {
 
       console.info("[searchlight:session] selecting session", selected.id, selected.name);
 
+      // The session's game downloads (or comes from the copy kept here)
+      // while its state is read: `selected` is a session the server
+      // answered for, and nothing shows the game before it's applied
+      // below, once the state has loaded.
+      const selectedGame = loadGameDefinition(
+        selected.gameId,
+        selected.gameRevisionId,
+        selected.id,
+      );
+      // Reported where it's applied.
+      selectedGame.catch(() => {});
+
       // Nothing is evaluated before the session's game loads, and
       // another session's game must not outlast a failed load.
       const switchingSession = selected.id !== outgoingId;
@@ -1585,7 +1609,9 @@ export function SessionManager() {
       try {
         // The server gets the edits queued here before its state is
         // read, so that state has them. Not for long: edits still
-        // being sent then show on top of it, and send on.
+        // being sent then show on top of it, and send on. So the state
+        // the page read before them (see lib/bootRequests.ts) won't do.
+        if (getPendingEvents(selected.id).length > 0) dropBootRequests(BOOT_SESSION_STATE);
         const flushWait = startLoadDeadline(FLUSH_WAIT_MS);
         await flushWait.race(flushPendingEvents(selected.id)).catch((err) => {
           console.info(
@@ -1616,6 +1642,11 @@ export function SessionManager() {
         const gameOptions = {
           revisionId: refreshedSession.gameRevisionId,
           sessionId: refreshedSession.id,
+          // Unless the session has moved to another revision since.
+          ...(refreshedSession.gameId === selected.gameId &&
+            refreshedSession.gameRevisionId === selected.gameRevisionId && {
+              definition: selectedGame,
+            }),
         };
         // A game still downloading by the deadline doesn't hold up
         // the server's state: the board goes live without it (the
@@ -1779,6 +1810,9 @@ export function SessionManager() {
           toast.error(LOAD_FAILED, { toastId: LOAD_TOAST_ID });
         }
       } finally {
+        // What the page started for its first load and the load didn't
+        // use (another session's game, say) stops.
+        dropBootRequests();
         if (loadingGenerationRef.current === generation) {
           loadingGenerationRef.current = null;
         }

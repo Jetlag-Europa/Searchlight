@@ -684,6 +684,115 @@ describe("planning mode and hider saves after a session load", () => {
   });
 });
 
+describe("the requests the map page started", () => {
+  // As pages/map.astro leaves them (see lib/bootRequests.ts).
+  const pageStarted = (names: string[]) => {
+    const aborts: Record<string, ReturnType<typeof vi.fn>> = {};
+    const requests: Record<string, unknown> = {};
+    for (const name of names) {
+      aborts[name] = vi.fn();
+      requests[name] = {
+        url: `http://localhost:3001/${name}`,
+        response: new Promise(() => {}),
+        abort: aborts[name],
+      };
+    }
+    (window as unknown as { __searchlightBoot?: unknown }).__searchlightBoot = requests;
+    return aborts;
+  };
+  const left = () =>
+    Object.keys((window as unknown as { __searchlightBoot: object }).__searchlightBoot);
+  afterEach(() => {
+    delete (window as unknown as { __searchlightBoot?: unknown }).__searchlightBoot;
+  });
+
+  it("leaves the session's state to the load, and stops what it didn't use", async () => {
+    server = { a: session("a") };
+    const aborts = pageStarted(["cursor", "strokes", "revision"]);
+    let leftWhenRead: string[] = [];
+    vi.mocked(loadSessionContent).mockImplementation(async (id) => {
+      leftWhenRead = left();
+      return { strokes: [], questions: [], session: server[id], cursor: 0 };
+    });
+    await reload("a");
+
+    expect(leftWhenRead).toEqual(["cursor", "strokes", "revision"]);
+    expect(left()).toEqual([]);
+    expect(aborts.cursor).toHaveBeenCalled();
+    expect(aborts.revision).toHaveBeenCalled();
+  });
+
+  it("drops the session's state they read when edits queued here are sent first", async () => {
+    server = { a: session("a") };
+    // Queued by this account.
+    verifiedUserId.set(USER);
+    enqueueEvent({
+      sessionId: "a",
+      type: "zones.disabled",
+      clientUuid: "zones-disabled-z1",
+      clientCreatedAt: 0,
+      payloadJson: { disableZoneIds: ["z1"], enableZoneIds: [] },
+    });
+    const aborts = pageStarted(["cursor", "strokes", "questions", "sessionAgain", "revision"]);
+    let leftWhenSending: string[] | undefined;
+    vi.mocked(flushPendingEvents).mockImplementation(async () => {
+      leftWhenSending ??= left();
+    });
+    await reload("a");
+
+    expect(flushPendingEvents).toHaveBeenCalledWith("a");
+    expect(leftWhenSending).toEqual(["revision"]);
+    expect(aborts.cursor).toHaveBeenCalled();
+    expect(aborts.questions).toHaveBeenCalled();
+  });
+
+  it("are stopped on a board played offline, which waits for /me", async () => {
+    server = { a: session("a") };
+    keep(session("a"));
+    const aborts = pageStarted(["session", "cursor"]);
+    await reload("a", { offline: true });
+    expect(left()).toEqual([]);
+    expect(aborts.session).toHaveBeenCalled();
+  });
+
+  it("start the session's game while its state loads, and apply it once", async () => {
+    server = { a: session("a") };
+    let gameRequestedWhenRead = false;
+    vi.mocked(loadSessionContent).mockImplementation(async (id) => {
+      gameRequestedWhenRead = fetchMock.mock.calls.some(([url]) =>
+        String(url).includes("/games/game-1/revisions/rev-1?sessionId=a"),
+      );
+      return { strokes: [], questions: [], session: server[id], cursor: 0 };
+    });
+    await reload("a");
+
+    expect(gameRequestedWhenRead).toBe(true);
+    expect(switchToGame).toHaveBeenCalledExactlyOnceWith(
+      { id: "game-1" },
+      expect.objectContaining({
+        revisionId: "rev-1",
+        sessionId: "a",
+        definition: expect.any(Promise),
+      }),
+    );
+  });
+
+  it("load the revision the session is on now, if it moved since it was listed", async () => {
+    server = { a: session("a") };
+    vi.mocked(loadSessionContent).mockImplementation(async (id) => ({
+      strokes: [],
+      questions: [],
+      session: { ...server[id], gameRevisionId: "rev-2" },
+      cursor: 0,
+    }));
+    await reload("a");
+
+    const [, options] = vi.mocked(switchToGame).mock.calls[0];
+    expect(options).toMatchObject({ revisionId: "rev-2" });
+    expect(options.definition).toBeUndefined();
+  });
+});
+
 describe("a session load that fails", () => {
   // Only timers: the fake server answers on its own.
   const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

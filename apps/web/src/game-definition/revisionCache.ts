@@ -1,6 +1,7 @@
 import type { GameDefinition } from "@searchlight/shared";
 
 import { STORED_USER_KEY } from "@/lib/activeSession";
+import { takeBootRequest } from "@/lib/bootRequests";
 import { readStorage, removeStorage, writeStorage } from "@/lib/safeStorage";
 
 // The game revisions this browser loaded for its sessions, kept across
@@ -59,13 +60,18 @@ export async function readStoredRevision(
   gameId: string,
   revisionId: string,
 ): Promise<GameDefinition | undefined> {
-  const cache = await openCache();
-  if (!cache) return undefined;
   const key = revisionKey(gameId, revisionId);
+  // The page may have read it already, for the session it opens with (see
+  // lib/bootRequests.ts).
+  const early = takeBootRequest("keptRevision", key);
+  const cache = early ? null : await openCache();
+  if (!early && !cache) return undefined;
   try {
-    const response = await cache.match(key);
+    const response = await (early ? early.response : cache!.match(key));
     if (!response) return undefined;
-    const definition = (await response.json()) as unknown;
+    const definition = early?.parsed
+      ? (await early.parsed).value
+      : ((await response.json()) as unknown);
     if (!definition || typeof definition !== "object") {
       throw new Error("not a game definition");
     }
