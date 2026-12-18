@@ -9,6 +9,7 @@ import {
   type GoogleLook,
   googleLook,
   googleMapDrawn,
+  googleMapsProblem,
   googleMapTypeOf,
   googleStandingIn,
   HIDE_PLACES_STYLES,
@@ -207,8 +208,12 @@ export const GoogleBasemap = ({
         googleMutant.addTo(map);
         keepGoogleAttribution(googleMutant);
       })
-      // googleMapsProblem now says why, and the map falls back to CARTO.
-      .catch(() => {});
+      // googleMapsProblem says why, and the map falls back to CARTO.
+      // loadGoogleMapsApi sets it; GoogleMutant's code failing to load
+      // is tried again too, once back online.
+      .catch(() => {
+        if (mounted && !googleMapsProblem.get()) googleMapsProblem.set("load-failed");
+      });
     return () => {
       mounted = false;
       stopWaiting();
