@@ -14,8 +14,14 @@ import { ZonesLeftIndicator } from "@/components/ZonesLeftIndicator";
 import { PreferencesSync } from "@/components/PreferencesSync";
 import { SessionUpgradeBanner } from "@/components/SessionUpgradeBanner";
 import { QuestionConflicts } from "@/components/QuestionConflicts";
+import { startBootFetches } from "@/lib/bootFetch";
+
+// The first load's requests start from the <head>, before the page's
+// stylesheets and code (see lib/bootFetch.ts).
+const bootFetches = `(${startBootFetches})(${JSON.stringify(import.meta.env.PUBLIC_API_BASE)})`;
 ---
 <Layout className="bg-jetlag">
+    <script is:inline slot="head" set:html={bootFetches} />
     <!--
         Auth loading overlay — visible immediately (no JS required).
         AuthGuard removes it once /me responds 200, so map content

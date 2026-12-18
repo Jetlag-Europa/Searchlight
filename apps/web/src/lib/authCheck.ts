@@ -1,5 +1,7 @@
 import type { MeResponse } from "@searchlight/shared";
 
+import { takeBootFetch } from "@/lib/bootFetch";
+
 export type AuthCheckOutcome = "signed-in" | "signed-out" | "unreachable";
 
 /**
@@ -69,10 +71,11 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     let status: number | undefined;
     let data: MeResponse | undefined;
     try {
-      const res = await fetch(meUrl, {
-        credentials: "include",
-        signal: current.signal,
-      });
+      const res = await (takeBootFetch(meUrl, current.signal) ??
+        fetch(meUrl, {
+          credentials: "include",
+          signal: current.signal,
+        }));
       if (res.ok) data = (await res.json()) as MeResponse;
       status = res.status;
     } catch (err) {
