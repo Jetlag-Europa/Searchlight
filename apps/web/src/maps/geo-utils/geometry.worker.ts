@@ -1,5 +1,3 @@
-import esriConfig from "@arcgis/core/config.js";
-
 import {
   type BufferRequest,
   calculateBuffer,
@@ -17,11 +15,6 @@ import {
 } from "./regionOverlaps";
 import { createJobQueue, type WorkerJob } from "./workerQueue";
 import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
-
-// ArcGIS's assets (its projection engine WASM) come with the app, so geodesic
-// questions work offline: astro.config.mjs serves them, the service worker
-// precaches them. The operators load on demand, after this has run.
-esriConfig.assetsPath = __ARCGIS_ASSETS_PATH__;
 
 type GeometryRequest =
   | BoundaryTargetRequest

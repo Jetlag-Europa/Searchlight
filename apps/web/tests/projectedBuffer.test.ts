@@ -15,6 +15,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
 import { bufferDeviation } from "@/maps/geo-utils/bufferReach";
+import { densify } from "@/maps/geo-utils/geodesy";
 import { ringsToMultiPolygon } from "@/maps/geo-utils/polygonRings";
 import { regionLines } from "@/maps/questions/operators/geometry";
 
@@ -135,4 +136,45 @@ describe("buffers built in a local projection", () => {
     }
     expect(worstStray(buffer, toArcGIS(points), 10_000)).toBeLessThan(1);
   }, 60_000);
+
+  const LISBON = [-9.14, 38.72];
+  const MOSCOW = [37.62, 55.75];
+  const ROME = [12.5, 41.9];
+  const PARIS = [2.35, 48.86];
+  const BERLIN = [13.4, 52.52];
+
+  // Geodesics between the places, with a vertex every kilometre or two.
+  it.each([
+    ["a line", 6, turf.featureCollection([turf.lineString(densify([LISBON, MOSCOW], 2000))])],
+    [
+      "a polygon",
+      3,
+      turf.featureCollection([turf.polygon([densify([LISBON, MOSCOW, ROME, LISBON], 2000)])]),
+    ],
+    // Too far for any projection: circles around the vertices
+    ["a line", 200, turf.featureCollection([turf.lineString(densify([PARIS, BERLIN], 1000))])],
+  ])(
+    "buffers %s spread over a continent geodesically, at %d miles",
+    async (_, miles, geometry) => {
+      const meters = turf.convertLength(miles, "miles", "meters");
+      const deviation = turf.convertLength(bufferDeviation(miles, "miles"), "miles", "meters");
+      const buffer = await calculateBuffer({
+        kind: "radius",
+        geometry,
+        distance: miles,
+        unit: "miles",
+        maxDeviation: bufferDeviation(miles, "miles"),
+      });
+      expect(worstStray(buffer, toArcGIS(geometry), meters)).toBeLessThanOrEqual(deviation);
+      const geodesic = geodesicBuffer(geometry, miles);
+      const apart =
+        turf.area(turf.difference(turf.featureCollection([buffer, geodesic])) ?? turf.polygon([])) +
+        turf.area(turf.difference(turf.featureCollection([geodesic, buffer])) ?? turf.polygon([]));
+      const outline = turf.length(turf.polygonToLine(geodesic) as never, {
+        units: "meters",
+      });
+      expect(apart / outline).toBeLessThan(deviation);
+    },
+    120_000,
+  );
 });
