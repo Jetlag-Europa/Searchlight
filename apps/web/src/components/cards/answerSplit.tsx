@@ -16,7 +16,7 @@ import { createLatestTask } from "@/lib/latestTask";
 import { ruledOutZones } from "@/lib/stationNameLength";
 import { zoneScaleAfter } from "@/lib/zoneSize";
 import { type AnswerSplit, answerSplit, splitInputs } from "@/maps/answerSplit";
-import { filterZoneIndexes, SupersededError } from "@/maps/geo-utils/geometryClient";
+import { filterZonesInWorker, SupersededError } from "@/maps/geo-utils/geometryClient";
 
 import { useQuestionList } from "./boardData";
 
@@ -112,7 +112,7 @@ export const AnswerSplitPreview = ({
             answered.current,
             $ruledOut,
             boundary,
-            filterZoneIndexes,
+            filterZonesInWorker,
             isCurrent,
           );
         try {

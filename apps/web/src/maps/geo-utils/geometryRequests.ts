@@ -11,6 +11,7 @@ import {
 } from "./bufferGeometry";
 import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
 import { calculateBoundaryTarget, calculateClip, calculateUnion } from "./clipGeometry";
+import { calculateGameZoneFilter, type GameZoneFilterRequest } from "./hidingZones";
 import { calculateLineRegion, type LineRegionRequest } from "./lineVoronoi";
 import {
   findRegionOverlaps,
@@ -88,6 +89,7 @@ export type GeometryRequest =
   | ClipRequest
   | DistanceRequest
   | FilterZoneRequest
+  | GameZoneFilterRequest
   | LineRegionRequest
   | MapAreaRequest
   | RegionOverlapsRequest
@@ -104,6 +106,8 @@ export async function calculateGeometry(request: GeometryRequest): Promise<unkno
   switch (request.kind) {
     case "filterZone":
       return calculateFilterZoneIndexes(request.circles, request.regions);
+    case "filterGameZones":
+      return calculateGameZoneFilter(request);
     case "clip":
       return calculateClip(request);
     case "mapArea":

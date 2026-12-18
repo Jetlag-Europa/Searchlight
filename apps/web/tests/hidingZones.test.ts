@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
 import {
+  calculateFilterZoneIndexes,
+  filterZonesInWorker,
   hidingZoneCircles,
   sameZones,
   survivingHidingZones,
@@ -273,4 +275,39 @@ it("counts the zones once for the same regions, as the zone list and the cards a
     undefined,
   );
   expect(counts).toBe(2);
+});
+
+it("keeps the same zones when the worker draws them itself", async () => {
+  // A grid of stations, some in the district, some near its edge.
+  const stations = Array.from({ length: 48 }, (_, i) => ({
+    type: "Feature",
+    id: `s${i}`,
+    geometry: {
+      type: "Point",
+      coordinates: [10.1 + (i % 8) * 0.05, 50.1 + Math.floor(i / 8) * 0.05],
+    },
+    properties: { name: `S${i}`, ...(i % 3 ? {} : { tier: "tram" }) },
+  }));
+  const compiled = compileGameDefinition({
+    ...game,
+    hidingZones: {
+      ...game.hidingZones,
+      features: {
+        type: "FeatureCollection",
+        features: [...stations, ...(game.hidingZones as any).features.features],
+      },
+    },
+  } as unknown as GameDefinition);
+  const inDistrict = turf.featureCollection([turf.polygon(district.coordinates)]);
+  const around = turf.featureCollection([turf.circle([10.3, 50.3], 9, { units: "kilometers" })]);
+  for (const answered of [
+    [{ region: inDistrict }],
+    [{ region: inDistrict }, { region: around, zoneScale: 3 }],
+    [{ region: around, zoneScale: 0.5 }],
+  ]) {
+    const here = await survivingZoneIndexes(compiled, answered, calculateFilterZoneIndexes);
+    expect(here!.length).toBeGreaterThan(0);
+    expect(here!.length).toBeLessThan(stations.length);
+    expect(await survivingZoneIndexes(compiled, answered, filterZonesInWorker)).toEqual(here);
+  }
 });

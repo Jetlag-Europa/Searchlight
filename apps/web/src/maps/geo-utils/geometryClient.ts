@@ -1,9 +1,11 @@
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
+import { identityKey } from "./cacheKeys";
 import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
 import type * as GeometryRequests from "./geometryRequests";
 import type { GeometryRequest, MapArea, MapAreaRequest } from "./geometryRequests";
+import type { FilterZones, GameZoneFilterRequest } from "./hidingZones";
 import type { LineRegionRequest } from "./lineVoronoi";
 import type {
   RegionOverlaps,
@@ -186,6 +188,10 @@ export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
+export function requestGeometry(
+  request: GameZoneFilterRequest,
+  options?: RequestOptions,
+): Promise<number[]>;
 export function requestGeometry(request: MapAreaRequest): Promise<MapArea>;
 export async function requestGeometry(
   request: GeometryRequest,
@@ -215,3 +221,22 @@ export function filterZoneIndexes(
 ): Promise<number[]> {
   return requestGeometry({ kind: "filterZone", circles, regions });
 }
+
+/**
+ * Filters a game's zones in a geometry worker, which draws them itself. The
+ * same worker gets every game's zones, so it draws each zone once.
+ */
+export const filterZonesInWorker: FilterZones = {
+  filterZoneSet: ({ compiled, scale, indexes }, regions) =>
+    requestGeometry(
+      {
+        kind: "filterGameZones",
+        key: String(identityKey(compiled.hidingZones)),
+        zones: compiled.hidingZones.stations ?? [],
+        scale,
+        indexes: [...indexes],
+        regions,
+      },
+      { affinity: "zones" },
+    ),
+};

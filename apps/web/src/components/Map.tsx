@@ -22,6 +22,7 @@ import {
   animateMapMovements,
   autoZoom,
   baseTileLayer,
+  displayHidingZones,
   drawingQuestionKey,
   followMe,
   gameDefinitionReady,
@@ -62,7 +63,8 @@ import {
   hiderifyQuestions,
   mapArea,
 } from "@/maps";
-import { SupersededError } from "@/maps/geo-utils/geometryClient";
+import { filterZonesInWorker, SupersededError } from "@/maps/geo-utils/geometryClient";
+import { survivingZoneIndexes } from "@/maps/geo-utils/hidingZones";
 import {
   answerInput,
   type MapResult,
@@ -403,6 +405,12 @@ export const Map = ({ className }: { className?: string }) => {
         isCurrent,
       );
       if (!isCurrent()) return;
+      // The zone sidebar counts the zones these regions leave once they are
+      // published. Start that count now, alongside the map's area: the
+      // sidebar's request then shares it (survivingZoneIndexes).
+      if (compiled && displayHidingZones.get()) {
+        survivingZoneIndexes(compiled, perQuestionRegions, filterZonesInWorker).catch(() => {});
+      }
 
       const shown = standing();
       if (shown && sameResult(shown, perQuestionRegions, previewKey)) {
