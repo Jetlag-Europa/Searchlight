@@ -2,19 +2,24 @@ import * as turf from "@turf/turf";
 import type { GameDefinition } from "@searchlight/shared";
 import type { Feature, FeatureCollection, LineString, MultiPolygon, Point, Polygon } from "geojson";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type * as Voronoi from "@/maps/geo-utils/voronoi";
+import type * as SphericalVoronoi from "@/maps/geo-utils/sphericalVoronoi";
 
-vi.mock("@/maps/geo-utils/voronoi", async (importActual) => {
-  const actual = await importActual<typeof Voronoi>();
+vi.mock("@/maps/geo-utils/sphericalVoronoi", async (importActual) => {
+  const actual = await importActual<typeof SphericalVoronoi>();
   return {
     ...actual,
-    geoSpatialVoronoiSafe: vi.fn(actual.geoSpatialVoronoiSafe),
+    sphericalDiagram: vi.fn(actual.sphericalDiagram),
   };
 });
 
 import { compiledGameAtom, setActiveGameDefinition } from "@/game-definition/store";
-import { lineSampleStep } from "@/maps/geo-utils/lineVoronoi";
-import { geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
+import { calculateUnion } from "@/maps/geo-utils/clipGeometry";
+import {
+  calculateLineRegion,
+  calculateLineVoronoi,
+  lineSampleStep,
+} from "@/maps/geo-utils/lineVoronoi";
+import { sphericalDiagram } from "@/maps/geo-utils/sphericalVoronoi";
 import {
   determineMatchingGeometry,
   evaluateMatchingOperator,
@@ -179,10 +184,39 @@ describe("nearest-line partition", () => {
       }
     }
 
-    expect(geoSpatialVoronoiSafe).toHaveBeenCalledTimes(1);
+    expect(sphericalDiagram).toHaveBeenCalledTimes(1);
     // 8 lines of about 22 km at the 250 m maximum step, not the 3,000
     // samples per line that the crossing used to force.
-    const sites = vi.mocked(geoSpatialVoronoiSafe).mock.calls[0][0];
-    expect(sites.features.length).toBeLessThan(800);
+    const sites = vi.mocked(sphericalDiagram).mock.calls[0][0];
+    expect(sites.length).toBeLessThan(800);
+  });
+});
+
+describe("line regions drawn on demand", () => {
+  it("match the union of the whole partition's cells", () => {
+    const lines = Array.from({ length: 6 }, (_, index) => {
+      const angle = (2 * Math.PI * index) / 6;
+      return {
+        featureOrdinal: index % 4,
+        line: turf.lineString(
+          Array.from({ length: 12 }, (_, k) => [
+            4.35 + 0.01 * k * Math.cos(angle) + 0.002 * Math.sin(k),
+            50.85 + 0.01 * k * Math.sin(angle),
+          ]),
+        ),
+      };
+    });
+    const domain: [number, number, number, number] = [4.1, 50.7, 4.6, 51.0];
+    const cells = calculateLineVoronoi({ lines, domain });
+    for (let featureOrdinal = 0; featureOrdinal < 4; featureOrdinal++) {
+      const region = calculateLineRegion({
+        kind: "lineRegion",
+        key: "lines",
+        lines,
+        domain,
+        featureOrdinal,
+      });
+      expect(region).toEqual(calculateUnion({ kind: "union", regions: cells[featureOrdinal] }));
+    }
   });
 });

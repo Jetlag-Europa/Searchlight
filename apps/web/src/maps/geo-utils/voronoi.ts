@@ -207,7 +207,8 @@ export const geoSpatialVoronoiSafe = (
   const distinctPoints =
     sites.length === points.features.length ? points : turf.featureCollection(sites);
   try {
-    const spherical = geoSpatialVoronoi(distinctPoints, fallbackBbox);
+    // Merged points get a null geometry, which the filter below drops.
+    const spherical = geoSpatialVoronoi(points, fallbackBbox, distinct);
     // Every distinct site has a cell, with the site inside it.
     const cells = spherical.features.filter(
       (feature): feature is Feature<Polygon | MultiPolygon> => {
