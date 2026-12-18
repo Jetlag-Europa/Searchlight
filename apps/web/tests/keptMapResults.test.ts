@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { compiledGameAtom, setActiveGameDefinition } from "@/game-definition/store";
 import { STORED_USER_KEY } from "@/lib/activeSession";
 import { polyGeoJSON } from "@/lib/context";
-import { computePerQuestionRegions, eliminationMask } from "@/maps";
+import { computePerQuestionRegions, determinePlanningPolygons, eliminationMask } from "@/maps";
 import type * as GeoUtils from "@/maps/geo-utils";
 import { survivingZoneIndexes } from "@/maps/geo-utils/hidingZones";
 import { calculateFilterZoneIndexes } from "@/maps/geo-utils/zoneFilter";
@@ -50,10 +50,10 @@ function load() {
   return compiled;
 }
 
-const radar = (key: number, radius: number): any => ({
+const radar = (key: number, radius: number, drag = false): any => ({
   id: "radius",
   key,
-  data: { lat: 59.33, lng: 18.06, radius, unit: "kilometers", within: true, drag: false },
+  data: { lat: 59.33, lng: 18.06, radius, unit: "kilometers", within: true, drag },
 });
 
 async function draw() {
@@ -65,7 +65,8 @@ async function draw() {
   );
   const board = await eliminationMask(regions, compiled.playArea);
   const zones = await survivingZoneIndexes(compiled, regions, calculateFilterZoneIndexes);
-  return { regions, board, zones };
+  const outlines = await determinePlanningPolygons([radar(1, 5), radar(3, 2, true)], true);
+  return { regions, board, zones, outlines };
 }
 
 afterEach(() => setActiveGameDefinition(null));
@@ -73,9 +74,10 @@ afterEach(() => setActiveGameDefinition(null));
 describe("a reload", () => {
   it("draws the map from the results kept by the load before", async () => {
     const first = await draw();
-    expect(buffers).toBe(2);
-    // Regions, mask and zones, written once the page is quiet.
-    await vi.waitFor(() => expect(idb.stores.get("values")?.size).toBe(4), { timeout: 5000 });
+    expect(buffers).toBe(3);
+    expect(first.outlines[1]).toBeTruthy();
+    // Regions, mask, zones and the outline, written once the page is quiet.
+    await vi.waitFor(() => expect(idb.stores.get("values")?.size).toBe(5), { timeout: 5000 });
 
     buffers = 0;
     const second = await draw();

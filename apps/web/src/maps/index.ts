@@ -282,42 +282,80 @@ export async function hiderifyQuestions(questions: Question[]): Promise<void> {
   await inOrder(questions.map(hiderifyQuestion));
 }
 
+/** Whether a question has a planning outline now (see determinePlanningPolygon). */
+const outlined = (question: Question, planningModeEnabled: boolean) =>
+  question.data.enabled !== false &&
+  !isZoneSizeChange(question) &&
+  // Planning mode outlines unlocked questions; a waiting one is always outlined.
+  ((planningModeEnabled && !!question.data.drag) || isUnanswered(question)) &&
+  questionStatus(question) === "ready";
+
 export const determinePlanningPolygon = async (
   question: Question,
   planningModeEnabled: boolean,
 ) => {
-  if (question.data.enabled === false) return undefined;
-  if (isZoneSizeChange(question)) return undefined;
-  // Planning mode outlines unlocked questions; a waiting one is always outlined.
-  if ((planningModeEnabled && question.data.drag) || isUnanswered(question)) {
-    if (questionStatus(question) !== "ready") return undefined;
-    const compiled = compiledGameAtom.get()!;
-    const questionDef = resolveCompiledQuestion(question, compiled);
-    if (questionDef) {
-      if (question.id === "radius") {
-        return radiusPlanningPolygon(question.data);
-      }
-      if (question.id === "thermometer") {
-        return thermometerPlanningPolygon(question.data);
-      }
-      return determinePlanningPolygonCompiled(question, questionDef, compiled.datasets);
+  if (isZoneSizeChange(question) || !outlined(question, planningModeEnabled)) return undefined;
+  const compiled = compiledGameAtom.get()!;
+  const questionDef = resolveCompiledQuestion(question, compiled);
+  if (questionDef) {
+    if (question.id === "radius") {
+      return radiusPlanningPolygon(question.data);
     }
+    if (question.id === "thermometer") {
+      return thermometerPlanningPolygon(question.data);
+    }
+    return determinePlanningPolygonCompiled(question, questionDef, compiled.datasets);
+  }
 
-    // Player-drawn custom questions aren't in the game's question map.
-    switch (question.id) {
-      case "tentacles":
-        return tentaclesPlanningPolygon(question.data);
-      case "matching":
-        return matchingPlanningPolygon(question.data);
-      case "measuring":
-        return measuringPlanningPolygon(question.data);
-    }
+  // Player-drawn custom questions aren't in the game's question map.
+  switch (question.id) {
+    case "tentacles":
+      return tentaclesPlanningPolygon(question.data);
+    case "matching":
+      return matchingPlanningPolygon(question.data);
+    case "measuring":
+      return measuringPlanningPolygon(question.data);
   }
 };
 
-/** Every question's planning outline (see determinePlanningPolygon), side by side. */
-export const determinePlanningPolygons = (questions: Question[], planningModeEnabled: boolean) =>
-  inOrder(questions.map((question) => determinePlanningPolygon(question, planningModeEnabled)));
+/**
+ * Every question's planning outline (see determinePlanningPolygon), side by
+ * side. Outlines are kept on the device like the regions, from refreshes
+ * still current once they are all done (not every position of a drag).
+ */
+export async function determinePlanningPolygons(
+  questions: Question[],
+  planningModeEnabled: boolean,
+  isCurrent: () => boolean = () => true,
+) {
+  const revision = keptRevision(polyGeoJSON.get() ?? mapGeoJSON.get());
+  const keep = revision ? keeper() : undefined;
+  const keys = questions.map((question) =>
+    keep && outlined(question, planningModeEnabled)
+      ? resultKey("outline", revision, question.id, regionData(question))
+      : undefined,
+  );
+  const kept = await readResults(
+    keep,
+    keys.filter((key) => key !== undefined),
+  );
+  const outlines = await inOrder(
+    questions.map((question, index) =>
+      kept.has(keys[index]!)
+        ? Promise.resolve(
+            kept.get(keys[index]!) as Awaited<ReturnType<typeof determinePlanningPolygon>>,
+          )
+        : determinePlanningPolygon(question, planningModeEnabled),
+    ),
+  );
+  if (isCurrent()) {
+    outlines.forEach((outline, index) => {
+      const key = keys[index];
+      if (key && outline !== undefined && !kept.has(key)) keepResult(keep, key, outline);
+    });
+  }
+  return outlines;
+}
 
 /**
  * How far a point (the seeker's, unless given another) is from what a

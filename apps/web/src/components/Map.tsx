@@ -391,7 +391,7 @@ export const Map = ({ className }: { className?: string }) => {
       let outlines =
         standing()?.previewKey === previewKey
           ? undefined
-          : determinePlanningPolygons(snapshot, planning);
+          : determinePlanningPolygons(snapshot, planning, isCurrent);
       // Thrown, if it still matters, once the regions are done.
       outlines?.catch(() => {});
 
@@ -419,7 +419,7 @@ export const Map = ({ className }: { className?: string }) => {
       if (shown?.previewKey === previewKey) {
         previews = shown.previews;
       } else {
-        outlines ??= determinePlanningPolygons(snapshot, planning);
+        outlines ??= determinePlanningPolygons(snapshot, planning, isCurrent);
         const geometries = await outlines;
         if (!isCurrent()) return;
         for (const [index, question] of snapshot.entries()) {
