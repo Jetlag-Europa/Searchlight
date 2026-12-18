@@ -90,7 +90,7 @@ export async function endOfflineAccess(): Promise<void> {
   removeStorage("localStorage", STORED_USER_KEY);
   removeStorage("localStorage", VERIFIED_AT_KEY);
   offlineUserId.set(null);
-  await Promise.all([clearStoredRevisions(), clearStoredResults()]);
+  await Promise.all([clearStoredRevisions(), clearStoredResultsBriefly()]);
 }
 
 /** Logging out: forget the account, and the games and map results it kept here. */
@@ -101,5 +101,20 @@ export async function forgetAccount(): Promise<void> {
   removeStorage("localStorage", VERIFIED_AT_KEY);
   removeStorage("localStorage", PREVIOUS_USER_KEY);
   removeStorage("localStorage", LOGIN_STARTED_KEY);
-  await Promise.all([clearStoredRevisions(), clearStoredResults()]);
+  await Promise.all([clearStoredRevisions(), clearStoredResultsBriefly()]);
+}
+
+const CLEAR_RESULTS_WAIT_MS = 1500;
+
+/**
+ * Clears the kept map results, waiting no more than a moment: some Safari
+ * versions never answer opening IndexedDB, and logging out mustn't hang on
+ * it. What a clear that didn't finish leaves behind is never read: results
+ * are read only for the account that kept them.
+ */
+function clearStoredResultsBriefly(): Promise<void> {
+  return Promise.race([
+    clearStoredResults(),
+    new Promise<void>((resolve) => setTimeout(resolve, CLEAR_RESULTS_WAIT_MS)),
+  ]);
 }

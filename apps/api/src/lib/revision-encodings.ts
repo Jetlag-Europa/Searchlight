@@ -20,6 +20,10 @@ interface Encodings {
 
 // About 30 of the largest games (5 MB of JSON: 0.7 MB br + 1.4 MB gzip).
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
+// Revisions waiting to be compressed, each held as its JSON until its turn.
+// More than this waiting (many old revisions fetched at once) are left to
+// the plugin's per-request compression rather than piling up in memory.
+const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
 
 // Least recently served last.
 const cache = new Map<string, Encodings>();
@@ -104,6 +108,9 @@ export function sendPrecompressedRevision(
 export function precompressRevision(revisionId: string, checksum: string, json: string): void {
   const key = cacheKey(revisionId, checksum);
   if (cache.has(key) || queue.has(key)) return;
+  let queued = 0;
+  for (const waiting of queue.values()) queued += waiting.length;
+  if (queued + json.length > MAX_QUEUED_BYTES) return;
   queue.set(key, json);
   compressing ??= compressQueued();
 }

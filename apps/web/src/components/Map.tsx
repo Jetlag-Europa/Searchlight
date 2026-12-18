@@ -327,8 +327,10 @@ export const Map = ({ className }: { className?: string }) => {
     if (!map) return;
 
     const sourceQuestions = questions.get();
+    // Cleared once this refresh has drawn, not now: the refresh starts as
+    // the questions change, and one made obsolete by another change in the
+    // same moment must leave the drag to the refresh that draws.
     const dragged = markerDragged.get();
-    markerDragged.set(false);
     const planning = planningModeEnabled.get();
     const compiled = compiledGameAtom.get();
     const hider = hiderMode.get();
@@ -436,6 +438,7 @@ export const Map = ({ className }: { className?: string }) => {
 
       const shown = standing();
       if (shown && sameResult(shown, perQuestionRegions, previewKey)) {
+        markerDragged.set(false);
         answerCards();
         hidingZoneScale.set(zoneScaleAfter(snapshot));
         return;
@@ -483,6 +486,7 @@ export const Map = ({ className }: { className?: string }) => {
           else layer.addTo(map);
         }
         shown.elimination.bringToFront();
+        markerDragged.set(false);
         answerCards();
         hidingZoneScale.set(zoneScaleAfter(snapshot));
         shownRef.current = { ...shown, previewKey, previews };
@@ -507,6 +511,7 @@ export const Map = ({ className }: { className?: string }) => {
       for (const { layer } of previews) layer.addTo(map);
       elimination.addTo(map);
       renderedGameIdRef.current = activeGameId;
+      markerDragged.set(false);
       answerCards();
       hidingZoneScale.set(zoneScaleAfter(snapshot));
       perQuestionMapData.set(perQuestionRegions);

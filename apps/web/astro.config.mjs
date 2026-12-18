@@ -107,7 +107,8 @@ function bootBoards() {
             if (!href.startsWith(base)) continue;
             const css = await readFile(`${root}/${href.slice(base.length)}`, "utf8");
             if (css.includes("</style")) continue;
-            html = html.replace(link, `<style>${css}</style>`);
+            // A function, so a `$` in the CSS isn't read as a replacement pattern.
+            html = html.replace(link, () => `<style>${css}</style>`);
           }
           const links = [...modules]
             .map((fileName) => `<link rel="modulepreload" href="${base}${fileName}">`)

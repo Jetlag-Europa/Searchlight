@@ -349,7 +349,8 @@ it("tests a changed question's region only against the zones the others leave", 
   tested = 0;
   const moved = await survivingZoneIndexes(compiled, [{ region: a }, { region: c }], counting);
   expect(moved).toEqual(await full([{ region: a }, { region: c }]));
-  expect(tested).toBe(first.length === 0 ? 0 : (await full([{ region: a }])).length);
+  expect(first!.length).toBeGreaterThan(0);
+  expect(tested).toBe((await full([{ region: a }]))!.length);
   expect(tested).toBeLessThan(testedFirst);
 
   // Nothing changed: nothing is tested.

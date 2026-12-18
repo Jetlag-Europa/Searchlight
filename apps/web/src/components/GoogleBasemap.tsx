@@ -9,6 +9,7 @@ import {
   type GoogleLook,
   googleLook,
   googleMapDrawn,
+  googleMapsProblem,
   googleMapTypeOf,
   googleStandingIn,
   HIDE_PLACES_STYLES,
@@ -185,7 +186,15 @@ export const GoogleBasemap = ({
     let stopWaiting = () => {};
     googleStandingIn.set(true);
     // GoogleMutant only for a map that shows Google, with Google's API.
-    Promise.all([loadGoogleMapsApi(), import("leaflet.gridlayer.googlemutant")])
+    Promise.all([
+      loadGoogleMapsApi(),
+      // Its chunk can fail to load too (a page left open across a deploy):
+      // say so, as for the API, instead of keeping CARTO without a word.
+      import("leaflet.gridlayer.googlemutant").catch((error) => {
+        if (!googleMapsProblem.get()) googleMapsProblem.set("load-failed");
+        throw error;
+      }),
+    ])
       .then(() => {
         if (!mounted) return;
         const googleMutant = googleLayer() as any;

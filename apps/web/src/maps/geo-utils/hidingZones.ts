@@ -5,7 +5,7 @@ import type { CompiledGame, CompiledHidingZone } from "@/game-definition/compile
 import type { StationCircle, StationPlace } from "@/maps/api";
 import { keptOr, resultName, survivorsKey } from "@/maps/resultStore";
 
-import { filterZoneIndexes } from "./geometryClient";
+import { filterZoneIndexes, filterZonesInWorker } from "./geometryClient";
 import { calculateFilterZoneIndexes } from "./zoneFilter";
 
 /** A zone's id, as the zone list and the disabled zones know it. */
@@ -261,7 +261,7 @@ const survivors: {
 
 /**
  * What a count is kept on the device under (see maps/resultStore.ts), if
- * every region and the game have a key, and it is the geometry worker's.
+ * every region and the game have a key, and the geometry workers count it.
  */
 function keptSurvivorsKey(
   compiled: object,
@@ -269,7 +269,8 @@ function keptSurvivorsKey(
   filterZones: FilterZones,
 ): string | undefined {
   const revision = resultName(compiled);
-  if (filterZones !== filterZoneIndexes || revision === undefined) return undefined;
+  const workers = filterZones === filterZoneIndexes || filterZones === filterZonesInWorker;
+  if (!workers || revision === undefined) return undefined;
   return survivorsKey(
     revision,
     answered.map(({ region, zoneScale = 1 }) => ({ key: resultName(region), zoneScale })),

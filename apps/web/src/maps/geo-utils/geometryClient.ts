@@ -141,6 +141,14 @@ function settled(pooled: PooledWorker, id: number, task: Task) {
  * busy: a worker is started when every running one is busy.
  */
 function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
+  const chosen = chooseWorker(supersede, affinity);
+  // Recorded whichever way it was chosen: the request that next asks for
+  // the same affinity (a clip to a buffer this worker keeps) goes there.
+  if (affinity !== undefined) setBounded(affinities, affinity, chosen, LAST_FOR_KEYS);
+  return chosen;
+}
+
+function chooseWorker(supersede?: string, affinity?: string): PooledWorker {
   if (supersede !== undefined) {
     const sharing = pool.find((pooled) => pooled?.keys.has(supersede));
     if (sharing) return sharing;
@@ -159,7 +167,6 @@ function workerFor({ supersede, affinity }: RequestOptions = {}): PooledWorker {
     const free = pool.indexOf(undefined);
     if (free >= 0) best = startWorker(free);
   }
-  if (affinity !== undefined) affinities.set(affinity, best!);
   return best!;
 }
 
