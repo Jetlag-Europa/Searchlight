@@ -144,6 +144,9 @@ export default defineConfig({
   ],
   vite: {
     plugins: [leafletDrawSideEffectImport],
+    // Names this build: results the map keeps on the device were worked out
+    // by one build's code, and another's don't read them (maps/resultStore.ts).
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
     // The dev server pre-bundles react-leaflet-draw, outside Vite's plugins.
     optimizeDeps: {
       rolldownOptions: { plugins: [leafletDrawSideEffectImport] },

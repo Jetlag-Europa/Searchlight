@@ -3,6 +3,9 @@ import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson"
 
 import type { CompiledGame, CompiledHidingZone } from "@/game-definition/compile";
 import type { StationCircle, StationPlace } from "@/maps/api";
+import { keptOr, resultName, survivorsKey } from "@/maps/resultStore";
+
+import { filterZoneIndexes } from "./geometryClient";
 
 /** A zone's id, as the zone list and the disabled zones know it. */
 export const zoneId = (zone: Pick<CompiledHidingZone, "id" | "coordinates">) => {
@@ -153,7 +156,9 @@ export async function survivingZoneIndexes(
       compiled,
       filterZones,
       answered: answered.map(({ region, zoneScale = 1 }) => ({ region, zoneScale })),
-      surviving: countSurvivors(compiled, answered, filterZones, known),
+      surviving: keptOr(keptSurvivorsKey(compiled, answered, filterZones), () =>
+        countSurvivors(compiled, answered, filterZones, known),
+      ),
     };
     const entry = shared;
     survivors.unshift(entry);
@@ -175,6 +180,23 @@ const survivors: {
   answered: { region: unknown; zoneScale: number }[];
   surviving: Promise<number[]>;
 }[] = [];
+
+/**
+ * What a count is kept on the device under (see maps/resultStore.ts), if
+ * every region and the game have a key, and it is the geometry worker's.
+ */
+function keptSurvivorsKey(
+  compiled: object,
+  answered: readonly AnsweredRegion[],
+  filterZones: FilterZones,
+): string | undefined {
+  const revision = resultName(compiled);
+  if (filterZones !== filterZoneIndexes || revision === undefined) return undefined;
+  return survivorsKey(
+    revision,
+    answered.map(({ region, zoneScale = 1 }) => ({ key: resultName(region), zoneScale })),
+  );
+}
 
 async function countSurvivors(
   compiled: Pick<CompiledGame, "hidingZones">,

@@ -4,7 +4,6 @@ import "leaflet-contextmenu";
 
 import { useStore } from "@nanostores/react";
 import * as turf from "@turf/turf";
-import type { FeatureCollection, Polygon } from "geojson";
 import * as L from "leaflet";
 import { Fragment, useEffect, useMemo, useRef } from "react";
 import { MapContainer, ScaleControl, TileLayer } from "react-leaflet";
@@ -61,9 +60,9 @@ import {
   determinePlanningPolygons,
   hiderifyQuestions,
   intersectRegions,
+  maskOutside,
 } from "@/maps";
-import { BLANK_GEOJSON } from "@/maps/api";
-import { requestGeometry, SupersededError } from "@/maps/geo-utils/geometryClient";
+import { SupersededError } from "@/maps/geo-utils/geometryClient";
 import {
   answerInput,
   type MapResult,
@@ -447,12 +446,7 @@ export const Map = ({ className }: { className?: string }) => {
       // Mask the remaining area off the main thread (same result as
       // holedMask) and keep the unmasked area for auto-zoom.
       const remaining = mapGeoData!;
-      const mask = await requestGeometry({
-        kind: "clip",
-        mapData: BLANK_GEOJSON as FeatureCollection<Polygon>,
-        modifications: remaining,
-        within: false,
-      });
+      const mask = await maskOutside(remaining);
       if (!isCurrent()) return;
       mapGeoData = {
         type: "FeatureCollection",

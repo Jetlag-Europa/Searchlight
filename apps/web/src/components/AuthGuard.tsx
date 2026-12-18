@@ -18,6 +18,7 @@ import {
   playOfflineWhileUnreachable,
   rememberUser,
 } from "@/lib/offlineAccess";
+import { clearStoredResults } from "@/maps/resultStore";
 
 import { StatusChip } from "./StatusChip";
 import { UserChip } from "./UserChip";
@@ -87,6 +88,7 @@ export function AuthGuard() {
             clearActiveSession();
             forgetGameViews();
             void clearStoredRevisions();
+            void clearStoredResults();
           }
           rememberUser(data.user.discordId);
           // Verified before the offline player is dropped, so the
