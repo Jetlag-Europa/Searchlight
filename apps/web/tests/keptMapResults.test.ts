@@ -27,6 +27,7 @@ vi.mock("@/game-definition/store", async (importActual) => ({
   revisionOf: () => '["stockholm","rev-1"]',
 }));
 let buffers = 0;
+let crashes = 0;
 vi.mock("@/maps/geo-utils", async (importActual) => {
   const actual = await importActual<typeof GeoUtils>();
   return {
@@ -35,6 +36,10 @@ vi.mock("@/maps/geo-utils", async (importActual) => {
       buffers++;
       return actual.arcBuffer(...args);
     },
+    arcBufferToPoint: (...args: Parameters<typeof actual.arcBufferToPoint>) =>
+      crashes-- > 0
+        ? Promise.reject(new actual.GeometryWorkerError("crashed"))
+        : actual.arcBufferToPoint(...args),
   };
 });
 
@@ -83,5 +88,35 @@ describe("a reload", () => {
     const second = await draw();
     expect(buffers).toBe(0);
     expect(second).toEqual(first);
+  });
+
+  it("doesn't keep an outline that failed", async () => {
+    load();
+    const drawn: any = {
+      id: "measuring",
+      key: 4,
+      data: {
+        type: "custom-measure",
+        lat: 59.33,
+        lng: 18.06,
+        geo: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: { type: "Point", coordinates: [18.1, 59.34] },
+            },
+          ],
+        },
+        hiderCloser: true,
+        drag: true,
+      },
+    };
+    crashes = 1;
+    expect((await determinePlanningPolygons([drawn], true))[0]).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    load();
+    expect((await determinePlanningPolygons([drawn], true))[0]).toBeTruthy();
   });
 });
