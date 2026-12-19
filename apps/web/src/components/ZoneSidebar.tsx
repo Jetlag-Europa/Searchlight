@@ -143,6 +143,8 @@ const ZoneSidebarContent = () => {
   // Disabled by hand, or by a station name length answer.
   const $ruledOut = useStore(ruledOutZones);
   const $ruledOutByName = useStore(zonesRuledOutByName);
+  const disabledStationSet = useMemo(() => new Set($disabledStations), [$disabledStations]);
+  const ruledOutSet = useMemo(() => new Set($ruledOut), [$ruledOut]);
   // The list shows the live zones first, then the disabled ones, each by
   // name. Sorted only when the zones are worked out again or an answer rules
   // zones out by name: a zone tapped to disable stays under the finger, so
@@ -562,7 +564,7 @@ const ZoneSidebarContent = () => {
                   disabled={
                     $isLoading ||
                     !stations.some((station) =>
-                      $disabledStations.includes(station.properties.properties.id),
+                      disabledStationSet.has(station.properties.properties.id),
                     )
                   }
                 >
@@ -599,7 +601,7 @@ const ZoneSidebarContent = () => {
                           key={station.properties.properties.id}
                           data-station-id={station.properties.properties.id}
                           className={cn(
-                            $ruledOut.includes(station.properties.properties.id) && "line-through",
+                            ruledOutSet.has(station.properties.properties.id) && "line-through",
                           )}
                           onSelect={async () => {
                             if (!map) return;

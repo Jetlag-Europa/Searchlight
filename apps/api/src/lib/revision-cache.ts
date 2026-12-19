@@ -1,6 +1,7 @@
 import { promisify } from "node:util";
 import zlib from "node:zlib";
-import type { FastifyRequest } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import prisma from "./prisma.js";
 
 const brotli = promisify(zlib.brotliCompress);
 
@@ -56,4 +57,58 @@ function acceptsBrotli(req: FastifyRequest): boolean {
       .map((s) => s.trim());
     return name === "br" && !params.some((p) => /^q=0(\.0*)?$/.test(p));
   });
+}
+
+// A proxy that compresses or recompresses responses weakens ETags (W/"..."),
+// and If-None-Match may list several tags.
+export function matchesETag(ifNoneMatch: string | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  return ifNoneMatch.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
+}
+
+async function loadDefinition(revisionId: string): Promise<unknown> {
+  const rev = await prisma.gameRevision.findUnique({
+    where: { id: revisionId },
+    select: { definition: true },
+  });
+  return rev?.definition;
+}
+
+/**
+ * Serves a game revision JSON response using the shared Brotli-11
+ * `revisionCache` and strong ETag revalidation (handling proxy-weakened ETags).
+ */
+export async function sendRevisionResponse(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  rev: { id: string; checksum: string },
+  options: {
+    notFoundError?: string;
+    headers?: Record<string, string>;
+  } = {},
+): Promise<FastifyReply> {
+  const { notFoundError = "Revision not found", headers = {} } = options;
+  const etag = `"${rev.checksum}"`;
+  if (matchesETag(req.headers["if-none-match"], etag)) {
+    return reply.headers(headers).header("ETag", etag).status(304).send();
+  }
+
+  let body: Buffer | string | undefined = revisionCache.get(req, rev.id);
+  if (body) {
+    const vary = reply.getHeader("Vary");
+    void reply
+      .header("Content-Encoding", "br")
+      .header("Vary", vary ? `${String(vary)}, accept-encoding` : "accept-encoding");
+  } else {
+    const definition = await loadDefinition(rev.id);
+    if (!definition) return reply.status(404).send({ error: notFoundError });
+    body = JSON.stringify(definition);
+    revisionCache.add(rev.id, body);
+  }
+
+  return reply
+    .headers(headers)
+    .header("Content-Type", "application/json; charset=utf-8")
+    .header("ETag", etag)
+    .send(body);
 }

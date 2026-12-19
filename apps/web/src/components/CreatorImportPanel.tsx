@@ -15,7 +15,7 @@ import {
   type ImportedStations,
   mergeImportedByName,
   type ParsedImportFile,
-  parseImportedFileText,
+  parseImportedFile,
   splitFeaturesByField,
   suggestSingularLayerName,
   sumFeatureVertices,
@@ -127,16 +127,14 @@ export function CreatorImportPanel({
       setError("File is too large (50 MB limit).");
       return;
     }
-    let text: string;
+    let result: ParsedImportFile;
     try {
-      text = await file.text();
+      result = await parseImportedFile(file);
     } catch {
       if (fileReadSeqRef.current !== reqSeq) return;
       setError("Could not read file.");
       return;
     }
-    if (fileReadSeqRef.current !== reqSeq) return;
-    const result = parseImportedFileText(file.name, text);
     if (fileReadSeqRef.current !== reqSeq) return;
     if (!result.ok) {
       setParsed(null);
@@ -330,7 +328,8 @@ export function CreatorImportPanel({
       >
         <Upload className="h-5 w-5 text-muted-foreground" />
         <p className="text-xs font-medium">
-          Import <code className="rounded bg-muted px-1">.kml</code> (Google My Maps),{" "}
+          Import <code className="rounded bg-muted px-1">.kml</code> /{" "}
+          <code className="rounded bg-muted px-1">.kmz</code> (Google My Maps),{" "}
           <code className="rounded bg-muted px-1">.geojson</code>,{" "}
           <code className="rounded bg-muted px-1">.csv</code>, or{" "}
           <code className="rounded bg-muted px-1">.game.json</code>
@@ -347,7 +346,7 @@ export function CreatorImportPanel({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".kml,.geojson,.json,.csv,.tsv,application/json,text/csv,application/vnd.google-earth.kml+xml"
+          accept=".kml,.kmz,.geojson,.json,.csv,.tsv,application/json,text/csv,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz"
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];
