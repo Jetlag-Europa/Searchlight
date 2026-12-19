@@ -11,6 +11,7 @@ interface BootFetch {
   url: string;
   response: Promise<Response>;
   controller: AbortController;
+  denied?: boolean;
 }
 
 interface BootFetches {
@@ -33,9 +34,10 @@ declare global {
 export function startBootFetches(apiBase: string): void {
   const fetches: BootFetch[] = [];
   const dropped: string[] = [];
-  const drop = (prefix: string) => {
+  const drop = (prefix: string, expiring = false) => {
     dropped.push(prefix);
     for (let i = fetches.length - 1; i >= 0; i--) {
+      if (expiring && fetches[i].denied) continue;
       if (fetches[i].url.startsWith(prefix)) fetches.splice(i, 1)[0].controller.abort();
     }
   };
@@ -48,12 +50,16 @@ export function startBootFetches(apiBase: string): void {
       response: fetch(url, { credentials: "include", signal: controller.signal }),
       controller,
     };
-    // One that failed isn't taken: whoever would take it asks again.
+    // Retry transient failures. Keep login and access denials for the normal
+    // handlers: a retry could go offline and restore a board already denied.
     const forget = () => {
       const index = fetches.indexOf(entry);
       if (index >= 0) fetches.splice(index, 1);
     };
-    entry.response.then((res) => res.ok || forget(), forget);
+    entry.response.then((res) => {
+      if ([401, 403, 404].includes(res.status)) entry.denied = true;
+      else if (!res.ok) forget();
+    }, forget);
     fetches.push(entry);
     return entry.response;
   };
@@ -64,8 +70,8 @@ export function startBootFetches(apiBase: string): void {
       return null;
     }
   };
-  // Requests nobody took by then are for a load that went another way.
-  setTimeout(() => drop(""), 60_000);
+  // Expire speculative data, but a slow page still needs to see a denial.
+  setTimeout(() => drop("", true), 60_000);
 
   start(`${apiBase}/me`);
   // The session SessionManager opens first (its mount effect), picked as

@@ -156,6 +156,55 @@ describe("the map page's first requests", () => {
     expect(takeBootFetch(`${API}/sessions/s1/strokes`)).toBeUndefined();
   });
 
+  test("honor a completed /me 401 even if the network then goes offline", async () => {
+    mockFetch
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockRejectedValue(new TypeError("Offline"));
+    bootAsThePageDoes();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const handlers = { signedIn: vi.fn(), signedOut: vi.fn(), unreachable: vi.fn() };
+    const stop = watchAuth(`${API}/me`, handlers);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(handlers.signedOut).toHaveBeenCalledOnce();
+      expect(handlers.unreachable).not.toHaveBeenCalled();
+      expect(mockFetch).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
+  test("retain a login denial through the boot timeout until explicitly dropped", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      bootAsThePageDoes();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await takeBootFetch(`${API}/me`))?.status).toBe(401);
+      mockFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      bootAsThePageDoes();
+      await vi.advanceTimersByTimeAsync(60_000);
+      dropBootFetches();
+      expect(takeBootFetch(`${API}/me`)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([403, 404])("pass a session denial (%i) on to the session probe", async (status) => {
+    session.set("taibled-active-session", "s1");
+    mockFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ statusCode: status, message: "Session not found" }), {
+          status,
+        }),
+    );
+    bootAsThePageDoes();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    mockFetch.mockRejectedValue(new TypeError("Offline"));
+    expect(await fetchSessionDetails("s1")).toEqual({ kind: "unavailable", status });
+  });
+
   test("aren't taken once they failed", async () => {
     session.set("taibled-active-session", "s1");
     mockFetch.mockImplementation(async (url: string) => {
