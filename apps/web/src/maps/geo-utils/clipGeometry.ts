@@ -1,7 +1,7 @@
 import * as turf from "@turf/turf";
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
-import { polygonDifference, polygonIntersect, polygonUnion } from "./polygonOps";
+import { clipDrawnZones, polygonDifference, polygonIntersect, polygonUnion } from "./polygonOps";
 
 type Region = Feature<Polygon | MultiPolygon>;
 
@@ -10,6 +10,8 @@ export interface ClipRequest {
   mapData: FeatureCollection<Polygon | MultiPolygon>;
   modifications: FeatureCollection<Polygon | MultiPolygon> | Region;
   within: boolean;
+  /** Player-drawn rings can self-intersect and overlap each other. */
+  drawn?: boolean;
 }
 
 export interface UnionRequest {
@@ -67,11 +69,21 @@ export function calculateUnion({ regions }: UnionRequest): Region | null {
   return polygonUnion(regions);
 }
 
-export function calculateClip({ mapData, modifications, within }: ClipRequest): Region | null {
+export function calculateClip({
+  mapData,
+  modifications,
+  within,
+  drawn,
+}: ClipRequest): Region | null {
   if (!mapData.features.length) return null;
   const base = mapData.features.length === 1 ? mapData.features[0] : polygonUnion(mapData.features);
   if (!base) return null;
   let constraint: Region | null;
+  if (drawn) {
+    const zones =
+      modifications.type === "FeatureCollection" ? modifications.features : [modifications];
+    return clipDrawnZones(base, zones, within);
+  }
   if (modifications.type === "FeatureCollection") {
     if (!modifications.features.length) return within ? null : base;
     constraint =

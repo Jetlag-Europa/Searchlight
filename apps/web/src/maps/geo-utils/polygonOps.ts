@@ -77,6 +77,10 @@ const snap = (value: number) => Math.round(value * SCALE) / SCALE;
  * and holes cut out.
  */
 function toPaths(input: RegionInput): PathsD {
+  return regionPaths(input, false);
+}
+
+function regionPaths(input: RegionInput, drawn: boolean): PathsD {
   const geometry = input.type === "Feature" ? input.geometry : input;
   const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
   const paths: PathsD = [];
@@ -90,8 +94,8 @@ function toPaths(input: RegionInput): PathsD {
       });
       const area = signedArea(path);
       if (path.length < 3) return;
-      if (area === 0) {
-        // A drawn bow tie can have equal, oppositely wound lobes. Resolve
+      if (drawn || area === 0) {
+        // A drawn bow tie can have oppositely wound lobes. Resolve
         // them before combining rings so neither cancels another polygon.
         for (const part of unionD([path], FillRule.NonZero, PRECISION)) {
           paths.push(index === 0 ? part : part.reverse());
@@ -140,4 +144,13 @@ export function polygonDifference([first, ...rest]: readonly RegionInput[]): Reg
 /** The area any region covers, like turf.union: null when there is none. */
 export function polygonUnion(regions: readonly RegionInput[]): Region | null {
   return run(ClipType.Union, regions.flatMap(toPaths), null);
+}
+
+/** Resolve each player-drawn ring separately before clipping against all of them. */
+export function clipDrawnZones(base: Region, zones: Region[], within: boolean): Region | null {
+  return run(
+    within ? ClipType.Intersection : ClipType.Difference,
+    toPaths(base),
+    zones.flatMap((zone) => regionPaths(zone, true)),
+  );
 }
