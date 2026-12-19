@@ -1,77 +1,25 @@
-import type { QuestionChange, QuestionHistoryEntry } from "@searchlight/shared";
+import type { QuestionChange } from "@searchlight/shared";
 import { describe, expect, it } from "vitest";
 
 import { historyLines } from "@/lib/historyLines";
 
-// The next double up: a key saved one ulp off by an older client.
-const nextUp = (x: number) => {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, x);
-  view.setBigUint64(0, view.getBigUint64(0) + 1n);
-  return view.getFloat64(0);
-};
+import { added, changed, nextUp, removed, save as entry, T0, texts } from "./helpers/W6-history";
 
 const K1 = 0.12345678901234566;
 const K2 = 0.7654321098765432;
 const K3 = 0.3141592653589793;
-
-const T0 = Date.parse("2026-11-02T14:00:00Z");
-let sequence = 0;
-const entry = (
-  changes: QuestionChange[],
-  extra: Partial<QuestionHistoryEntry> & { seconds?: number } = {},
-): QuestionHistoryEntry => {
-  const { seconds = 0, ...rest } = extra;
-  return {
-    sequence: ++sequence,
-    userId: "u1",
-    displayName: "Sam",
-    at: new Date(T0 + seconds * 1000).toISOString(),
-    changes,
-    ...rest,
-  };
+const line = (change: QuestionChange) => texts([entry([change])])[0];
+const radius = (from: number, to: number) => changed(K1, { radius: from }, { radius: to });
+const drag = (from: boolean, seconds: number) =>
+  entry([changed(K1, { drag: from }, { drag: !from })], { seconds });
+const location = {
+  type: "Feature",
+  geometry: { type: "Point", coordinates: [4, 52] },
+  properties: { name: "Rijksmuseum" },
 };
 
-const added = (key: number, typeIndex = 1, id = "radius"): QuestionChange => ({
-  kind: "added",
-  key,
-  id,
-  index: typeIndex - 1,
-  typeIndex,
-  after: {},
-});
-const removed = (key: number, typeIndex = 1): QuestionChange => ({
-  kind: "removed",
-  key,
-  id: "radius",
-  index: typeIndex - 1,
-  typeIndex,
-  question: { id: "radius", key, data: { lat: 1, lng: 2 } },
-});
-const changed = (
-  key: number,
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  id = "radius",
-  typeIndex = 1,
-): QuestionChange => ({
-  kind: "changed",
-  key,
-  id,
-  index: typeIndex - 1,
-  typeIndex,
-  fields: [...new Set([...Object.keys(before), ...Object.keys(after)])],
-  before,
-  after,
-});
-
-const texts = (
-  entries: QuestionHistoryEntry[],
-  options: Partial<Parameters<typeof historyLines>[1]> = {},
-) => historyLines(entries, options).map((line) => `${line.who} ${line.text}`);
-
 describe("question history lines", () => {
-  it("says who added a question, newest first", () => {
+  it("says who added a question, newest first, You for the reader's own", () => {
     const lines = historyLines(
       [entry([added(K1)]), entry([added(K2, 2)], { userId: "u2", displayName: "Alex" })],
       {},
@@ -81,46 +29,32 @@ describe("question history lines", () => {
       "Sam added Radius 1",
     ]);
     expect(lines[0].at).toBe(new Date(T0).toISOString());
-  });
-
-  it("says You for the reader's own changes", () => {
     expect(texts([entry([added(K1)])], { selfId: "u1" })).toEqual(["You added Radius 1"]);
     expect(texts([entry([added(K1)])], { selfId: "u2" })).toEqual(["Sam added Radius 1"]);
   });
 
-  it("makes one line of a save that adds 3 or more questions", () => {
-    const lines = historyLines([entry([added(K1), added(K2, 2), added(K3, 1, "matching")])], {});
-    expect(lines).toHaveLength(1);
-    expect(lines[0].text).toBe("added 3 questions");
-    expect(lines[0].items?.map((i) => i.label)).toEqual(["Radius 1", "Radius 2", "Matching 1"]);
+  it("makes one line of a save that adds or deletes 3 or more questions", () => {
+    const [many] = historyLines([entry([added(K1), added(K2, 2), added(K3, 1, "matching")])], {});
+    expect(many.text).toBe("added 3 questions");
+    expect(many.items?.map((i) => i.label)).toEqual(["Radius 1", "Radius 2", "Matching 1"]);
     expect(texts([entry([added(K1), added(K2, 2)])])).toEqual([
       "Sam added Radius 1",
       "Sam added Radius 2",
     ]);
+    const lines = historyLines([entry([removed(K1), removed(K2, 2), removed(K3, 3)])], {});
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text).toBe("deleted 3 questions");
+    expect(lines[0].removed).toHaveLength(3);
+    expect(lines[0].items?.every((item) => item.removed)).toBe(true);
   });
 
   it("offers a deleted question back, with the order it was deleted from", () => {
-    const [line] = historyLines([entry([removed(K2, 2)], { order: [K1, K2] })], {});
-    expect(line.text).toBe("deleted Radius 2");
-    expect(line.removed).toEqual([
-      {
-        key: K2,
-        index: 1,
-        label: "Radius 2",
-        question: removed(K2).question,
-        order: [K1, K2],
-      },
+    const [deleted] = historyLines([entry([removed(K2, 2)], { order: [K1, K2] })], {});
+    expect(deleted.text).toBe("deleted Radius 2");
+    expect(deleted.removed).toEqual([
+      { key: K2, index: 1, label: "Radius 2", question: removed(K2).question, order: [K1, K2] },
     ]);
-  });
-
-  it("groups a delete of 3 or more, each restorable", () => {
-    const [line] = historyLines([entry([removed(K1), removed(K2, 2), removed(K3, 3)])], {});
-    expect(line.text).toBe("deleted 3 questions");
-    expect(line.removed).toHaveLength(3);
-    expect(line.items?.every((item) => item.removed)).toBe(true);
-  });
-
-  it("says restored when a deleted question comes back", () => {
+    // It says restored when it comes back.
     expect(texts([entry([added(K1)]), entry([removed(K1)]), entry([added(nextUp(K1))])])).toEqual([
       "Sam restored Radius 1",
       "Sam deleted Radius 1",
@@ -129,20 +63,19 @@ describe("question history lines", () => {
   });
 
   it("uses the cards' words for answers, as the conflict window does", () => {
-    const location = {
-      type: "Feature",
-      geometry: { type: "Point", coordinates: [4, 52] },
-      properties: { name: "Rijksmuseum" },
-    };
+    const unnamed = { ...location, properties: {} };
     expect(
-      texts([
-        entry([changed(K1, { within: true }, { within: false })]),
-        entry([changed(K2, { warmer: true }, { warmer: false }, "thermometer")]),
-        entry([changed(K3, { same: true }, { same: false }, "matching")]),
-        entry([changed(K1, { hiderCloser: true }, { hiderCloser: false }, "measuring")]),
-        entry([changed(K2, { location: false }, { location }, "tentacles")]),
-        entry([changed(K2, { location }, { location: false }, "tentacles")]),
-      ]).reverse(),
+      [
+        changed(K1, { within: true }, { within: false }),
+        changed(K2, { warmer: true }, { warmer: false }, "thermometer"),
+        changed(K3, { same: true }, { same: false }, "matching"),
+        changed(K1, { hiderCloser: true }, { hiderCloser: false }, "measuring"),
+        changed(K2, { location: false }, { location }, "tentacles"),
+        changed(K2, { location }, { location: false }, "tentacles"),
+        // An answer taken back, and a place without a name.
+        changed(K1, { within: true }, {}),
+        changed(K2, { location: false }, { location: unnamed }, "tentacles"),
+      ].map(line),
     ).toEqual([
       "Sam answered Radius 1: Outside",
       "Sam answered Thermometer 1: Colder",
@@ -150,52 +83,35 @@ describe("question history lines", () => {
       "Sam answered Measuring 1: Hider Further",
       "Sam answered Tentacles 1: Rijksmuseum",
       "Sam answered Tentacles 1: Not Within",
-    ]);
-    // An answer taken back.
-    expect(texts([entry([changed(K1, { within: true }, {})])])).toEqual([
       "Sam cleared the answer of Radius 1",
+      "Sam answered Tentacles 1: Location",
     ]);
-    // A place without a name.
-    expect(
-      texts([
-        entry([
-          changed(
-            K2,
-            { location: false },
-            { location: { ...location, properties: {} } },
-            "tentacles",
-          ),
-        ]),
-      ]),
-    ).toEqual(["Sam answered Tentacles 1: Location"]);
   });
 
   it("says how far a pin moved, in the player's unit", () => {
     const move = changed(K1, { lat: 52, lng: 4 }, { lat: 52.01, lng: 4 });
     expect(texts([entry([move])])).toEqual(["Sam moved Radius 1 (1.112 km)"]);
     expect(texts([entry([move])], { unit: "miles" })).toEqual(["Sam moved Radius 1 (0.691 mi)"]);
+    const thermometer = (before: object, after: object, fields: string[]) => ({
+      ...changed(
+        K2,
+        { latA: 52, lngA: 4, lngB: 4, ...before },
+        { latA: 52, lngA: 4, latB: 52, lngB: 4, ...after },
+        "thermometer",
+      ),
+      fields,
+    });
     // A thermometer: the end that moved.
-    const thermometer = changed(
-      K2,
-      { latA: 52, lngA: 4, latB: 52, lngB: 4 },
-      { latA: 52, lngA: 4, latB: 52.001, lngB: 4 },
-      "thermometer",
+    expect(line(thermometer({ latB: 52 }, { latB: 52.001 }, ["latB"]))).toBe(
+      "Sam moved Thermometer 1 (end 111 m)",
     );
-    thermometer.fields = ["latB"];
-    expect(texts([entry([thermometer])])).toEqual(["Sam moved Thermometer 1 (end 111 m)"]);
     // Both ends, one of them without a place to measure from.
-    const both = changed(
-      K2,
-      { latA: 52, lngA: 4, lngB: 4 },
-      { latA: 52.001, lngA: 4, latB: 52, lngB: 4 },
-      "thermometer",
+    expect(line(thermometer({}, { latA: 52.001 }, ["latA", "latB"]))).toBe(
+      "Sam moved Thermometer 1 (start 111 m, end)",
     );
-    both.fields = ["latA", "latB"];
-    expect(texts([entry([both])])).toEqual(["Sam moved Thermometer 1 (start 111 m, end)"]);
   });
 
-  it("describes names, locks, hiding and other fields", () => {
-    const line = (change: QuestionChange) => texts([entry([change])])[0];
+  it("describes names, locks, hiding, areas and other fields", () => {
     expect(
       [
         changed(K1, {}, { name: "Airport radar" }),
@@ -207,6 +123,14 @@ describe("question history lines", () => {
         changed(K1, { enabled: false }, { enabled: true }),
         changed(K1, { radius: 2, unit: "kilometers" }, { radius: 3, unit: "miles" }),
         changed(K1, { multiplier: 1.5 }, { multiplier: 2 }, "zone-size"),
+        changed(K1, { mystery: 1 }, { mystery: 2 }),
+        // Combined.
+        changed(K1, { within: true, drag: true }, { within: false, drag: false }),
+        changed(
+          K1,
+          { name: undefined, radius: 2, enabled: true },
+          { name: "Big", radius: 5, enabled: false },
+        ),
       ].map(line),
     ).toEqual([
       "Sam renamed Radius 1 to Airport radar",
@@ -218,108 +142,60 @@ describe("question history lines", () => {
       "Sam turned on Radius 1",
       "Sam changed Radius 1 (radius)",
       "Sam changed Zone Size 1 (size)",
+      "Sam changed Radius 1 (other details)",
+      "Sam answered Radius 1: Outside and locked it",
+      "Sam renamed Radius 1 to Big, changed it (radius) and turned it off",
     ]);
-  });
-
-  it("names an area or places changed, which the history leaves out", () => {
+    // An area, which the history leaves out; two quick edits of it still read as a change.
     const zone = (seconds: number) =>
       entry([changed(K1, { geo: { omitted: true } }, { geo: { omitted: true } }, "matching")], {
         seconds,
       });
     expect(texts([zone(0)])).toEqual(["Sam changed Matching 1 (area)"]);
-    // Two quick edits of it still read as a change.
     expect(texts([zone(0), zone(20)])).toEqual(["Sam changed Matching 1 (area)"]);
-    expect(texts([entry([changed(K1, { mystery: 1 }, { mystery: 2 })])])).toEqual([
-      "Sam changed Radius 1 (other details)",
-    ]);
   });
 
-  it("combines several kinds of change in one line", () => {
-    expect(
-      texts([entry([changed(K1, { within: true, drag: true }, { within: false, drag: false })])]),
-    ).toEqual(["Sam answered Radius 1: Outside and locked it"]);
-    expect(
-      texts([
-        entry([
-          changed(
-            K1,
-            { name: undefined, radius: 2, enabled: true },
-            { name: "Big", radius: 5, enabled: false },
-          ),
-        ]),
-      ]),
-    ).toEqual(["Sam renamed Radius 1 to Big, changed it (radius) and turned it off"]);
-  });
-
-  it("says what a deleted question asked, kept short", () => {
-    const deleted = (data: Record<string, unknown>) => ({
-      ...removed(K1),
-      question: { id: "radius", key: K1, data },
-    });
-    expect(
-      texts([
-        entry([
-          deleted({
-            lat: 1,
-            lng: 2,
-            radius: 500,
-            unit: "meters",
-            within: false,
-          }),
-        ]),
-      ]),
-    ).toEqual(["Sam deleted Radius 1 (500\u00a0m, Outside)"]);
-  });
-
-  it("names a deleted question for a spectator, who gets only what it was", () => {
-    const data = {
-      name: "Airport",
-      lat: 1,
-      lng: 2,
-      radius: 2,
-      unit: "kilometers",
-      within: true,
-    };
+  it("says what a deleted question asked, kept short, and names it for a spectator", () => {
+    const data = { lat: 1, lng: 2, radius: 500, unit: "meters", within: false };
+    expect(line(removed(K1, 1, { id: "radius", key: K1, data }))).toBe(
+      "Sam deleted Radius 1 (500\u00a0m, Outside)",
+    );
+    // A spectator gets only what it was.
+    const named = { name: "Airport", lat: 1, lng: 2, radius: 2, unit: "kilometers", within: true };
     const { question: _, ...withoutQuestion } = removed(K1);
     const lines = historyLines(
       [
-        entry([{ ...added(K1), after: data }]),
-        entry([{ ...withoutQuestion, before: data }]),
+        entry([added(K1, 1, "radius", named)]),
+        entry([{ ...withoutQuestion, before: named }]),
         // Put back by a player: a copy under a new key.
-        entry([{ ...added(K2), after: { ...data, restoredFrom: [K1] } }]),
+        entry([added(K2, 1, "radius", { ...named, restoredFrom: [K1] })]),
       ],
       {},
     );
-    expect(lines.map((line) => line.text)).toEqual([
+    expect(lines.map((l) => l.text)).toEqual([
       "restored Airport",
       "deleted Airport (2\u00a0km, Inside)",
       "added Airport",
     ]);
     expect(lines[1].removed?.[0].question).toBeUndefined();
-  });
-
-  it("says when only the order changed", () => {
     expect(texts([entry([], { reordered: true })])).toEqual(["Sam reordered the questions"]);
   });
 
   it("labels questions as their cards showed them at the time", () => {
-    const radius = (key: number, typeIndex: number, name?: string) => ({
-      ...added(key, typeIndex),
-      after: name ? { name } : {},
-    });
+    const named = (key: number, typeIndex: number, name?: string) =>
+      added(key, typeIndex, "radius", name ? { name } : {});
     expect(
       texts([
-        entry([radius(K1, 1), radius(K2, 2, "Airport")]),
+        entry([named(K1, 1), named(K2, 2, "Airport")]),
         entry([removed(K1)]),
+        // The name comes along with every change.
         entry([
           {
-            ...changed(K2, { within: true }, { within: false }, "radius", 1),
-            // The name comes along with every change.
-            before: { within: true, name: "Airport" },
-            after: { within: false, name: "Airport" },
+            ...changed(K2, { within: true, name: "Airport" }, { within: false, name: "Airport" }),
+            fields: ["within"],
           },
         ]),
-        entry([radius(K3, 2)]),
+        entry([named(K3, 2)]),
       ]),
     ).toEqual([
       // Second among the radars when it was added, after Radius 1 went.
@@ -330,60 +206,53 @@ describe("question history lines", () => {
       "Sam added Airport",
     ]);
     // A deleted question keeps the name it had.
-    const named = removed(0.5);
-    named.question = { id: "radius", key: 0.5, data: { name: "Old" } };
-    expect(texts([entry([named])])).toEqual(["Sam deleted Old"]);
+    expect(line(removed(0.5, 1, { id: "radius", key: 0.5, data: { name: "Old" } }))).toBe(
+      "Sam deleted Old",
+    );
   });
 
-  it("makes one line of quick edits to the same question", () => {
+  it("makes one line of quick edits to the same question, 90 s from its first", () => {
     const lines = historyLines(
       [
-        entry([changed(K1, { radius: 2 }, { radius: 20 })]),
-        entry([changed(K1, { radius: 20 }, { radius: 25 })], {
-          seconds: 30,
-        }),
+        entry([radius(2, 20)]),
+        entry([radius(20, 25)], { seconds: 30 }),
         entry([changed(K1, { lat: 52, lng: 4 }, { lat: 52.001, lng: 4 })], { seconds: 80 }),
       ],
       {},
     );
     expect(lines.map((l) => l.text)).toEqual(["moved Radius 1 (111 m) and changed it (radius)"]);
     expect(lines[0].at).toBe(new Date(T0 + 80_000).toISOString());
-  });
-
-  it("counts the 90 s from a line's first edit", () => {
-    const radius = (from: number, to: number) => changed(K1, { radius: from }, { radius: to });
-    expect(
-      texts([
-        entry([radius(1, 2)]),
-        entry([radius(2, 3)], { seconds: 80 }),
-        entry([radius(3, 4)], { seconds: 160 }),
-      ]),
-    ).toHaveLength(2);
-  });
-
-  it("keeps a merged line's name for a question no longer on the board", () => {
-    const move = (from: number, to: number) =>
-      changed(K1, { lat: from, lng: 4, name: "Home" }, { lat: to, lng: 4, name: "Home" });
-    const merged = (c: QuestionChange) => ({
-      ...c,
-      fields: ["lat"],
-    });
-    expect(
-      texts([
-        entry([merged(move(52, 52.001))]),
-        entry([merged(move(52.001, 52.002))], { seconds: 20 }),
-      ]),
-    ).toEqual(["Sam moved Home (222 m)"]);
+    const spaced = [entry([radius(1, 2)]), entry([radius(2, 3)], { seconds: 80 })];
+    expect(texts([...spaced, entry([radius(3, 4)], { seconds: 160 })])).toHaveLength(2);
+    // A merged line keeps the name of a question no longer on the board.
+    const move = (from: number, to: number, seconds: number) =>
+      entry(
+        [
+          {
+            ...changed(K1, { lat: from, lng: 4, name: "Home" }, { lat: to, lng: 4, name: "Home" }),
+            fields: ["lat"],
+          },
+        ],
+        { seconds },
+      );
+    expect(texts([move(52, 52.001, 0), move(52.001, 52.002, 20)])).toEqual([
+      "Sam moved Home (222 m)",
+    ]);
   });
 
   it("keeps edits apart when far apart, by someone else, or answering", () => {
-    const radius = (from: number, to: number) => changed(K1, { radius: from }, { radius: to });
-    // More than 90 s apart.
+    // More than 90 s apart, someone else, another question in between.
     expect(texts([entry([radius(1, 2)]), entry([radius(2, 3)], { seconds: 91 })])).toHaveLength(2);
-    // Someone else.
     expect(
       texts([entry([radius(1, 2)]), entry([radius(2, 3)], { userId: "u2", displayName: "Alex" })]),
     ).toHaveLength(2);
+    expect(
+      texts([
+        entry([radius(1, 2)]),
+        entry([changed(K2, { radius: 1 }, { radius: 2 }, "radius", 2)]),
+        entry([radius(2, 3)]),
+      ]),
+    ).toHaveLength(3);
     // An answer is always its own line.
     expect(
       texts([
@@ -396,25 +265,15 @@ describe("question history lines", () => {
       "Sam answered Radius 1: Outside",
       "Sam changed Radius 1 (radius)",
     ]);
-    // Another question in between.
-    expect(
-      texts([
-        entry([radius(1, 2)]),
-        entry([changed(K2, { radius: 1 }, { radius: 2 }, "radius", 2)]),
-        entry([radius(2, 3)]),
-      ]),
-    ).toHaveLength(3);
   });
 
-  it("merges quick edits field by field, keeping a name that was unset", () => {
+  it("merges quick edits field by field, and leaves none for edits that undid themselves", () => {
     // Named, then moved: the name wasn't there before.
+    const pin = { lat: 52.001, lng: 4, name: "Bob" };
     expect(
       texts([
         entry([changed(K1, {}, { name: "Bob" })]),
-        entry(
-          [changed(K1, { lat: 52, lng: 4, name: "Bob" }, { lat: 52.001, lng: 4, name: "Bob" })],
-          { seconds: 20 },
-        ),
+        entry([changed(K1, { ...pin, lat: 52 }, pin)], { seconds: 20 }),
       ]),
     ).toEqual(["Sam renamed Radius 1 to Bob and moved it (111 m)"]);
     // Renamed, then the name cleared: it ends up unnamed.
@@ -424,59 +283,28 @@ describe("question history lines", () => {
         entry([changed(K1, { name: "B" }, {})], { seconds: 20 }),
       ]),
     ).toEqual(["Sam removed the name A from Radius 1"]);
-  });
-
-  it("leaves no line for quick edits that undid themselves", () => {
+    expect(texts([drag(true, 0), drag(false, 10)])).toEqual([]);
+    const there = { lat: 52.01, lng: 4 };
+    const back = { lat: 52, lng: 4 };
     expect(
       texts([
-        entry([changed(K1, { drag: true }, { drag: false })]),
-        entry([changed(K1, { drag: false }, { drag: true })], {
-          seconds: 10,
-        }),
-      ]),
-    ).toEqual([]);
-    expect(
-      texts([
-        entry([changed(K1, { lat: 52, lng: 4 }, { lat: 52.01, lng: 4 })]),
-        entry([changed(K1, { lat: 52.01, lng: 4 }, { lat: 52, lng: 4 })], {
-          seconds: 10,
-        }),
+        entry([changed(K1, back, there)]),
+        entry([changed(K1, there, back)], { seconds: 10 }),
       ]),
     ).toEqual([]);
     // A third edit still joins them.
-    expect(
-      texts([
-        entry([changed(K1, { drag: true }, { drag: false })]),
-        entry([changed(K1, { drag: false }, { drag: true })], {
-          seconds: 10,
-        }),
-        entry([changed(K1, { drag: true }, { drag: false })], {
-          seconds: 20,
-        }),
-      ]),
-    ).toEqual(["Sam locked Radius 1"]);
+    expect(texts([drag(true, 0), drag(false, 10), drag(true, 20)])).toEqual([
+      "Sam locked Radius 1",
+    ]);
   });
 
   it("doesn't take a twin that was never deleted for a restore", () => {
     // Two unnamed ×1.5 curses: the same content.
-    const curse = (key: number, typeIndex: number): QuestionChange => ({
-      ...added(key, typeIndex, "zone-size"),
-      after: { multiplier: 1.5 },
-    });
+    const data = { multiplier: 1.5 };
     const lines = historyLines(
       [
-        entry([curse(K1, 1), curse(K2, 2)]),
-        entry([
-          {
-            ...removed(K1),
-            id: "zone-size",
-            question: {
-              id: "zone-size",
-              key: K1,
-              data: { multiplier: 1.5 },
-            },
-          },
-        ]),
+        entry([added(K1, 1, "zone-size", data), added(K2, 2, "zone-size", data)]),
+        entry([{ ...removed(K1, 1, { id: "zone-size", key: K1, data }), id: "zone-size" }]),
       ],
       {},
     );
@@ -488,61 +316,30 @@ describe("question history lines", () => {
   });
 
   it("says restored for a copy Restore put back under a new key, and only for that", () => {
-    const zone = (key: number, data: Record<string, unknown>) => ({
-      ...added(key),
-      id: "matching",
-      after: { ...data, geo: { omitted: true } },
-    });
-    const deleted = {
-      ...removed(K1),
-      id: "matching",
-      question: {
-        id: "matching",
-        key: K1,
-        data: { lat: 1, lng: 2, geo: [1, 2] },
-      },
-    };
+    const zone = (key: number, data: object) =>
+      added(key, 1, "matching", { lat: 1, lng: 2, ...data, geo: { omitted: true } });
+    const question = { id: "matching", key: K1, data: { lat: 1, lng: 2, geo: [1, 2] } };
     expect(
       texts([
-        entry([deleted]),
-        // Another zone at the same pin: its area, left out of the
-        // history, may well differ. Not a restore.
-        entry([zone(K2, { lat: 1, lng: 2 })]),
+        entry([{ ...removed(K1, 1, question), id: "matching" }]),
+        // Another zone at the same pin: its area, left out of the history, may well differ.
+        entry([zone(K2, {})]),
         // Restore's copy says what it was restored from.
-        entry([zone(K3, { lat: 1, lng: 2, restoredFrom: [K1] })]),
+        entry([zone(K3, { restoredFrom: [K1] })]),
       ]),
     ).toEqual(["Sam restored Matching 1", "Sam added Matching 1", "Sam deleted Matching 1"]);
-    // Three at once, each under a new key.
-    const all = [K1, K2, K3].map((key, index) => ({
-      ...removed(key, index + 1),
-      index,
-    }));
-    expect(
-      historyLines(
-        [
-          entry(all),
-          entry(
-            [0.11, 0.22, 0.33].map((key, index) => ({
-              ...added(key, index + 1),
-              after: { restoredFrom: [[K1, K2, K3][index]] },
-            })),
-          ),
-        ],
-        {},
-      ).map((l) => l.text),
-    ).toEqual(["restored 3 questions", "deleted 3 questions"]);
-  });
-
-  it("says restored for a save that brings back 3 or more deleted questions", () => {
+    // Three at once, each under a new key, or with their own keys.
     const all = [removed(K1), removed(K2, 2), removed(K3, 3)];
-    const lines = historyLines(
-      [entry(all), entry([added(K1), added(K2, 2), added(K3, 3)], { seconds: 5 })],
-      {},
+    const copies = [K1, K2, K3].map((key, i) =>
+      added([0.11, 0.22, 0.33][i], i + 1, "radius", { restoredFrom: [key] }),
     );
-    expect(lines.map((l) => l.text)).toEqual(["restored 3 questions", "deleted 3 questions"]);
+    const own = [added(K1), added(K2, 2), added(K3, 3)];
+    for (const back of [copies, own]) {
+      expect(
+        historyLines([entry(all), entry(back, { seconds: 5 })], {}).map((l) => l.text),
+      ).toEqual(["restored 3 questions", "deleted 3 questions"]);
+    }
     // Not every one of them was deleted: they were added.
-    expect(texts([entry([removed(K1)]), entry([added(K1), added(K2, 2), added(K3, 3)])])[0]).toBe(
-      "Sam added 3 questions",
-    );
+    expect(texts([entry([removed(K1)]), entry(own)])[0]).toBe("Sam added 3 questions");
   });
 });

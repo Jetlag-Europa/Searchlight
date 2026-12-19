@@ -25,65 +25,53 @@ vi.mock("@/maps/geo-utils", async (importActual) => ({
 }));
 
 // Five stations in a row, about 3.5 km apart, with 1 km zones.
-const lngs = [4.4, 4.45, 4.5, 4.55, 4.6];
+const stations = [4.4, 4.45, 4.5, 4.55, 4.6].map((lng) => ({
+  ...turf.point([lng, 51.5], { name: `Station ${lng}` }),
+  id: `s${lng}`,
+}));
 const game = {
   id: "answer-split",
   name: "Answer Split",
   serverId: "home-games",
   radars: true,
   thermometer: true,
-  map: {
-    center: [4.5, 51.5],
-    playArea: { type: "FeatureCollection", features: [] },
-  },
-  hidingZones: {
-    radius: 1,
-    unit: "kilometers",
-    features: {
-      type: "FeatureCollection",
-      features: lngs.map((lng) => ({
-        type: "Feature",
-        id: `s${lng}`,
-        geometry: { type: "Point", coordinates: [lng, 51.5] },
-        properties: { name: `Station ${lng}` },
-      })),
-    },
-  },
+  map: { center: [4.5, 51.5], playArea: turf.featureCollection([]) },
+  hidingZones: { radius: 1, unit: "kilometers", features: turf.featureCollection(stations) },
 } as unknown as GameDefinition;
 
 beforeEach(() => setActiveGameDefinition(game));
 afterEach(() => setActiveGameDefinition(null));
 
 const base = turf.featureCollection([turf.bboxPolygon([4, 51, 5, 52])]);
-
+const shown = { drag: true, collapsed: false, enabled: true };
 let nextKey = 1;
-const radar = (lng: number, radius: number, drag: boolean): any => ({
-  id: "radius",
+const question = (id: string, data: object): any => ({
+  id,
   key: nextKey++,
-  data: {
+  data: { ...shown, ...data },
+});
+const radar = (lng: number, radius: number, drag = true) =>
+  question("radius", {
     lat: 51.5,
     lng,
     radius,
     unit: "kilometers",
     within: true,
-    drag,
     color: "black",
-    collapsed: false,
-    enabled: true,
-  },
-});
-
-const zoneSize = (multiplier: number): any =>
-  questionSchema.parse({
-    id: "zone-size",
-    key: nextKey++,
-    data: { multiplier },
+    drag,
   });
+const zoneSize = (multiplier: number): any =>
+  questionSchema.parse({ id: "zone-size", key: nextKey++, data: { multiplier } });
+const counts = (a: string, za: number, b: string, zb: number) => [
+  { label: a, zones: za },
+  { label: b, zones: zb },
+];
+const OUT_IN = counts("Outside", 4, "Inside", 3);
 
 /** The split of `question`, as planning mode previews it on its card. */
-const split = async (question: any, questions: any[], disabled: string[] = []) =>
+const split = async (q: any, questions: any[], disabled: string[] = []) =>
   answerSplit(
-    question,
+    q,
     questions,
     compiledGameAtom.get()!,
     await computePerQuestionRegions(questions, base, true),
@@ -92,126 +80,58 @@ const split = async (question: any, questions: any[], disabled: string[] = []) =
     calculateFilterZoneIndexes,
   );
 
-it("counts the zones each answer leaves, with zones on the line in both", async () => {
-  // The middle zone is inside 3 km, its neighbours straddle the line and
-  // the outer two are outside it.
-  const question = radar(4.5, 3, true);
-  expect(await split(question, [question])).toEqual([
-    { label: "Outside", zones: 4 },
-    { label: "Inside", zones: 3 },
-  ]);
-});
-
-it("leaves out the zones the player disabled", async () => {
-  const question = radar(4.5, 3, true);
-  expect(await split(question, [question], ["s4.6"])).toEqual([
-    { label: "Outside", zones: 3 },
-    { label: "Inside", zones: 3 },
-  ]);
-});
-
-it("counts only the zones the answered questions leave", async () => {
-  // Within 7 km of the second station rules out the last one.
-  const answered = radar(4.45, 7, false);
-  const question = radar(4.5, 3, true);
-  expect(await split(question, [answered, question])).toEqual([
-    { label: "Outside", zones: 3 },
-    { label: "Inside", zones: 3 },
-  ]);
-});
-
-it("ignores the other unlocked questions", async () => {
-  // Unlocked, the same radar rules out nothing yet.
-  const other = radar(4.45, 7, true);
-  const question = radar(4.5, 3, true);
-  expect(await split(question, [other, question])).toEqual([
-    { label: "Outside", zones: 4 },
-    { label: "Inside", zones: 3 },
-  ]);
+it("counts the zones each answer leaves, only of those the player and answered questions leave", async () => {
+  // The middle zone is inside 3 km, its neighbours straddle the line and the outer two are
+  // outside it.
+  const q = radar(4.5, 3);
+  expect(await split(q, [q])).toEqual(OUT_IN);
+  expect(await split(q, [q], ["s4.6"])).toEqual(counts("Outside", 3, "Inside", 3));
+  // Within 7 km of the second station rules out the last one; unlocked, it rules out nothing yet.
+  expect(await split(q, [radar(4.45, 7, false), q])).toEqual(counts("Outside", 3, "Inside", 3));
+  expect(await split(q, [radar(4.45, 7), q])).toEqual(OUT_IN);
 });
 
 it("sizes the zones as they are where the question sits", async () => {
-  const question = radar(4.5, 3, true);
+  const q = radar(4.5, 3);
   // Zones four times as big all straddle the line.
-  expect(await split(question, [zoneSize(4), question])).toEqual([
-    { label: "Outside", zones: 5 },
-    { label: "Inside", zones: 5 },
-  ]);
+  expect(await split(q, [zoneSize(4), q])).toEqual(counts("Outside", 5, "Inside", 5));
   // A curse cast after the question doesn't change what it says.
-  expect(await split(question, [question, zoneSize(4)])).toEqual([
-    { label: "Outside", zones: 4 },
-    { label: "Inside", zones: 3 },
-  ]);
+  expect(await split(q, [q, zoneSize(4)])).toEqual(OUT_IN);
 });
 
-it("flips the answer of other two-answer questions", async () => {
-  const question: any = {
-    id: "thermometer",
-    key: nextKey++,
-    data: {
-      latA: 51.5,
-      lngA: 4.45,
-      latB: 51.5,
-      lngB: 4.55,
-      warmer: false,
-      drag: true,
-      colorA: "black",
-      colorB: "black",
-      collapsed: false,
-      enabled: true,
-    },
-  };
+it("flips the answer of other two-answer questions, leaving the card's own", async () => {
+  const ends = { latA: 51.5, lngA: 4.45, latB: 51.5, lngB: 4.55 };
+  const thermometer = question("thermometer", {
+    ...ends,
+    warmer: false,
+    colorA: "black",
+    colorB: "black",
+  });
   // The middle zone straddles the halfway line.
-  expect(await split(question, [question])).toEqual([
-    { label: "Colder", zones: 3 },
-    { label: "Warmer", zones: 3 },
-  ]);
-  // The card's own answer is left as it was.
-  expect(question.data.warmer).toBe(false);
-});
-
-it("flips a drawn measuring question", async () => {
-  // The seeker stands at the middle station, 7 km from the drawn point.
-  const question: any = {
-    id: "measuring",
-    key: nextKey++,
-    data: {
-      type: "custom-measure",
-      lat: 51.5,
-      lng: 4.5,
-      geo: turf.featureCollection([turf.point([4.6, 51.5])]),
-      hiderCloser: true,
-      drag: true,
-      color: "black",
-      collapsed: false,
-      enabled: true,
-    },
-  };
-  // The middle zone straddles the line, the two beyond it are further and
-  // the two towards the point closer.
-  expect(await split(question, [question])).toEqual([
-    { label: "Further", zones: 3 },
-    { label: "Closer", zones: 3 },
-  ]);
-  expect(question.data.hiderCloser).toBe(true);
-});
-
-it("has no split for a question with more than two answers", async () => {
-  const tentacles: any = {
-    id: "tentacles",
-    key: nextKey++,
-    data: { drag: true },
-  };
+  expect(await split(thermometer, [thermometer])).toEqual(counts("Colder", 3, "Warmer", 3));
+  expect(thermometer.data.warmer).toBe(false);
+  // The seeker stands at the middle station, 7 km from the drawn point: the middle zone
+  // straddles the line, the two beyond it are further and the two towards the point closer.
+  const measuring = question("measuring", {
+    type: "custom-measure",
+    lat: 51.5,
+    lng: 4.5,
+    geo: turf.featureCollection([turf.point([4.6, 51.5])]),
+    hiderCloser: true,
+    color: "black",
+  });
+  expect(await split(measuring, [measuring])).toEqual(counts("Further", 3, "Closer", 3));
+  expect(measuring.data.hiderCloser).toBe(true);
+  // No split for a question with more than two answers.
+  const tentacles: any = { id: "tentacles", key: nextKey++, data: { drag: true } };
   expect(await split(tentacles, [tentacles])).toBeUndefined();
 });
 
 it("recounts for what changes the split, not for its answer or colour", () => {
-  const question = radar(4.5, 3, true);
-  const edited = structuredClone(question);
-  edited.data.within = false;
-  edited.data.color = "red";
-  edited.data.name = "Renamed";
-  expect(splitInputs(edited)).toEqual(splitInputs(question));
+  const q = radar(4.5, 3);
+  const edited = structuredClone(q);
+  Object.assign(edited.data, { within: false, color: "red", name: "Renamed" });
+  expect(splitInputs(edited)).toEqual(splitInputs(q));
   edited.data.radius = 4;
-  expect(splitInputs(edited)).not.toEqual(splitInputs(question));
+  expect(splitInputs(edited)).not.toEqual(splitInputs(q));
 });
