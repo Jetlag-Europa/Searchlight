@@ -1,20 +1,12 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
-// ── localStorage mock ─────────────────────────────────────────────────────────
-const store = new Map<string, string>();
-vi.stubGlobal("localStorage", {
-  getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => {
-    store.set(k, v);
-  },
-  removeItem: (k: string) => {
-    store.delete(k);
-  },
-  clear: () => store.clear(),
-});
+import { memoryStorage } from "./helpers/W5b-fakes";
 
-// ── Imports (after globals are stubbed) ───────────────────────────────────────
-import { applyPreferences, collectPreferences, PREF_ENTRIES } from "@/lib/preferencesSync";
+vi.stubGlobal("localStorage", memoryStorage());
+
+import type { WritableAtom } from "nanostores";
+
+import { penToolbarVisible } from "@/annotations/hooks/useAnnotationStore";
 import {
   allowGooglePlusCodes,
   animateMapMovements,
@@ -26,163 +18,52 @@ import {
   defaultCustomQuestions,
   defaultUnit,
   followMe,
+  googleMapType,
+  hideGooglePlaces,
+  showGoogleTransit,
   showZoneNames,
   thunderforestApiKey,
   warningAlarm,
 } from "@/lib/context";
+import { applyPreferences, collectPreferences } from "@/lib/preferencesSync";
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// Each synced preference, its atom, and two values it may take.
+const PREFS: [string, WritableAtom<unknown>, unknown, unknown][] = [
+  ["defaultUnit", defaultUnit, "miles", "meters"],
+  ["customInitPreference", customInitPreference, "ask", "blank"],
+  ["baseTileLayer", baseTileLayer, "voyager", "dark"],
+  ["googleMapType", googleMapType, "roadmap", "satellite"],
+  ["showGoogleTransit", showGoogleTransit, false, true],
+  ["hideGooglePlaces", hideGooglePlaces, false, true],
+  ["thunderforestApiKey", thunderforestApiKey, "", "my-api-key"],
+  ["animateMapMovements", animateMapMovements, false, true],
+  ["autoSave", autoSave, true, false],
+  ["warningAlarm", warningAlarm, false, true],
+  ["autoZoom", autoZoom, true, false],
+  ["defaultCustomQuestions", defaultCustomQuestions, false, true],
+  ["allowGooglePlusCodes", allowGooglePlusCodes, false, true],
+  ["penToolbarVisible", penToolbarVisible, true, false],
+  ["showZoneNames", showZoneNames, false, true],
+  ["autoLockQuestions", autoLockQuestions, false, true],
+];
+const setAll = (i: 2 | 3) => PREFS.forEach((pref) => pref[1].set(pref[i]));
+const all = (i: 2 | 3) => Object.fromEntries(PREFS.map((pref) => [pref[0], pref[i]]));
+const current = () => Object.fromEntries(PREFS.map(([key, atom]) => [key, atom.get()]));
 
-function resetAtomDefaults() {
-  defaultUnit.set("miles");
-  customInitPreference.set("ask");
-  baseTileLayer.set("voyager");
-  animateMapMovements.set(false);
-  autoSave.set(true);
-  warningAlarm.set(false);
-  autoZoom.set(true);
-  defaultCustomQuestions.set(false);
-  allowGooglePlusCodes.set(false);
-  showZoneNames.set(false);
-  autoLockQuestions.set(false);
-  followMe.set(false);
-  thunderforestApiKey.set("");
-}
+beforeEach(() => setAll(2));
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
-describe("PREF_ENTRIES", () => {
-  test("does not include followMe", () => {
-    const keys = PREF_ENTRIES.map((e) => e.key);
-    expect(keys).not.toContain("followMe");
-  });
-
-  test("includes all expected preference keys", () => {
-    const keys = PREF_ENTRIES.map((e) => e.key);
-    expect(keys).toContain("defaultUnit");
-    expect(keys).toContain("autoZoom");
-    expect(keys).toContain("warningAlarm");
-    expect(keys).toContain("autoLockQuestions");
-    expect(keys).toContain("googleMapType");
-    expect(keys).toContain("showGoogleTransit");
-    expect(keys).toContain("hideGooglePlaces");
-    expect(keys).toContain("baseTileLayer");
-    expect(keys).toContain("penToolbarVisible");
-    expect(keys).toContain("showZoneNames");
-  });
+// followMe stays on the device.
+test("collects every synced preference, or the ones asked for", () => {
+  setAll(3);
+  followMe.set(true);
+  expect(collectPreferences()).toEqual(all(3));
+  expect(collectPreferences(["defaultUnit"])).toEqual({ defaultUnit: "meters" });
 });
 
-describe("collectPreferences()", () => {
-  beforeEach(resetAtomDefaults);
-
-  test("returns current atom values", () => {
-    defaultUnit.set("kilometers");
-    autoZoom.set(false);
-    warningAlarm.set(true);
-    autoLockQuestions.set(true);
-
-    const prefs = collectPreferences();
-
-    expect(prefs.defaultUnit).toBe("kilometers");
-    expect(prefs.autoZoom).toBe(false);
-    expect(prefs.warningAlarm).toBe(true);
-    expect(prefs.autoLockQuestions).toBe(true);
-  });
-
-  test("does not include followMe", () => {
-    followMe.set(true);
-    const prefs = collectPreferences();
-    expect((prefs as any).followMe).toBeUndefined();
-  });
-
-  test("returns only the keys asked for", () => {
-    defaultUnit.set("miles");
-    expect(collectPreferences(["defaultUnit"])).toEqual({ defaultUnit: "miles" });
-  });
-
-  test("includes all PREF_ENTRIES keys", () => {
-    const prefs = collectPreferences();
-    for (const { key } of PREF_ENTRIES) {
-      expect(key in prefs).toBe(true);
-    }
-  });
-});
-
-describe("applyPreferences()", () => {
-  beforeEach(resetAtomDefaults);
-
-  test("applies each preference to the corresponding atom", () => {
-    applyPreferences({
-      defaultUnit: "meters",
-      autoZoom: false,
-      warningAlarm: true,
-      baseTileLayer: "dark",
-      autoLockQuestions: true,
-    });
-
-    expect(defaultUnit.get()).toBe("meters");
-    expect(autoZoom.get()).toBe(false);
-    expect(warningAlarm.get()).toBe(true);
-    expect(baseTileLayer.get()).toBe("dark");
-    expect(autoLockQuestions.get()).toBe(true);
-  });
-
-  test("skips keys with undefined value (does not reset atoms)", () => {
-    autoZoom.set(false);
-
-    applyPreferences({ defaultUnit: "kilometers" }); // autoZoom not included
-
-    expect(autoZoom.get()).toBe(false); // unchanged
-    expect(defaultUnit.get()).toBe("kilometers"); // updated
-  });
-
-  test("server preferences override the current atom value (localStorage wins on init, server wins after load)", () => {
-    // Simulate: user had "miles" in localStorage, server says "kilometers"
-    defaultUnit.set("miles");
-
-    applyPreferences({ defaultUnit: "kilometers" });
-
-    expect(defaultUnit.get()).toBe("kilometers");
-  });
-});
-
-describe("collectPreferences / applyPreferences round-trip", () => {
-  beforeEach(resetAtomDefaults);
-
-  test("round-trips all values without loss", () => {
-    defaultUnit.set("meters");
-    autoZoom.set(false);
-    warningAlarm.set(true);
-    autoLockQuestions.set(true);
-    baseTileLayer.set("dark");
-    customInitPreference.set("blank");
-    animateMapMovements.set(true);
-    autoSave.set(false);
-    defaultCustomQuestions.set(true);
-    allowGooglePlusCodes.set(true);
-    showZoneNames.set(true);
-    thunderforestApiKey.set("my-api-key");
-
-    const snapshot = collectPreferences();
-
-    // Reset to defaults
-    resetAtomDefaults();
-
-    // Apply the snapshot
-    applyPreferences(snapshot);
-
-    // Verify everything was restored
-    expect(defaultUnit.get()).toBe("meters");
-    expect(autoZoom.get()).toBe(false);
-    expect(warningAlarm.get()).toBe(true);
-    expect(autoLockQuestions.get()).toBe(true);
-    expect(baseTileLayer.get()).toBe("dark");
-    expect(customInitPreference.get()).toBe("blank");
-    expect(animateMapMovements.get()).toBe(true);
-    expect(autoSave.get()).toBe(false);
-    expect(defaultCustomQuestions.get()).toBe(true);
-    expect(allowGooglePlusCodes.get()).toBe(true);
-    expect(showZoneNames.get()).toBe(true);
-    expect(thunderforestApiKey.get()).toBe("my-api-key");
-  });
+test("applies what it's given, leaving out what it isn't", () => {
+  applyPreferences(all(3));
+  expect(current()).toEqual(all(3));
+  setAll(2);
+  applyPreferences({ defaultUnit: "kilometers" });
+  expect(current()).toEqual({ ...all(2), defaultUnit: "kilometers" });
 });

@@ -7,81 +7,50 @@ import {
 } from "./canonicalize.js";
 import type { GameDefinition } from "./schema.js";
 
-function getSampleDefinition(): GameDefinition {
-  return {
-    id: "paris-2026",
-    name: "Paris 15-08",
-    serverId: "1190673594649415730",
-    map: {
-      center: [2.35, 48.85],
-      playArea: { type: "FeatureCollection", features: [] },
-    },
-    hidingZones: {
-      radius: 400,
-      features: { type: "FeatureCollection", features: [] },
-    },
-    radars: [400, 600],
-    thermometer: true,
-    features: [
-      {
-        name: "Museums",
-        enabledFor: ["matching", "measuring", "tentacle"],
-        data: { type: "FeatureCollection", features: [] },
-      },
-    ],
-  };
-}
+const empty = () => ({ type: "FeatureCollection" as const, features: [] });
+const sample = (): GameDefinition => ({
+  id: "paris-2026",
+  name: "Paris 15-08",
+  serverId: "1190673594649415730",
+  map: { center: [2.35, 48.85], playArea: empty() },
+  hidingZones: { radius: 400, features: empty() },
+  radars: [400, 600],
+  thermometer: true,
+  features: [{ name: "Museums", enabledFor: ["matching", "measuring", "tentacle"], data: empty() }],
+});
 
 describe("canonicalize", () => {
-  it("sorts object keys recursively and normalizes -0 to 0", () => {
-    const objA = { b: 2, a: 1, nested: { y: -0, x: 10 } };
-    const objB = { a: 1, nested: { x: 10, y: 0 }, b: 2 };
-
-    const jsonA = canonicalizeJson(objA);
-    const jsonB = canonicalizeJson(objB);
-
-    expect(jsonA).toBe(jsonB);
-    expect(jsonA).toBe('{"a":1,"b":2,"nested":{"x":10,"y":0}}');
+  it("sorts object keys recursively and normalizes -0 to 0, also when pretty", () => {
+    const json = canonicalizeJson({ b: 2, a: 1, nested: { y: -0, x: 10 } });
+    expect(json).toBe(canonicalizeJson({ a: 1, nested: { x: 10, y: 0 }, b: 2 }));
+    expect(json).toBe('{"a":1,"b":2,"nested":{"x":10,"y":0}}');
+    expect(JSON.parse(canonicalizePrettyJson(sample()))).toEqual(
+      JSON.parse(canonicalizeJson(sample())),
+    );
   });
 
-  it("materializes canonical defaults for clean game definition", () => {
-    const def = getSampleDefinition();
-    expect(def.revision).toBeUndefined();
-    expect(def.size).toBeUndefined();
-
+  it("materializes canonical defaults for a clean game definition", () => {
+    const def = sample();
+    expect([def.revision, def.size]).toEqual([undefined, undefined]);
     const materialized = materializeCanonicalDefaults(def);
-    expect(materialized.revision).toBe(1);
-    expect(materialized.size).toBe("medium");
-    expect(materialized.visibility).toEqual({ kind: "server-members" });
-    expect(materialized.id).toBe("paris-2026");
+    expect(materialized).toMatchObject({
+      revision: 1,
+      size: "medium",
+      visibility: { kind: "server-members" },
+      id: "paris-2026",
+    });
     expect("gameId" in materialized).toBe(false);
-
-    const defNoId = getSampleDefinition();
-    delete defNoId.id;
-    const materializedNoId = materializeCanonicalDefaults(defNoId);
-    expect(materializedNoId.id).toBe("paris-15-08");
-    expect("gameId" in materializedNoId).toBe(false);
+    delete def.id;
+    const derived = materializeCanonicalDefaults(def);
+    expect(derived.id).toBe("paris-15-08");
+    expect("gameId" in derived).toBe(false);
   });
 
   it("computes identical checksums regardless of initial key ordering", () => {
-    const defA = getSampleDefinition();
-    const defB = {} as Record<string, unknown>;
-    for (const key of Object.keys(defA).reverse()) {
-      defB[key] = (defA as unknown as Record<string, unknown>)[key];
-    }
-
-    const hashA = computeGameDefinitionChecksum(defA);
-    const hashB = computeGameDefinitionChecksum(defB as unknown as GameDefinition);
-
-    expect(hashA).toBe(hashB);
-    expect(hashA).toHaveLength(64);
-  });
-
-  it("pretty format has the same logical canonical representation", () => {
-    const def = getSampleDefinition();
-    const pretty = canonicalizePrettyJson(def);
-    const compact = canonicalizeJson(def);
-
-    expect(JSON.parse(pretty)).toEqual(JSON.parse(compact));
+    const def = sample();
+    const reversed = Object.fromEntries(Object.entries(def).reverse()) as unknown as GameDefinition;
+    const hash = computeGameDefinitionChecksum(def);
+    expect(computeGameDefinitionChecksum(reversed)).toBe(hash);
+    expect(hash).toHaveLength(64);
   });
 });

@@ -1,206 +1,157 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { type BackoffRetry, createBackoffRetry } from "@/lib/backoffRetry";
 
-const page = Object.assign(new EventTarget(), {
-  visibilityState: "visible" as DocumentVisibilityState,
+import { stubPage } from "./helpers/W1b-fakes";
+
+const { page, network } = stubPage();
+let retry: BackoffRetry;
+const failing = () => vi.fn(async () => false);
+const okSecondTime = () =>
+  vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true);
+// Each `[ms, n]`: after `ms` more, `attempt` has been called `n` times.
+async function expectCalls(attempt: ReturnType<typeof vi.fn>, ...steps: Array<[number, number]>) {
+  for (const [ms, n] of steps) {
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(attempt).toHaveBeenCalledTimes(n);
+  }
+}
+const show = (visibilityState: DocumentVisibilityState) => {
+  page.visibilityState = visibilityState;
+  page.dispatchEvent(new Event("visibilitychange"));
+};
+const online = () => window.dispatchEvent(new Event("online"));
+// An attempt that runs until finish(done) is called.
+function pending() {
+  let finish: (done: boolean) => void = () => {};
+  return {
+    attempt: vi.fn(() => new Promise<boolean>((r) => (finish = r))),
+    finish: (d: boolean) => finish(d),
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  network.onLine = true;
+  page.visibilityState = "visible";
+  retry = createBackoffRetry();
 });
-const network = { onLine: true };
-vi.stubGlobal("window", new EventTarget());
-vi.stubGlobal("document", page);
-vi.stubGlobal("navigator", network);
+afterEach(() => {
+  retry.stop();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-describe("background retries", () => {
-  let retry: BackoffRetry;
+test("tries after 3, 6, 12 and 24 seconds, then every 30", async () => {
+  const attempt = failing();
+  retry.start(attempt);
+  let n = 0;
+  for (const wait of [3000, 6000, 12_000, 24_000, 30_000, 30_000])
+    await expectCalls(attempt, [wait - 1, n], [1, ++n]);
+});
 
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    network.onLine = true;
-    page.visibilityState = "visible";
-    retry = createBackoffRetry();
-  });
+test("stops once an attempt works, or tries again after one that throws", async () => {
+  const attempt = okSecondTime();
+  retry.start(attempt);
+  await expectCalls(attempt, [9000, 2], [120_000, 2]);
+  expect(vi.getTimerCount()).toBe(0);
 
-  afterEach(() => {
-    retry.stop();
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
+  const throws = vi
+    .fn<() => Promise<boolean>>()
+    .mockRejectedValueOnce(new Error("boom"))
+    .mockResolvedValue(true);
+  retry.reset();
+  retry.start(throws);
+  await expectCalls(throws, [9000, 2]);
+});
 
-  test("tries after 3, 6, 12 and 24 seconds, then every 30", async () => {
-    const attempt = vi.fn(async () => false);
-    retry.start(attempt);
-    for (const wait of [3000, 6000, 12_000, 24_000, 30_000, 30_000]) {
-      const before = attempt.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(wait - 1);
-      expect(attempt).toHaveBeenCalledTimes(before);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(attempt).toHaveBeenCalledTimes(before + 1);
-    }
-  });
+test("waits while offline and tries right away when back online, then backs off on", async () => {
+  const attempt = failing();
+  network.onLine = false;
+  retry.start(attempt);
+  await expectCalls(attempt, [120_000, 0]);
+  network.onLine = true;
+  online();
+  await expectCalls(attempt, [0, 1], [5999, 1], [1, 2]);
+});
 
-  test("stops once an attempt works", async () => {
-    const attempt = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValue(true);
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(9000);
-    expect(attempt).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+test("tryNow tries the run going right away", async () => {
+  const attempt = failing();
+  retry.tryNow();
+  retry.start(attempt);
+  retry.tryNow();
+  await expectCalls(attempt, [0, 1]);
+  retry.stop();
+  retry.tryNow();
+  await expectCalls(attempt, [120_000, 1]);
+});
 
-  test("an attempt that throws is tried again", async () => {
-    const attempt = vi
-      .fn<() => Promise<boolean>>()
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValue(true);
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(9000);
-    expect(attempt).toHaveBeenCalledTimes(2);
-  });
+test("tries right away when the tab is shown, not hidden, and not while offline", async () => {
+  const attempt = failing();
+  retry.start(attempt);
+  show("hidden");
+  await expectCalls(attempt, [0, 0]);
+  show("visible");
+  await expectCalls(attempt, [0, 1]);
 
-  test("tries right away when back online, and waits while offline", async () => {
-    const attempt = vi.fn(async () => false);
-    network.onLine = false;
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).not.toHaveBeenCalled();
+  const offline = failing();
+  network.onLine = false;
+  retry.start(offline);
+  show("visible");
+  await expectCalls(offline, [120_000, 0]);
+});
 
-    network.onLine = true;
-    window.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    // Then backs off again from where it was.
-    await vi.advanceTimersByTimeAsync(5999);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(attempt).toHaveBeenCalledTimes(2);
-  });
+test("doesn't overlap an attempt still running", async () => {
+  const { attempt, finish } = pending();
+  retry.start(attempt);
+  await expectCalls(attempt, [3000, 1]);
+  online();
+  show("visible");
+  await expectCalls(attempt, [120_000, 1]);
+  finish(false);
+  await expectCalls(attempt, [6000, 2]);
+});
 
-  test("a try when back online replaces the wait", async () => {
-    const attempt = vi.fn(async () => false);
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(1000);
-    window.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    // Not again at 3 seconds: the next wait is 6.
-    await vi.advanceTimersByTimeAsync(5999);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(attempt).toHaveBeenCalledTimes(2);
-  });
+test("stopped, it tries nothing more, even when back online or an attempt still runs", async () => {
+  const attempt = failing();
+  retry.start(attempt);
+  await vi.advanceTimersByTimeAsync(3000);
+  retry.stop();
+  online();
+  await expectCalls(attempt, [120_000, 1]);
+  expect(vi.getTimerCount()).toBe(0);
 
-  test("tryNow tries the run going right away", async () => {
-    const attempt = vi.fn(async () => false);
-    retry.tryNow();
-    retry.start(attempt);
-    retry.tryNow();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    retry.stop();
-    retry.tryNow();
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).toHaveBeenCalledTimes(1);
-  });
+  const running = pending();
+  retry.start(running.attempt);
+  await vi.advanceTimersByTimeAsync(24_000);
+  retry.stop();
+  running.finish(false);
+  await expectCalls(running.attempt, [120_000, 1]);
+});
 
-  test("tries right away when the tab is shown", async () => {
-    const attempt = vi.fn(async () => false);
-    retry.start(attempt);
-    page.visibilityState = "hidden";
-    page.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(attempt).not.toHaveBeenCalled();
-    page.visibilityState = "visible";
-    page.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(attempt).toHaveBeenCalledTimes(1);
-  });
+test("a new run replaces the one going", async () => {
+  const [first, second] = [failing(), failing()];
+  retry.start(first);
+  retry.start(second);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(first).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalled();
+});
 
-  test("showing the tab while offline tries nothing", async () => {
-    const attempt = vi.fn(async () => false);
-    network.onLine = false;
-    retry.start(attempt);
-    page.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).not.toHaveBeenCalled();
-  });
+// An attempt that works but starts something failing again, which starts another run.
+test("the next run keeps the delay reached until reset", async () => {
+  const first = okSecondTime();
+  retry.start(first);
+  await expectCalls(first, [9000, 2]);
+  const second = failing();
+  retry.start(second);
+  await expectCalls(second, [11_999, 0], [1, 1]);
+  expect(first).toHaveBeenCalledTimes(2);
 
-  test("doesn't overlap an attempt still running", async () => {
-    let finish: (done: boolean) => void = () => {};
-    const attempt = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)));
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    window.dispatchEvent(new Event("online"));
-    page.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).toHaveBeenCalledTimes(1);
-
-    finish(false);
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(attempt).toHaveBeenCalledTimes(2);
-  });
-
-  test("stopped, it tries nothing more, even when back online", async () => {
-    const attempt = vi.fn(async () => false);
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(3000);
-    retry.stop();
-    window.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("an attempt in flight when stopped doesn't schedule another", async () => {
-    let finish: (done: boolean) => void = () => {};
-    const attempt = vi.fn(() => new Promise<boolean>((resolve) => (finish = resolve)));
-    retry.start(attempt);
-    await vi.advanceTimersByTimeAsync(3000);
-    retry.stop();
-    finish(false);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(attempt).toHaveBeenCalledTimes(1);
-  });
-
-  test("a new run replaces the one going", async () => {
-    const first = vi.fn(async () => false);
-    retry.start(first);
-    const second = vi.fn(async () => false);
-    retry.start(second);
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalled();
-  });
-
-  // An attempt that works but starts something failing again, which
-  // starts another run.
-  test("the next run keeps the delay reached until reset", async () => {
-    const first = vi
-      .fn<() => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValue(true);
-    retry.start(first);
-    await vi.advanceTimersByTimeAsync(9000);
-    expect(first).toHaveBeenCalledTimes(2);
-
-    const second = vi.fn(async () => false);
-    retry.start(second);
-    await vi.advanceTimersByTimeAsync(11_999);
-    expect(second).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(second).toHaveBeenCalledTimes(1);
-    expect(first).toHaveBeenCalledTimes(2);
-
-    retry.reset();
-    const third = vi.fn(async () => false);
-    retry.start(third);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(third).toHaveBeenCalledTimes(1);
-    expect(second).toHaveBeenCalledTimes(1);
-  });
+  retry.reset();
+  const third = failing();
+  retry.start(third);
+  await expectCalls(third, [3000, 1]);
+  expect(second).toHaveBeenCalledTimes(1);
 });

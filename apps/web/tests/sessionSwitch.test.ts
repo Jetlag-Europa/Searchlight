@@ -1,289 +1,242 @@
+// Loading a session's content, and saving the edits of the one being left.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import { strokes } from "@/annotations/hooks/useAnnotationStore";
-import { activeSessionId, verifiedUserId } from "@/lib/activeSession";
+import { activeSessionId, editingInOtherTab, verifiedUserId } from "@/lib/activeSession";
 import { hiderMode, questions } from "@/lib/context";
-import type { StrokeFeature } from "@/annotations/types";
-import type { Questions } from "@/maps/schema";
 import {
-  saveQuestionsDebounced,
-  saveHiderModeToServer,
+  applyPendingEventsToState,
+  enqueueEvent,
+  getCachedSession,
+  getPendingEvents,
+} from "@/lib/eventQueue";
+import { LOAD_TIMEOUT_MS, LoadTimeoutError, startLoadDeadline } from "@/lib/loadDeadline";
+import {
   flushQuestionSave,
   flushSavesOnPageExit,
   hasPendingQuestionSave,
   loadSessionContent,
+  saveHiderModeToServer,
+  saveQuestionsDebounced,
 } from "@/lib/sessionState";
-import {
-  enqueueEvent,
-  getPendingEvents,
-  setCachedSession,
-  getCachedSession,
-  applyPendingEventsToState,
-} from "@/lib/eventQueue";
-
-import { LOAD_TIMEOUT_MS, LoadTimeoutError, startLoadDeadline } from "@/lib/loadDeadline";
+import { SessionUnavailableError } from "@/lib/sessionUnavailable";
 import { flushPendingEvents } from "@/lib/syncManager";
+import type { Questions } from "@/maps/schema";
 
-import { routeNotFound } from "./apiResponses";
-const store = new Map<string, string>();
-function mockStorage(values: Map<string, string>) {
-  return {
-    getItem: (k: string) => values.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      values.set(k, v);
-    },
-    removeItem: (k: string) => {
-      values.delete(k);
-    },
-    clear: () => values.clear(),
-    get length() {
-      return values.size;
-    },
-    key: (i: number) => Array.from(values.keys())[i] ?? null,
-  };
-}
-vi.stubGlobal("localStorage", mockStorage(store));
+import { forbidden, plainTextNotFound, sessionNotFound } from "./apiResponses";
+import { hang, json, keep, sessionApi, stroke, stubStorage } from "./helpers/W2-fixtures";
 
-const mockStroke: StrokeFeature = {
-  type: "Feature",
-  geometry: {
-    type: "LineString",
-    coordinates: [
-      [0, 0],
-      [1, 1],
-    ],
-  },
-  properties: {
-    tool: "pen",
-    color: "#000",
-    widthMeters: 3,
-    createdAt: 0,
-    clientUuid: "s-1",
-  },
+const details = (id: string) => ({ id, name: "S", gameId: "game-1", gameRevisionId: "rev-1" });
+const bigList = [{ id: "q-big", notes: "x".repeat(70 * 1024) }] as unknown as Questions;
+const put = (id: string, init: object) => [
+  expect.stringContaining(`/sessions/${id}/questions`),
+  expect.objectContaining({ method: "PUT", ...init }),
+];
+let store: Map<string, string>;
+let fetchMock: ReturnType<typeof vi.fn>;
+const serve = (answer: (url: string, init?: RequestInit) => unknown) => {
+  fetchMock = vi.fn(answer);
+  vi.stubGlobal("fetch", fetchMock);
 };
+
 beforeEach(() => {
-  vi.stubGlobal("localStorage", mockStorage(store));
-  store.clear();
+  store = stubStorage();
+  serve(async () => new Response(null, { status: 200 }));
   strokes.set([]);
   questions.set([]);
 });
+afterEach(() => vi.unstubAllGlobals());
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
-describe("session switch & sync edge cases", () => {
-  it("canceled debounce edit: flushQuestionSave durably flushes outgoing edits before switch", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const newQs = [{ id: "q-edited", title: "Edited Question" }] as unknown as Questions;
-    saveQuestionsDebounced("session-out", newQs);
-
+describe("the edits of a session being left", () => {
+  it("are flushed when the switch cancels their debounce", async () => {
+    serve(async () => json({ ok: true }));
+    saveQuestionsDebounced("session-out", [{ id: "q-edited" }] as unknown as Questions);
     expect(hasPendingQuestionSave("session-out")).toBe(true);
     await flushQuestionSave("session-out");
-
     expect(hasPendingQuestionSave("session-out")).toBe(false);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/sessions/session-out/questions"),
-      expect.objectContaining({ method: "PUT" }),
-    );
+    expect(fetchMock).toHaveBeenCalledWith(...put("session-out", {}));
   });
 
-  it("switch flush queues the outgoing edit without keepalive or waiting on the network", () => {
+  it("are queued at once on a switch, without keepalive or waiting on the network", () => {
     // Never settles: a slow network must not hold up the switch.
-    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
-    vi.stubGlobal("fetch", fetchMock);
-    const bigQuestion = { id: "q-big", notes: "x".repeat(70 * 1024) };
-    saveQuestionsDebounced("session-out", [bigQuestion] as unknown as Questions);
-
+    serve(() => new Promise(() => {}));
+    saveQuestionsDebounced("session-out", bigList);
     void flushQuestionSave("session-out");
 
     // Durable before any network work, so nothing is lost if it fails.
     expect(getPendingEvents("session-out")).toHaveLength(1);
     // Keepalive bodies are capped at 64 KiB and would be rejected.
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/sessions/session-out/questions"),
-      expect.objectContaining({ method: "PUT", keepalive: false }),
-    );
+    expect(fetchMock).toHaveBeenCalledWith(...put("session-out", { keepalive: false }));
   });
 
-  it("unload flush sends a question list over the keepalive cap without keepalive", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const bigQuestion = { id: "q-big", notes: "x".repeat(70 * 1024) };
-    saveQuestionsDebounced("session-big", [bigQuestion] as unknown as Questions);
-
+  it("are sent without keepalive on unload when over its cap", async () => {
+    saveQuestionsDebounced("session-big", bigList);
     await flushQuestionSave("session-big", true);
-
-    // A keepalive request this large is rejected outright.
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/sessions/session-big/questions"),
-      expect.objectContaining({ method: "PUT", keepalive: false }),
-    );
+    expect(fetchMock).toHaveBeenCalledWith(...put("session-big", { keepalive: false }));
     expect(getPendingEvents("session-big")).toEqual([]);
   });
+});
 
-  it("selection pending replay: replays pending events when session is loaded offline", async () => {
-    // Cached snapshot with base stroke
-    const baseStroke = {
-      ...mockStroke,
-      properties: { ...mockStroke.properties, clientUuid: "base-stroke" },
-    };
-    setCachedSession({
-      sessionId: "session-sel",
-      strokes: [baseStroke],
-      questions: [] as unknown as Questions,
-      lastSyncedAt: 1000,
-      lastSequence: 0,
-    });
-
-    // User drew offline stroke while disconnected
-    const offlineStroke = {
-      ...mockStroke,
-      properties: {
-        ...mockStroke.properties,
-        clientUuid: "offline-stroke",
-      },
-    };
+describe("loading a session", () => {
+  it("fails offline, leaving the kept copy and the edits queued on it to replay", async () => {
+    keep("session-sel", { strokes: [stroke("base-stroke")], lastSyncedAt: 1000 });
+    // Drawn while disconnected.
     enqueueEvent({
       sessionId: "session-sel",
       type: "stroke.create",
-      payloadJson: offlineStroke,
+      payloadJson: stroke("offline-stroke"),
       clientUuid: "offline-stroke",
       clientCreatedAt: 1005,
     });
-
-    // Server is offline (fetch fails)
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network offline")));
-
-    // Authoritative load fails
-    let loadFailed = false;
-    try {
-      await loadSessionContent("session-sel", "verified-user");
-    } catch {
-      loadFailed = true;
-    }
-    expect(loadFailed).toBe(true);
-
-    // Selection fallback replays pending events on top of cached snapshot
-    const cached = getCachedSession("session-sel");
-    expect(cached).not.toBeNull();
+    serve(() => Promise.reject(new Error("Network offline")));
+    await expect(loadSessionContent("session-sel", "verified-user")).rejects.toThrow();
+    const cached = getCachedSession("session-sel")!;
     const pending = getPendingEvents("session-sel").filter((e) => e.status === "pending");
-    const derived = applyPendingEventsToState(
-      { strokes: cached!.strokes, questions: cached!.questions },
-      pending,
-    );
-
+    const derived = applyPendingEventsToState(cached, pending);
     expect(derived.strokes.map((s) => s.properties.clientUuid)).toEqual([
       "base-stroke",
       "offline-stroke",
     ]);
   });
 
-  it("server cursor fetched before content snapshot and stored in cache without client clock", async () => {
-    const serverCursorSeq = 42;
-    const callOrder: string[] = [];
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.endsWith("/events/cursor")) {
-          callOrder.push("cursor");
-          return new Response(JSON.stringify({ sequence: serverCursorSeq }), { status: 200 });
-        }
-        if (url.endsWith("/strokes")) {
-          callOrder.push("strokes");
-          return new Response(JSON.stringify({ strokes: [] }), {
-            status: 200,
-          });
-        }
-        if (url.endsWith("/questions")) {
-          callOrder.push("questions");
-          return new Response(JSON.stringify({ questions: [] }), {
-            status: 200,
-          });
-        }
-        if (url.endsWith("/sessions/test-cursor-session")) {
-          callOrder.push("session");
-          return Response.json({
-            id: "test-cursor-session",
-            name: "Cursor",
-            gameId: "game-1",
-            gameRevisionId: "revision-1",
-            hiderLat: 1,
-            hiderLng: 2,
-            planningModeEnabled: true,
-          });
-        }
-        return routeNotFound("GET", new URL(url).pathname);
-      }),
-    );
-
-    const loaded = await loadSessionContent("test-cursor-session", "verified-user");
-
-    // Cursor was fetched first
-    expect(callOrder[0]).toBe("cursor");
-    expect(loaded.cursor).toBe(serverCursorSeq);
-
-    // Cache contains server cursor, NOT client wall-clock
-    const cached = getCachedSession("test-cursor-session");
-    expect(cached?.lastSequence).toBe(serverCursorSeq);
-    expect(cached?.userId).toBe("verified-user");
+  it("reads the server's cursor before the content, and keeps it rather than the clock", async () => {
+    const reads: string[] = [];
+    const answer = sessionApi(details("cursor"), {
+      "/events/cursor": () => json({ sequence: 42 }),
+    });
+    serve((url) => (reads.push(new URL(url).pathname), answer(url)));
+    const loaded = await loadSessionContent("cursor", "verified-user");
+    expect(reads[0]).toBe("/sessions/cursor/events/cursor");
+    expect(loaded.cursor).toBe(42);
+    expect(getCachedSession("cursor")).toMatchObject({ lastSequence: 42, userId: "verified-user" });
   });
 
   it("restores flushed hider and planning metadata at the replay cursor", async () => {
-    const sessionId = "metadata-recovery";
     const server = {
-      id: sessionId,
-      name: "Metadata",
-      gameId: "game-1",
-      gameRevisionId: "revision-1",
-      hiderLat: null as number | null,
-      hiderLng: null as number | null,
+      ...details("meta"),
+      hiderLat: null,
+      hiderLng: null,
       planningModeEnabled: false,
     };
     let sequence = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, options?: RequestInit) => {
-        if (options?.method === "PATCH") {
-          Object.assign(server, JSON.parse(options.body as string));
-          sequence++;
-          return Response.json(server);
-        }
-        if (url.endsWith("/events/cursor")) return Response.json({ sequence });
-        if (url.endsWith("/questions")) return Response.json({ questions: [] });
-        if (url.endsWith("/strokes")) return Response.json({ strokes: [] });
-        return Response.json(server);
-      }),
-    );
+    const answer = sessionApi(server, { "/events/cursor": () => json({ sequence }) });
+    serve(async (url, init) => {
+      if (init?.method !== "PATCH") return answer(url);
+      Object.assign(server, JSON.parse(init.body as string));
+      sequence++;
+      return json(server);
+    });
     enqueueEvent({
-      sessionId,
+      sessionId: "meta",
       type: "hider.update",
       payloadJson: { hiderLat: 50.85, hiderLng: 4.35 },
       clientUuid: "offline-location",
       clientCreatedAt: 1,
     });
     enqueueEvent({
-      sessionId,
+      sessionId: "meta",
       type: "planning.toggle",
       payloadJson: { planningModeEnabled: true },
       clientUuid: "offline-planning",
       clientCreatedAt: 2,
     });
-
-    await flushPendingEvents(sessionId);
-    const restored = await loadSessionContent(sessionId, "verified-user");
-
+    await flushPendingEvents("meta");
+    const restored = await loadSessionContent("meta", "verified-user");
     expect(restored.cursor).toBe(2);
     expect(restored.session).toMatchObject({
       hiderLat: 50.85,
       hiderLng: 4.35,
       planningModeEnabled: true,
     });
-    expect(getPendingEvents(sessionId)).toEqual([]);
+    expect(getPendingEvents("meta")).toEqual([]);
+  });
+
+  it("doesn't replace the board's annotations before the caller accepts it", async () => {
+    const theirs = stroke("old-session");
+    // A storage without key() or length, and a cursor without a sequence.
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    serve(
+      sessionApi(details("old-session"), {
+        "/strokes": () => json({ strokes: [{ clientUuid: "old-session", payloadJson: theirs }] }),
+        "/events/cursor": () => json({}),
+      }),
+    );
+    strokes.set([stroke("active")]);
+    const loaded = await loadSessionContent("old-session", "verified-user");
+    expect(loaded.strokes).toEqual([theirs]);
+    expect(strokes.get()).toEqual([stroke("active")]);
+  });
+
+  // A load still running in a tab another one took over (see tabLock) keeps
+  // nothing: the copy is the other tab's now, and newer (audit review of #B).
+  it("keeps nothing when it ends after another tab took the session over", async () => {
+    const theirs = JSON.stringify({
+      sessionId: "s1",
+      serverQuestions: { sequence: 7, questions: [] },
+    });
+    store.set("taibled-cache-s1", theirs);
+    const answered = Promise.withResolvers<void>();
+    const answer = sessionApi(details("s1"), {
+      "/events/cursor": () => json({ sequence: 2 }),
+      "/questions": () => json({ questions: [], sequence: 2 }),
+    });
+    serve(async (url) => (await answered.promise, answer(url)));
+    const load = loadSessionContent("s1", "verified-user");
+    editingInOtherTab.set(true);
+    answered.resolve();
+    await expect(load).rejects.toThrow();
+    expect(store.get("taibled-cache-s1")).toBe(theirs);
+    editingInOtherTab.set(false);
+  });
+
+  it("stops the reads at its deadline, so nothing is kept", async () => {
+    vi.useFakeTimers();
+    try {
+      serve((_url, init) => hang(init?.signal));
+      let error: unknown;
+      void loadSessionContent("slow", "verified-user", startLoadDeadline().signal).catch(
+        (e: unknown) => (error = e),
+      );
+      await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
+      expect(error).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(error).toBeInstanceOf(LoadTimeoutError);
+      expect(getCachedSession("slow")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails, keeping nothing, when the details aren't the session's", async () => {
+    serve(
+      sessionApi(
+        {},
+        {
+          "/events/cursor": () => json({ sequence: 3 }),
+          "/questions": () => json({ questions: [], sequence: 3 }),
+        },
+      ),
+    );
+    await expect(loadSessionContent("odd", "verified-user")).rejects.toThrow("unreadable details");
+    expect(getCachedSession("odd")).toBeNull();
+  });
+
+  // Each read can be the first to find the session gone: the load forgets it
+  // whichever does (SessionManager), but not on a 404 that isn't the API's.
+  it.each(["", "/strokes", "/questions"])("finds the session gone from %s", async (gone) => {
+    for (const [status, res] of [
+      [404, sessionNotFound],
+      [403, forbidden],
+    ] as const) {
+      serve(sessionApi(details("s1"), { [gone]: res }));
+      const error = await loadSessionContent("s1", "u1").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SessionUnavailableError);
+      expect((error as SessionUnavailableError).status).toBe(status);
+    }
+    serve(sessionApi(details("s1"), { [gone]: plainTextNotFound }));
+    const error = await loadSessionContent("s1", "u1").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(SessionUnavailableError);
   });
 });
 
@@ -293,17 +246,18 @@ describe("page exit flush", () => {
     visibilityState: "visible" as DocumentVisibilityState,
   });
   let stopFlushing: () => void;
-  let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.stubGlobal("window", new EventTarget());
     vi.stubGlobal("document", page);
-    fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
     page.visibilityState = "visible";
     activeSessionId.set(sessionId);
     verifiedUserId.set("user-1");
     stopFlushing = flushSavesOnPageExit();
+    // Edits still waiting on their debounce.
+    saveQuestionsDebounced(sessionId, [{ id: "q-1" }] as unknown as Questions);
+    hiderMode.set({ latitude: 1, longitude: 2 });
+    saveHiderModeToServer(sessionId, { latitude: 1, longitude: 2 });
   });
 
   afterEach(() => {
@@ -313,18 +267,8 @@ describe("page exit flush", () => {
     hiderMode.set(false);
   });
 
-  function editBeforeDebounce() {
-    saveQuestionsDebounced(sessionId, [{ id: "q-1" }] as unknown as Questions);
-    const location = { latitude: 1, longitude: 2 };
-    hiderMode.set(location);
-    saveHiderModeToServer(sessionId, location);
-  }
-
   it("queues and sends debounced edits with keepalive on pagehide", async () => {
-    editBeforeDebounce();
-
     window.dispatchEvent(new Event("pagehide"));
-
     expect(getPendingEvents(sessionId).map((e) => e.type)).toEqual([
       "questions.replace",
       "hider.update",
@@ -336,63 +280,11 @@ describe("page exit flush", () => {
   });
 
   it("queues debounced edits when the tab is hidden, not when it is shown", () => {
-    editBeforeDebounce();
-
     document.dispatchEvent(new Event("visibilitychange"));
     expect(getPendingEvents(sessionId)).toEqual([]);
-
     page.visibilityState = "hidden";
     document.dispatchEvent(new Event("visibilitychange"));
     expect(getPendingEvents(sessionId)).toHaveLength(2);
     expect(hasPendingQuestionSave(sessionId)).toBe(true);
-  });
-});
-
-describe("a session load's deadline", () => {
-  it("stops the reads, so nothing is kept", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          (_url: string, init: RequestInit) =>
-            new Promise((_, reject) => {
-              // As fetch does: an aborted signal rejects at once.
-              if (init.signal?.aborted) reject(init.signal.reason);
-              init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-            }),
-        ),
-      );
-      const deadline = startLoadDeadline();
-      let error: unknown;
-      void loadSessionContent("slow-session", "verified-user", deadline.signal).catch(
-        (e: unknown) => (error = e),
-      );
-      await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
-      expect(error).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(error).toBeInstanceOf(LoadTimeoutError);
-      expect(getCachedSession("slow-session")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
-
-describe("the session's details a load reads", () => {
-  it("fails the load, keeping nothing, when they aren't the session's", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) => {
-        if (url.endsWith("/events/cursor")) return Response.json({ sequence: 3 });
-        if (url.endsWith("/strokes")) return Response.json({ strokes: [] });
-        if (url.endsWith("/questions")) return Response.json({ questions: [], sequence: 3 });
-        return Response.json({});
-      }),
-    );
-    await expect(loadSessionContent("odd-session", "verified-user")).rejects.toThrow(
-      "unreadable details",
-    );
-    expect(getCachedSession("odd-session")).toBeNull();
   });
 });

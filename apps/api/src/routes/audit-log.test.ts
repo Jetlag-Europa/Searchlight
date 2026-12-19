@@ -12,20 +12,28 @@ vi.mock("../lib/discord-client.js", () => ({
 }));
 
 import { readFile } from "node:fs/promises";
-import Fastify, { type FastifyInstance } from "fastify";
-import fastifyCookie from "@fastify/cookie";
+import type { FastifyInstance } from "fastify";
 import { CASUAL_SERVER_ID, type AuditLogFilters, type AuditLogResponse } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
 import { env } from "../lib/env.js";
 import { discord } from "../lib/discord-client.js";
 import { importGameDefinition } from "../games/import-service.js";
+import {
+  buildApp,
+  cacheMembership,
+  cleanup,
+  createServer,
+  gameFile,
+  grantRole,
+  signIn,
+} from "../test/helpers.js";
+import { expectStatuses, sender, type Send } from "../test/A2-helpers.js";
 import { auditLogRoutes } from "./audit-log.js";
 import { gameRoutes } from "./games.js";
 import { serverRoutes } from "./servers.js";
 
 const SERVER_ID = "test-audit-server";
 const OTHER_SERVER_ID = "test-audit-other";
-const SERVERS = [SERVER_ID, OTHER_SERVER_ID];
 const ADMIN_ROLE = "test-audit-admin-role";
 const MANAGER_ROLE = "test-audit-manager-role";
 const GLOBAL_ADMIN = "test-audit-global";
@@ -34,155 +42,63 @@ const MANAGER = "test-audit-manager"; // games.create, no server.admin
 const MEMBER = "test-audit-member";
 const USERS = [GLOBAL_ADMIN, SERVER_ADMIN, MANAGER, MEMBER];
 const GAME_KEY = "test-audit-game";
-const DAY = 86_400_000;
+const GONE = "test-audit-gone"; // a server and a user without rows
 
-function definition(name: string) {
-  return {
-    id: GAME_KEY,
-    name,
-    serverId: SERVER_ID,
-    map: {
-      center: [0.5, 0.5],
-      playArea: {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            geometry: {
-              type: "Polygon",
-              coordinates: [
-                [
-                  [0, 0],
-                  [1, 0],
-                  [1, 1],
-                  [0, 1],
-                  [0, 0],
-                ],
-              ],
-            },
-          },
-        ],
-      },
-    },
-    hidingZones: {
-      features: {
-        type: "FeatureCollection",
-        features: [{ type: "Feature", geometry: { type: "Point", coordinates: [0.5, 0.5] } }],
-      },
-    },
-  };
-}
-
-async function cleanup() {
-  await prisma.auditLog.deleteMany({ where: { serverId: { in: SERVERS } } });
-  const games = { gameKey: { startsWith: GAME_KEY } };
-  const gameIds = (await prisma.game.findMany({ where: games, select: { id: true } })).map(
-    (g) => g.id,
-  );
-  await prisma.auditLog.deleteMany({ where: { targetId: { in: gameIds } } });
-  await prisma.game.updateMany({ where: games, data: { currentRevisionId: null } });
-  await prisma.gameRevision.deleteMany({ where: { game: games } });
-  await prisma.game.deleteMany({ where: games });
-  await prisma.rolePermission.deleteMany({ where: { serverId: { in: SERVERS } } });
-  await prisma.serverMembershipCache.deleteMany({ where: { userId: { in: USERS } } });
-  await prisma.authSession.deleteMany({ where: { userId: { in: USERS } } });
-  await prisma.user.deleteMany({ where: { discordId: { in: USERS } } });
-  await prisma.server.deleteMany({ where: { id: { in: SERVERS } } });
-}
+const definition = (name: string) => gameFile({ id: GAME_KEY, name, serverId: SERVER_ID });
+const clean = () =>
+  cleanup({
+    users: USERS,
+    servers: [SERVER_ID, OTHER_SERVER_ID, GONE],
+    games: { gameKey: { startsWith: GAME_KEY } },
+  });
 
 describe("/audit-log", () => {
   let app: FastifyInstance;
-  const cookies: Record<string, string> = {};
+  let send: Send;
   const previousAdmins = env.ADMIN_DISCORD_IDS;
 
   beforeAll(async () => {
-    await cleanup();
+    await clean();
     env.ADMIN_DISCORD_IDS = GLOBAL_ADMIN;
-    app = Fastify({ logger: false });
-    await app.register(fastifyCookie, { secret: process.env["SESSION_COOKIE_SECRET"]! });
-    await app.register(auditLogRoutes, { prefix: "/audit-log" });
-    await app.register(gameRoutes, { prefix: "/games" });
-    await app.register(serverRoutes, { prefix: "/servers" });
-    await app.ready();
-
-    await prisma.server.createMany({
-      data: [
-        { id: SERVER_ID, name: "Audit Server" },
-        { id: OTHER_SERVER_ID, name: "Audit Other" },
-      ],
+    app = await buildApp({
+      "/audit-log": auditLogRoutes,
+      "/games": gameRoutes,
+      "/servers": serverRoutes,
     });
-    await prisma.server.createMany({
-      data: [{ id: CASUAL_SERVER_ID, name: "Casual Games" }],
-      skipDuplicates: true,
-    });
-    await prisma.rolePermission.createMany({
-      data: [
-        { serverId: SERVER_ID, discordRoleId: ADMIN_ROLE, permission: "server.admin" },
-        { serverId: SERVER_ID, discordRoleId: MANAGER_ROLE, permission: "games.create" },
-      ],
-    });
-    for (const discordId of USERS) {
-      await prisma.user.create({
-        data: {
-          discordId,
-          username: discordId,
-          displayName: `${discordId} name`,
-          avatarUrl: "https://example.com/a.png",
-          discordAccessToken: "tok",
-          discordRefreshToken: "ref",
-          discordTokenExpiresAt: new Date(Date.now() + DAY),
-          sessions: { create: { id: `${discordId}-auth`, expiresAt: new Date(Date.now() + DAY) } },
-          membershipCaches: {
-            create: {
-              serverId: SERVER_ID,
-              isMember: true,
-              roles:
-                discordId === SERVER_ADMIN
-                  ? [ADMIN_ROLE]
-                  : discordId === MANAGER
-                    ? [MANAGER_ROLE]
-                    : [],
-              cachedAt: new Date(),
-            },
-          },
-        },
-      });
-      cookies[discordId] = `session=${app.signCookie(`${discordId}-auth`)}`;
-    }
+    send = sender(app, await signIn(app, USERS));
+    await createServer(SERVER_ID, "Audit Server");
+    await createServer(OTHER_SERVER_ID, "Audit Other");
+    await createServer(CASUAL_SERVER_ID, "Casual Games");
+    await grantRole(SERVER_ID, ADMIN_ROLE, ["server.admin"]);
+    await grantRole(SERVER_ID, MANAGER_ROLE, ["games.create"]);
+    await cacheMembership([GLOBAL_ADMIN, MEMBER], SERVER_ID);
+    await cacheMembership(SERVER_ADMIN, SERVER_ID, { roles: [ADMIN_ROLE] });
+    await cacheMembership(MANAGER, SERVER_ID, { roles: [MANAGER_ROLE] });
   });
 
   afterAll(async () => {
     env.ADMIN_DISCORD_IDS = previousAdmins;
-    await app.close();
-    await cleanup();
+    await app?.close();
+    await clean();
   });
 
-  const read = (userId: string, query = "") =>
-    app.inject({ url: `/audit-log${query}`, headers: { cookie: cookies[userId] } });
+  const read = (userId: string, query = "") => send("GET", `/audit-log${query}`, userId);
+  const actions = async (userId: string, query: string) => {
+    const res = await read(userId, query);
+    expect(res.statusCode).toBe(200);
+    return (res.json() as AuditLogResponse).entries.map((e) => e.action);
+  };
 
   test("logs game and role changes, and keeps them once the game is deleted", async () => {
     const actor = { userId: SERVER_ADMIN, canCreateGames: () => true, canEditGames: () => true };
     const created = await importGameDefinition({ raw: definition("First"), actor });
     await importGameDefinition({ raw: definition("Second"), actor, allowUpdate: true });
 
-    const headers = { cookie: cookies[SERVER_ADMIN] };
-    const grant = async (discordRoleId = "r1") =>
-      (
-        await app.inject({
-          method: "POST",
-          url: `/servers/${SERVER_ID}/roles`,
-          headers,
-          payload: { discordRoleId, permission: "games.create" },
-        })
-      ).statusCode;
-    const revoke = async () =>
-      (
-        await app.inject({
-          method: "DELETE",
-          url: `/servers/${SERVER_ID}/roles/r1/permissions/games.create`,
-          headers,
-        })
-      ).statusCode;
+    const roles = `/servers/${SERVER_ID}/roles`;
+    const grant = (discordRoleId = "r1") =>
+      send.status("POST", roles, SERVER_ADMIN, { discordRoleId, permission: "games.create" });
+    const revoke = () =>
+      send.status("DELETE", `${roles}/r1/permissions/games.create`, SERVER_ADMIN);
     // The repeats change nothing and are not logged.
     expect([await grant(), await grant(), await revoke(), await revoke()]).toEqual([
       200, 200, 204, 204,
@@ -195,12 +111,7 @@ describe("/audit-log", () => {
       }),
     ).toBe(0);
 
-    const deleted = await app.inject({
-      method: "DELETE",
-      url: `/games/${created.gameId}`,
-      headers: { cookie: cookies[GLOBAL_ADMIN] },
-    });
-    expect(deleted.statusCode).toBe(204);
+    expect(await send.status("DELETE", `/games/${created.gameId}`, GLOBAL_ADMIN)).toBe(204);
 
     const res = await read(SERVER_ADMIN, `?serverId=${SERVER_ID}`);
     expect(res.statusCode).toBe(200);
@@ -242,31 +153,33 @@ describe("/audit-log", () => {
       { id: expect.any(String), name: "Second, deleted", serverId: SERVER_ID },
     ]);
 
-    const actions = async (query: string) =>
-      (
-        (await read(SERVER_ADMIN, `?serverId=${SERVER_ID}${query}`)).json() as AuditLogResponse
-      ).entries.map((e) => e.action);
-    expect(await actions("&action=role.grant")).toEqual(["role.grant"]);
-    expect(await actions(`&actorId=${GLOBAL_ADMIN}`)).toEqual(["game.delete"]);
-    expect(await actions(`&targetId=${games[0].id}`)).toEqual([
+    const filtered = (query: string) => actions(SERVER_ADMIN, `?serverId=${SERVER_ID}${query}`);
+    expect(await filtered("&action=role.grant")).toEqual(["role.grant"]);
+    expect(await filtered(`&actorId=${GLOBAL_ADMIN}`)).toEqual(["game.delete"]);
+    expect(await filtered(`&targetId=${games[0].id}`)).toEqual([
       "game.delete",
       "game.revision",
       "game.create",
     ]);
 
-    expect((await read(MEMBER, `/filters?serverId=${SERVER_ID}`)).statusCode).toBe(403);
-    expect((await read(SERVER_ADMIN, "/filters")).statusCode).toBe(403);
+    await expectStatuses(send, [
+      ["GET", `/audit-log/filters?serverId=${SERVER_ID}`, MEMBER, 403],
+      ["GET", "/audit-log/filters", SERVER_ADMIN, 403],
+    ]);
   });
 
   test("a server's log is for its server admins; the whole log and Casual Games' for global admins", async () => {
-    expect((await read(MEMBER, `?serverId=${SERVER_ID}`)).statusCode).toBe(403);
-    expect((await read(SERVER_ADMIN, `?serverId=${OTHER_SERVER_ID}`)).statusCode).toBe(403);
-    expect((await read(SERVER_ADMIN, `?serverId=${CASUAL_SERVER_ID}`)).statusCode).toBe(403);
-    expect((await read(SERVER_ADMIN, `?serverId=test-audit-missing`)).statusCode).toBe(403);
-    expect((await read(SERVER_ADMIN)).statusCode).toBe(403);
-    expect((await read(GLOBAL_ADMIN, `?serverId=${CASUAL_SERVER_ID}`)).statusCode).toBe(200);
-    expect((await read(GLOBAL_ADMIN)).statusCode).toBe(200);
-    expect((await app.inject({ url: "/audit-log" })).statusCode).toBe(401);
+    const log = "/audit-log";
+    await expectStatuses(send, [
+      ["GET", `${log}?serverId=${SERVER_ID}`, MEMBER, 403],
+      ["GET", `${log}?serverId=${OTHER_SERVER_ID}`, SERVER_ADMIN, 403],
+      ["GET", `${log}?serverId=${CASUAL_SERVER_ID}`, SERVER_ADMIN, 403],
+      ["GET", `${log}?serverId=test-audit-missing`, SERVER_ADMIN, 403],
+      ["GET", log, SERVER_ADMIN, 403],
+      ["GET", `${log}?serverId=${CASUAL_SERVER_ID}`, GLOBAL_ADMIN, 200],
+      ["GET", log, GLOBAL_ADMIN, 200],
+      ["GET", log, undefined, 401],
+    ]);
   });
 
   test("pages newest first, through entries made at the same moment", async () => {
@@ -281,11 +194,10 @@ describe("/audit-log", () => {
         createdAt,
       })),
     });
-    const page = async (query: string) => {
-      const res = await read(GLOBAL_ADMIN, `?serverId=${OTHER_SERVER_ID}&limit=2${query}`);
-      expect(res.statusCode).toBe(200);
-      return res.json() as AuditLogResponse;
-    };
+    const page = async (query: string) =>
+      (
+        await read(GLOBAL_ADMIN, `?serverId=${OTHER_SERVER_ID}&limit=2${query}`)
+      ).json() as AuditLogResponse;
 
     const first = await page("");
     expect(first.entries).toHaveLength(2);
@@ -296,12 +208,33 @@ describe("/audit-log", () => {
     expect(new Set(ids).size).toBe(3);
     expect(second.entries[0]).toMatchObject({ actorId: null, actorName: null });
 
-    expect((await read(GLOBAL_ADMIN, "?limit=101")).statusCode).toBe(400);
-    expect((await read(GLOBAL_ADMIN, "?before=nope")).statusCode).toBe(400);
-    // Another server's entry is no cursor here.
-    const foreign = await read(GLOBAL_ADMIN, `?serverId=${SERVER_ID}&before=${first.nextCursor}`);
-    expect(foreign.statusCode).toBe(400);
+    await expectStatuses(send, [
+      ["GET", "/audit-log?limit=101", GLOBAL_ADMIN, 400],
+      ["GET", "/audit-log?before=nope", GLOBAL_ADMIN, 400],
+      // Another server's entry is no cursor here.
+      ["GET", `/audit-log?serverId=${SERVER_ID}&before=${first.nextCursor}`, GLOBAL_ADMIN, 400],
+    ]);
   });
+  test("shows entries of servers and users that are gone, without their names", async () => {
+    await prisma.auditLog.create({
+      data: {
+        serverId: GONE,
+        actorId: GONE,
+        action: "game.delete",
+        targetId: GONE,
+        targetName: "T",
+        details: {},
+      },
+    });
+    const { entries } = (await read(GLOBAL_ADMIN)).json() as AuditLogResponse;
+    expect(entries.find((e) => e.targetId === GONE)).toMatchObject({
+      serverName: null,
+      actorName: null,
+    });
+    const { actors } = (await read(GLOBAL_ADMIN, "/filters")).json() as AuditLogFilters;
+    expect(actors).toContainEqual({ id: GONE, name: null });
+  });
+
   describe("a game's history", () => {
     let casualGameId: string;
     let serverGameId: string;
@@ -319,12 +252,6 @@ describe("/audit-log", () => {
           createdAt: new Date(Date.now() - minutesAgo * 60_000),
         },
       });
-    const actions = async (userId: string, query: string) => {
-      const res = await read(userId, query);
-      expect(res.statusCode).toBe(200);
-      return (res.json() as AuditLogResponse).entries.map((e) => e.action);
-    };
-
     beforeAll(async () => {
       const game = (serverId: string, suffix: string, createdById: string | null) =>
         prisma.game.create({
@@ -348,30 +275,24 @@ describe("/audit-log", () => {
     });
 
     test("a Casual game's creator reads its game and link entries, without a Discord lookup", async () => {
-      const getGuildMember = discord.getGuildMember as unknown as ReturnType<typeof vi.fn>;
-      getGuildMember.mockClear();
-      expect(await actions(MEMBER, `?targetId=${casualGameId}`)).toEqual([
-        "link.create",
-        "game.create",
-      ]);
-      expect(
-        await actions(MEMBER, `?targetId=${casualGameId}&serverId=${CASUAL_SERVER_ID}`),
-      ).toEqual(["link.create", "game.create"]);
-      expect(await actions(MEMBER, `?targetId=${casualGameId}&action=link.create`)).toEqual([
-        "link.create",
-      ]);
-      expect(await actions(MEMBER, `?targetId=${casualGameId}&action=role.grant`)).toEqual([]);
-      expect(getGuildMember).not.toHaveBeenCalled();
+      vi.mocked(discord.getGuildMember).mockClear();
+      const game = `?targetId=${casualGameId}`;
+      const both = ["link.create", "game.create"];
+      expect(await actions(MEMBER, game)).toEqual(both);
+      expect(await actions(MEMBER, `${game}&serverId=${CASUAL_SERVER_ID}`)).toEqual(both);
+      expect(await actions(MEMBER, `${game}&action=link.create`)).toEqual(["link.create"]);
+      expect(await actions(MEMBER, `${game}&action=role.grant`)).toEqual([]);
+      expect(discord.getGuildMember).not.toHaveBeenCalled();
     });
 
     test("the game grant reaches that game only, on its own server", async () => {
-      expect((await read(SERVER_ADMIN, `?targetId=${casualGameId}`)).statusCode).toBe(403);
-      expect(
-        (await read(MEMBER, `?targetId=${casualGameId}&serverId=${SERVER_ID}`)).statusCode,
-      ).toBe(403);
-      expect((await read(MEMBER, `?serverId=${CASUAL_SERVER_ID}`)).statusCode).toBe(403);
-      expect((await read(MEMBER, `?targetId=${GAME_KEY}-missing`)).statusCode).toBe(403);
-      expect((await read(MEMBER, "/filters")).statusCode).toBe(403);
+      await expectStatuses(send, [
+        ["GET", `/audit-log?targetId=${casualGameId}`, SERVER_ADMIN, 403],
+        ["GET", `/audit-log?targetId=${casualGameId}&serverId=${SERVER_ID}`, MEMBER, 403],
+        ["GET", `/audit-log?serverId=${CASUAL_SERVER_ID}`, MEMBER, 403],
+        ["GET", `/audit-log?targetId=${GAME_KEY}-missing`, MEMBER, 403],
+        ["GET", "/audit-log/filters", MEMBER, 403],
+      ]);
     });
 
     test("a game's managers read its history; other members don't", async () => {
@@ -379,30 +300,24 @@ describe("/audit-log", () => {
         "game.listing",
         "game.create",
       ]);
-      expect((await read(MEMBER, `?targetId=${serverGameId}`)).statusCode).toBe(403);
-      expect((await read(MANAGER, `?serverId=${SERVER_ID}`)).statusCode).toBe(403);
+      await expectStatuses(send, [
+        ["GET", `/audit-log?targetId=${serverGameId}`, MEMBER, 403],
+        ["GET", `/audit-log?serverId=${SERVER_ID}`, MANAGER, 403],
+      ]);
     });
 
     test("the cursor stays within the game's entries", async () => {
-      const first = (await read(MEMBER, `?targetId=${casualGameId}&limit=1`)).json();
-      expect(first.entries.map((e: { action: string }) => e.action)).toEqual(["link.create"]);
-      const second = await read(MEMBER, `?targetId=${casualGameId}&before=${first.nextCursor}`);
-      expect((second.json() as AuditLogResponse).entries.map((e) => e.action)).toEqual([
-        "game.create",
-      ]);
-      const role = await read(MEMBER, `?targetId=${casualGameId}&before=${roleEntryId}`);
-      expect(role.statusCode).toBe(400);
+      const game = `?targetId=${casualGameId}`;
+      const { nextCursor } = (await read(MEMBER, `${game}&limit=1`)).json();
+      expect(await actions(MEMBER, `${game}&limit=1`)).toEqual(["link.create"]);
+      expect(await actions(MEMBER, `${game}&before=${nextCursor}`)).toEqual(["game.create"]);
+      expect(await send.status("GET", `/audit-log${game}&before=${roleEntryId}`, MEMBER)).toBe(400);
     });
   });
 
   test("the history backfill adds each revision uploaded without an entry, once", async () => {
-    const sql = await readFile(
-      new URL(
-        "../../prisma/migrations/20261125120000_audit_log_backfill/migration.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const migration = "../../prisma/migrations/20261125120000_audit_log_backfill/migration.sql";
+    const sql = await readFile(new URL(migration, import.meta.url), "utf8");
     const rollback = new Error("rollback");
     // Rolled back: the backfill covers every game, other test files' included.
     const run = prisma.$transaction(async (tx) => {
@@ -422,10 +337,13 @@ describe("/audit-log", () => {
             createdAt: at(day),
           },
         });
-      // First imported as revision 3.
-      const [r3, r4] = [await revision(3, 1), await revision(4, 2)];
-      await revision(5, 3);
-      const r6 = await revision(6, 4);
+      // First imported as revision 3, on day 1.
+      const [r3, r4, , r6] = [
+        await revision(3, 1),
+        await revision(4, 2),
+        await revision(5, 3),
+        await revision(6, 4),
+      ];
       const logged = (revision: number, createdAt: Date) =>
         tx.auditLog.create({
           data: {

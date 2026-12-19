@@ -1,145 +1,74 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { FastifyInstance } from "fastify";
-import Fastify from "fastify";
-import fastifyCookie from "@fastify/cookie";
-import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import prisma from "../lib/prisma.js";
 import { addPresence, removePresence } from "../lib/broadcaster.js";
+import {
+  buildApp,
+  cacheMembership,
+  cleanup,
+  createGame,
+  createServer,
+  createSession,
+  grantRole,
+  signIn,
+} from "../test/helpers.js";
+import type { As } from "../test/A2-helpers.js";
 import { gameRoutes } from "./games.js";
 
-// ── IDs scoped to this test suite ───────────────────────────────────────────
 const ADMIN_ID = "test-gstats-admin"; // server.admin through a role
 const MANAGER_ID = "test-gstats-manager"; // game permissions, no server.admin
 const PLAYER_A = "test-gstats-player-a";
 const PLAYER_B = "test-gstats-player-b";
 const VIEWER_ID = "test-gstats-viewer";
-const USERS = [ADMIN_ID, MANAGER_ID, PLAYER_A, PLAYER_B, VIEWER_ID];
 const SERVER_ID = "test-gstats-server";
 const ADMIN_ROLE_ID = "test-gstats-admin-role";
 const MANAGER_ROLE_ID = "test-gstats-manager-role";
 const BUSY_GAME_ID = "test-gstats-busy";
 const QUIET_GAME_ID = "test-gstats-quiet";
 const NEW_GAME_ID = "test-gstats-new";
-const GAMES = [BUSY_GAME_ID, QUIET_GAME_ID, NEW_GAME_ID];
 const RECENT_SESSION_ID = "test-gstats-recent";
 const OLD_SESSION_ID = "test-gstats-old";
 const NEW_SESSION_ID = "test-gstats-new-session";
-
 const DAY = 86_400_000;
-
-async function buildTestApp() {
-  const app = Fastify({ logger: false }).withTypeProvider<TypeBoxTypeProvider>();
-  await app.register(fastifyCookie, { secret: process.env["SESSION_COOKIE_SECRET"]! });
-  await app.register(gameRoutes, { prefix: "/games" });
-  await app.ready();
-  return app;
-}
-
-async function cleanup() {
-  const sessions = { gameId: { in: GAMES } };
-  await prisma.event.deleteMany({ where: { session: sessions } });
-  await prisma.sessionQuestion.deleteMany({ where: { session: sessions } });
-  await prisma.sessionParticipant.deleteMany({ where: { session: sessions } });
-  await prisma.gameSession.deleteMany({ where: sessions });
-  await prisma.game.updateMany({ where: { id: { in: GAMES } }, data: { currentRevisionId: null } });
-  await prisma.gameRevision.deleteMany({ where: { gameId: { in: GAMES } } });
-  await prisma.game.deleteMany({ where: { id: { in: GAMES } } });
-  await prisma.rolePermission.deleteMany({ where: { serverId: SERVER_ID } });
-  await prisma.serverMembershipCache.deleteMany({ where: { userId: { in: USERS } } });
-  await prisma.authSession.deleteMany({ where: { userId: { in: USERS } } });
-  await prisma.server.deleteMany({ where: { id: SERVER_ID } });
-  await prisma.user.deleteMany({ where: { discordId: { in: USERS } } });
-}
-
-async function createSession(
-  id: string,
-  createdAt: Date,
-  revisionId: string,
-  gameId = BUSY_GAME_ID,
-) {
-  await prisma.gameSession.create({
-    data: {
-      id,
-      gameId,
-      serverId: SERVER_ID,
-      creatorId: PLAYER_A,
-      name: `${id} name`,
-      gameRevisionId: revisionId,
-      createdAt,
-      participants: {
-        create: [
-          { userId: PLAYER_A, role: "creator", acceptedAt: createdAt },
-          { userId: PLAYER_B, role: "member", acceptedAt: createdAt },
-        ],
-      },
-    },
-  });
-}
+const clean = () =>
+  cleanup({ users: [ADMIN_ID, MANAGER_ID, PLAYER_A, PLAYER_B, VIEWER_ID], servers: [SERVER_ID] });
+const presence = (userId: string) => ({
+  userId,
+  displayName: userId,
+  avatarUrl: "https://example.com/a.png",
+});
 
 describe("GET /games/stats", () => {
   let app: FastifyInstance;
-  const cookies: Record<string, string> = {};
-  const as = (userId: string) => ({ cookie: cookies[userId] });
+  let as: As;
   let newSessionCreatedAt: Date;
 
   beforeAll(async () => {
-    await cleanup();
-    app = await buildTestApp();
-
-    for (const discordId of USERS) {
-      await prisma.user.create({
-        data: {
-          discordId,
-          username: discordId,
-          displayName: discordId,
-          avatarUrl: "https://example.com/a.png",
-          discordAccessToken: "tok",
-          discordRefreshToken: "ref",
-          discordTokenExpiresAt: new Date(Date.now() + DAY),
-        },
+    await clean();
+    app = await buildApp({ "/games": gameRoutes });
+    as = await signIn(app, [ADMIN_ID, MANAGER_ID, PLAYER_A, PLAYER_B, VIEWER_ID]);
+    await createServer(SERVER_ID);
+    await grantRole(SERVER_ID, ADMIN_ROLE_ID, ["server.admin"]);
+    await grantRole(SERVER_ID, MANAGER_ROLE_ID, ["games.create", "games.edit", "games.delete"]);
+    const game = (id: string) => createGame({ id, gameKey: id, serverId: SERVER_ID });
+    const [busy, , fresh] = [
+      await game(BUSY_GAME_ID),
+      await game(QUIET_GAME_ID),
+      await game(NEW_GAME_ID),
+    ];
+    const session = (id: string, game: typeof busy, daysAgo: number) => {
+      const createdAt = new Date(Date.now() - daysAgo * DAY);
+      return createSession(game, PLAYER_A, {
+        id,
+        createdAt,
+        participants: { [PLAYER_A]: "creator", [PLAYER_B]: "member" },
       });
-      const auth = await prisma.authSession.create({
-        data: { id: `${discordId}-auth`, userId: discordId, expiresAt: new Date(Date.now() + DAY) },
-      });
-      cookies[discordId] = `session=${app.signCookie(auth.id)}`;
-    }
-
-    await prisma.server.create({ data: { id: SERVER_ID, name: "Game Stats Server" } });
-    await prisma.rolePermission.createMany({
-      data: [
-        { serverId: SERVER_ID, discordRoleId: ADMIN_ROLE_ID, permission: "server.admin" },
-        ...["games.create", "games.edit", "games.delete"].map((permission) => ({
-          serverId: SERVER_ID,
-          discordRoleId: MANAGER_ROLE_ID,
-          permission,
-        })),
-      ],
-    });
-    await prisma.game.createMany({
-      data: GAMES.map((id) => ({ id, gameKey: id, serverId: SERVER_ID, name: id })),
-    });
-    const createRevision = (gameId: string) =>
-      prisma.gameRevision.create({
-        data: {
-          gameId,
-          revision: 1,
-          checksum: `${gameId}-r1`,
-          definition: { id: gameId, name: gameId, serverId: SERVER_ID },
-        },
-      });
-    const revision = await createRevision(BUSY_GAME_ID);
-
-    // One session played today, one last played 10 days ago.
-    await createSession(RECENT_SESSION_ID, new Date(Date.now() - 3 * DAY), revision.id);
-    await createSession(OLD_SESSION_ID, new Date(Date.now() - 20 * DAY), revision.id);
+    };
+    // One session played an hour ago, one last played 10 days ago.
+    await session(RECENT_SESSION_ID, busy, 3);
+    await session(OLD_SESSION_ID, busy, 20);
     // Created 20 hours ago and never changed: its creation is its last activity.
-    newSessionCreatedAt = new Date(Date.now() - (20 * DAY) / 24);
-    await createSession(
-      NEW_SESSION_ID,
-      newSessionCreatedAt,
-      (await createRevision(NEW_GAME_ID)).id,
-      NEW_GAME_ID,
-    );
+    newSessionCreatedAt = (await session(NEW_SESSION_ID, fresh, 20 / 24)).createdAt;
     await prisma.event.createMany({
       data: [
         { sessionId: RECENT_SESSION_ID, at: Date.now() - DAY / 24 },
@@ -167,92 +96,64 @@ describe("GET /games/stats", () => {
 
   // Fresh membership caches, so no request reaches Discord.
   beforeEach(async () => {
-    await prisma.serverMembershipCache.deleteMany({ where: { userId: { in: USERS } } });
-    await prisma.serverMembershipCache.createMany({
-      data: [
-        {
-          userId: ADMIN_ID,
-          serverId: SERVER_ID,
-          isMember: true,
-          roles: [ADMIN_ROLE_ID],
-          cachedAt: new Date(),
-        },
-        {
-          userId: MANAGER_ID,
-          serverId: SERVER_ID,
-          isMember: true,
-          roles: [MANAGER_ROLE_ID],
-          cachedAt: new Date(),
-        },
-        { userId: PLAYER_A, serverId: SERVER_ID, isMember: true, roles: [], cachedAt: new Date() },
-      ],
-    });
+    await cacheMembership(ADMIN_ID, SERVER_ID, { roles: [ADMIN_ROLE_ID] });
+    await cacheMembership(MANAGER_ID, SERVER_ID, { roles: [MANAGER_ROLE_ID] });
+    await cacheMembership(PLAYER_A, SERVER_ID);
   });
 
   afterAll(async () => {
     await app?.close();
-    await cleanup();
+    await clean();
   });
 
   const getStats = (userId: string, serverId = SERVER_ID) =>
     app.inject({ method: "GET", url: `/games/stats?serverId=${serverId}`, headers: as(userId) });
 
+  const statsOf = async (gameId: string) =>
+    ((await getStats(ADMIN_ID)).json().stats as { gameId: string }[]).find(
+      (s) => s.gameId === gameId,
+    );
+
   test("sums each game's sessions for a server admin", async () => {
-    const user = {
-      userId: PLAYER_A,
-      displayName: PLAYER_A,
-      avatarUrl: "https://example.com/a.png",
-    };
-    addPresence(RECENT_SESSION_ID, user);
-    addPresence(RECENT_SESSION_ID, user); // a second tab
-    try {
-      const res = await getStats(ADMIN_ID);
-      expect(res.statusCode).toBe(200);
-      const stats = res.json().stats as Array<Record<string, unknown>>;
-      const busy = stats.find((s) => s.gameId === BUSY_GAME_ID)!;
-      expect(busy).toMatchObject({
-        liveSessions: 1,
-        livePlayers: 1,
-        activeSessions24h: 1,
-        activeSessions7d: 1,
-        totalSessions: 2,
-        players: 2,
-        questions: 3,
-      });
-      expect(Date.now() - Date.parse(busy.lastActivityAt as string)).toBeLessThan(DAY / 12);
-      expect(stats.find((s) => s.gameId === QUIET_GAME_ID)).toEqual({
-        gameId: QUIET_GAME_ID,
-        liveSessions: 0,
-        livePlayers: 0,
-        activeSessions24h: 0,
-        activeSessions7d: 0,
-        totalSessions: 0,
-        players: 0,
-        questions: 0,
-        localOpens: 0,
-        lastActivityAt: null,
-      });
-
-      expect(stats.find((s) => s.gameId === NEW_GAME_ID)).toMatchObject({
-        activeSessions24h: 1,
-        activeSessions7d: 1,
-        totalSessions: 1,
-        lastActivityAt: newSessionCreatedAt.toISOString(),
-      });
-
-      // Nothing that leads to a session or a player.
-      for (const secret of [
-        RECENT_SESSION_ID,
-        OLD_SESSION_ID,
-        NEW_SESSION_ID,
-        PLAYER_A,
-        PLAYER_B,
-      ]) {
-        expect(res.body).not.toContain(secret);
-      }
-    } finally {
-      removePresence(RECENT_SESSION_ID, PLAYER_A);
-      removePresence(RECENT_SESSION_ID, PLAYER_A);
+    addPresence(RECENT_SESSION_ID, presence(PLAYER_A));
+    addPresence(RECENT_SESSION_ID, presence(PLAYER_A)); // a second tab
+    const res = await getStats(ADMIN_ID);
+    removePresence(RECENT_SESSION_ID, PLAYER_A);
+    removePresence(RECENT_SESSION_ID, PLAYER_A);
+    expect(res.statusCode).toBe(200);
+    const stats = res.json().stats as Array<Record<string, unknown>>;
+    const busy = stats.find((s) => s.gameId === BUSY_GAME_ID)!;
+    expect(busy).toMatchObject({
+      liveSessions: 1,
+      livePlayers: 1,
+      activeSessions24h: 1,
+      activeSessions7d: 1,
+      totalSessions: 2,
+      players: 2,
+      questions: 3,
+    });
+    expect(Date.now() - Date.parse(busy.lastActivityAt as string)).toBeLessThan(DAY / 12);
+    expect(stats.find((s) => s.gameId === QUIET_GAME_ID)).toEqual({
+      gameId: QUIET_GAME_ID,
+      liveSessions: 0,
+      livePlayers: 0,
+      activeSessions24h: 0,
+      activeSessions7d: 0,
+      totalSessions: 0,
+      players: 0,
+      questions: 0,
+      localOpens: 0,
+      lastActivityAt: null,
+    });
+    expect(stats.find((s) => s.gameId === NEW_GAME_ID)).toMatchObject({
+      activeSessions24h: 1,
+      activeSessions7d: 1,
+      totalSessions: 1,
+      lastActivityAt: newSessionCreatedAt.toISOString(),
+    });
+    // Nothing that leads to a session or a player.
+    for (const secret of [RECENT_SESSION_ID, OLD_SESSION_ID, NEW_SESSION_ID, PLAYER_A, PLAYER_B]) {
+      expect(res.body).not.toContain(secret);
     }
   });
 
@@ -265,51 +166,29 @@ describe("GET /games/stats", () => {
         acceptedAt: new Date(),
       })),
     });
-    const viewer = {
-      userId: VIEWER_ID,
-      displayName: VIEWER_ID,
-      avatarUrl: "https://example.com/a.png",
-    };
-    const player = {
-      userId: PLAYER_B,
-      displayName: PLAYER_B,
-      avatarUrl: "https://example.com/a.png",
-    };
-    addPresence(RECENT_SESSION_ID, player);
-    addPresence(RECENT_SESSION_ID, viewer);
+    addPresence(RECENT_SESSION_ID, presence(PLAYER_B));
+    addPresence(RECENT_SESSION_ID, presence(VIEWER_ID));
     // Only watched: not live.
-    addPresence(OLD_SESSION_ID, viewer);
-    try {
-      const res = await getStats(ADMIN_ID);
-      const busy = (res.json().stats as Array<Record<string, unknown>>).find(
-        (s) => s.gameId === BUSY_GAME_ID,
-      );
-      expect(busy).toMatchObject({ liveSessions: 1, livePlayers: 1, players: 2 });
-    } finally {
-      removePresence(RECENT_SESSION_ID, PLAYER_B);
-      removePresence(RECENT_SESSION_ID, VIEWER_ID);
-      removePresence(OLD_SESSION_ID, VIEWER_ID);
-      await prisma.sessionParticipant.deleteMany({ where: { userId: VIEWER_ID } });
-    }
+    addPresence(OLD_SESSION_ID, presence(VIEWER_ID));
+    expect(await statsOf(BUSY_GAME_ID)).toMatchObject({
+      liveSessions: 1,
+      livePlayers: 1,
+      players: 2,
+    });
+    removePresence(RECENT_SESSION_ID, PLAYER_B);
+    removePresence(RECENT_SESSION_ID, VIEWER_ID);
+    removePresence(OLD_SESSION_ID, VIEWER_ID);
+  });
+
+  test("refuses game managers without server.admin and players, and 404s for an unknown server", async () => {
+    expect((await getStats(MANAGER_ID)).statusCode).toBe(403);
+    expect((await getStats(PLAYER_A)).statusCode).toBe(403);
+    expect((await getStats(ADMIN_ID, "test-gstats-missing")).statusCode).toBe(404);
   });
 
   test("leaves out a deleted game", async () => {
     await prisma.game.update({ where: { id: QUIET_GAME_ID }, data: { archivedAt: new Date() } });
-    try {
-      const stats = (await getStats(ADMIN_ID)).json().stats as { gameId: string }[];
-      expect(stats.map((s) => s.gameId)).not.toContain(QUIET_GAME_ID);
-      expect(stats.map((s) => s.gameId)).toContain(BUSY_GAME_ID);
-    } finally {
-      await prisma.game.update({ where: { id: QUIET_GAME_ID }, data: { archivedAt: null } });
-    }
-  });
-
-  test("refuses game managers without server.admin and players", async () => {
-    expect((await getStats(MANAGER_ID)).statusCode).toBe(403);
-    expect((await getStats(PLAYER_A)).statusCode).toBe(403);
-  });
-
-  test("404s for an unknown server", async () => {
-    expect((await getStats(ADMIN_ID, "test-gstats-missing")).statusCode).toBe(404);
+    expect(await statsOf(QUIET_GAME_ID)).toBeUndefined();
+    expect(await statsOf(BUSY_GAME_ID)).toBeDefined();
   });
 });

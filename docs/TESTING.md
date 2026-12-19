@@ -14,12 +14,14 @@ The API tests need a migrated database. They use the dev one from
 and create and delete their own rows.
 
 CI (`.github/workflows/test.yml`) runs all of the above on every pull request
-and push to `main`, after `pnpm build`. It also checks that
-`apps/api/prisma/schema.prisma` matches the migrations (`prisma migrate diff`).
+and push to `main`, in parallel jobs: build and typecheck, lint and format, the
+web tests in two shards (`vitest run --shard=1/2`), and the API and shared
+tests. It also checks that `apps/api/prisma/schema.prisma` matches the
+migrations (`prisma migrate diff`).
 
 ## Question geometry
 
-`apps/web/tests/questions/` checks each question type's elimination mask
+`apps/web/tests/questions/oracles.test.ts` checks each question type's elimination mask
 against an independent **oracle**: the expected result worked out a second,
 simpler way (e.g. "a point survives a tentacle question iff it is within the
 radius and its nearest site is the answer") and sampled on a grid. Points
@@ -28,11 +30,12 @@ app draws circles and cells as polygons, which stray slightly from the
 oracle's exact ones. A failing case writes an SVG to `apps/web/test-results/`.
 
 Most question tests replace `arcBuffer` and `arcBufferToPoint` with Turf
-equivalents (`vi.mock("@/maps/geo-utils")`); the Voronoi, union and
-intersection code stays under test. The buffer tests (`projectedBuffer`,
-`bufferHoles`, `borderNetwork`) run the real `@arcgis/core` projection engine
-instead: they import `tests/arcgisNode.ts` first, which lets its browser WASM
-load under Node.
+equivalents (`vi.mock("@/maps/geo-utils")`, set up by
+`tests/helpers/W4-turfGeo.ts`); the Voronoi, union and intersection code stays
+under test. The buffer tests (`buffers.test.ts`, `borderNetwork.test.ts`) run
+the real `@arcgis/core` projection engine instead: they import
+`tests/arcgisNode.ts` first, which lets its browser WASM load under Node. They
+use a trimmed Belgium fixture (provinces, play area and hiding zones only).
 
 ## End-to-end (Playwright)
 

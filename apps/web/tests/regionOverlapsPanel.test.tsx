@@ -15,19 +15,27 @@ interface FakeNode {
   [key: string]: unknown;
 }
 
+// Just enough DOM for React to render into.
 const env = vi.hoisted(() => {
   const makeNode = (
     nodeType: number,
     tagName?: string,
     nodeValue?: string,
     ownerDocument?: FakeNode,
-  ): FakeNode => {
+  ) => {
     let text = "";
     const detach = (c: FakeNode) => {
-      if (!c.parentNode) return;
-      c.parentNode.children = c.parentNode.children.filter((x) => x !== c);
+      if (c.parentNode) c.parentNode.children = c.parentNode.children.filter((x) => x !== c);
       c.parentNode = null;
     };
+    const insert = (c: FakeNode, before: FakeNode | null) => {
+      detach(c);
+      c.parentNode = node;
+      const i = before ? node.children.indexOf(before) : -1;
+      node.children.splice(i >= 0 ? i : node.children.length, 0, c);
+      return c;
+    };
+    const noop = () => {};
     const node: FakeNode = {
       nodeType,
       tagName: tagName?.toUpperCase(),
@@ -36,30 +44,19 @@ const env = vi.hoisted(() => {
       parentNode: null,
       style: {},
       ownerDocument,
-      scrollTo() {},
-      appendChild(c: FakeNode) {
-        detach(c);
-        c.parentNode = node;
-        node.children.push(c);
-        return c;
-      },
-      insertBefore(c: FakeNode, before: FakeNode | null) {
-        detach(c);
-        c.parentNode = node;
-        const i = before ? node.children.indexOf(before) : -1;
-        if (i >= 0) node.children.splice(i, 0, c);
-        else node.children.push(c);
-        return c;
-      },
-      removeChild(c: FakeNode) {
-        detach(c);
-        return c;
-      },
-      setAttribute() {},
-      removeAttribute() {},
-      addEventListener() {},
-      removeEventListener() {},
       textContent: "",
+      appendChild: (c: FakeNode) => insert(c, null),
+      insertBefore: insert,
+      removeChild: (c: FakeNode) => (detach(c), c),
+      ...Object.fromEntries(
+        [
+          "scrollTo",
+          "setAttribute",
+          "removeAttribute",
+          "addEventListener",
+          "removeEventListener",
+        ].map((k) => [k, noop]),
+      ),
     };
     Object.defineProperty(node, "textContent", {
       get: () =>
@@ -70,10 +67,7 @@ const env = vi.hoisted(() => {
             : text,
       set(v: unknown) {
         if (node.nodeType === 3) node.nodeValue = String(v ?? "");
-        else {
-          node.children = [];
-          text = String(v ?? "");
-        }
+        else [node.children, text] = [[], String(v ?? "")];
       },
     });
     return node;
@@ -131,7 +125,6 @@ import { findRegionOverlaps, removeRegionOverlaps } from "@/maps/geo-utils/regio
 
 const box = (west: number, east: number, name: string): Feature<Polygon> =>
   turf.bboxPolygon([west, 50, east, 51], { properties: { name }, id: name });
-
 const makeDef = (id: string, regions: Feature<Polygon>[], noOverlaps = false) =>
   ({
     id,
@@ -157,8 +150,7 @@ const makeDef = (id: string, regions: Feature<Polygon>[], noOverlaps = false) =>
       },
     ],
   }) as unknown as GameDefinition;
-
-const asFile = (def: GameDefinition): File => {
+const asFile = (def: GameDefinition) => {
   const text = JSON.stringify(def);
   return {
     name: `${def.id}.game.json`,
@@ -166,7 +158,6 @@ const asFile = (def: GameDefinition): File => {
     text: async () => text,
   } as unknown as File;
 };
-
 const findAll = (n: FakeNode, p: (x: FakeNode) => boolean): FakeNode[] => [
   ...(p(n) ? [n] : []),
   ...n.children.flatMap((c) => findAll(c, p)),
@@ -190,20 +181,21 @@ describe("GameImporter & RegionOverlapsPanel", () => {
       );
     await act(async () => root.render(<GameImporter />));
   });
+  afterEach(() => act(async () => root.unmount()));
 
-  afterEach(async () => {
-    await act(async () => root.unmount());
-  });
-
-  const pickFile = async (file: File) => {
-    const input = findAll(container, (n) => n.tagName === "INPUT")[0];
-    await act(async () => {
+  const pickFile = (file: File) =>
+    act(async () => {
+      const input = findAll(container, (n) => n.tagName === "INPUT")[0];
       propsOf(input).onChange({ target: { files: [file], value: "" } });
       await flush();
     });
-  };
   const button = (label: string) =>
     findAll(container, (n) => n.tagName === "BUTTON" && n.textContent.includes(label))[0];
+  const click = (label: string) =>
+    act(async () => {
+      await propsOf(button(label)).onClick();
+      await flush();
+    });
 
   it("discards a stale fix from file A after loading file B", async () => {
     let resolveFix!: (regions: ReturnType<typeof removeRegionOverlaps>) => void;
@@ -213,18 +205,14 @@ describe("GameImporter & RegionOverlapsPanel", () => {
         : new Promise((r) => (resolveFix = r)),
     );
     const fileA = makeDef("game-a", [box(0, 1.01, "a"), box(1, 2, "b")]);
-    const fileB = makeDef("game-b", [box(0, 1, "c"), box(1, 2, "d")]);
-
     await pickFile(asFile(fileA));
     let fixing!: Promise<void>;
     await act(async () => {
       fixing = propsOf(button("Fix overlaps")).onClick();
       await flush();
     });
-
-    await pickFile(asFile(fileB));
+    await pickFile(asFile(makeDef("game-b", [box(0, 1, "c"), box(1, 2, "d")])));
     expect(env.importPanel?.definition.id).toBe("game-b");
-
     await act(async () => {
       resolveFix(
         removeRegionOverlaps({ regions: fileA.features![0].data.features as Feature<Polygon>[] }),
@@ -232,54 +220,33 @@ describe("GameImporter & RegionOverlapsPanel", () => {
       await fixing;
       await flush();
     });
-    expect(env.importPanel?.definition.id).toBe("game-b");
-    expect(env.importPanel?.busy).toBe(false);
+    expect(env.importPanel).toMatchObject({ definition: { id: "game-b" }, busy: false });
     expect(container.textContent).not.toContain("The file was changed");
   });
 
-  it("blocks a marked layer on check error (including empty message) and unblocks via Remove mark", async () => {
-    env.requestGeometry.mockRejectedValueOnce(new Error(""));
-    await pickFile(asFile(makeDef("marked-err", [box(0, 1, "a"), box(1, 2, "b")], true)));
-
-    expect(env.importPanel?.busy).toBe(false);
-    expect(env.importPanel?.blocked).toContain("Districts");
-    const remove = button("Remove mark");
-    expect(remove).toBeDefined();
-
-    // Removing the mark unblocks import even when the unmarked check also fails.
-    env.requestGeometry.mockRejectedValueOnce(new Error("worker down"));
-    await act(async () => {
-      await propsOf(remove).onClick();
-      await flush();
-    });
-    expect(env.importPanel?.busy).toBe(false);
-    expect(env.importPanel?.blocked).toBeNull();
-    expect(button("Remove mark")).toBeUndefined();
-  });
-
-  it("blocks identical regions on a marked layer and offers Remove mark", async () => {
-    await pickFile(asFile(makeDef("identical", [box(0, 1, "a"), box(0, 1, "b")], true)));
-
-    expect(env.importPanel?.busy).toBe(false);
-    expect(env.importPanel?.blocked).toContain("Districts");
-    expect(container.textContent).toContain("Can't fix:");
-    const remove = button("Remove mark");
-    expect(remove).toBeDefined();
-
-    await act(async () => {
-      await propsOf(remove).onClick();
-      await flush();
-    });
-    expect(env.importPanel?.busy).toBe(false);
-    expect(env.importPanel?.blocked).toBeNull();
-  });
+  it.each([
+    // The check fails, even with no message; so may the unmarked one.
+    ["a failed check", [box(0, 1, "a"), box(1, 2, "b")], true],
+    ["identical regions", [box(0, 1, "a"), box(0, 1, "b")], false],
+  ])(
+    "blocks a marked layer on %s, and unblocks it by removing the mark",
+    async (_, regions, fails) => {
+      if (fails) env.requestGeometry.mockRejectedValueOnce(new Error(""));
+      await pickFile(asFile(makeDef("marked", regions, true)));
+      expect(env.importPanel?.busy).toBe(false);
+      expect(env.importPanel?.blocked).toContain("Districts");
+      if (!fails) expect(container.textContent).toContain("Can't fix:");
+      expect(button("Remove mark")).toBeDefined();
+      if (fails) env.requestGeometry.mockRejectedValueOnce(new Error("worker down"));
+      await click("Remove mark");
+      expect(env.importPanel).toMatchObject({ busy: false, blocked: null });
+      expect(button("Remove mark")).toBeUndefined();
+    },
+  );
 
   it("reports an unreadable file without crashing", async () => {
-    await pickFile({
-      name: "broken.game.json",
-      size: 10,
-      text: () => Promise.reject(new Error("permission denied")),
-    } as unknown as File);
+    const text = () => Promise.reject(new Error("permission denied"));
+    await pickFile({ name: "broken.game.json", size: 10, text } as unknown as File);
     expect(container.textContent).toContain("Couldn't read file: permission denied");
   });
 });
