@@ -54,30 +54,31 @@ const timeout = <T>(promise: Promise<T>, ms: number, fallback: T) =>
 
 let opened: Promise<IDBDatabase | null> | undefined;
 function open(): Promise<IDBDatabase | null> {
-  opened ??= new Promise((resolve) => {
-    try {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore(VALUES);
-        request.result.createObjectStore(META);
-      };
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onclose = () => (opened = undefined);
-        db.onversionchange = () => {
-          db.close();
-          opened = undefined;
-        };
-        resolve(db);
-      };
-      request.onerror = request.onblocked = () => {
+  if (opened) return opened;
+  let request: IDBOpenDBRequest;
+  try {
+    request = indexedDB.open(DB_NAME, 1);
+  } catch {
+    return Promise.resolve(null);
+  }
+  opened = new Promise((resolve) => {
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(VALUES);
+      request.result.createObjectStore(META);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => (opened = undefined);
+      db.onversionchange = () => {
+        db.close();
         opened = undefined;
-        resolve(null);
       };
-    } catch {
+      resolve(db);
+    };
+    request.onerror = request.onblocked = () => {
       opened = undefined;
       resolve(null);
-    }
+    };
   });
   return opened;
 }
@@ -185,8 +186,11 @@ async function write(): Promise<void> {
         let bytes = 0;
         let count = 0;
         for (const { key, owner: of, size } of entries) {
-          bytes += size;
-          if (of === owner && bytes <= MAX_STORED_BYTES && ++count <= MAX_STORED_RESULTS) continue;
+          if (of === owner && bytes + size <= MAX_STORED_BYTES && count < MAX_STORED_RESULTS) {
+            bytes += size;
+            count++;
+            continue;
+          }
           values.delete(key);
           meta.delete(key);
         }

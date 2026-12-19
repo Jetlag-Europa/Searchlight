@@ -428,7 +428,9 @@ export const Map = ({ className }: { className?: string }) => {
           // A question waiting for its answer is dashed.
           const layer = L.geoJSON(
             geometry,
-            isUnanswered(question) ? { style: { dashArray: "6 4" } } : undefined,
+            isUnanswered(question)
+              ? { interactive: false, style: { dashArray: "6 4" } }
+              : { interactive: false },
           );
           Object.assign(layer, { questionKey: question.key });
           previews.push(layer);
@@ -443,7 +445,7 @@ export const Map = ({ className }: { className?: string }) => {
         type: "FeatureCollection",
         features: [board.mask!],
       };
-      const elimination = L.geoJSON(mapGeoData);
+      const elimination = L.geoJSON(mapGeoData, { interactive: false });
       Object.assign(elimination, { eliminationGeoJSON: true });
 
       clearQuestionLayers(map);

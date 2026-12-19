@@ -147,19 +147,29 @@ function unionAll(parts: Paths64[]): PolyTree64 {
   return tree;
 }
 
-function circleTemplate(radiusCm: number, dipCm: number): { dx: number[]; dy: number[] } {
+function circleTemplate(radiusCm: number, dipCm: number): { dx: number[]; dy: number[] } | null {
+  if (radiusCm < 2 || dipCm <= 0) return null;
   const ratio = dipCm / radiusCm;
   const steps =
     ratio >= 1 ? 8 : Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - ratio))));
-  const dx = new Array<number>(steps);
-  const dy = new Array<number>(steps);
+  const dx: number[] = [];
+  const dy: number[] = [];
   const stepAngle = (2 * Math.PI) / steps;
   for (let i = 0; i < steps; i++) {
     const angle = i * stepAngle;
-    dx[i] = Math.round(radiusCm * Math.cos(angle));
-    dy[i] = Math.round(radiusCm * Math.sin(angle));
+    const x = Math.round(radiusCm * Math.cos(angle));
+    const y = Math.round(radiusCm * Math.sin(angle));
+    if (dx.length && x === dx[dx.length - 1] && y === dy[dy.length - 1]) continue;
+    dx.push(x);
+    dy.push(y);
   }
-  return { dx, dy };
+  while (dx.length > 1 && dx[0] === dx[dx.length - 1] && dy[0] === dy[dy.length - 1]) {
+    dx.pop();
+    dy.pop();
+  }
+  if (dx.length < 3) return null;
+  const ring = dx.map((x, i) => ({ x, y: dy[i] }));
+  return signedArea(ring) > 0 ? { dx, dy } : null;
 }
 
 function unionDisjointComponents(parts: BoundedPart[]): PlanarResult {
@@ -236,14 +246,18 @@ function planarBuffer(
     inflatePaths(paths, radiusCm, JoinType.Round, EndType.Round, 2, dipCm);
 
   const parts: BoundedPart[] = [];
-  let template: { dx: number[]; dy: number[] } | undefined;
+  let template: { dx: number[]; dy: number[] } | null | undefined;
   const pushPaths = (paths: Paths64) => {
     if (!paths.length) return;
     const [minX, minY, maxX, maxY] = pathsBounds(paths);
     parts.push({ paths, simple: false, minX, minY, maxX, maxY });
   };
   const addPoint = (cx: number, cy: number) => {
-    template ??= circleTemplate(radiusCm, dipCm);
+    if (template === undefined) template = circleTemplate(radiusCm, dipCm);
+    if (!template) {
+      pushPaths(offset([[{ x: cx, y: cy }]]));
+      return;
+    }
     const { dx, dy } = template;
     const ring: Path64 = new Array(dx.length);
     for (let i = 0; i < dx.length; i++) {

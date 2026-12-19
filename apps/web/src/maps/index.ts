@@ -652,8 +652,12 @@ function matchingPrefix(regions: readonly { region: any }[]): number {
 }
 
 function startChainFill(regions: readonly { region: any }[]): void {
+  if (regions.length <= 1) return;
   const myGen = ++fillGeneration;
-  void intersectRegions(regions, () => fillGeneration === myGen).catch(() => {});
+  setTimeout(() => {
+    if (fillGeneration !== myGen) return;
+    void intersectRegions(regions, () => fillGeneration === myGen).catch(() => {});
+  }, 0);
 }
 
 export async function intersectRegions(
@@ -665,14 +669,19 @@ export async function intersectRegions(
   for (const { region } of regions.slice(kept)) {
     let upTo = region;
     if (chain.length) {
-      const intersection = await requestGeometry({
-        kind: "clip",
-        mapData: chain[chain.length - 1].upTo,
-        modifications: region,
-        within: true,
-      });
-      if (!isCurrent()) return undefined;
-      upTo = turf.featureCollection(intersection ? [intersection] : []);
+      const prev = chain[chain.length - 1].upTo;
+      if (!prev.features.length) {
+        upTo = prev;
+      } else {
+        const intersection = await requestGeometry({
+          kind: "clip",
+          mapData: prev,
+          modifications: region,
+          within: true,
+        });
+        if (!isCurrent()) return undefined;
+        upTo = turf.featureCollection(intersection ? [intersection] : []);
+      }
     }
     chain.push({ region, upTo });
     if (isCurrent()) regionChain = chain.slice();
@@ -703,12 +712,17 @@ export async function eliminationMask(
     }
   }
   fillGeneration++;
+  const prefix = matchingPrefix(regions);
   let result: EliminationMask;
-  if (regions.length > 1 && matchingPrefix(regions) < regions.length - 1) {
+  if (regions.length > 1 && prefix < regions.length - 1) {
+    const toIntersect =
+      prefix > 0
+        ? [regionChain[prefix - 1].upTo, ...regions.slice(prefix).map(({ region }) => region)]
+        : regions.map(({ region }) => region);
     result = await requestGeometry({
       kind: "intersectMask",
       blank: BLANK_GEOJSON.features[0] as Feature<Polygon>,
-      regions: regions.map(({ region }) => region),
+      regions: toIntersect,
     });
     if (!isCurrent()) return undefined;
     startChainFill(regions);

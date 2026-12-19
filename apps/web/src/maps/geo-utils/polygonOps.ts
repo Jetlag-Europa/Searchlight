@@ -189,46 +189,66 @@ function run(clipType: ClipType, subject: Paths64, clip: Paths64 | null): Region
   return toFeature(treeToPolygons(tree, (path) => path.map(({ x, y }) => [x / SCALE, y / SCALE])));
 }
 
-function intersectToPaths(regions: readonly RegionInput[]): Paths64 {
-  if (!regions.length) return [];
+function intersectBoxes(a: Box, b: Box): Box | null {
+  const minX = Math.max(a[0], b[0]);
+  const minY = Math.max(a[1], b[1]);
+  const maxX = Math.min(a[2], b[2]);
+  const maxY = Math.min(a[3], b[3]);
+  return minX > maxX || minY > maxY ? null : [minX, minY, maxX, maxY];
+}
+
+function intersectRegionsToPaths(
+  regions: readonly RegionInput[],
+  stopBeforeLast: boolean,
+): { paths: Paths64; last?: Paths64 } | null {
+  if (!regions.length) return null;
   const entries = regions.map((region) => ({ region, ...regionStats(region) }));
   let common: Box = [-Infinity, -Infinity, Infinity, Infinity];
   for (const { box } of entries) {
-    common = [
-      Math.max(common[0], box[0]),
-      Math.max(common[1], box[1]),
-      Math.min(common[2], box[2]),
-      Math.min(common[3], box[3]),
-    ];
-    if (common[0] > common[2] || common[1] > common[3]) return [];
+    const nextCommon = intersectBoxes(common, box);
+    if (!nextCommon) return null;
+    common = nextCommon;
   }
   entries.sort((a, b) => a.vertices - b.vertices);
 
   let paths = toPaths(entries[0].region, common);
-  if (!paths.length) return [];
-  for (let i = 1; i < entries.length; i++) {
+  if (!paths.length) return null;
+  const limit = stopBeforeLast ? entries.length - 1 : entries.length;
+  for (let i = 1; i < limit; i++) {
     const next = toPaths(entries[i].region, common);
-    if (!next.length) return [];
+    if (!next.length) return null;
     paths = intersect(paths, next, FillRule.NonZero);
-    if (!paths.length) return [];
-    if (i < entries.length - 1) common = pathsBox(paths);
+    if (!paths.length) return null;
+    if (i < entries.length - 1) {
+      const tightened = intersectBoxes(common, pathsBox(paths));
+      if (!tightened) return null;
+      common = tightened;
+    }
   }
-  return paths;
+  if (stopBeforeLast) {
+    const last = toPaths(entries[entries.length - 1].region, common);
+    if (!last.length) return null;
+    return { paths, last };
+  }
+  return { paths };
 }
 
 export function polygonIntersect(regions: readonly RegionInput[]): Region | null {
   if (!regions.length) return null;
   if (regions.length === 1) return run(ClipType.Union, toPaths(regions[0]), null);
-  const paths = intersectToPaths(regions);
-  if (!paths.length) return null;
-  return run(ClipType.Union, paths, null);
+  const prepared = intersectRegionsToPaths(regions, true);
+  if (!prepared?.last) return null;
+  return run(ClipType.Intersection, prepared.paths, prepared.last);
 }
 
 export function polygonIntersectAndMask(
   blank: RegionInput,
   regions: readonly RegionInput[],
 ): { mask: Region | null; bbox: BBox | null } {
-  const remaining = regions.length === 1 ? toPaths(regions[0]) : intersectToPaths(regions);
+  const remaining =
+    regions.length === 1
+      ? toPaths(regions[0])
+      : (intersectRegionsToPaths(regions, false)?.paths ?? []);
   const mask = run(ClipType.Difference, toPaths(blank), remaining.length ? remaining : null);
   return { mask, bbox: remaining.length ? pathsBox(remaining) : null };
 }

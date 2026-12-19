@@ -205,14 +205,15 @@ function edgeDistance(point: Position, start: Position, end: Position): number {
   const dLat = end[1] - startLat;
   const cos = Math.cos(lat * DEGREE);
   const squared = (dLng * cos) ** 2 + dLat ** 2;
+  const relLng = ((((lng - startLng) % 360) + 540) % 360) - 180;
   let t =
     squared > 0
-      ? Math.min(
-          1,
-          Math.max(0, ((lng - startLng) * dLng * cos * cos + (lat - startLat) * dLat) / squared),
-        )
+      ? Math.min(1, Math.max(0, (relLng * dLng * cos * cos + (lat - startLat) * dLat) / squared))
       : 0;
-  let nearest = Infinity;
+  const wraps = Math.abs(lng - startLng) > 180 || Math.abs(lng - end[0]) > 180;
+  let nearest = wraps
+    ? Math.min(geodesicDistance(point, start), geodesicDistance(point, end))
+    : Infinity;
   for (let step = 0; step < 50; step++) {
     const footLat = startLat + t * dLat;
     const { s12, azi2 } = WGS84.Inverse(
@@ -254,7 +255,10 @@ export function distanceToGeometries(geometries: Geometry[], point: Position): n
       lat >= s &&
       lat <= n &&
       insideRing(point, outer) &&
-      !holes.some((hole) => insideRing(point, hole))
+      !holes.some((hole) => {
+        const [hw, hs, he, hn] = ringBounds(hole);
+        return lng >= hw && lng <= he && lat >= hs && lat <= hn && insideRing(point, hole);
+      })
     ) {
       return 0;
     }
