@@ -1,4 +1,4 @@
-import { STORED_USER_KEY } from "@/lib/activeSession";
+import { offlineUserId, STORED_USER_KEY, verifiedUserId } from "@/lib/activeSession";
 import { HANDOVER_MS } from "@/lib/calculating";
 import { readStorage } from "@/lib/safeStorage";
 
@@ -36,12 +36,18 @@ let generation = 0;
 /** Undefined while nothing may be kept: no account, a dev server, tests. */
 export function keeper(): Keeper | undefined {
   if (import.meta.env.MODE === "development" || !import.meta.env.PUBLIC_BUILD_ID) return;
-  const owner = readStorage("localStorage", STORED_USER_KEY);
+  const owner = currentOwner();
   return owner ? { owner, generation } : undefined;
 }
 
+// Another tab can change the browser's login while this board stays open.
+function currentOwner() {
+  const user = verifiedUserId.get() ?? offlineUserId.get();
+  return user && user === readStorage("localStorage", STORED_USER_KEY) ? user : undefined;
+}
+
 const holds = (keeper: Keeper) =>
-  keeper.generation === generation && readStorage("localStorage", STORED_USER_KEY) === keeper.owner;
+  keeper.generation === generation && currentOwner() === keeper.owner;
 
 // 53-bit string hash (cyrb53); two seeds give about 106 bits, which no two
 // inputs on one device will share.

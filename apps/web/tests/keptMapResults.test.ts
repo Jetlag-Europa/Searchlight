@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { compiledGameAtom, setActiveGameDefinition } from "@/game-definition/store";
-import { STORED_USER_KEY } from "@/lib/activeSession";
+import { STORED_USER_KEY, verifiedUserId } from "@/lib/activeSession";
 import { polyGeoJSON } from "@/lib/context";
 import { computePerQuestionRegions, determinePlanningPolygons, eliminationMask } from "@/maps";
 import type * as GeoUtils from "@/maps/geo-utils";
@@ -15,6 +15,7 @@ import { FakeIndexedDB } from "./fakeIndexedDB";
 
 const idb = new FakeIndexedDB();
 vi.stubGlobal("indexedDB", idb);
+verifiedUserId.set("alice");
 const local = new Map([[STORED_USER_KEY, "alice"]]);
 vi.stubGlobal("localStorage", { getItem: (key: string) => local.get(key) ?? null });
 vi.stubEnv("PUBLIC_BUILD_ID", "build-1");

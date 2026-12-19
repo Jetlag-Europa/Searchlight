@@ -17,6 +17,8 @@ async function loadStore() {
     removeItem: (key: string) => local.delete(key),
   });
   vi.stubEnv("PUBLIC_BUILD_ID", "build-1");
+  const { verifiedUserId } = await import("@/lib/activeSession");
+  verifiedUserId.set("alice");
   return import("@/maps/resultStore");
 }
 
@@ -57,6 +59,19 @@ describe("kept map results", () => {
     expect(keeper()).toBeUndefined();
   });
 
+  it("doesn't adopt another tab's login while this board stays open", async () => {
+    const { keeper } = await loadStore();
+    const { offlineUserId, verifiedUserId } = await import("@/lib/activeSession");
+    local.set(STORED_USER_KEY, "bob");
+    expect(keeper()).toBeUndefined();
+    verifiedUserId.set(null);
+    expect(keeper()).toBeUndefined();
+    offlineUserId.set("alice");
+    expect(keeper()).toBeUndefined();
+    local.set(STORED_USER_KEY, "alice");
+    expect(keeper()?.owner).toBe("alice");
+  });
+
   it("belongs to the account it was worked out for", async () => {
     const { keeper, keepResult, readResults } = await loadStore();
     const alice = keeper();
@@ -65,6 +80,7 @@ describe("kept map results", () => {
     local.set(STORED_USER_KEY, "bob");
     // Alice's work, finishing after Bob logged in, isn't kept for either.
     keepResult(alice, "late", 2);
+    (await import("@/lib/activeSession")).verifiedUserId.set("bob");
     const bob = keeper();
     const reading = readResults(bob, ["a", "late"]);
     await settle();
