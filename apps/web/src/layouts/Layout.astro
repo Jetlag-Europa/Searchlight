@@ -32,6 +32,8 @@ const { className } = Astro.props;
                 location.replace(location.href.replace('http:', 'https:'));
             }
         </script>
+        <!-- A page's scripts that must start before anything loads -->
+        <slot name="head" />
         <link
             rel="icon"
             type="image/x-icon"

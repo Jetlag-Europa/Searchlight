@@ -3,7 +3,7 @@ import type { MeResponse, UserPreferences } from "@searchlight/shared";
 import { useEffect, useRef } from "react";
 
 import { verifiedUserId } from "@/lib/activeSession";
-import { authRetryDelay } from "@/lib/authCheck";
+import { authRetryDelay, verifiedMe } from "@/lib/authCheck";
 import { applyPreferences, collectPreferences, PREF_ENTRIES } from "@/lib/preferencesSync";
 
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
@@ -73,9 +73,15 @@ export function PreferencesSync() {
     let stopped = false;
     let failures = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const me = (): Promise<MeResponse> => {
+      const verified = failures === 0 ? verifiedMe() : undefined;
+      if (verified?.user.discordId === userId) return Promise.resolve(verified);
+      return fetch(`${API_BASE}/me`, { credentials: "include" }).then((r) =>
+        r.ok ? r.json() : Promise.reject(r.status),
+      );
+    };
     const load = () => {
-      fetch(`${API_BASE}/me`, { credentials: "include" })
-        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      me()
         .then(({ preferences }: MeResponse) => {
           if (stopped) return;
           if (preferences && Object.keys(preferences).length > 0) {

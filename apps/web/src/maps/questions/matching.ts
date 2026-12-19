@@ -7,7 +7,7 @@ import {
   geoSpatialVoronoiSafe,
   holedMask,
   identityKey,
-  modifyMapData,
+  requestGeometry,
   setBounded,
 } from "@/maps/geo-utils";
 import type { CustomMatchingQuestion, MatchingQuestion } from "@/maps/schema";
@@ -108,7 +108,13 @@ export const adjustPerMatching = async (question: MatchingQuestion, mapData: any
   // Nothing drawn yet: nothing to compare against.
   if (!boundary) return mapData;
 
-  return modifyMapData(mapData, boundary, !!question.same);
+  return requestGeometry({
+    kind: "clip",
+    mapData,
+    modifications: boundary,
+    within: !!question.same,
+    drawn: question.type === "custom-zone",
+  });
 };
 
 export const hiderifyMatching = async (question: MatchingQuestion) => {

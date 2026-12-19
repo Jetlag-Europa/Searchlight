@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 import type { BBox } from "geojson";
 
 import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
-import { safeUnion } from "@/maps/geo-utils";
+import { modifyMapData } from "@/maps/geo-utils";
 import { geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
 import type { ThermometerQuestion } from "@/maps/schema";
 
@@ -33,17 +33,13 @@ const thermometerCells = (question: ThermometerQuestion, around: (AllGeoJSON | n
   return a && b ? { a, b } : null;
 };
 
-export const adjustPerThermometer = (question: ThermometerQuestion, mapData: any) => {
+export const adjustPerThermometer = async (question: ThermometerQuestion, mapData: any) => {
   if (mapData === null) return;
 
   const cells = thermometerCells(question, [mapData]);
   if (!cells) return mapData;
 
-  if (question.warmer) {
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), cells.b]));
-  } else {
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), cells.a]));
-  }
+  return modifyMapData(mapData, question.warmer ? cells.b : cells.a, true);
 };
 
 export const hiderifyThermometer = (question: ThermometerQuestion) => {

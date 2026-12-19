@@ -12,6 +12,7 @@ import {
   offlineUserId,
   verifiedUserId,
 } from "@/lib/activeSession";
+import { takeBootFetch } from "@/lib/bootFetch";
 import {
   disabledStations,
   gameDefinitionReady,
@@ -101,10 +102,8 @@ async function fetchQuestions(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<{ questions: Questions; sequence?: number }> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/questions`, {
-    credentials: "include",
-    signal,
-  });
+  const url = `${API_BASE}/sessions/${sessionId}/questions`;
+  const res = await (takeBootFetch(url, signal) ?? fetch(url, { credentials: "include", signal }));
   if (!res.ok) throw await readError(res, "questions");
   const data = (await res.json()) as {
     questions: Array<{
@@ -769,10 +768,8 @@ export function flushSavesOnPageExit(): () => void {
 // ── Session load ─────────────────────────────────────────────────────────────
 
 export async function fetchServerCursor(sessionId: string, signal?: AbortSignal): Promise<number> {
-  const res = await fetch(`${API_BASE}/sessions/${sessionId}/events/cursor`, {
-    credentials: "include",
-    signal,
-  });
+  const url = `${API_BASE}/sessions/${sessionId}/events/cursor`;
+  const res = await (takeBootFetch(url, signal) ?? fetch(url, { credentials: "include", signal }));
   if (!res.ok) throw new Error(`Failed to fetch cursor: ${res.status}`);
   const data = (await res.json()) as { sequence?: number };
   if (typeof data.sequence !== "number")
@@ -807,10 +804,10 @@ export async function loadSessionContent(
   const [loadedStrokes, loaded, session] = await Promise.all([
     loadStrokesFromServer(sessionId, signal),
     fetchQuestions(sessionId, signal),
-    fetch(`${API_BASE}/sessions/${sessionId}`, {
-      credentials: "include",
-      signal,
-    }).then(async (res) => {
+    (
+      takeBootFetch(`${API_BASE}/sessions/${sessionId}`, signal) ??
+      fetch(`${API_BASE}/sessions/${sessionId}`, { credentials: "include", signal })
+    ).then(async (res) => {
       if (!res.ok) throw await readError(res, "session");
       const details: unknown = await res.json();
       // Kept and activated: anything else would leave the board on no

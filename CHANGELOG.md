@@ -4,6 +4,14 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Faster map (2026-12-18)
+
+- The map works out answered questions about 4 times faster when a session first opens, and about 30 times faster when you come back to it on the same device, because the results are kept in the browser. Moving a question redraws about 2.5 times faster. On a fast computer a Randstad session now opens in about 1.2 s instead of 4–5 s, and a Belgium one in 1.7 s instead of 6.4 s.
+- The app downloads about 3.4 MB instead of 8 MB, so the first visit and app updates are quicker on mobile data.
+- Distance buffers are now drawn more accurately (circles at most 0.007% of the distance inside the line instead of about 0.03%). In rare cases a hiding zone a few metres from a question's line is now ruled in or out correctly where it wasn't before.
+- Kept map results are deleted when you log out or another account logs in on the device.
+- **Upgrading:** the API now keeps brotli-compressed copies of game revisions in memory (up to 64 MB) and serves them to browsers that accept brotli. Nothing to configure.
+
 ## Map Creator finds OSM places with QLever again (2026-12-13)
 
 - Fetching places and lines with **QLever** in the Map Creator found nothing after QLever updated its OpenStreetMap data on 2026-12-07. It works again. The first fetch of a common category over a whole country can take a minute or more; if it times out, use **Retry with Overpass** or a smaller play area.

@@ -55,6 +55,7 @@ function ensureStyleTag() {
 .annot-drawing-active, .annot-drawing-active * { touch-action: none !important; }
 .annot-pen-mode .leaflet-marker-pane,
 .annot-pen-mode .leaflet-overlay-pane,
+.annot-pen-mode .leaflet-hidingZones-pane,
 .annot-pen-mode .leaflet-marker-icon,
 .annot-pen-mode .leaflet-marker-shadow,
 .annot-pen-mode .leaflet-clickable,

@@ -64,9 +64,8 @@ describe("clipping where a vertex lies on the other polygon's edge", () => {
   });
 
   it("still fails on a region with a coordinate that isn't a number", () => {
-    // Turf fails on these with the same error. Rounding must not turn
-    // the Infinity into a number, nor round the other coordinates until
-    // the clipper returns an area for it.
+    // An area worked out from it would mean nothing, so the clip fails
+    // rather than drop or round the broken coordinate.
     const playArea = turf.polygon([
       [
         [5, 49],
@@ -95,7 +94,7 @@ describe("clipping where a vertex lies on the other polygon's edge", () => {
           modifications: broken,
           within: true,
         }),
-      ).toThrow("Unable to complete output ring");
+      ).toThrow("not a finite number");
     }
   });
 });
