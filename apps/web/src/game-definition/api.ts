@@ -1,5 +1,6 @@
 import type { GameDefinition, GameImportResponse } from "@searchlight/shared";
 
+import { takeBootFetch } from "@/lib/bootFetch";
 import { startLoadDeadline } from "@/lib/loadDeadline";
 
 // Only for a download that has hung: the largest games take minutes on a slow
@@ -11,9 +12,14 @@ const API_BASE = (import.meta.env?.PUBLIC_API_BASE ??
   "") as string;
 
 function buildApiUrl(pathname: string): URL {
-  const base = API_BASE || "http://localhost";
-  const full = pathname.startsWith("/") ? `${base}${pathname}` : `${base}/${pathname}`;
-  return new URL(full, "http://localhost");
+  const origin =
+    typeof window !== "undefined" &&
+    typeof window.location?.origin === "string" &&
+    window.location.origin !== "null"
+      ? window.location.origin
+      : "http://localhost";
+  const full = pathname.startsWith("/") ? `${API_BASE}${pathname}` : `${API_BASE}/${pathname}`;
+  return new URL(full, origin);
 }
 
 export async function importGameDefinitionAPI(
@@ -96,10 +102,11 @@ async function downloadGameRevision(
   if (sessionId) {
     url.searchParams.set("sessionId", sessionId);
   }
-  const res = await fetch(url.toString(), {
-    credentials: "include",
-    signal,
-  });
+  const res = await (takeBootFetch(url.toString(), signal) ??
+    fetch(url.toString(), {
+      credentials: "include",
+      signal,
+    }));
 
   if (!res.ok) {
     if (typeof revision === "string" && isNaN(Number(revision))) {

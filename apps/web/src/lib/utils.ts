@@ -16,6 +16,11 @@ export function randomUUID(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+function groupThousands(value: number): string {
+  if (!Number.isSafeInteger(value) || Object.is(value, -0)) return value.toLocaleString("en");
+  return String(value).replace(/\B(?=(\d{3})+$)/g, ",");
+}
+
 /**
  * A distance for display in the player's unit: "850 m" or "12.345 km" in
  * kilometres, "0.531 mi" or "420 ft" in miles, "12,345 m" in meters.
@@ -28,7 +33,7 @@ export function formatDistance(meters: number, unit: "meters" | "kilometers" | "
   }
   const rounded = Math.round(meters);
   if (unit === "meters" || rounded < 1000) {
-    return `${rounded.toLocaleString("en")} m`;
+    return `${groupThousands(rounded)} m`;
   }
   return `${(rounded / 1000).toFixed(3)} km`;
 }

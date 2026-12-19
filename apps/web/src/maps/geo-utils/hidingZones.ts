@@ -3,6 +3,7 @@ import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson"
 
 import type { CompiledGame, CompiledHidingZone } from "@/game-definition/compile";
 import type { StationCircle, StationPlace } from "@/maps/api";
+import { keeper, keepResult, readResults, resultKey } from "@/maps/resultStore";
 
 /** A zone's id, as the zone list and the disabled zones know it. */
 export const zoneId = (zone: Pick<CompiledHidingZone, "id" | "coordinates">) => {
@@ -87,6 +88,7 @@ export function sameZones(a: readonly StationCircle[], b: readonly StationCircle
 export interface AnsweredRegion {
   region: FeatureCollection<Polygon | MultiPolygon> | null | undefined;
   zoneScale?: number;
+  stored?: string;
 }
 
 export type FilterZones = (
@@ -136,6 +138,15 @@ export async function survivingZoneIndexes(
   if (count === 0 || answered.length === 0) return surviving;
   if (answered.some(({ region }) => !region)) return [];
 
+  const keep = answered.every(({ stored }) => stored) ? keeper() : undefined;
+  const key =
+    keep && resultKey("zones", ...answered.map(({ stored, zoneScale = 1 }) => [stored, zoneScale]));
+  if (key) {
+    const kept = (await readResults(keep, [key])).get(key) as number[] | undefined;
+    if (!isCurrent()) return undefined;
+    if (kept) return kept;
+  }
+
   const regionsByScale = new Map<number, FeatureCollection<Polygon | MultiPolygon>[]>();
   for (const { region, zoneScale = 1 } of answered) {
     const regions = regionsByScale.get(zoneScale) ?? [];
@@ -154,5 +165,6 @@ export async function survivingZoneIndexes(
     surviving = kept.map((index) => surviving[index]);
     if (surviving.length === 0) break;
   }
+  if (key) keepResult(keep, key, surviving);
   return surviving;
 }

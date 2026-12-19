@@ -87,8 +87,7 @@ export async function answerSplit(
     .map((index) => circles[index])
     .filter((zone) => !disabledZones.includes(zone.properties.properties.id));
 
-  const split: AnswerSplit[] = [];
-  for (const answer of answers) {
+  const counts = answers.map(async (answer) => {
     // Without its key, its requests don't supersede the map's for the
     // question, or each other. It may still share, through the geometry
     // caches, a request of the map's that a newer one supersedes.
@@ -97,9 +96,14 @@ export async function answerSplit(
       baseMapGeoData,
     );
     if (!isCurrent()) return undefined;
-    const kept = await filterZones(zones, [region]);
-    if (!isCurrent()) return undefined;
-    split.push({ label: answer.label, zones: kept.length });
+    return (await filterZones(zones, [region])).length;
+  });
+  for (const count of counts) count.catch(() => {});
+  const split: AnswerSplit[] = [];
+  for (const [index, { label }] of answers.entries()) {
+    const kept = await counts[index];
+    if (kept === undefined || !isCurrent()) return undefined;
+    split.push({ label, zones: kept });
   }
   return split;
 }

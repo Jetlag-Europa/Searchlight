@@ -72,9 +72,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@arcgis/core':
-        specifier: ^4.32.10
-        version: 4.32.10
       '@astrojs/react':
         specifier: 7.1.1
         version: 7.1.1(@types/node@22.15.19)(@types/react-dom@19.0.3(@types/react@19.1.6))(@types/react@19.1.6)(esbuild@0.28.2)(jiti@2.7.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
@@ -114,9 +111,6 @@ importers:
       '@searchlight/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@terraformer/arcgis':
-        specifier: ^2.1.2
-        version: 2.1.2
       '@turf/turf':
         specifier: ^7.2.0
         version: 7.2.0
@@ -132,12 +126,18 @@ importers:
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
+      clipper2-ts:
+        specifier: 3.0.0
+        version: 3.0.0
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
       cmdk:
         specifier: 1.0.4
         version: 1.0.4(@types/react-dom@19.0.3(@types/react@19.1.6))(@types/react@19.1.6)(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
+      geographiclib-geodesic:
+        specifier: 2.1.1
+        version: 2.1.1
       leaflet:
         specifier: ^1.9.4
         version: 1.9.4
@@ -211,12 +211,18 @@ importers:
         specifier: ^3.25.28
         version: 3.25.28
     devDependencies:
+      '@arcgis/core':
+        specifier: ^4.32.10
+        version: 4.32.10
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
       '@playwright/test':
         specifier: ^1.49.0
         version: 1.61.1
+      '@terraformer/arcgis':
+        specifier: ^2.1.2
+        version: 2.1.2
       '@types/geojson':
         specifier: ^7946.0.16
         version: 7946.0.16
@@ -3307,6 +3313,10 @@ packages:
   class-variance-authority@0.7.1:
     resolution: {integrity: sha512-Ka+9Trutv7G8M6WT6SeiRWz792K5qEqIGEGzXKhAE6xOWAY6pPH8U+9IY3oCMv6kqTmLsv7Xh/2w2RigkePMsg==}
 
+  clipper2-ts@3.0.0:
+    resolution: {integrity: sha512-fpWBZ+rP3Hv7B1IfqoNZ2XI1Nc3yxbpAsd+mp+mlo7MQoj1hN83YInLSgy7JxHmUZNtn+QGehvPP9HZEZ+doKA==}
+    engines: {node: '>=14.0.0'}
+
   clsx@2.1.1:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
     engines: {node: '>=6'}
@@ -3934,6 +3944,9 @@ packages:
   gensync@1.0.0-beta.2:
     resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
     engines: {node: '>=6.9.0'}
+
+  geographiclib-geodesic@2.1.1:
+    resolution: {integrity: sha512-lkd8EUkPSByobWu9BPMHTdYA5AUZxOa8McmUNtBE9KrvUJEvSADnN6gTDmhXbi6NzdA16LtWLpSxLE/lIIRhyA==}
 
   geojson-equality-ts@1.0.2:
     resolution: {integrity: sha512-h3Ryq+0mCSN/7yLs0eDgrZhvc9af23o/QuC4aTiuuzP/MRCtd6mf5rLsLRY44jX0RPUfM8c4GqERQmlUxPGPoQ==}
@@ -9838,6 +9851,8 @@ snapshots:
     dependencies:
       clsx: 2.1.1
 
+  clipper2-ts@3.0.0: {}
+
   clsx@2.1.1: {}
 
   cmdk@1.0.4(@types/react-dom@19.0.3(@types/react@19.1.6))(@types/react@19.1.6)(react-dom@19.1.0(react@19.1.0))(react@19.1.0):
@@ -10633,6 +10648,8 @@ snapshots:
   functions-have-names@1.2.3: {}
 
   gensync@1.0.0-beta.2: {}
+
+  geographiclib-geodesic@2.1.1: {}
 
   geojson-equality-ts@1.0.2:
     dependencies:

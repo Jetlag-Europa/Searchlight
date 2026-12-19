@@ -1,6 +1,8 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { polygonDifference } from "./polygonOps";
+
 type Region = Feature<Polygon | MultiPolygon>;
 
 /**
@@ -279,7 +281,7 @@ function removeOverlapsOf(regions: Region[], index: number): Region | null {
   for (let earlier = 0; earlier < index && left; earlier++) {
     if (!boxesMeet(boxOf(regions[earlier]), box)) continue;
     if (overlapPieces(left, regions[earlier]).every((p) => p.hairline)) continue;
-    left = turf.difference(turf.featureCollection([left, regions[earlier]]));
+    left = polygonDifference([left, regions[earlier]]);
   }
   return left;
 }

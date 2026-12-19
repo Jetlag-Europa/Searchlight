@@ -93,7 +93,7 @@ function escapeXml(text: string): string {
 }
 
 function ownString(record: Record<string, string> | undefined, key: string): string | undefined {
-  if (!record || !Object.prototype.hasOwnProperty.call(record, key)) {
+  if (!record || !Object.hasOwn(record, key)) {
     return undefined;
   }
   const v = record[key];
@@ -620,7 +620,7 @@ export function buildGameKml(
     const explicitColor = ownString(options.layerColors, layer.name) ?? layer.color;
     const color = explicitColor ?? inferLayerColor(layer.name, idx);
     const icon: FeatureIcon =
-      (options.layerIcons && Object.prototype.hasOwnProperty.call(options.layerIcons, layer.name)
+      (options.layerIcons && Object.hasOwn(options.layerIcons, layer.name)
         ? options.layerIcons[layer.name]
         : undefined) ??
       layer.icon ??

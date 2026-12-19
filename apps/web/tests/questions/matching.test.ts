@@ -65,6 +65,26 @@ async function maskFor(base: Feature<Polygon>, seeker: [number, number], same: b
   )) as Feature<Polygon> | null;
 }
 
+it("keeps the overlap between a drawn zone and the smaller lobe of a bow tie", async () => {
+  const bow = turf.polygon([
+    [
+      [0, 0],
+      [4, 4],
+      [0, 4],
+      [2, 0],
+      [0, 0],
+    ],
+  ]);
+  const box = turf.bboxPolygon([0.9, 0.2, 1.1, 0.4]);
+  const geo = turf.combine(turf.featureCollection([bow, box])).features[0];
+  const board = turf.featureCollection([turf.bboxPolygon([-1, -1, 5, 5])]);
+  for (const same of [true, false]) {
+    const question = { ...matchingQuestion([1, 0.3], same), geo };
+    const result = await adjustPerMatching(question as never, board);
+    expect(turf.booleanPointInPolygon([1, 0.3], result)).toBe(same);
+  }
+});
+
 // Each grid check takes about 2 s on its own; give a busy runner room.
 describe(
   "adjustPerMatching — bundled municipality (exact, winding-agnostic)",

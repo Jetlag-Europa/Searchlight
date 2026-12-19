@@ -12,6 +12,7 @@ import { assertGameAccess } from "../lib/game-access.js";
 import { badRequest, notFound } from "../lib/http-errors.js";
 import { getUserPermissions, isMemberOfSomeServer } from "../lib/permissions.js";
 import prisma from "../lib/prisma.js";
+import { revisionCache } from "../lib/revision-cache.js";
 import { resolveSession } from "../lib/session.js";
 import { listedSessionsWhere } from "../lib/session-access.js";
 import { acquireUploadSlot, assertWithinWriteLimit } from "../lib/write-limit.js";
@@ -90,6 +91,36 @@ async function loadDefinition(revisionId: string): Promise<unknown> {
     select: { definition: true },
   });
   return rev?.definition;
+}
+
+async function sendRevision(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  rev: { id: string; checksum: string },
+  notFoundError = "Revision not found",
+  headers: Record<string, string> = {},
+): Promise<FastifyReply> {
+  const etag = `"${rev.checksum}"`;
+  if (matchesETag(req.headers["if-none-match"], etag)) {
+    return reply.status(304).send();
+  }
+  let body: Buffer | string | undefined = revisionCache.get(req, rev.id);
+  if (body) {
+    const vary = reply.getHeader("Vary");
+    void reply
+      .header("Content-Encoding", "br")
+      .header("Vary", vary ? `${String(vary)}, accept-encoding` : "accept-encoding");
+  } else {
+    const definition = await loadDefinition(rev.id);
+    if (!definition) return reply.status(404).send({ error: notFoundError });
+    body = JSON.stringify(definition);
+    revisionCache.add(rev.id, body);
+  }
+  return reply
+    .headers(headers)
+    .header("Content-Type", "application/json; charset=utf-8")
+    .header("ETag", etag)
+    .send(body);
 }
 
 async function assertGameDefinitionAccess({
@@ -326,23 +357,9 @@ export async function gameImportRoutes(app: FastifyInstance) {
       revisionIds: [revision.id],
     });
 
-    const etag = `"${revision.checksum}"`;
-    if (matchesETag(req.headers["if-none-match"], etag)) {
-      return reply.status(304).send();
-    }
-
-    const definition = await loadDefinition(revision.id);
-    if (!definition) {
-      return reply.status(404).send({ error: "Game definition not found" });
-    }
-
-    // Compact JSON: pretty-printing made definitions ~4.5x larger on the
-    // wire. Downloads are re-formatted client-side.
-    return reply
-      .header("Content-Type", "application/json; charset=utf-8")
-      .header("ETag", etag)
-      .header("Content-Disposition", attachmentDisposition(`${game.gameKey}.game.json`))
-      .send(JSON.stringify(definition));
+    return sendRevision(req, reply, revision, "Game definition not found", {
+      "Content-Disposition": attachmentDisposition(`${game.gameKey}.game.json`),
+    });
   });
 
   // GET /games/revisions/:revisionId
@@ -374,18 +391,7 @@ export async function gameImportRoutes(app: FastifyInstance) {
         session: { id: sessionId, revisionId: rev.id },
       });
 
-      const etag = `"${rev.checksum}"`;
-      if (matchesETag(req.headers["if-none-match"], etag)) {
-        return reply.status(304).send();
-      }
-
-      // Gone if the revision was pruned since it was looked up.
-      const definition = await loadDefinition(rev.id);
-      if (!definition) return reply.status(404).send({ error: "Revision not found" });
-      return reply
-        .header("Content-Type", "application/json; charset=utf-8")
-        .header("ETag", etag)
-        .send(JSON.stringify(definition));
+      return sendRevision(req, reply, rev);
     },
   );
 
@@ -453,18 +459,7 @@ export async function gameImportRoutes(app: FastifyInstance) {
         session: { id: sessionId, revisionId: rev.id },
       });
 
-      const etag = `"${rev.checksum}"`;
-      if (matchesETag(req.headers["if-none-match"], etag)) {
-        return reply.status(304).send();
-      }
-
-      // Gone if the revision was pruned since it was looked up.
-      const definition = await loadDefinition(rev.id);
-      if (!definition) return reply.status(404).send({ error: "Revision not found" });
-      return reply
-        .header("Content-Type", "application/json; charset=utf-8")
-        .header("ETag", etag)
-        .send(JSON.stringify(definition));
+      return sendRevision(req, reply, rev);
     },
   );
 }

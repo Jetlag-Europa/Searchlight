@@ -1,9 +1,9 @@
-import type * as units from "@arcgis/core/core/units.js";
 import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
 import { BLANK_GEOJSON } from "@/maps/api";
 
+import type { LengthUnit } from "./bufferGeometry";
 import { requestGeometry } from "./geometryClient";
 
 export { geoSpatialVoronoi, geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
@@ -47,7 +47,7 @@ export const modifyMapData = (
 export const arcBuffer = (
   geometry: FeatureCollection,
   distance: number,
-  unit: units.LengthUnit & turf.Units = "miles",
+  unit: LengthUnit = "miles",
   /** How far the result may stray from the true curve; 3 ft by default. */
   maxDeviation?: number,
   /** Shared by buffers that will be overlaid; see BufferRequest. */
@@ -82,5 +82,5 @@ export const arcDistanceToPoint = (
   geometry: FeatureCollection,
   lat: number,
   lng: number,
-  unit: units.LengthUnit & turf.Units = "miles",
+  unit: LengthUnit = "miles",
 ): Promise<number> => requestGeometry({ kind: "distance", geometry, lat, lng, unit });
