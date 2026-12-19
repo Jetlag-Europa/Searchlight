@@ -6,6 +6,7 @@ import { startLoadDeadline } from "@/lib/loadDeadline";
 // Only for a download that has hung: the largest games take minutes on a slow
 // link, and a load stops waiting for one well before (LOAD_TIMEOUT_MS).
 const GAME_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+const GZIP_UPLOAD_MIN_BYTES = 4096;
 
 const API_BASE = (import.meta.env?.PUBLIC_API_BASE ??
   (typeof process !== "undefined" ? process.env.PUBLIC_API_BASE : "") ??
@@ -20,6 +21,26 @@ function buildApiUrl(pathname: string): URL {
       : "http://localhost";
   const full = pathname.startsWith("/") ? `${API_BASE}${pathname}` : `${API_BASE}/${pathname}`;
   return new URL(full, origin);
+}
+
+async function maybeGzipJsonBody(json: string): Promise<{
+  body: string | Uint8Array;
+  gzipped: boolean;
+}> {
+  if (json.length < GZIP_UPLOAD_MIN_BYTES || typeof CompressionStream !== "function") {
+    return { body: json, gzipped: false };
+  }
+  try {
+    const rawBytes = new TextEncoder().encode(json);
+    const stream = new Blob([rawBytes]).stream().pipeThrough(new CompressionStream("gzip"));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    if (compressed.byteLength > 0 && compressed.byteLength < rawBytes.byteLength) {
+      return { body: compressed, gzipped: true };
+    }
+  } catch {
+    // Fall back to plain JSON if the runtime's CompressionStream fails.
+  }
+  return { body: json, gzipped: false };
 }
 
 export async function importGameDefinitionAPI(
@@ -51,13 +72,19 @@ export async function importGameDefinitionAPI(
   if (expectedCurrentRevisionId) {
     url.searchParams.set("expectedCurrentRevisionId", expectedCurrentRevisionId);
   }
+  const serialized = typeof raw === "string" ? raw : JSON.stringify(raw);
+  const { body, gzipped } = await maybeGzipJsonBody(serialized);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (gzipped) {
+    headers["Content-Encoding"] = "gzip";
+  }
   const res = await fetch(url.toString(), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
+    headers,
     credentials: "include",
-    body: typeof raw === "string" ? raw : JSON.stringify(raw),
+    body: body as BodyInit,
     signal,
   });
 

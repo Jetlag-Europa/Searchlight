@@ -41,6 +41,7 @@ interface Props {
   handleTestLocally: () => Promise<void>;
   handleDownloadJson: () => void;
   handleDownloadKml: () => void;
+  handleDownloadKmz: () => Promise<void>;
   handleDownloadSingleKmlFolder: (folderName: string) => void;
   handleImportToSearchlight: () => Promise<void>;
   maxKmlLayers: number;
@@ -82,6 +83,7 @@ export function CreatorExportStep({
   handleTestLocally,
   handleDownloadJson,
   handleDownloadKml,
+  handleDownloadKmz,
   handleDownloadSingleKmlFolder,
   handleImportToSearchlight,
   maxKmlLayers,
@@ -322,7 +324,7 @@ export function CreatorExportStep({
               {launchingAction === "local" ? "Opening Local Play…" : "Test locally in Searchlight"}
             </Button>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -336,10 +338,21 @@ export function CreatorExportStep({
                 type="button"
                 variant="outline"
                 disabled={assemblyPending}
-                onClick={handleDownloadKml}
+                onClick={() => void handleDownloadKmz()}
+                title="Compressed KML for Google My Maps (typically 75–85% smaller than .kml)"
               >
                 <Download className="mr-1.5 h-4 w-4" />
-                .kml (My Maps)
+                .kmz
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={assemblyPending}
+                onClick={handleDownloadKml}
+                title="Uncompressed KML for Google My Maps"
+              >
+                <Download className="mr-1.5 h-4 w-4" />
+                .kml
               </Button>
             </div>
 
