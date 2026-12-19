@@ -44,6 +44,32 @@ describe("polygon operations", () => {
     expect(turf.area(middle)).toBeCloseTo(turf.area(island), 0);
   });
 
+  it("keeps both lobes of a drawn bow tie even when their signed areas cancel", () => {
+    const bow = turf.polygon([
+      [
+        [-1, -1],
+        [1, 1],
+        [-1, 1],
+        [1, -1],
+        [-1, -1],
+      ],
+    ]);
+    const board = turf.polygon([square(0, 0, 2)]);
+    const inside = polygonIntersect([board, bow])!;
+    const outside = polygonDifference([board, bow])!;
+    for (const point of [
+      [0, 0.75],
+      [0, -0.75],
+    ]) {
+      expect(turf.booleanPointInPolygon(point, inside)).toBe(true);
+      expect(turf.booleanPointInPolygon(point, outside)).toBe(false);
+    }
+    expect(turf.booleanPointInPolygon([0.75, 0], inside)).toBe(false);
+    // Overlapping a lobe with another zone mustn't cancel its winding.
+    const combined = polygonUnion([bow, turf.polygon([square(0, 0, 0.8)])])!;
+    for (const y of [-0.5, 0.5]) expect(turf.booleanPointInPolygon([0, y], combined)).toBe(true);
+  });
+
   it("intersect any number of regions, null when they share nothing", () => {
     const regions = [square(0, 0, 2), square(1, 1, 2), square(-1, 1, 2)].map((ring) =>
       turf.polygon([ring]),

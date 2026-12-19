@@ -5,6 +5,7 @@ import {
   intersectD,
   type PathsD,
   PolyTreeD,
+  unionD,
 } from "clipper2-ts";
 import type { Feature, MultiPolygon, Polygon, Position } from "geojson";
 
@@ -88,7 +89,15 @@ function toPaths(input: RegionInput): PathsD {
         return { x, y };
       });
       const area = signedArea(path);
-      if (path.length < 3 || area === 0) return;
+      if (path.length < 3) return;
+      if (area === 0) {
+        // A drawn bow tie can have equal, oppositely wound lobes. Resolve
+        // them before combining rings so neither cancels another polygon.
+        for (const part of unionD([path], FillRule.NonZero, PRECISION)) {
+          paths.push(index === 0 ? part : part.reverse());
+        }
+        return;
+      }
       paths.push((index === 0) === area > 0 ? path : path.reverse());
     });
   }

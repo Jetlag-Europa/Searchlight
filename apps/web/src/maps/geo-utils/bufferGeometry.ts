@@ -370,6 +370,10 @@ function spreadBuffer(shapes: Shapes, bbox: BBox, distance: number, deviation: n
       }),
     ),
   ];
+  return unionCoordinates(parts);
+}
+
+function unionCoordinates(parts: (Polygon | MultiPolygon)[]): Position[][][] {
   const buffer = polygonUnion(parts)?.geometry;
   if (!buffer) return [];
   return buffer.type === "Polygon" ? [buffer.coordinates] : buffer.coordinates;
@@ -399,6 +403,13 @@ export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
   const shapes = shapesOf(geometriesOf(features));
   if (!shapes.lines.length && !shapes.polygons.length) return turf.multiPolygon([]);
   const meters = turf.convertLength(distance, unit, "meters");
+  // Below half a grid unit Clipper returns open paths unchanged. A union
+  // would close them into spurious polygons. Only filled areas remain.
+  if (meters * CM < 0.5) {
+    return turf.multiPolygon(
+      unionCoordinates(shapes.polygons.map((coordinates) => ({ type: "Polygon", coordinates }))),
+    );
+  }
   const deviation = turf.convertLength(maxDeviation, unit, "meters");
   const bbox = turf.bbox(turf.featureCollection(features));
   const origin = request.kind === "radius" ? request.origin : undefined;

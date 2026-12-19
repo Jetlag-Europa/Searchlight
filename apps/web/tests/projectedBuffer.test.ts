@@ -10,7 +10,7 @@ import * as geometryJsonUtils from "@arcgis/core/geometry/support/jsonUtils.js";
 import type * as unionTypes from "@arcgis/core/unionTypes.js";
 import { arcgisToGeoJSON, geojsonToArcGIS } from "@terraformer/arcgis";
 import * as turf from "@turf/turf";
-import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
@@ -78,6 +78,41 @@ function geodesicBuffer(fc: FeatureCollection, miles: number) {
   );
   return turf.feature(arcgisToGeoJSON(buffered as never)) as Feature<Polygon | MultiPolygon>;
 }
+
+describe("buffers below the centimetre grid's resolution", () => {
+  const line = turf.lineString([
+    [0, 0],
+    [0.02, 0],
+    [0.02, 0.02],
+  ]);
+  const geometry = turf.featureCollection([line]);
+
+  it("leaves no area when the seeker stands on a bend", () => {
+    const buffer = calculateBuffer({ kind: "nearest", geometry, lat: 0, lng: 0.02 });
+    expect(buffer.geometry.coordinates).toEqual([]);
+  });
+
+  it("does not close an open line into a polygon for a 1 mm offset", () => {
+    const buffer = calculateBuffer({ kind: "radius", geometry, distance: 1, unit: "millimeters" });
+    expect(buffer.geometry.coordinates).toEqual([]);
+  });
+
+  it("keeps polygon interiors and holes without adding area from lines", () => {
+    const area = turf.polygon([
+      turf.bboxPolygon([1, 1, 2, 2]).geometry.coordinates[0],
+      turf.bboxPolygon([1.25, 1.25, 1.75, 1.75]).geometry.coordinates[0],
+    ]);
+    const buffer = calculateBuffer({
+      kind: "nearest",
+      geometry: turf.featureCollection<Geometry>([line, area]),
+      lat: 1.1,
+      lng: 1.1,
+    });
+    expect(turf.booleanPointInPolygon([1.1, 1.1], buffer)).toBe(true);
+    expect(turf.booleanPointInPolygon([1.5, 1.5], buffer)).toBe(false);
+    expect(turf.bbox(buffer)).toEqual([1, 1, 2, 2]);
+  });
+});
 
 describe("buffers built in a local projection", () => {
   beforeAll(async () => {
