@@ -32,7 +32,13 @@ import {
   type Shapes,
   shapesOf,
 } from "./geodesy";
-import { polygonUnion, signedArea, treeToPolygons } from "./polygonOps";
+import {
+  polygonDifference,
+  polygonIntersect,
+  polygonUnion,
+  signedArea,
+  treeToPolygons,
+} from "./polygonOps";
 
 /** The length units buffers and distances come in. */
 export type LengthUnit =
@@ -189,23 +195,83 @@ function planarBuffer(
   return unionAll(parts);
 }
 
+const world = turf.bboxPolygon([-180, -90, 180, 90]);
+// No pair of points is farther apart than half a meridian.
+const WORLD_DIAMETER = geodesicDistance([0, -90], [0, 90]);
+
+/**
+ * Follow a closed ring continuously in longitude, then clip every copy that
+ * reaches the map. A turn around a pole ends one world away from the start:
+ * close along that pole. Work with counterclockwise exteriors throughout.
+ */
+function wrapRing(ring: Position[]) {
+  const path: Position[] = [];
+  let previous = ring[0][0];
+  let west = previous;
+  let east = previous;
+  for (const [lng, lat] of ring) {
+    const x = lng + 360 * Math.round((previous - lng) / 360);
+    west = Math.min(west, x);
+    east = Math.max(east, x);
+    path.push([x, lat]);
+    previous = x;
+  }
+  const start = path[0][0];
+  const turns = Math.round((previous - start) / 360);
+  if (turns) {
+    const pole = 90 * Math.sign(turns);
+    path.push([previous, pole], [start, pole], path[0]);
+  }
+  const copies: Position[][][] = [];
+  for (let shift = Math.ceil((-180 - east) / 360); shift <= (180 - west) / 360; shift++) {
+    copies.push([path.map(([x, y]) => [x + 360 * shift, y])]);
+  }
+  const pieces = turf.multiPolygon(copies);
+  // A circle enclosing both poles winds clockwise around the excluded cap.
+  return !turns && turf.booleanClockwise(path)
+    ? polygonDifference([world, pieces])
+    : polygonIntersect([world, pieces]);
+}
+
+/** A hole can cross the seam at a different longitude from its shell. */
+function wrapPolygon([outer, ...holes]: Position[][]): Position[][][] {
+  const shell = wrapRing(outer);
+  if (!shell) return [];
+  const cutouts = holes
+    .map((hole) => wrapRing([...hole].reverse()))
+    .filter((hole) => hole !== null);
+  const result = cutouts.length ? polygonDifference([shell, ...cutouts]) : shell;
+  if (!result) return [];
+  const { geometry } = result;
+  return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+}
+
 /**
  * A planar buffer back in latitude and longitude, as MultiPolygon
  * coordinates, with edges longer than `maxEdge` meters split first.
  */
 function unproject(tree: PolyTree64, projection: Projection, maxEdge: number): Position[][][] {
-  return treeToPolygons(tree, (path) => {
+  let needsWrap = false;
+  const polygons = treeToPolygons(tree, (path) => {
     const ring: Position[] = [];
     path.forEach(({ x, y }, i) => {
       const next = path[(i + 1) % path.length];
       const pieces = Math.ceil(Math.hypot(next.x - x, next.y - y) / (maxEdge * CM)) || 1;
       for (let piece = 0; piece < pieces; piece++) {
         const t = piece / pieces;
-        ring.push(projection.reverse((x + t * (next.x - x)) / CM, (y + t * (next.y - y)) / CM));
+        const point = projection.reverse((x + t * (next.x - x)) / CM, (y + t * (next.y - y)) / CM);
+        if (
+          Math.abs(point[0]) > 180 ||
+          (ring.length && Math.abs(point[0] - ring[ring.length - 1][0]) > 180)
+        )
+          needsWrap = true;
+        ring.push(point);
       }
     });
+    if (Math.abs(ring[0][0] - ring[ring.length - 1][0]) > 180) needsWrap = true;
     return ring;
   });
+  return needsWrap ? polygons.flatMap(wrapPolygon) : polygons;
 }
 
 /**
@@ -403,6 +469,7 @@ export function calculateBuffer(request: BufferRequest): Feature<MultiPolygon> {
   const shapes = shapesOf(geometriesOf(features));
   if (!shapes.lines.length && !shapes.polygons.length) return turf.multiPolygon([]);
   const meters = turf.convertLength(distance, unit, "meters");
+  if (meters >= WORLD_DIAMETER) return turf.multiPolygon([world.geometry.coordinates]);
   // Below half a grid unit Clipper returns open paths unchanged. A union
   // would close them into spurious polygons. Only filled areas remain.
   if (meters * CM < 0.5) {

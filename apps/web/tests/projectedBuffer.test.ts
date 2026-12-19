@@ -16,6 +16,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
 import { bufferDeviation } from "@/maps/geo-utils/bufferReach";
 import { densifyDrawn, distanceToGeometries } from "@/maps/geo-utils/geodesy";
+import { calculateClip } from "@/maps/geo-utils/clipGeometry";
 import { regionLines } from "@/maps/questions/operators/geometry";
 
 const belgium = JSON.parse(
@@ -111,6 +112,74 @@ describe("buffers below the centimetre grid's resolution", () => {
     expect(turf.booleanPointInPolygon([1.1, 1.1], buffer)).toBe(true);
     expect(turf.booleanPointInPolygon([1.5, 1.5], buffer)).toBe(false);
     expect(turf.bbox(buffer)).toEqual([1, 1, 2, 2]);
+  });
+});
+
+describe("buffers on a world map", () => {
+  const radius = (lng: number, lat: number, km: number) =>
+    calculateBuffer({
+      kind: "radius",
+      geometry: turf.featureCollection([turf.point([lng, lat])]),
+      distance: km,
+      unit: "kilometers",
+    });
+
+  it.each([-1, 1])("clips on both sides of the date line (direction %i)", (sign) => {
+    const buffer = radius(sign * 179.99, 0, 10);
+    const board = turf.featureCollection([
+      turf.bboxPolygon([-180, -1, -179, 1]),
+      turf.bboxPolygon([179, -1, 180, 1]),
+    ]);
+    const kept = calculateClip({
+      kind: "clip",
+      mapData: board,
+      modifications: buffer,
+      within: true,
+    })!;
+    for (const lng of [-179.99, 179.99])
+      expect(turf.booleanPointInPolygon([lng, 0], kept)).toBe(true);
+    expect(turf.booleanPointInPolygon([0, 0], buffer)).toBe(false);
+    expect(turf.bbox(buffer)).toMatchObject({ 0: -180, 2: 180 });
+  });
+
+  it.each([-1, 1])("includes its centre and the enclosed pole (direction %i)", (sign) => {
+    const buffer = radius(8, sign * 47, 10000);
+    expect(turf.booleanPointInPolygon([8, sign * 47], buffer)).toBe(true);
+    for (const lng of [-179, 0, 179])
+      expect(turf.booleanPointInPolygon([lng, sign * 89], buffer)).toBe(true);
+    expect(turf.booleanPointInPolygon([8, -sign * 80], buffer)).toBe(false);
+  });
+
+  it("cuts a hole across the seam when buffering a drawn loop", () => {
+    const loop = turf.lineString([
+      [179.9, -0.1],
+      [180.1, -0.1],
+      [180.1, 0.1],
+      [179.9, 0.1],
+      [179.9, -0.1],
+    ]);
+    const buffer = calculateBuffer({
+      kind: "radius",
+      geometry: turf.featureCollection([loop]),
+      distance: 1,
+      unit: "kilometers",
+    });
+    for (const lng of [-179.99, 179.99]) {
+      expect(turf.booleanPointInPolygon([lng, 0], buffer)).toBe(false);
+      expect(turf.booleanPointInPolygon([lng, 0.1], buffer)).toBe(true);
+    }
+  });
+
+  it("covers the world beyond the maximum geodesic distance", () => {
+    const buffer = radius(8, 47, 21000);
+    expect(turf.booleanPointInPolygon([-172, -47], buffer)).toBe(true);
+    expect(turf.booleanPointInPolygon([8, 47], buffer)).toBe(true);
+  });
+
+  it("keeps the area outside the antipodal cap when both poles are enclosed", () => {
+    const buffer = radius(0, 0, 12000);
+    for (const lat of [-89, 0, 89]) expect(turf.booleanPointInPolygon([0, lat], buffer)).toBe(true);
+    expect(turf.booleanPointInPolygon([179, 0], buffer)).toBe(false);
   });
 });
 
