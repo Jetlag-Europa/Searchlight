@@ -1,5 +1,6 @@
 import type { GameDefinition, GameImportResponse } from "@searchlight/shared";
 
+import { takeBootFetch } from "@/lib/bootFetch";
 import { startLoadDeadline } from "@/lib/loadDeadline";
 
 // Only for a download that has hung: the largest games take minutes on a slow
@@ -96,10 +97,11 @@ async function downloadGameRevision(
   if (sessionId) {
     url.searchParams.set("sessionId", sessionId);
   }
-  const res = await fetch(url.toString(), {
-    credentials: "include",
-    signal,
-  });
+  const res = await (takeBootFetch(url.toString(), signal) ??
+    fetch(url.toString(), {
+      credentials: "include",
+      signal,
+    }));
 
   if (!res.ok) {
     if (typeof revision === "string" && isNaN(Number(revision))) {

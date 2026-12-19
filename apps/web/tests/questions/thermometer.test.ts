@@ -3,7 +3,7 @@ import type { Feature, Point, Polygon } from "geojson";
 import { afterEach, describe, expect, it } from "vitest";
 
 // No arcBuffer here — thermometer is pure Voronoi + intersect, all of which run
-// under Node — so nothing is mocked.
+// under Node (the worker's clip on this thread) — so nothing is mocked.
 import { hiderMode } from "@/lib/context";
 import {
   adjustPerThermometer,
@@ -31,16 +31,16 @@ function thermoQuestion(a: [number, number], b: [number, number], warmer: boolea
   };
 }
 
-function maskFor(
+async function maskFor(
   base: Feature<Polygon>,
   a: [number, number],
   b: [number, number],
   warmer: boolean,
 ) {
-  return adjustPerThermometer(
+  return (await adjustPerThermometer(
     thermoQuestion(a, b, warmer) as never,
     turf.featureCollection([base]),
-  ) as Feature<Polygon> | null;
+  )) as Feature<Polygon> | null;
 }
 
 // Which physical half-plane the app keeps for `warmer` is *calibrated*
@@ -64,8 +64,8 @@ describe("adjustPerThermometer — keeps one nearest-site half-plane", () => {
   const base = boundary(8.52, 47.36, 8.58, 47.4);
   const bisectorMargin = 0.35; // km band around the equidistant line → ambiguous
 
-  function keptNearestSite(warmer: boolean): "A" | "B" {
-    const mask = maskFor(base, a, b, warmer)!;
+  async function keptNearestSite(warmer: boolean): Promise<"A" | "B"> {
+    const mask = (await maskFor(base, a, b, warmer))!;
     const nearA = turf.point([8.55, 47.362]);
     const nearB = turf.point([8.55, 47.398]);
     const inA = turf.booleanPointInPolygon(nearA, mask);
@@ -86,9 +86,9 @@ describe("adjustPerThermometer — keeps one nearest-site half-plane", () => {
       return inBase && nearest === kept ? "survives" : "eliminated";
     };
 
-  it("warmer: kept half-plane agrees with the nearest-site oracle", () => {
-    const kept = keptNearestSite(true);
-    const mask = maskFor(base, a, b, true);
+  it("warmer: kept half-plane agrees with the nearest-site oracle", async () => {
+    const kept = await keptNearestSite(true);
+    const mask = await maskFor(base, a, b, true);
     const r = gridAgreement(mask, sampleGrid(base, 40), verdictFor(kept));
     if (r.failures.length)
       renderDebugSVG("thermometer-warmer", {
@@ -102,13 +102,13 @@ describe("adjustPerThermometer — keeps one nearest-site half-plane", () => {
     expect(r.eliminated).toBeGreaterThan(10);
   });
 
-  it("cooler keeps the opposite half-plane to warmer", () => {
-    expect(keptNearestSite(false)).not.toBe(keptNearestSite(true));
+  it("cooler keeps the opposite half-plane to warmer", async () => {
+    expect(await keptNearestSite(false)).not.toBe(await keptNearestSite(true));
   });
 
-  it("cooler: kept half-plane agrees with the nearest-site oracle", () => {
-    const kept = keptNearestSite(false);
-    const mask = maskFor(base, a, b, false);
+  it("cooler: kept half-plane agrees with the nearest-site oracle", async () => {
+    const kept = await keptNearestSite(false);
+    const mask = await maskFor(base, a, b, false);
     const r = gridAgreement(mask, sampleGrid(base, 40), verdictFor(kept));
     if (r.failures.length)
       renderDebugSVG("thermometer-cooler", {
@@ -122,9 +122,9 @@ describe("adjustPerThermometer — keeps one nearest-site half-plane", () => {
     expect(r.eliminated).toBeGreaterThan(10);
   });
 
-  it("invariant: area ≤ base for both directions", () => {
-    expect(turf.area(maskFor(base, a, b, true)!)).toBeLessThanOrEqual(turf.area(base));
-    expect(turf.area(maskFor(base, a, b, false)!)).toBeLessThanOrEqual(turf.area(base));
+  it("invariant: area ≤ base for both directions", async () => {
+    expect(turf.area((await maskFor(base, a, b, true))!)).toBeLessThanOrEqual(turf.area(base));
+    expect(turf.area((await maskFor(base, a, b, false))!)).toBeLessThanOrEqual(turf.area(base));
   });
 });
 
@@ -175,8 +175,8 @@ describe("thermometer — east–west pair with exact cells", () => {
     };
 
   for (const warmer of [true, false]) {
-    it(`${warmer ? "warmer keeps B's" : "cooler keeps A's"} side, up to 1 m from the bisector`, () => {
-      const mask = maskFor(base, a, b, warmer);
+    it(`${warmer ? "warmer keeps B's" : "cooler keeps A's"} side, up to 1 m from the bisector`, async () => {
+      const mask = await maskFor(base, a, b, warmer);
       const r = gridAgreement(mask, sampleGrid(base, 40), verdictFor(warmer));
       expect(r.failures).toEqual([]);
       expect(r.survives).toBeGreaterThan(100);
@@ -184,7 +184,7 @@ describe("thermometer — east–west pair with exact cells", () => {
     });
   }
 
-  it("a hider survives its own answer", () => {
+  it("a hider survives its own answer", async () => {
     let checked = 0;
     for (const hider of sampleGrid(base, 20)) {
       const [longitude, latitude] = hider.geometry.coordinates;
@@ -196,7 +196,7 @@ describe("thermometer — east–west pair with exact cells", () => {
         typeof thermoQuestion
       >;
       expect(question.warmer).toBe(dB < dA);
-      const mask = maskFor(base, a, b, question.warmer);
+      const mask = await maskFor(base, a, b, question.warmer);
       expect(turf.booleanPointInPolygon(hider, mask!)).toBe(true);
       checked++;
     }
@@ -210,12 +210,12 @@ describe("thermometer — A and B in the same place", () => {
   const a: [number, number] = [8.55, 47.38];
   const base = boundary(8.52, 47.36, 8.58, 47.4);
 
-  it("eliminates nothing, keeps the hider's answer and draws no boundary", () => {
+  it("eliminates nothing, keeps the hider's answer and draws no boundary", async () => {
     const mapData = turf.featureCollection([base]);
     hiderMode.set({ latitude: 47.39, longitude: 8.56 } as never);
     for (const warmer of [true, false]) {
       const question = thermoQuestion(a, a, warmer);
-      expect(adjustPerThermometer(question as never, mapData)).toBe(mapData);
+      expect(await adjustPerThermometer(question as never, mapData)).toBe(mapData);
       expect(
         (
           hiderifyThermometer({ ...question } as never) as {

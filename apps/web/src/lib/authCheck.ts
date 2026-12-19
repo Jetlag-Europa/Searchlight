@@ -1,5 +1,7 @@
 import type { MeResponse } from "@searchlight/shared";
 
+import { dropBootFetches, takeBootFetch } from "@/lib/bootFetch";
+
 export type AuthCheckOutcome = "signed-in" | "signed-out" | "unreachable";
 
 /**
@@ -34,6 +36,13 @@ export function authRetryDelay(failures: number): number {
   return Math.min(RETRY_MIN_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS);
 }
 
+let lastVerified: MeResponse | undefined;
+
+/** The answer of the /me check that last verified the login (see watchAuth). */
+export function verifiedMe(): MeResponse | undefined {
+  return lastVerified;
+}
+
 interface AuthHandlers {
   signedIn: (data: MeResponse) => void;
   signedOut: () => void;
@@ -62,10 +71,15 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     let status: number | undefined;
     let data: MeResponse | undefined;
     try {
-      const res = await fetch(meUrl, {
-        credentials: "include",
-        signal: current.signal,
-      });
+      // Only the original /me can vouch for requests made alongside it.
+      // A new check may already be using another account's cookie.
+      const initial = takeBootFetch(meUrl, current.signal);
+      if (!initial) dropBootFetches();
+      const res = await (initial ??
+        fetch(meUrl, {
+          credentials: "include",
+          signal: current.signal,
+        }));
       if (res.ok) data = (await res.json()) as MeResponse;
       status = res.status;
     } catch (err) {
@@ -77,6 +91,7 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     if (stopped || controller !== current) return;
 
     const outcome = authCheckOutcome(status);
+    if (outcome !== "signed-in" || !data) dropBootFetches();
     if (outcome === "signed-out") {
       handlers.signedOut();
     } else if (outcome === "unreachable" || !data) {
@@ -92,6 +107,7 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
       handlers.unreachable();
       retryTimer = setTimeout(() => void check(), delay);
     } else {
+      lastVerified = data;
       handlers.signedIn(data);
     }
   };

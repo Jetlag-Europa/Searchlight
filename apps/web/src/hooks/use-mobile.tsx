@@ -1,9 +1,13 @@
 import * as React from "react";
 
-const MOBILE_BREAKPOINT = 768;
+import { MOBILE_BREAKPOINT } from "@/lib/context";
 
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined);
+  // Right from the first render in the browser: SidebarProvider passes it on
+  // to the sidebars, which would otherwise render as a desktop's first.
+  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(() =>
+    typeof window === "undefined" ? undefined : window.innerWidth < MOBILE_BREAKPOINT,
+  );
 
   React.useEffect(() => {
     const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);

@@ -1,16 +1,13 @@
-import "./arcgisNode";
-
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { type GameDefinition, validateGameDefinition } from "@searchlight/shared";
 import * as turf from "@turf/turf";
-import type { Feature, MultiPolygon, Polygon, Position } from "geojson";
+import type { Feature, MultiPolygon, Polygon } from "geojson";
 import { describe, expect, it } from "vitest";
 
 import { compiledGameAtom, setActiveGameDefinition } from "@/game-definition/store";
 import { calculateBuffer } from "@/maps/geo-utils/bufferGeometry";
-import { ringsToMultiPolygon } from "@/maps/geo-utils/polygonRings";
 import { regionLines } from "@/maps/questions/operators/geometry";
 import { evaluateMeasuringOperator } from "@/maps/questions/operators/measuring";
 
@@ -20,64 +17,8 @@ const belgium = JSON.parse(
 // The Grand-Place, some 4 km inside Brussels's boundary.
 const GRAND_PLACE = turf.point([4.3525, 50.8467]);
 
-/** A square ring, clockwise as ArcGIS runs outer rings, or not. */
-function square(size: number, clockwise: boolean): Position[] {
-  const ring = [
-    [-size, -size],
-    [-size, size],
-    [size, size],
-    [size, -size],
-    [-size, -size],
-  ];
-  return clockwise ? ring : ring.reverse();
-}
-
-describe("ringsToMultiPolygon", () => {
-  it("gives each hole to the smallest outer ring around it", () => {
-    // A band around a region (4 and its hole 3) and a band around its
-    // enclave (2 and its hole 1), listed from the inside out.
-    const polygons = ringsToMultiPolygon([
-      square(1, false),
-      square(2, true),
-      square(3, false),
-      square(4, true),
-    ]);
-    const multi = turf.multiPolygon(polygons);
-    expect(polygons).toHaveLength(2);
-    expect(polygons.map((polygon) => polygon.length)).toEqual([2, 2]);
-    for (const [point, inside] of [
-      [[0, 0], false],
-      [[1.5, 0], true],
-      [[2.5, 0], false],
-      [[3.5, 0], true],
-    ] as const) {
-      expect(turf.booleanPointInPolygon([...point], multi)).toBe(inside);
-    }
-  });
-
-  it("runs rings the GeoJSON way", () => {
-    const [[outer, hole]] = ringsToMultiPolygon([square(2, true), square(1, false)]);
-    expect(turf.booleanClockwise(outer)).toBe(false);
-    expect(turf.booleanClockwise(hole)).toBe(true);
-  });
-
-  it("keeps a hole that touches its outer ring at a vertex", () => {
-    const polygons = ringsToMultiPolygon([
-      square(2, true),
-      [
-        [-2, -2],
-        [1, 0],
-        [0, 1],
-        [-2, -2],
-      ],
-    ]);
-    expect(polygons).toHaveLength(1);
-    expect(polygons[0]).toHaveLength(2);
-  });
-});
-
-describe("buffers of a region with an enclave", () => {
-  it("leave the enclave's middle out", async () => {
+describe("buffering a region with an enclave", () => {
+  it("leaves the enclave's middle out", async () => {
     // Brussels is a hole in Flemish Brabant.
     const provinces = belgium.features!.find((layer) => layer.name === "Province")!.data as {
       features: Feature<Polygon | MultiPolygon>[];

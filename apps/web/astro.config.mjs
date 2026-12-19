@@ -1,8 +1,4 @@
 // @ts-check
-import { createReadStream, readFileSync } from "node:fs";
-import { copyFile, mkdir } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import react from "@astrojs/react";
@@ -12,6 +8,10 @@ import autoprefixer from "autoprefixer";
 import tailwindcss from "tailwindcss";
 
 import { precacheUrl } from "./src/lib/pageCache.ts";
+
+// Names this build: map results kept on the device were worked out by one
+// build's code, and another build doesn't read them (src/maps/resultStore.ts).
+process.env.PUBLIC_BUILD_ID ??= Date.now().toString(36);
 
 // react-leaflet-draw imports a default export from leaflet-draw, a plain
 // script that only adds L.Draw to the global Leaflet. Rollup let the missing
@@ -30,40 +30,6 @@ const leafletDrawSideEffectImport = {
   },
 };
 
-// ArcGIS's projection engine, a WASM file the geometry worker loads for
-// geodesic questions, is served with the app instead of from js.arcgis.com:
-// the service worker precaches it, so questions work without a connection,
-// and it is the very build of the installed @arcgis/core. Its path names
-// that version, so it can be cached as immutable like the rest of /_astro/.
-const arcgisDir = dirname(createRequire(import.meta.url).resolve("@arcgis/core/package.json"));
-const arcgisVersion = JSON.parse(readFileSync(join(arcgisDir, "package.json"), "utf8")).version;
-const ARCGIS_ASSETS_PATH = `/_astro/arcgis-${arcgisVersion}`;
-const PE_WASM = "esri/geometry/support/pe-wasm.wasm";
-
-/** @returns {import("astro").AstroIntegration} */
-function arcgisAssets() {
-  const source = join(arcgisDir, "assets", PE_WASM);
-  return {
-    name: "searchlight:arcgis-assets",
-    hooks: {
-      "astro:server:setup": ({ server }) => {
-        server.middlewares.use(`${ARCGIS_ASSETS_PATH}/${PE_WASM}`, (_req, res) => {
-          res.setHeader("Content-Type", "application/wasm");
-          createReadStream(source)
-            .on("error", () => res.writeHead(404).end())
-            .pipe(res);
-        });
-      },
-      // Before the service worker's precache list is made
-      "astro:build:done": async ({ dir }) => {
-        const target = fileURLToPath(new URL(`.${ARCGIS_ASSETS_PATH}/${PE_WASM}`, dir));
-        await mkdir(dirname(target), { recursive: true });
-        await copyFile(source, target);
-      },
-    },
-  };
-}
-
 // Vite 6's default browsers. Vite 8 moved to Baseline (Safari/iOS 16.4,
 // Chrome 111), whose range media queries older phones ignore. Vite 6 also
 // listed "es2020", but Astro adds "esnext" to the client build's list and
@@ -77,8 +43,6 @@ export default defineConfig({
   compressHTML: true,
   integrations: [
     react(),
-    // Before AstroPWA, whose build:done precaches what it copies
-    arcgisAssets(),
     AstroPWA({
       // src/sw.ts, built with the precache list injected.
       strategies: "injectManifest",
@@ -98,7 +62,7 @@ export default defineConfig({
         target: BROWSERS,
         // The plugin adds the manifest itself.
         globPatterns: [
-          "**/*.{js,css,html,png,svg,ico,wasm}",
+          "**/*.{js,css,html,png,svg,ico}",
           // The in-game alarm
           "Mountain Audio - Alarm.mp3",
         ],
@@ -111,9 +75,6 @@ export default defineConfig({
           "create/**",
           "_astro/GameCreator*.js",
         ],
-        // Above Workbox's 2 MB default: ArcGIS's projection engine
-        // WASM is 2.8 MB.
-        maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
         manifestTransforms: [
           // Pages by the URL the server shows them at (src/sw.ts
           // finds them by it).
@@ -186,10 +147,6 @@ export default defineConfig({
     }),
   ],
   vite: {
-    define: {
-      // src/maps/geo-utils/geometry.worker.ts
-      __ARCGIS_ASSETS_PATH__: JSON.stringify(ARCGIS_ASSETS_PATH),
-    },
     plugins: [leafletDrawSideEffectImport],
     // The dev server pre-bundles react-leaflet-draw, outside Vite's plugins.
     optimizeDeps: {
@@ -215,10 +172,15 @@ export default defineConfig({
     worker: {
       format: "es",
       // One file: Safari evaluates a module worker's entry a second
-      // time when a split chunk imports it, so ArcGIS's lazily loaded
-      // operators would run against a copy whose projection engine
-      // was never loaded.
-      rolldownOptions: { output: { codeSplitting: false } },
+      // time when a split chunk imports it, so a lazily loaded chunk
+      // would run against a second copy of the worker's state.
+      rolldownOptions: {
+        output: { codeSplitting: false },
+        // Class fields as assignments, not a defineProperty call each
+        // (BROWSERS predate class fields): Clipper2 makes many small
+        // objects, and the calls took 15% of the worker's time.
+        transform: { assumptions: { setPublicClassFields: true } },
+      },
     },
   },
   devToolbar: {

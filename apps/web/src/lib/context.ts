@@ -148,7 +148,9 @@ export const questionFinishedMapData = atom<any>(null);
 // zone survival (a zone survives if it overlaps EACH question's region
 // independently). See computePerQuestionRegions / DissapearingAct. Each
 // carries the zones' size, relative to the game's, when it was asked.
-export const perQuestionMapData = atom<{ question: any; region: any; zoneScale?: number }[]>([]);
+export const perQuestionMapData = atom<
+  { question: any; region: any; zoneScale?: number; stored?: string }[]
+>([]);
 // The zones' size now, relative to the game's, after every zone size change
 // in the question list. Published with perQuestionMapData.
 export const hidingZoneScale = atom<number>(1);
@@ -356,13 +358,21 @@ export type SidebarContextType = {
   toggleSidebar: () => void;
 };
 
+/** Narrower than this, the sidebars are sheets (useIsMobile). */
+export const MOBILE_BREAKPOINT = 768;
+
+// As the sidebars start, before SidebarProvider (another island) has said:
+// a phone's are sheets (useIsMobile), and the zones on the right start
+// closed (map.astro, local.astro). Otherwise a phone would first render
+// both sidebars as a desktop's, every question card and zone included, and
+// a desktop the zone sidebar open.
 const _defaultSidebarCtx: SidebarContextType = {
   state: "expanded",
   open: true,
   setOpen: () => {},
   openMobile: false,
   setOpenMobile: () => {},
-  isMobile: false,
+  isMobile: typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT,
   toggleSidebar: () => {},
 };
 
@@ -371,6 +381,8 @@ export const sidebarContextL = atom<SidebarContextType>({
 });
 export const sidebarContextR = atom<SidebarContextType>({
   ..._defaultSidebarCtx,
+  state: "collapsed",
+  open: false,
 });
 
 // ── Sync status ───────────────────────────────────────────────────────────────

@@ -114,6 +114,9 @@ function compiles(definition: GameDefinition): boolean {
   }
 }
 
+// How long after a download its copy is kept at the latest (revisionCache.ts).
+export const KEEP_REVISION_AFTER_MS = 2_000;
+
 // Sessions load pinned revisions, which never change, so they can be cached.
 const revisionDefinitionCache = new Map<string, GameDefinition>();
 const pendingDefinitions = new Map<string, Promise<GameDefinition>>();
@@ -130,6 +133,16 @@ function rememberDefinition(
   cache.delete(key);
   cache.set(key, definition);
   if (cache.size > limit) cache.delete(cache.keys().next().value!);
+}
+
+// Which revision each loaded definition is: results worked out from it may
+// be kept on the device under that name (maps/resultStore.ts). A definition
+// not loaded as a revision (a local board's) has none.
+const definitionRevisions = new WeakMap<GameDefinition, string>();
+
+/** The game revision `definition` was loaded as, if it was loaded as one. */
+export function revisionOf(definition: GameDefinition | null | undefined): string | undefined {
+  return definition ? definitionRevisions.get(definition) : undefined;
 }
 
 export function getRevisionCacheKey(
@@ -195,10 +208,18 @@ export function loadGameDefinition(
       if (stored && compiles(stored)) return stored;
       if (stored) await dropStoredRevision(gameId, revisionId);
       const { definition, json } = await fetchGameRevisionJSON(gameId, revisionId, sessionId);
-      void storeRevision(gameId, revisionId, json, owner);
+      // Copying its MBs takes the page a while: once it's idle, not while
+      // the map loads.
+      const keep = () => void storeRevision(gameId, revisionId, json, owner);
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(keep, { timeout: KEEP_REVISION_AFTER_MS });
+      } else {
+        setTimeout(keep, KEEP_REVISION_AFTER_MS);
+      }
       return definition;
     })
     .then((definition) => {
+      definitionRevisions.set(definition, JSON.stringify([gameId, revisionId]));
       // A cache clear also invalidates requests that started before it.
       if (pendingDefinitions.get(key) === request) {
         cacheRevisionDefinition(gameId, revisionId, definition, sessionId);

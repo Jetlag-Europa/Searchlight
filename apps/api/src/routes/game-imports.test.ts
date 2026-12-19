@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { brotliDecompressSync, gunzipSync } from "node:zlib";
+import zlib, { brotliDecompressSync, gunzipSync } from "node:zlib";
 
 vi.mock("../lib/discord-client.js", () => ({
   discord: {
@@ -12,6 +12,7 @@ import { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import prisma from "../lib/prisma.js";
 import { discord } from "../lib/discord-client.js";
 import { registerCompression } from "../lib/compression.js";
+import { revisionCache } from "../lib/revision-cache.js";
 import { gameImportRoutes } from "./game-imports.js";
 import { sessionRoutes } from "./sessions.js";
 import { linkRoutes } from "./links.js";
@@ -1023,6 +1024,28 @@ describe("Game Definition Access & Revision Security", () => {
         });
         expect(res.statusCode, url).toBe(304);
         expect(res.rawPayload.length, url).toBe(0);
+      }
+    });
+
+    test("later downloads that take br get the revision brotli'd once at quality 11", async () => {
+      await revisionCache.pending;
+      const plain = await get(revisionUrls()[0]);
+      const best = zlib.brotliCompressSync(plain.body, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY,
+          [zlib.constants.BROTLI_PARAM_SIZE_HINT]: plain.rawPayload.length,
+        },
+      });
+      for (const url of [...revisionUrls(), `/games/${gameId}/export`]) {
+        const res = await get(url, { "accept-encoding": "gzip, br" });
+        expect(res.statusCode, url).toBe(200);
+        expect(res.headers["content-encoding"], url).toBe("br");
+        expect(res.headers.etag, url).toBe(`"${checksum}"`);
+        expect(res.headers.vary, url).toContain("accept-encoding");
+        expect(res.rawPayload.equals(best), url).toBe(true);
+        // Without br, the plugin compresses it as before.
+        const gzip = await get(url, { "accept-encoding": "gzip" });
+        expect(gunzipSync(gzip.rawPayload).toString(), url).toBe(plain.body);
       }
     });
 
