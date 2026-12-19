@@ -1038,7 +1038,7 @@ export function importedFeaturesToStations(
     const radius = radiusMetersOf(f) ?? circleRadii.get(f.name);
     const tier = f.tier ?? (radius ? `${radius} m` : undefined);
     if (!f.tier && tier) radiusTierCounts.set(tier, (radiusTierCounts.get(tier) ?? 0) + 1);
-    if (tier && radius && !Object.prototype.hasOwnProperty.call(tierRadiiMeters, tier)) {
+    if (tier && radius && !Object.hasOwn(tierRadiiMeters, tier)) {
       tierRadiiMeters[tier] = radius;
     }
     stations.push({
