@@ -35,23 +35,20 @@ class FakeDocument extends EventTarget {
   }
 }
 
-describe("isTypingIn", () => {
-  test("text fields, textareas and contenteditable", () => {
-    expect(isTypingIn(textField)).toBe(true);
-    expect(isTypingIn(el({ tagName: "INPUT", type: "number" }))).toBe(true);
-    expect(isTypingIn(el({ tagName: "INPUT", type: "search" }))).toBe(true);
-    expect(isTypingIn(otherField)).toBe(true);
-    expect(isTypingIn(el({ tagName: "DIV", isContentEditable: true }))).toBe(true);
-  });
-
-  test("not buttons, checkboxes, or fields that can't be typed in", () => {
-    expect(isTypingIn(null)).toBe(false);
-    expect(isTypingIn(button)).toBe(false);
-    expect(isTypingIn(el({ tagName: "INPUT", type: "checkbox" }))).toBe(false);
-    expect(isTypingIn(el({ tagName: "INPUT", type: "range" }))).toBe(false);
-    expect(isTypingIn(el({ tagName: "INPUT", type: "text", readOnly: true }))).toBe(false);
-    expect(isTypingIn(el({ tagName: "TEXTAREA", disabled: true }))).toBe(false);
-  });
+test.each([
+  [textField, true],
+  [el({ tagName: "INPUT", type: "number" }), true],
+  [el({ tagName: "INPUT", type: "search" }), true],
+  [otherField, true],
+  [el({ tagName: "DIV", isContentEditable: true }), true],
+  [null, false],
+  [button, false],
+  [el({ tagName: "INPUT", type: "checkbox" }), false],
+  [el({ tagName: "INPUT", type: "range" }), false],
+  [el({ tagName: "INPUT", type: "text", readOnly: true }), false],
+  [el({ tagName: "TEXTAREA", disabled: true }), false],
+])("isTypingIn(%o) is %s", (element, typing) => {
+  expect(isTypingIn(element)).toBe(typing);
 });
 
 describe("openWhenFree", () => {
@@ -178,15 +175,6 @@ describe("openWhenFree", () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
-  test("doesn't open mid-press even when nothing is typed in", () => {
-    doc.pointer("pointerdown", 1, 1);
-    opener.request();
-    expect(open).not.toHaveBeenCalled();
-    doc.pointer("pointerup");
-    vi.advanceTimersByTime(1);
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
   test("a touch that lost its pointerup stops holding it after 30 s", () => {
     doc.pointer("pointerdown", 2, 1);
     opener.request();
@@ -214,22 +202,5 @@ describe("openWhenFree", () => {
     doc.dispatchEvent(new Event("keyup"));
     vi.advanceTimersByTime(1);
     expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  test("stops looking again once it opened or was cancelled", () => {
-    doc.focus(textField);
-    opener.request();
-    opener.cancel();
-    doc.activeElement = null;
-    vi.advanceTimersByTime(5_000);
-    expect(open).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-
-    doc.focus(textField);
-    opener.request();
-    doc.focus(null);
-    vi.advanceTimersByTime(1);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
   });
 });

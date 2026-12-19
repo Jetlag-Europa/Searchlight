@@ -12,39 +12,27 @@ import {
 const radius = (key: number, lng: number, drag = false): any => ({
   id: "radius",
   key,
-  data: {
-    lat: 51.5,
-    lng,
-    radius: 10,
-    unit: "kilometers",
-    within: true,
-    drag,
-    color: "black",
-    collapsed: false,
-  },
+  data: { lat: 51.5, lng, radius: 10, unit: "kilometers", within: true, drag, color: "black" },
 });
 
 describe("skipping a map refresh", () => {
   const base = { type: "FeatureCollection", features: [] };
   const compiled = {};
   const regions = [{}, {}];
-  const answered = [
-    { question: radius(1, 4.3), region: regions[0], zoneScale: 1 },
-    { question: radius(2, 4.7), region: regions[1], zoneScale: 1 },
-  ];
-  const mask = {};
-  const shown: MapResult = {
-    inputs: [base, compiled],
-    answered,
-    mask,
-    previewKey: "",
-  };
-  const published = { answered, mask };
   // A refresh after a teammate's save: fresh questions, the cached regions.
   const refreshed = () => [
     { question: radius(1, 4.3), region: regions[0], zoneScale: 1 },
     { question: radius(2, 4.7), region: regions[1], zoneScale: 1 },
   ];
+  const answered = refreshed();
+  const mask = {};
+  const shown: MapResult = { inputs: [base, compiled], answered, mask, previewKey: "" };
+  const published = { answered, mask };
+  const sameAfter = (edit: (entries: ReturnType<typeof refreshed>) => void) => {
+    const entries = refreshed();
+    edit(entries);
+    return sameResult(shown, entries, "");
+  };
 
   it("keeps the map when the same regions come back", () => {
     const standing = standingResult(shown, [base, compiled], published);
@@ -52,36 +40,21 @@ describe("skipping a map refresh", () => {
     expect(sameResult(standing!, refreshed(), "")).toBe(true);
   });
 
-  it("redraws when a region or its zone size changes", () => {
-    const changed = refreshed();
-    changed[1].region = {};
-    expect(sameResult(shown, changed, "")).toBe(false);
-
-    const resized = refreshed();
-    resized[1].zoneScale = 0.5;
-    expect(sameResult(shown, resized, "")).toBe(false);
-
-    expect(sameResult(shown, refreshed().slice(0, 1), "")).toBe(false);
-    expect(sameResult(shown, refreshed().reverse(), "")).toBe(false);
-  });
-
-  it("redraws when the same region belongs to another question", () => {
-    const moved = refreshed();
-    moved[0].question = radius(3, 4.3);
-    expect(sameResult(shown, moved, "")).toBe(false);
-  });
-
-  it("redraws when the planning outlines change", () => {
+  it("redraws when a region, its zone size, its question or the planning outlines change", () => {
+    expect(sameAfter((entries) => (entries[1].region = {}))).toBe(false);
+    expect(sameAfter((entries) => (entries[1].zoneScale = 0.5))).toBe(false);
+    // The same region, another question.
+    expect(sameAfter((entries) => (entries[0].question = radius(3, 4.3)))).toBe(false);
+    expect(sameAfter((entries) => entries.pop())).toBe(false);
+    expect(sameAfter((entries) => entries.reverse())).toBe(false);
     expect(sameResult(shown, refreshed(), "[]")).toBe(false);
   });
 
-  it("redraws against a new base or game", () => {
+  it("redraws against a new base or game, or once the results were cleared behind its back", () => {
     expect(standingResult(shown, [structuredClone(base), compiled], published)).toBeUndefined();
     expect(standingResult(shown, [base, { ...compiled }], published)).toBeUndefined();
+    expect(standingResult(shown, [base], published)).toBeUndefined();
     expect(standingResult(null, [base, compiled], published)).toBeUndefined();
-  });
-
-  it("redraws once the published results were cleared behind its back", () => {
     // As resetGameState does.
     expect(standingResult(shown, [base, compiled], { answered: [], mask })).toBeUndefined();
     expect(standingResult(shown, [base, compiled], { answered, mask: null })).toBeUndefined();
@@ -89,96 +62,74 @@ describe("skipping a map refresh", () => {
 });
 
 describe("planning outlines", () => {
+  const key = (questions: any[], planning = true) => planningPreviewKey(questions, planning);
+
   it("are drawn in planning mode, and for a question waiting for its answer", () => {
-    expect(planningPreviewKey([radius(1, 4.3, true)], false)).toBe(planningPreviewKey([], false));
-    expect(planningPreviewKey([radius(1, 4.3, true)], true)).not.toBe(planningPreviewKey([], true));
+    expect(key([radius(1, 4.3, true)], false)).toBe(key([], false));
+    expect(key([radius(1, 4.3, true)])).not.toBe(key([]));
     const waiting = radius(1, 4.3);
     delete waiting.data.within;
-    expect(planningPreviewKey([waiting], false)).not.toBe(planningPreviewKey([], false));
+    expect(key([waiting], false)).not.toBe(key([], false));
     // Answering it takes its outline away.
     waiting.data.within = false;
-    expect(planningPreviewKey([waiting], false)).toBe(planningPreviewKey([], false));
+    expect(key([waiting], false)).toBe(key([], false));
   });
 
-  it("don't change with an unlocked question's name or colours", () => {
+  it("change when an unlocked question moves or is locked, not with its name or colours", () => {
+    const unlocked = key([radius(1, 4.3, true)]);
     const renamed = radius(1, 4.3, true);
-    renamed.data.name = "Airport";
-    renamed.data.color = "red";
-    renamed.data.collapsed = true;
-    expect(planningPreviewKey([renamed], true)).toBe(
-      planningPreviewKey([radius(1, 4.3, true)], true),
-    );
-  });
-
-  it("change when an unlocked question moves or is locked", () => {
-    const key = planningPreviewKey([radius(1, 4.3, true)], true);
-    expect(planningPreviewKey([radius(1, 4.4, true)], true)).not.toBe(key);
-    expect(planningPreviewKey([radius(1, 4.3, false)], true)).not.toBe(key);
-  });
-
-  it("don't change when a locked question moves", () => {
-    expect(planningPreviewKey([radius(1, 4.3, true), radius(2, 4.7)], true)).toBe(
-      planningPreviewKey([radius(1, 4.3, true), radius(2, 4.8)], true),
+    Object.assign(renamed.data, { name: "Airport", color: "red", collapsed: true });
+    expect(key([renamed])).toBe(unlocked);
+    expect(key([radius(1, 4.4, true)])).not.toBe(unlocked);
+    expect(key([radius(1, 4.3, false)])).not.toBe(unlocked);
+    // A locked question moving changes nothing.
+    expect(key([radius(1, 4.3, true), radius(2, 4.7)])).toBe(
+      key([radius(1, 4.3, true), radius(2, 4.8)]),
     );
   });
 });
 
 describe("hider mode's answers", () => {
-  const snapshotOf = (questions: any[]) => {
-    const snapshot = structuredClone(questions);
+  /**
+   * Answers a snapshot of `sources` (`within` set to `within`), while `edit`
+   * changes the sources, then writes the answers back.
+   */
+  const answer = (sources: any[], edit = (_: any[]) => {}, within = false) => {
+    const snapshot = structuredClone(sources);
     const before = snapshot.map(({ data }) => answerInput(data));
-    return { snapshot, before };
+    snapshot[0].data.within = within;
+    edit(sources);
+    return writeBackAnswers(sources, snapshot, before);
   };
 
-  it("are written into the questions they answer", () => {
+  it("are written into the questions they answer, and nothing when none changed", () => {
     const sources = [radius(1, 4.3, true)];
-    const { snapshot, before } = snapshotOf(sources);
-    snapshot[0].data.within = false;
-    expect(writeBackAnswers(sources, snapshot, before)).toBe(true);
+    const data = sources[0].data;
+    expect(answer(sources, undefined, true)).toBe(false);
+    expect(sources[0].data).toBe(data);
+    expect(answer(sources)).toBe(true);
     expect(sources[0].data.within).toBe(false);
   });
 
   it("keep an edit made since the snapshot", () => {
     const sources = [radius(1, 4.3, true)];
-    const { snapshot, before } = snapshotOf(sources);
-    snapshot[0].data.within = false;
     // A marker drag with auto-save off.
-    sources[0].data.lng = 4.5;
-    expect(writeBackAnswers(sources, snapshot, before)).toBe(false);
+    expect(answer(sources, ([source]) => (source.data.lng = 4.5))).toBe(false);
     expect(sources[0].data).toMatchObject({ lng: 4.5, within: true });
-  });
-
-  it("write nothing when no answer changed", () => {
-    const sources = [radius(1, 4.3, true)];
-    const data = sources[0].data;
-    const { snapshot, before } = snapshotOf(sources);
-    expect(writeBackAnswers(sources, snapshot, before)).toBe(false);
-    expect(sources[0].data).toBe(data);
   });
 
   it("reach a card folded or renamed since the snapshot", () => {
     const sources = [radius(1, 4.3, true)];
-    const { snapshot, before } = snapshotOf(sources);
-    snapshot[0].data.within = false;
-    // Folded and renamed with auto-save off.
-    sources[0].data.collapsed = true;
-    sources[0].data.name = "Lake";
-    expect(writeBackAnswers(sources, snapshot, before)).toBe(true);
-    expect(sources[0].data).toMatchObject({
-      within: false,
-      collapsed: true,
-      name: "Lake",
-    });
+    const fold = ([source]: any[]) => Object.assign(source.data, { collapsed: true, name: "Lake" });
+    expect(answer(sources, fold)).toBe(true);
+    expect(sources[0].data).toMatchObject({ within: false, collapsed: true, name: "Lake" });
   });
 
   it("only go to the question they were worked out for", () => {
     // Defensive: deletes replace the list, which makes the refresh
     // obsolete before it writes anything.
     const sources = [radius(1, 4.3, true), radius(2, 4.3, true)];
-    const { snapshot, before } = snapshotOf(sources);
-    snapshot[0].data.within = false;
-    sources.splice(0, 1);
-    expect(writeBackAnswers(sources, snapshot, before)).toBe(false);
+    expect(answer(sources, (list) => list.splice(0, 1))).toBe(false);
     expect(sources[0].data.within).toBe(true);
   });
 });
