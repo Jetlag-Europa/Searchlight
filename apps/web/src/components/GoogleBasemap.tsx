@@ -185,7 +185,6 @@ export const GoogleBasemap = ({
     let mounted = true;
     let stopWaiting = () => {};
     googleStandingIn.set(true);
-    // GoogleMutant only for a map that shows Google, with Google's API.
     Promise.all([loadGoogleMapsApi(), import("leaflet.gridlayer.googlemutant")])
       .then(() => {
         if (!mounted) return;
@@ -208,9 +207,6 @@ export const GoogleBasemap = ({
         googleMutant.addTo(map);
         keepGoogleAttribution(googleMutant);
       })
-      // googleMapsProblem says why, and the map falls back to CARTO.
-      // loadGoogleMapsApi sets it; GoogleMutant's code failing to load
-      // is tried again too, once back online.
       .catch(() => {
         if (mounted && !googleMapsProblem.get()) googleMapsProblem.set("load-failed");
       });

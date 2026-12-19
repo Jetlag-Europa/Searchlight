@@ -1365,8 +1365,6 @@ export function SessionManager() {
 
     const storedId = activeSessionId.get();
     if (!storedId) {
-      // The page asked for the session as it started, for another user
-      // or before this tab's was forgotten: not the picker's.
       dropBootFetches();
       // The picker needs the server.
       if (!offline) setShowPicker(true);
@@ -1590,7 +1588,6 @@ export function SessionManager() {
         // The server gets the edits queued here before its state is
         // read, so that state has them. Not for long: edits still
         // being sent then show on top of it, and send on.
-        // The state the page asked for as it started is from before.
         if (getPendingEvents(selected.id).length) {
           dropBootFetches(`${API_BASE}/sessions/${selected.id}`);
         }
@@ -1790,7 +1787,6 @@ export function SessionManager() {
         if (loadingGenerationRef.current === generation) {
           loadingGenerationRef.current = null;
         }
-        // What the page asked for as it started is for its first load only.
         dropBootFetches();
       }
       if (!isCurrent()) return false;

@@ -18,8 +18,6 @@ import { PreferencesSync } from "@/components/PreferencesSync";
 import { SessionUpgradeBanner } from "@/components/SessionUpgradeBanner";
 import { startBootFetches } from "@/lib/bootFetch";
 
-// The first load's requests start from the <head>, before the page's
-// stylesheets and code (see lib/bootFetch.ts).
 const bootFetches = `(${startBootFetches})(${JSON.stringify(import.meta.env.PUBLIC_API_BASE)})`;
 ---
 <Layout className="bg-jetlag">
@@ -130,8 +128,6 @@ const bootFetches = `(${startBootFetches})(${JSON.stringify(import.meta.env.PUBL
 </Layout>
 
 <script>
-    // The geometry workers load their code while the session loads, not
-    // when the first question needs them.
     import { prewarmGeometry } from "@/maps/geo-utils/geometryClient";
 
     prewarmGeometry();

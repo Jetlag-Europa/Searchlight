@@ -16,11 +16,6 @@ export function randomUUID(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/**
- * A whole number with its thousands separated, as toLocaleString("en") writes
- * it. That loads the locale's data on its first call, which took the page
- * some 10 ms while it drew its first map.
- */
 function groupThousands(value: number): string {
   if (!Number.isSafeInteger(value) || Object.is(value, -0)) return value.toLocaleString("en");
   return String(value).replace(/\B(?=(\d{3})+$)/g, ",");

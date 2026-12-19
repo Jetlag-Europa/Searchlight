@@ -358,14 +358,8 @@ export type SidebarContextType = {
   toggleSidebar: () => void;
 };
 
-/** Narrower than this, the sidebars are sheets (useIsMobile). */
 export const MOBILE_BREAKPOINT = 768;
 
-// As the sidebars start, before SidebarProvider (another island) has said:
-// a phone's are sheets (useIsMobile), and the zones on the right start
-// closed (map.astro, local.astro). Otherwise a phone would first render
-// both sidebars as a desktop's, every question card and zone included, and
-// a desktop the zone sidebar open.
 const _defaultSidebarCtx: SidebarContextType = {
   state: "expanded",
   open: true,

@@ -87,8 +87,6 @@ export async function answerSplit(
     .map((index) => circles[index])
     .filter((zone) => !disabledZones.includes(zone.properties.properties.id));
 
-  // Both answers are counted side by side: they share the question's
-  // geometry through its caches and differ only in the last clip.
   const counts = answers.map(async (answer) => {
     // Without its key, its requests don't supersede the map's for the
     // question, or each other. It may still share, through the geometry
@@ -100,7 +98,6 @@ export async function answerSplit(
     if (!isCurrent()) return undefined;
     return (await filterZones(zones, [region])).length;
   });
-  // The other is left unawaited when one fails.
   for (const count of counts) count.catch(() => {});
   const split: AnswerSplit[] = [];
   for (const [index, { label }] of answers.entries()) {

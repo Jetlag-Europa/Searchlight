@@ -38,7 +38,6 @@ export function authRetryDelay(failures: number): number {
 
 let lastVerified: MeResponse | undefined;
 
-/** The answer of the /me check that last verified the login (see watchAuth). */
 export function verifiedMe(): MeResponse | undefined {
   return lastVerified;
 }

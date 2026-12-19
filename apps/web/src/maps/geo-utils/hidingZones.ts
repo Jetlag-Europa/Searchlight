@@ -88,7 +88,6 @@ export function sameZones(a: readonly StationCircle[], b: readonly StationCircle
 export interface AnsweredRegion {
   region: FeatureCollection<Polygon | MultiPolygon> | null | undefined;
   zoneScale?: number;
-  /** What the region is kept on the device under, if it may be. */
   stored?: string;
 }
 
@@ -139,8 +138,6 @@ export async function survivingZoneIndexes(
   if (count === 0 || answered.length === 0) return surviving;
   if (answered.some(({ region }) => !region)) return [];
 
-  // Kept on the device under the regions' keys (which name the game
-  // revision, and so its zones), so a reload reads it back.
   const keep = answered.every(({ stored }) => stored) ? keeper() : undefined;
   const key =
     keep && resultKey("zones", ...answered.map(({ stored, zoneScale = 1 }) => [stored, zoneScale]));

@@ -74,8 +74,6 @@ function startWorker(index: number): Slot {
     else job.resolve(reply.result);
     dispatch();
   };
-  // Only the job this worker had is lost. Another worker is started when
-  // one is needed.
   const fail = () => {
     worker.terminate();
     if (slots[index] === slot) slots[index] = undefined;

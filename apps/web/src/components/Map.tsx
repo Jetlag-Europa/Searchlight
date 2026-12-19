@@ -376,9 +376,6 @@ export const Map = ({ className }: { className?: string }) => {
         if (!isCurrent()) return;
       }
 
-      // A rename, a lock toggle or a teammate's list with the same
-      // answers leaves the regions and outlines as they are: keep the
-      // map, its zones and its view.
       const inputs = [map, activeGameId, mapGeoData, compiled];
       const standing = () =>
         standingResult(shownRef.current, inputs, {
@@ -386,13 +383,10 @@ export const Map = ({ className }: { className?: string }) => {
           mask: questionFinishedMapData.get(),
         });
       const previewKey = planningPreviewKey(snapshot, planning);
-      // New outlines are worked out alongside the regions. A question has
-      // either a region or an outline, so they share no geometry work.
       let outlines =
         standing()?.previewKey === previewKey
           ? undefined
           : determinePlanningPolygons(snapshot, planning, isCurrent);
-      // Thrown, if it still matters, once the regions are done.
       outlines?.catch(() => {});
 
       const perQuestionRegions = await computePerQuestionRegions(

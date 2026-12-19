@@ -16,9 +16,6 @@ L.Icon.Default.mergeOptions({
   shadowUrl: "/markers/marker-shadow.png",
 });
 
-// leaflet-draw, with its styles, is a good part of the map's code and only
-// draws custom questions: it loads the first time one is drawn, not with the
-// map. The service worker keeps it with the rest of the app.
 let drawingTools: Promise<ComponentType> | undefined;
 const loadDrawingTools = () =>
   (drawingTools ??= import("./PolygonDrawTools").then((module) => module.PolygonDrawTools));
@@ -36,8 +33,6 @@ export const PolygonDraw = () => {
         if (current) setTools(() => tools);
       },
       () => {
-        // Offline before the service worker kept it: the drawing ends,
-        // and the next one tries again.
         drawingTools = undefined;
         if (!current) return;
         toast.error("Couldn't load the drawing tools. Check your connection and try again.");

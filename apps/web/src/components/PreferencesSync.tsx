@@ -73,7 +73,6 @@ export function PreferencesSync() {
     let stopped = false;
     let failures = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    // First the /me that verified the login, rather than asking again.
     const me = (): Promise<MeResponse> => {
       const verified = failures === 0 ? verifiedMe() : undefined;
       if (verified?.user.discordId === userId) return Promise.resolve(verified);

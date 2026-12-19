@@ -265,28 +265,20 @@ export const hiderifyQuestion = async (question: Question) => {
   return question;
 };
 
-/**
- * Each promise's value, in order. Like awaiting them one after another, the
- * first rejection in that order is thrown, but they all run side by side.
- */
 async function inOrder<T>(promises: Promise<T>[]): Promise<T[]> {
-  // The rest are left unawaited when one rejects.
   for (const promise of promises) promise.catch(() => {});
   const values: T[] = [];
   for (const promise of promises) values.push(await promise);
   return values;
 }
 
-/** Answers every question for hider mode, in place, side by side. */
 export async function hiderifyQuestions(questions: Question[]): Promise<void> {
   await inOrder(questions.map(hiderifyQuestion));
 }
 
-/** Whether a question has a planning outline now (see determinePlanningPolygon). */
 const outlined = (question: Question, planningModeEnabled: boolean) =>
   question.data.enabled !== false &&
   !isZoneSizeChange(question) &&
-  // Planning mode outlines unlocked questions; a waiting one is always outlined.
   ((planningModeEnabled && !!question.data.drag) || isUnanswered(question)) &&
   questionStatus(question) === "ready";
 
@@ -318,11 +310,6 @@ export const determinePlanningPolygon = async (
   }
 };
 
-/**
- * Every question's planning outline (see determinePlanningPolygon), side by
- * side. Outlines are kept on the device like the regions, from refreshes
- * still current once they are all done (not every position of a drag).
- */
 export async function determinePlanningPolygons(
   questions: Question[],
   planningModeEnabled: boolean,
@@ -352,7 +339,6 @@ export async function determinePlanningPolygons(
   if (isCurrent()) {
     outlines.forEach((outline, index) => {
       const key = keys[index];
-      // No outline may be a failure the custom questions' helpers swallowed.
       if (key && outline && !kept.has(key)) keepResult(keep, key, outline);
     });
   }

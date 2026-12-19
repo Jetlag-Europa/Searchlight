@@ -39,8 +39,6 @@ export const adjustPerThermometer = async (question: ThermometerQuestion, mapDat
   const cells = thermometerCells(question, [mapData]);
   if (!cells) return mapData;
 
-  // Clipped in the geometry worker, as every question's region is: Turf's
-  // clipper on this thread took hundreds of milliseconds on a large area.
   return modifyMapData(mapData, question.warmer ? cells.b : cells.a, true);
 };
 
