@@ -13,9 +13,11 @@ The API tests need a migrated database. They use the dev one from
 `docker-compose.dev.yml` (`pnpm dev` migrates it) unless `DATABASE_URL` is set,
 and create and delete their own rows.
 
-CI (`.github/workflows/test.yml`) runs all of the above on every pull request
-and push to `main`, after `pnpm build`. It also checks that
-`apps/api/prisma/schema.prisma` matches the migrations (`prisma migrate diff`).
+CI (`.github/workflows/test.yml`) runs all of the above in parallel jobs on
+every pull request and push to `main`: build and typecheck (including
+`pnpm build`), lint and format, web tests in shards, and API + shared tests
+against Postgres (which also checks that `apps/api/prisma/schema.prisma`
+matches the migrations via `prisma migrate diff`).
 
 ## Question geometry
 
@@ -27,12 +29,12 @@ within a small margin of a boundary count as ambiguous and are skipped: the
 app draws circles and cells as polygons, which stray slightly from the
 oracle's exact ones. A failing case writes an SVG to `apps/web/test-results/`.
 
-Most question tests replace `arcBuffer` and `arcBufferToPoint` with Turf
-equivalents (`vi.mock("@/maps/geo-utils")`); the Voronoi, union and
-intersection code stays under test. The buffer tests (`projectedBuffer`,
-`bufferHoles`, `borderNetwork`) run the real `@arcgis/core` projection engine
-instead: they import `tests/arcgisNode.ts` first, which lets its browser WASM
-load under Node.
+Question and operator tests run the real pure-JS geometry engine inline under
+Node (when `Worker` is undefined, `geometryClient.ts` executes buffer and clip
+requests on the current thread). The reference accuracy tests (`buffers.test.ts`
+and `geodesy.test.ts`) also compare results against `@arcgis/core` as a
+reference oracle by importing `tests/arcgisNode.ts` first, which lets its
+browser WASM load under Node.
 
 ## End-to-end (Playwright)
 
