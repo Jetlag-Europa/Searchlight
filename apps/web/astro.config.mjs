@@ -30,12 +30,6 @@ const leafletDrawSideEffectImport = {
   },
 };
 
-// Vite 6's default browsers. Vite 8 moved to Baseline (Safari/iOS 16.4,
-// Chrome 111), whose range media queries older phones ignore. Vite 6 also
-// listed "es2020", but Astro adds "esnext" to the client build's list and
-// Rolldown rejects two ES versions.
-const BROWSERS = ["edge88", "firefox78", "chrome87", "safari14"];
-
 // https://astro.build/config
 export default defineConfig({
   // Astro 7 strips whitespace between inline elements JSX-style by default;
@@ -59,7 +53,7 @@ export default defineConfig({
         // under Astro 7 is the server build's: unminified, and not
         // the browsers the pages are built for.
         minify: true,
-        target: BROWSERS,
+        target: "baseline-widely-available",
         // The plugin adds the manifest itself.
         globPatterns: [
           "**/*.{js,css,html,png,svg,ico}",
@@ -152,10 +146,6 @@ export default defineConfig({
     optimizeDeps: {
       rolldownOptions: { plugins: [leafletDrawSideEffectImport] },
     },
-    build: {
-      target: BROWSERS,
-      cssTarget: BROWSERS,
-    },
     // Read PUBLIC_* settings from the repo-root .env shared with the API.
     envDir: fileURLToPath(new URL("../..", import.meta.url)),
     // Tailwind 3 through PostCSS, as @astrojs/tailwind (which doesn't
@@ -171,15 +161,9 @@ export default defineConfig({
     },
     worker: {
       format: "es",
-      // One file: Safari evaluates a module worker's entry a second
-      // time when a split chunk imports it, so a lazily loaded chunk
-      // would run against a second copy of the worker's state.
+      // Single file avoids Safari double-evaluating module worker entries on split chunks.
       rolldownOptions: {
         output: { codeSplitting: false },
-        // Class fields as assignments, not a defineProperty call each
-        // (BROWSERS predate class fields): Clipper2 makes many small
-        // objects, and the calls took 15% of the worker's time.
-        transform: { assumptions: { setPublicClassFields: true } },
       },
     },
   },
