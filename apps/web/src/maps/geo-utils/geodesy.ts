@@ -1,42 +1,60 @@
 import { Geodesic } from "geographiclib-geodesic";
 import type { Geometry, Position } from "geojson";
 
-// Geodesics on the WGS84 ellipsoid, solved to within nanometres by
-// GeographicLib (Karney's algorithms). Positions are GeoJSON's [lng, lat].
-
 const { WGS84 } = Geodesic;
 const DEGREE = Math.PI / 180;
 const DISTANCE_AND_AZIMUTH = Geodesic.DISTANCE | Geodesic.AZIMUTH;
-// Longitudes carry on from the start's instead of wrapping at ±180°, so
-// shapes across the antimeridian come out in one piece.
 const POSITION = Geodesic.LATITUDE | Geodesic.LONGITUDE | Geodesic.LONG_UNROLL;
 
-// The ellipsoid's shortest and longest radii of curvature: north-south at
-// the equator, and anywhere at the poles.
 export const MIN_RADIUS = 6335439;
 const MAX_RADIUS = 6399594;
 const EQUATORIAL_RADIUS = 6378137;
 const FLATTENING = 1 / 298.257223563;
 const ECCENTRICITY_SQUARED = FLATTENING * (2 - FLATTENING);
+const SECOND_ECCENTRICITY_SQUARED = ECCENTRICITY_SQUARED / (1 - ECCENTRICITY_SQUARED);
 const SPHERE_RADIUS = 6371008.8;
 
-/** The geodesic distance in meters between two positions. */
 export function geodesicDistance([lng1, lat1]: Position, [lng2, lat2]: Position): number {
   return WGS84.Inverse(lat1, lng1, lat2, lng2, Geodesic.DISTANCE).s12!;
 }
 
 export interface Projection {
-  /** Meters east and north of the centre. */
   forward(position: Position): [number, number];
   reverse(x: number, y: number): [number, number];
 }
 
-/**
- * The azimuthal equidistant projection on the WGS84 ellipsoid centred on
- * `[lng, lat]`: a position is the geodesic's length from the centre, in the
- * geodesic's direction there.
- */
-export function azimuthalEquidistant([lng, lat]: Position): Projection {
+export function azimuthalEquidistant([lng, lat]: Position, approximateReverse = false): Projection {
+  const absLat = Math.abs(lat);
+  const useFast = approximateReverse && absLat <= 75;
+  const phi0 = lat * DEGREE;
+  const sin0 = Math.sin(phi0);
+  const cos0 = Math.cos(phi0);
+  const t = useFast ? sin0 / cos0 : 0;
+  const t2 = t * t;
+  const eta2 = SECOND_ECCENTRICITY_SQUARED * cos0 * cos0;
+  const w = Math.sqrt(1 - ECCENTRICITY_SQUARED * sin0 * sin0);
+  const invN = w / EQUATORIAL_RADIUS;
+  const v2 = 1 + eta2;
+  const invCos0 = useFast ? 1 / cos0 : 0;
+
+  // 4th-order Puiseux direct geodesic series (< 1 cm error within maxFastR).
+  const pV = v2;
+  const pU2 = -0.5 * v2 * t;
+  const pV2 = -1.5 * v2 * eta2 * t;
+  const pU2V = -(v2 / 6) * (1 + 3 * t2 + eta2 - 9 * eta2 * t2);
+  const pV3 = -0.5 * v2 * eta2 * (1 - t2 + eta2 - 5 * eta2 * t2);
+  const pU4 = ((v2 * t) / 24) * (1 + 3 * t2 + eta2 - 9 * eta2 * t2);
+  const pU2V2 = -((v2 * t) / 12) * (4 + 6 * t2 - 13 * eta2 - 9 * eta2 * t2);
+
+  const lUV = t * invCos0;
+  const lUV2 = ((1 + 3 * t2 + eta2) / 3) * invCos0;
+  const lU3 = -(t2 / 3) * invCos0;
+  const lUV3 = ((t * (2 + 3 * t2 + eta2)) / 3) * invCos0;
+  const lU3V = -((t * (1 + 3 * t2 + eta2)) / 3) * invCos0;
+
+  const maxFastR = useFast ? 115_000 * Math.min(1, cos0 / 0.65) : 0;
+  const maxFastR2 = maxFastR * maxFastR;
+
   return {
     forward([lng2, lat2]) {
       const { s12, azi1 } = WGS84.Inverse(lat, lng, lat2, lng2, DISTANCE_AND_AZIMUTH);
@@ -44,6 +62,28 @@ export function azimuthalEquidistant([lng, lat]: Position): Projection {
       return [s12! * Math.sin(azimuth), s12! * Math.cos(azimuth)];
     },
     reverse(x, y) {
+      if (useFast && x * x + y * y <= maxFastR2) {
+        const u = x * invN;
+        const v = y * invN;
+        const u2 = u * u;
+        const v2_ = v * v;
+        const dphi =
+          pV * v +
+          pU2 * u2 +
+          pV2 * v2_ +
+          pU2V * u2 * v +
+          pV3 * v2_ * v +
+          pU4 * u2 * u2 +
+          pU2V2 * u2 * v2_;
+        const dlam =
+          invCos0 * u +
+          lUV * u * v +
+          lUV2 * u * v2_ +
+          lU3 * u2 * u +
+          lUV3 * u * v2_ * v +
+          lU3V * u2 * u * v;
+        return [lng + dlam / DEGREE, lat + dphi / DEGREE];
+      }
       const azimuth = Math.atan2(x, y) / DEGREE;
       const { lat2, lon2 } = WGS84.Direct(lat, lng, azimuth, Math.hypot(x, y), POSITION);
       return [lon2!, lat2!];
@@ -51,18 +91,12 @@ export function azimuthalEquidistant([lng, lat]: Position): Projection {
   };
 }
 
-/**
- * The line with every edge longer than `maxSegment` meters split into equal
- * pieces along the straight line in latitude and longitude it is drawn as,
- * which is what distances are measured to (see distanceToGeometries).
- */
 export function densifyDrawn(line: Position[], maxSegment: number): Position[] {
   if (line.length < 2) return line;
   const out: Position[] = [line[0]];
   for (let i = 1; i < line.length; i++) {
     const [lng1, lat1] = line[i - 1];
     const [lng2, lat2] = line[i];
-    // Never shorter than the edge, so no piece is longer than `maxSegment`.
     const cos = Math.cos(Math.min(Math.abs(lat1), Math.abs(lat2)) * DEGREE);
     const length = Math.hypot(lat2 - lat1, (lng2 - lng1) * cos) * DEGREE * MAX_RADIUS;
     const pieces = Math.ceil(length / maxSegment);
@@ -75,7 +109,6 @@ export function densifyDrawn(line: Position[], maxSegment: number): Position[] {
   return out;
 }
 
-/** Geometries as lines (a point is a line of one vertex) and polygons' rings. */
 export interface Shapes {
   lines: Position[][];
   polygons: Position[][][];
@@ -113,7 +146,27 @@ export function shapesOf(geometries: Geometry[]): Shapes {
   return shapes;
 }
 
-/** Whether the point is inside the ring, as drawn in latitude and longitude. */
+const ringBoundsCache = new WeakMap<Position[], [number, number, number, number]>();
+
+function ringBounds(ring: Position[]): [number, number, number, number] {
+  const cached = ringBoundsCache.get(ring);
+  if (cached) return cached;
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const [x, y] = ring[i];
+    if (x < west) west = x;
+    if (x > east) east = x;
+    if (y < south) south = y;
+    if (y > north) north = y;
+  }
+  const bounds: [number, number, number, number] = [west, south, east, north];
+  if (ring.length > 1) ringBoundsCache.set(ring, bounds);
+  return bounds;
+}
+
 function insideRing([x, y]: Position, ring: Position[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -124,40 +177,32 @@ function insideRing([x, y]: Position, ring: Position[]): boolean {
   return inside;
 }
 
-/**
- * At most the geodesic distance from the point to the edge. The edge, drawn
- * straight in latitude and longitude, stays inside its box; and on the
- * ellipsoid every path is at least MIN_RADIUS times as long as on a unit
- * sphere with the same latitudes and longitudes.
- */
-function lowerBound([lng, lat]: Position, cosLat: number, start: Position, end: Position): number {
-  const south = Math.min(start[1], end[1]);
-  const north = Math.max(start[1], end[1]);
-  const west = Math.min(start[0], end[0]);
-  const span = Math.max(start[0], end[0]) - west;
+function boxLowerBound(
+  lng: number,
+  lat: number,
+  cosLat: number,
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+): number {
+  const span = east - west;
   const dLat = Math.max(0, south - lat, lat - north) * DEGREE;
-  // How far east of the box's west side the point is, all the way round.
-  const east = (((lng - west) % 360) + 360) % 360;
-  const dLng = east <= span ? 0 : Math.min(east - span, 360 - east) * DEGREE;
+  const eastOf = (((lng - west) % 360) + 360) % 360;
+  const dLng = eastOf <= span ? 0 : Math.min(eastOf - span, 360 - eastOf) * DEGREE;
+  if (dLat === 0 && dLng === 0) return 0;
   const cosBox = Math.cos(Math.max(Math.abs(south), Math.abs(north)) * DEGREE);
-  const haversine = Math.sin(dLat / 2) ** 2 + cosLat * cosBox * Math.sin(dLng / 2) ** 2;
-  // Allowing for rounding
+  const sinDLat = Math.sin(dLat * 0.5);
+  const sinDLng = Math.sin(dLng * 0.5);
+  const haversine = sinDLat * sinDLat + cosLat * cosBox * sinDLng * sinDLng;
   return 2 * Math.asin(Math.sqrt(Math.min(1, haversine))) * MIN_RADIUS * (1 - 1e-9) - 1e-6;
 }
 
-/**
- * The geodesic distance in meters from `point` to the nearest point of the
- * edge from `start` to `end`, drawn straight in latitude and longitude. It
- * walks the edge to where the geodesic from the point meets it square, each
- * step as far as a sphere puts the foot of that perpendicular: a few steps
- * reach it to well under a millimetre.
- */
 function edgeDistance(point: Position, start: Position, end: Position): number {
   const [lng, lat] = point;
   const [startLng, startLat] = start;
   const dLng = end[0] - startLng;
   const dLat = end[1] - startLat;
-  // Start where the point's perpendicular meets the edge on a flat map.
   const cos = Math.cos(lat * DEGREE);
   const squared = (dLng * cos) ** 2 + dLat ** 2;
   let t =
@@ -180,7 +225,6 @@ function edgeDistance(point: Position, start: Position, end: Position): number {
     const distance = s12!;
     nearest = Math.min(nearest, distance);
     if (distance === 0) break;
-    // The edge's direction there, in meters east and north per unit of t.
     const sinLat = Math.sin(footLat * DEGREE);
     const w = 1 - ECCENTRICITY_SQUARED * sinLat * sinLat;
     const primeVertical = EQUATORIAL_RADIUS / Math.sqrt(w);
@@ -188,9 +232,6 @@ function edgeDistance(point: Position, start: Position, end: Position): number {
     const north = dLat * DEGREE * ((primeVertical * (1 - ECCENTRICITY_SQUARED)) / w);
     const speed = Math.hypot(east, north);
     if (speed === 0) break;
-    // How much of the edge's direction leads away from the point: the right
-    // spherical triangle with the distance as hypotenuse puts the foot that
-    // far back.
     const away = (east * Math.sin(azi2! * DEGREE) + north * Math.cos(azi2! * DEGREE)) / speed;
     const sigma = distance / SPHERE_RADIUS;
     const back = Math.atan2(Math.sin(sigma) * away, Math.cos(sigma)) * SPHERE_RADIUS;
@@ -201,41 +242,76 @@ function edgeDistance(point: Position, start: Position, end: Position): number {
   return nearest;
 }
 
-/**
- * The geodesic distance in meters from `point` to the nearest of the
- * geometries, or 0 inside a polygon, as ArcGIS's geodeticDistanceOperator
- * measured it: edges, and what is inside a polygon, are straight in
- * latitude and longitude. Only the edges whose lower bound beats the
- * nearest measured so far are measured on the ellipsoid.
- */
 export function distanceToGeometries(geometries: Geometry[], point: Position): number {
   const { lines, polygons } = shapesOf(geometries);
+  const [lng, lat] = point;
   for (const [outer, ...holes] of polygons) {
     if (!outer) continue;
-    if (insideRing(point, outer) && !holes.some((hole) => insideRing(point, hole))) return 0;
+    const [w, s, e, n] = ringBounds(outer);
+    if (
+      lng >= w &&
+      lng <= e &&
+      lat >= s &&
+      lat <= n &&
+      insideRing(point, outer) &&
+      !holes.some((hole) => insideRing(point, hole))
+    ) {
+      return 0;
+    }
     lines.push(outer, ...holes);
   }
-  // A point is an edge from itself to itself.
-  const eachEdge = (visit: (start: Position, end: Position) => void) => {
-    for (const line of lines) {
-      if (line.length === 1) visit(line[0], line[0]);
-      for (let i = 1; i < line.length; i++) visit(line[i - 1], line[i]);
+  if (!lines.length) return Infinity;
+
+  const cosLat = Math.cos(lat * DEGREE);
+  const lows = new Float64Array(lines.length);
+  let bestIndex = -1;
+  let bestLow = Infinity;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.length) {
+      lows[i] = Infinity;
+      continue;
+    }
+    let low: number;
+    if (line.length === 1) {
+      const [px, py] = line[0];
+      low = boxLowerBound(lng, lat, cosLat, px, py, px, py);
+    } else {
+      const [w, s, e, n] = ringBounds(line);
+      low = boxLowerBound(lng, lat, cosLat, w, s, e, n);
+    }
+    lows[i] = low;
+    if (low < bestLow) {
+      bestLow = low;
+      bestIndex = i;
+    }
+  }
+  if (bestIndex < 0) return Infinity;
+
+  let nearest = Infinity;
+  const measureLine = (line: Position[]) => {
+    if (line.length === 1) {
+      const d = geodesicDistance(point, line[0]);
+      if (d < nearest) nearest = d;
+      return;
+    }
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1];
+      const b = line[i];
+      const w = a[0] < b[0] ? a[0] : b[0];
+      const e = a[0] > b[0] ? a[0] : b[0];
+      const s = a[1] < b[1] ? a[1] : b[1];
+      const n = a[1] > b[1] ? a[1] : b[1];
+      if (boxLowerBound(lng, lat, cosLat, w, s, e, n) >= nearest) continue;
+      const d = edgeDistance(point, a, b);
+      if (d < nearest) nearest = d;
     }
   };
-  const cosLat = Math.cos(point[1] * DEGREE);
-  const lows: number[] = [];
-  let best: [Position, Position] | undefined;
-  let bestLow = Infinity;
-  eachEdge((start, end) => {
-    const low = lowerBound(point, cosLat, start, end);
-    lows.push(low);
-    if (low < bestLow) [best, bestLow] = [[start, end], low];
-  });
-  if (!best) return Infinity;
-  let nearest = edgeDistance(point, ...best);
-  let index = 0;
-  eachEdge((start, end) => {
-    if (lows[index++] < nearest) nearest = Math.min(nearest, edgeDistance(point, start, end));
-  });
+
+  measureLine(lines[bestIndex]);
+  for (let i = 0; i < lines.length; i++) {
+    if (i === bestIndex || lows[i] >= nearest) continue;
+    measureLine(lines[i]);
+  }
   return nearest;
 }

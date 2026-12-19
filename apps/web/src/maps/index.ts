@@ -642,23 +642,25 @@ export async function computePerQuestionRegions(
   return regions;
 }
 
-// The regions intersected in order: `upTo` is every region up to this one.
-// The region cache returns the same region for an unchanged question, so a
-// refresh starts again at the first region that changed.
 let regionChain: { region: unknown; upTo: FeatureCollection<any> }[] = [];
+let fillGeneration = 0;
 
-// A chain worked out in the background, after a load drew the map from kept
-// results: the next change waits for it rather than starting over.
-let filling: Promise<unknown> = Promise.resolve();
+function matchingPrefix(regions: readonly { region: any }[]): number {
+  let kept = 0;
+  while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
+  return kept;
+}
 
-/** The area every region leaves, or undefined without regions or when obsolete. */
+function startChainFill(regions: readonly { region: any }[]): void {
+  const myGen = ++fillGeneration;
+  void intersectRegions(regions, () => fillGeneration === myGen).catch(() => {});
+}
+
 export async function intersectRegions(
   regions: readonly { region: any }[],
   isCurrent: () => boolean = () => true,
 ): Promise<FeatureCollection<any> | undefined> {
-  await filling;
-  let kept = 0;
-  while (kept < regions.length && regionChain[kept]?.region === regions[kept].region) kept++;
+  const kept = matchingPrefix(regions);
   const chain = regionChain.slice(0, kept);
   for (const { region } of regions.slice(kept)) {
     let upTo = region;
@@ -673,24 +675,17 @@ export async function intersectRegions(
       upTo = turf.featureCollection(intersection ? [intersection] : []);
     }
     chain.push({ region, upTo });
+    if (isCurrent()) regionChain = chain.slice();
   }
-  regionChain = chain;
+  if (isCurrent()) regionChain = chain;
   return chain.at(-1)?.upTo;
 }
 
-/** What the map draws: everything outside the area left, and that area's bounds. */
 export interface EliminationMask {
   mask: Feature<Polygon | MultiPolygon> | null;
-  /** Null when no area is left. */
   bbox: BBox | null;
 }
 
-/**
- * The map's mask for the regions every question leaves (see
- * intersectRegions), worked out against `base` without regions. Kept on the
- * device under the regions' own keys, so a reload reads it back. Undefined
- * when obsolete.
- */
 export async function eliminationMask(
   regions: readonly QuestionRegion[],
   base: FeatureCollection<any>,
@@ -703,23 +698,32 @@ export async function eliminationMask(
     const kept = (await readResults(keep, [key])).get(key) as EliminationMask | undefined;
     if (!isCurrent()) return undefined;
     if (kept) {
-      // The intersections are worked out in the background for the next
-      // change, which then intersects one region, as after a full load.
-      filling = intersectRegions(regions).catch(() => {});
+      startChainFill(regions);
       return kept;
     }
   }
-  const remaining = (await intersectRegions(regions, isCurrent)) ?? base;
-  if (!isCurrent()) return undefined;
-  // Masked off the main thread (same result as holedMask).
-  const mask = await requestGeometry({
-    kind: "clip",
-    mapData: BLANK_GEOJSON as FeatureCollection<Polygon>,
-    modifications: remaining,
-    within: false,
-  });
-  if (!isCurrent()) return undefined;
-  const result = { mask, bbox: remaining.features.length ? turf.bbox(remaining) : null };
+  fillGeneration++;
+  let result: EliminationMask;
+  if (regions.length > 1 && matchingPrefix(regions) < regions.length - 1) {
+    result = await requestGeometry({
+      kind: "intersectMask",
+      blank: BLANK_GEOJSON.features[0] as Feature<Polygon>,
+      regions: regions.map(({ region }) => region),
+    });
+    if (!isCurrent()) return undefined;
+    startChainFill(regions);
+  } else {
+    const remaining = (await intersectRegions(regions, isCurrent)) ?? base;
+    if (!isCurrent()) return undefined;
+    const mask = await requestGeometry({
+      kind: "clip",
+      mapData: BLANK_GEOJSON as FeatureCollection<Polygon>,
+      modifications: remaining,
+      within: false,
+    });
+    if (!isCurrent()) return undefined;
+    result = { mask, bbox: remaining.features.length ? turf.bbox(remaining) : null };
+  }
   if (key) keepResult(keep, key, result);
   return result;
 }

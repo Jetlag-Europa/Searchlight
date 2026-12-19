@@ -93,9 +93,6 @@ async function loadDefinition(revisionId: string): Promise<unknown> {
   return rev?.definition;
 }
 
-// A revision's JSON, as compact JSON (pretty-printing made definitions ~4.5x
-// larger on the wire; downloads are re-formatted client-side). Brotli'd once
-// for later downloads, see revision-cache.ts.
 async function sendRevision(
   req: FastifyRequest,
   reply: FastifyReply,
@@ -109,14 +106,11 @@ async function sendRevision(
   }
   let body: Buffer | string | undefined = revisionCache.get(req, rev.id);
   if (body) {
-    // With Content-Encoding set, the compression plugin leaves the body be.
-    // Vary: added to CORS's.
     const vary = reply.getHeader("Vary");
     void reply
       .header("Content-Encoding", "br")
       .header("Vary", vary ? `${String(vary)}, accept-encoding` : "accept-encoding");
   } else {
-    // Gone if the revision was pruned since it was looked up.
     const definition = await loadDefinition(rev.id);
     if (!definition) return reply.status(404).send({ error: notFoundError });
     body = JSON.stringify(definition);

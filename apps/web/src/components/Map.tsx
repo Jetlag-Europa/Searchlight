@@ -503,6 +503,7 @@ export const Map = ({ className }: { className?: string }) => {
       <MapContainer
         center={WORLD_CENTER}
         zoom={worldZoom(window.innerWidth)}
+        preferCanvas
         className={cn("w-[500px] h-[500px]", className)}
         ref={leafletMapContext.set}
         // @ts-expect-error Typing doesn't update from react-contextmenu

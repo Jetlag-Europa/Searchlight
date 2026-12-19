@@ -3,11 +3,6 @@ import { type ComponentType, lazy, Suspense } from "react";
 import { resultsPending } from "@/lib/calculating";
 import { questionFinishedMapData } from "@/lib/context";
 
-// Each island is its own React root, rendered as its code arrives: the
-// bottom bar, the pen toolbar and the conflicts window rendered while the
-// map worked out its first questions, and held its results up. They render
-// once the map shows them instead, or after a few seconds if it doesn't (no
-// session, or a load that failed). Their code loads alongside the map's.
 const MAP_WAIT_MS = 5_000;
 
 let mapShown: Promise<void> | undefined;

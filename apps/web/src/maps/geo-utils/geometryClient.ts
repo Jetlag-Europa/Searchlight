@@ -1,8 +1,13 @@
-import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
 import type * as BufferGeometry from "./bufferGeometry";
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
-import type { BoundaryTargetRequest, ClipRequest, UnionRequest } from "./clipGeometry";
+import type {
+  BoundaryTargetRequest,
+  ClipRequest,
+  IntersectMaskRequest,
+  UnionRequest,
+} from "./clipGeometry";
 import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
 import type { LineVoronoiRequest } from "./lineVoronoi";
 import type {
@@ -16,15 +21,9 @@ type GeometryResult = Feature<Polygon | MultiPolygon> | null;
 type Reply = { result: unknown } | { error: string };
 
 export interface RequestOptions {
-  /**
-   * Identifies who is asking, such as one question. A newer request with
-   * the same key makes this one obsolete: if no worker has started it yet,
-   * its promise rejects with a SupersededError at once.
-   */
   supersede?: string;
 }
 
-/** A newer request with the same supersede key replaced this one. */
 export class SupersededError extends Error {
   constructor() {
     super("A newer geometry request replaced this one");
@@ -32,19 +31,14 @@ export class SupersededError extends Error {
   }
 }
 
-// The worker crashed: nothing is wrong with the requests it had pending.
 export class GeometryWorkerError extends Error {}
 
-// The unit tests run in Node, which has no Worker, so they do the geometry on
-// this thread. Every browser has a Worker: their build leaves this path out,
-// with the buffer code it would load.
 const onThisThread = import.meta.env.MODE === "test" && typeof Worker === "undefined";
 let inlineBuffer: Promise<typeof BufferGeometry> | undefined;
 function loadInlineBuffer(): Promise<typeof BufferGeometry> {
   inlineBuffer ??= import("./bufferGeometry");
   return inlineBuffer;
 }
-// Start loading now so the first buffer doesn't wait for it.
 if (onThisThread) loadInlineBuffer().catch(() => {});
 
 interface Job {
@@ -54,21 +48,16 @@ interface Job {
   reject: (error: Error) => void;
 }
 
-/** A geometry worker and the one job it is working on, if any. */
 interface Slot {
   worker: Worker;
   job?: Job;
 }
 
-// Questions are worked out side by side, one job per worker at a time. One
-// core is left for the page; each worker loads its own copy of the geometry
-// code, so a few are enough.
 const POOL_SIZE = Math.min(
   4,
   Math.max(1, ((typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2) - 1),
 );
 const slots: (Slot | undefined)[] = Array.from({ length: POOL_SIZE }, () => undefined);
-// Jobs waiting for a worker, oldest first.
 const queue: Job[] = [];
 
 function startWorker(index: number): Slot {
@@ -108,11 +97,6 @@ function idleSlot(): Slot | undefined {
   return free < 0 ? undefined : startWorker(free);
 }
 
-/**
- * Hands waiting jobs to idle workers, oldest first. A job waits while
- * another with its supersede key is running: a seeker dragged several times
- * then waits for one buffer, not every one.
- */
 function dispatch(): void {
   for (let index = 0; index < queue.length; ) {
     const { supersede } = queue[index];
@@ -132,10 +116,6 @@ function dispatch(): void {
   }
 }
 
-/**
- * Starts the geometry workers, so that they load their code while the game
- * loads rather than delaying its first map.
- */
 export function prewarmGeometry(): void {
   if (onThisThread || typeof Worker === "undefined") return;
   slots.forEach((slot, index) => {
@@ -150,6 +130,9 @@ export function requestGeometry(
 export function requestGeometry(request: DistanceRequest): Promise<number>;
 export function requestGeometry(request: BoundaryTargetRequest): Promise<GeometryResult>;
 export function requestGeometry(request: ClipRequest): Promise<GeometryResult>;
+export function requestGeometry(
+  request: IntersectMaskRequest,
+): Promise<{ mask: GeometryResult; bbox: BBox | null }>;
 export function requestGeometry(
   request: UnionRequest,
   options?: RequestOptions,

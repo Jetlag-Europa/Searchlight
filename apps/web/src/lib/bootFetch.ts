@@ -1,12 +1,3 @@
-// The map page's first requests, started from its <head> (pages/map.astro)
-// instead of one after another as each island gets to them: who is signed
-// in, the session this tab will open, its state and, once the server has
-// answered for the session, its game revision. Each is a GET the page makes
-// anyway, with the same cookie and in the same order. The code that would
-// make it takes the response over instead (takeBootFetch), once, and checks
-// it as it checks its own: nothing here is read for anything but the
-// revision's id, or shown.
-
 interface BootFetch {
   url: string;
   response: Promise<Response>;
@@ -16,7 +7,6 @@ interface BootFetch {
 
 interface BootFetches {
   fetches: BootFetch[];
-  /** Stop the requests nobody took whose URL starts with `prefix`, and start no more. */
   drop: (prefix: string) => void;
 }
 
@@ -26,11 +16,7 @@ declare global {
   }
 }
 
-/**
- * Start the map page's first requests. The page runs this function's source
- * as an inline script, before its stylesheets and code have loaded: it can't
- * use anything from outside it.
- */
+// Serialized into an inline <head> script via Function.prototype.toString(): must remain self-contained.
 export function startBootFetches(apiBase: string): void {
   const fetches: BootFetch[] = [];
   const dropped: string[] = [];
@@ -42,7 +28,6 @@ export function startBootFetches(apiBase: string): void {
       if (fetches[i].url.startsWith(prefix)) fetches.splice(i, 1)[0].controller.abort();
     }
   };
-  // Another tab may log out or switch accounts while the page loads.
   const loginChanged = (event: StorageEvent) => {
     if (
       event.key === null ||
@@ -62,8 +47,6 @@ export function startBootFetches(apiBase: string): void {
       response: fetch(url, { credentials: "include", signal: controller.signal }),
       controller,
     };
-    // Retry transient failures. Keep login and access denials for the normal
-    // handlers: a retry could go offline and restore a board already denied.
     const forget = () => {
       const index = fetches.indexOf(entry);
       if (index >= 0) fetches.splice(index, 1);
@@ -82,12 +65,9 @@ export function startBootFetches(apiBase: string): void {
       return null;
     }
   };
-  // Expire speculative data, but a slow page still needs to see a denial.
   setTimeout(() => drop("", true), 60_000);
 
   start(`${apiBase}/me`);
-  // The session SessionManager opens first (its mount effect), picked as
-  // activeSession.ts does: a tab that cleared its session keeps it cleared.
   const own = read("sessionStorage", "taibled-active-session");
   const sessionId =
     read("localStorage", "taibled-pending-link-session") ||
@@ -102,20 +82,17 @@ export function startBootFetches(apiBase: string): void {
       if (typeof gameId !== "string" || typeof revisionId !== "string") return;
       const game = encodeURIComponent(gameId);
       const revision = encodeURIComponent(revisionId);
-      // Not if this browser kept a copy (game-definition/revisionCache.ts).
       const kept = JSON.stringify(`https://game-revisions.invalid/${game}/${revision}`);
       if (read("localStorage", "taibled-kept-revisions")?.includes(kept)) return;
-      // As game-definition/api.ts asks for it.
-      const url = new URL(
-        `${apiBase || "http://localhost"}/games/${game}/revisions/${revision}`,
-        "http://localhost",
-      );
+      const fallbackOrigin =
+        typeof window.location?.origin === "string" && window.location.origin !== "null"
+          ? window.location.origin
+          : "http://localhost";
+      const url = new URL(`${apiBase}/games/${game}/revisions/${revision}`, fallbackOrigin);
       url.searchParams.set("sessionId", sessionId);
       start(url.toString());
     })
     .catch(() => {});
-  // Its state, as loadSessionContent reads it: the event cursor first, the
-  // rest once the server has answered it.
   start(`${session}/events/cursor`)
     ?.then((res) => {
       if (res.ok) for (const path of ["/strokes", "/questions", ""]) start(session + path);
@@ -123,11 +100,6 @@ export function startBootFetches(apiBase: string): void {
     .catch(() => {});
 }
 
-/**
- * The response to the GET of `url` the page started, if it did and nobody
- * took it yet; else undefined, and the caller fetches it itself. Aborting
- * `signal` aborts it, as it would the caller's own request.
- */
 export function takeBootFetch(url: string, signal?: AbortSignal): Promise<Response> | undefined {
   const started = typeof window === "undefined" ? undefined : window.__searchlightBoot?.fetches;
   const index = started?.findIndex((entry) => entry.url === url) ?? -1;
@@ -138,7 +110,6 @@ export function takeBootFetch(url: string, signal?: AbortSignal): Promise<Respon
   return response;
 }
 
-/** Stop the requests nobody took whose URL starts with `prefix` (all by default), and start no more. */
 export function dropBootFetches(prefix = ""): void {
   if (typeof window !== "undefined") window.__searchlightBoot?.drop(prefix);
 }

@@ -4,7 +4,6 @@ import { warmUp } from "./warmUp";
 
 let requests = 0;
 
-// The client sends one request at a time (geometryClient.ts queues the rest).
 self.onmessage = async (event: MessageEvent<GeometryRequest>) => {
   requests++;
   try {
@@ -14,6 +13,4 @@ self.onmessage = async (event: MessageEvent<GeometryRequest>) => {
   }
 };
 
-// The workers start with the page (prewarmGeometry): get their code compiled
-// before the first questions come in.
 if ("WorkerGlobalScope" in globalThis) void warmUp(() => requests > 0).catch(() => {});

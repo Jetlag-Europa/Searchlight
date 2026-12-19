@@ -12,9 +12,14 @@ const API_BASE = (import.meta.env?.PUBLIC_API_BASE ??
   "") as string;
 
 function buildApiUrl(pathname: string): URL {
-  const base = API_BASE || "http://localhost";
-  const full = pathname.startsWith("/") ? `${base}${pathname}` : `${base}/${pathname}`;
-  return new URL(full, "http://localhost");
+  const origin =
+    typeof window !== "undefined" &&
+    typeof window.location?.origin === "string" &&
+    window.location.origin !== "null"
+      ? window.location.origin
+      : "http://localhost";
+  const full = pathname.startsWith("/") ? `${API_BASE}${pathname}` : `${API_BASE}/${pathname}`;
+  return new URL(full, origin);
 }
 
 export async function importGameDefinitionAPI(

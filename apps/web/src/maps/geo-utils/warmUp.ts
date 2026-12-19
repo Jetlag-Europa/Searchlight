@@ -6,16 +6,8 @@ import { calculateClip, calculateUnion } from "./clipGeometry";
 import { calculateLineVoronoi } from "./lineVoronoi";
 import { calculateFilterZoneIndexes } from "./zoneFilter";
 
-/**
- * A little of each kind of work the map asks the geometry workers for, on
- * made-up shapes. A fresh worker runs its code several times slower until
- * the engine has compiled it: the map's first questions shouldn't pay for
- * that, so a worker does this first (geometry.worker.ts). It stops between
- * steps once `stop` says a real request came in, which waits for one step
- * at most.
- */
+// Exercise hot geometry paths on worker startup to trigger JIT compilation before real requests.
 export async function warmUp(stop: () => boolean): Promise<void> {
-  // A fixed sequence, so every warm-up does the same work.
   let seed = 1;
   const next = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -30,7 +22,6 @@ export async function warmUp(stop: () => boolean): Promise<void> {
     turf.circle(at(), 2 + next() * 3, { steps: 32, units: "kilometers" }),
   );
   const area = turf.featureCollection([turf.bboxPolygon(box)]);
-  // A few short wandering lines, a kilometre or two long.
   const lines: Feature<LineString>[] = Array.from({ length: 3 }, () => {
     let [lng, lat] = at();
     return turf.lineString(
@@ -69,7 +60,6 @@ export async function warmUp(stop: () => boolean): Promise<void> {
     },
   ];
   for (const step of steps) {
-    // Lets a request sent meanwhile in.
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (stop()) return;
     step();

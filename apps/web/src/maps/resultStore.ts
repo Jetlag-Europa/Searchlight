@@ -2,30 +2,14 @@ import { offlineUserId, STORED_USER_KEY, verifiedUserId } from "@/lib/activeSess
 import { HANDOVER_MS } from "@/lib/calculating";
 import { readStorage } from "@/lib/safeStorage";
 
-// The map's results (each question's region, the mask, the zones left), kept
-// in IndexedDB so a reload draws the map without working them out again. A
-// result is kept under a hash of every input it was worked out from: the
-// build (its code), the game revision, and the question's data or the keys of
-// the results it was made from. Like the kept game revisions, results belong
-// to the account stored here and go when it logs out: they reveal answers.
-// Best-effort throughout: when IndexedDB is refused, full or slow, results
-// are worked out as if none were kept.
-
 const DB_NAME = "searchlight-map-results";
-// The results by key, and { owner, used, size } by key: small, so marking a
-// result as used doesn't write it again.
 const VALUES = "values";
 const META = "meta";
-/** Roughly how many bytes are kept, the least recently used going first. */
 export const MAX_STORED_BYTES = 30 * 1024 * 1024;
 export const MAX_STORED_RESULTS = 1000;
-// A slower store is given up on: working the results out is the fallback.
 const READ_TIMEOUT_MS = 500;
-// Written once the map has been quiet this long (as long as the map hands
-// over to its zones), off their critical path but before a quick reload.
 const WRITE_DELAY_MS = HANDOVER_MS;
 
-/** Who results worked out from now on are kept for, and until when. */
 export interface Keeper {
   owner: string;
   generation: number;
@@ -33,14 +17,12 @@ export interface Keeper {
 
 let generation = 0;
 
-/** Undefined while nothing may be kept: no account, a dev server, tests. */
 export function keeper(): Keeper | undefined {
   if (import.meta.env.MODE === "development" || !import.meta.env.PUBLIC_BUILD_ID) return;
   const owner = currentOwner();
   return owner ? { owner, generation } : undefined;
 }
 
-// Another tab can change the browser's login while this board stays open.
 function currentOwner() {
   const user = verifiedUserId.get() ?? offlineUserId.get();
   return user && user === readStorage("localStorage", STORED_USER_KEY) ? user : undefined;
@@ -49,8 +31,6 @@ function currentOwner() {
 const holds = (keeper: Keeper) =>
   keeper.generation === generation && currentOwner() === keeper.owner;
 
-// 53-bit string hash (cyrb53); two seeds give about 106 bits, which no two
-// inputs on one device will share.
 function hash(text: string, seed: number): string {
   let h1 = 0xdeadbeef ^ seed;
   let h2 = 0x41c6ce57 ^ seed;
@@ -64,7 +44,6 @@ function hash(text: string, seed: number): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-/** The key a result is kept under: a hash of what it was worked out from. */
 export function resultKey(...inputs: unknown[]): string {
   const text = JSON.stringify([import.meta.env.PUBLIC_BUILD_ID, ...inputs]);
   return `${hash(text, 1)}.${hash(text, 2)}`;
@@ -84,17 +63,19 @@ function open(): Promise<IDBDatabase | null> {
       };
       request.onsuccess = () => {
         const db = request.result;
-        // Closed by the browser (its site data cleared, say): open it again.
         db.onclose = () => (opened = undefined);
-        // Another tab deleting or upgrading the store: let it.
         db.onversionchange = () => {
           db.close();
           opened = undefined;
         };
         resolve(db);
       };
-      request.onerror = request.onblocked = () => resolve(null);
+      request.onerror = request.onblocked = () => {
+        opened = undefined;
+        resolve(null);
+      };
     } catch {
+      opened = undefined;
       resolve(null);
     }
   });
@@ -108,7 +89,6 @@ function settle(tx: IDBTransaction): Promise<boolean> {
   });
 }
 
-/** The results kept under `keys` for `keeper`, in one read. Never throws. */
 export async function readResults(
   keeper: Keeper | undefined,
   keys: string[],
@@ -122,7 +102,6 @@ export async function readResults(
     for (const key of keys) {
       const meta = tx.objectStore(META).get(key);
       const value = tx.objectStore(VALUES).get(key);
-      // Requests complete in order: the meta first.
       value.onsuccess = () => {
         if (meta.result?.owner === keeper.owner && value.result !== undefined) {
           found.set(key, value.result);
@@ -145,7 +124,6 @@ const pending = new Map<string, { keeper: Keeper; value: unknown }>();
 const touched = new Set<string>();
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Keeps `value` under `key`, once the page is quiet. */
 export function keepResult(keeper: Keeper | undefined, key: string, value: unknown): void {
   if (!keeper) return;
   pending.set(key, { keeper, value });
@@ -157,7 +135,6 @@ function scheduleWrite() {
   writeTimer = setTimeout(() => void write(), WRITE_DELAY_MS);
 }
 
-// Roughly how many bytes a result takes: GeoJSON is mostly numbers.
 function sizeOf(value: unknown): number {
   if (Array.isArray(value)) return value.reduce((size: number, item) => size + sizeOf(item), 8);
   if (value && typeof value === "object") {
@@ -180,12 +157,13 @@ async function write(): Promise<void> {
     const values = tx.objectStore(VALUES);
     const meta = tx.objectStore(META);
     const now = Date.now();
+    let wroteAny = false;
     for (const [key, { keeper, value }] of writes) {
       const size = sizeOf(value);
-      // One result mustn't push out all the others.
       if (!holds(keeper) || size > MAX_STORED_BYTES / 4) continue;
       values.put(value, key);
       meta.put({ owner: keeper.owner, used: now, size }, key);
+      wroteAny = true;
     }
     for (const key of touches) {
       const request = meta.get(key);
@@ -193,32 +171,33 @@ async function write(): Promise<void> {
         if (request.result) meta.put({ ...request.result, used: now }, key);
       };
     }
-    // Then drop other accounts' results and the least recently used.
-    const keys = meta.getAllKeys();
-    const all = meta.getAll();
-    all.onsuccess = () => {
-      const owner = readStorage("localStorage", STORED_USER_KEY);
-      const entries = all.result.map((entry, index) => {
-        const key = keys.result[index];
-        return { ...entry, key, used: touches.includes(key as string) ? now : entry.used };
-      });
-      entries.sort((a, b) => b.used - a.used);
-      let bytes = 0;
-      let count = 0;
-      for (const { key, owner: of, size } of entries) {
-        bytes += size;
-        if (of === owner && bytes <= MAX_STORED_BYTES && ++count <= MAX_STORED_RESULTS) continue;
-        values.delete(key);
-        meta.delete(key);
-      }
-    };
+    if (wroteAny) {
+      const keys = meta.getAllKeys();
+      const all = meta.getAll();
+      all.onsuccess = () => {
+        const owner = readStorage("localStorage", STORED_USER_KEY);
+        const touchSet = new Set(touches);
+        const entries = all.result.map((entry, index) => {
+          const key = keys.result[index];
+          return { ...entry, key, used: touchSet.has(key as string) ? now : entry.used };
+        });
+        entries.sort((a, b) => b.used - a.used);
+        let bytes = 0;
+        let count = 0;
+        for (const { key, owner: of, size } of entries) {
+          bytes += size;
+          if (of === owner && bytes <= MAX_STORED_BYTES && ++count <= MAX_STORED_RESULTS) continue;
+          values.delete(key);
+          meta.delete(key);
+        }
+      };
+    }
     await settle(tx);
   } catch {
-    // Out of quota, say: the results are worked out next time.
+    // Best-effort cache: fall back to recalculating next load.
   }
 }
 
-/** Forgets every kept result, e.g. on logout or when another account logs in. */
 export async function clearStoredResults(): Promise<void> {
   generation++;
   pending.clear();
@@ -231,8 +210,6 @@ export async function clearStoredResults(): Promise<void> {
     tx.objectStore(META).clear();
     await settle(tx);
   };
-  // A stalled store doesn't hold up a logout: no read returns what it still
-  // holds to another account, and that account's first write drops it.
   await timeout(
     clear().catch(() => {}),
     READ_TIMEOUT_MS,

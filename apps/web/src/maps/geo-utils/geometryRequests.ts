@@ -4,8 +4,10 @@ import {
   type BoundaryTargetRequest,
   calculateBoundaryTarget,
   calculateClip,
+  calculateIntersectMask,
   calculateUnion,
   type ClipRequest,
+  type IntersectMaskRequest,
   type UnionRequest,
 } from "./clipGeometry";
 import { calculateLineVoronoi, type LineVoronoiRequest } from "./lineVoronoi";
@@ -17,22 +19,18 @@ import {
 } from "./regionOverlaps";
 import { calculateFilterZoneIndexes, type FilterZoneRequest } from "./zoneFilter";
 
-/** What the geometry worker works out. */
 export type GeometryRequest =
   | BoundaryTargetRequest
   | BufferRequest
   | ClipRequest
   | DistanceRequest
   | FilterZoneRequest
+  | IntersectMaskRequest
   | LineVoronoiRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
   | UnionRequest;
 
-/**
- * Works a request out. The buffer code is passed in: only the worker loads
- * it up front.
- */
 export function calculateGeometry(
   request: GeometryRequest,
   buffers: Pick<typeof BufferGeometry, "calculateBuffer" | "calculateDistance">,
@@ -46,6 +44,8 @@ export function calculateGeometry(
       return buffers.calculateDistance(request);
     case "filterZone":
       return calculateFilterZoneIndexes(request.circles, request.regions);
+    case "intersectMask":
+      return calculateIntersectMask(request);
     case "lineVoronoi":
       return calculateLineVoronoi(request);
     case "regionOverlaps":
