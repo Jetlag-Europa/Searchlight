@@ -1,8 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { STORED_USER_KEY } from "@/lib/activeSession";
+import type * as GeoUtils from "@/maps/geo-utils";
 
 import { FakeIndexedDB } from "./fakeIndexedDB";
+import { memoryStorage } from "./helpers/browserFakes";
+import { fixture } from "./helpers/geoFixtures";
+
+vi.mock("@/game-definition/store", async (importActual) => ({
+  ...(await importActual<object>()),
+  revisionOf: () => '["stockholm","rev-1"]',
+}));
+
+let buffers = 0;
+let crashes = 0;
+vi.mock("@/maps/geo-utils", async (importActual) => {
+  const actual = await importActual<typeof GeoUtils>();
+  return {
+    ...actual,
+    arcBuffer: (...args: Parameters<typeof actual.arcBuffer>) => {
+      buffers++;
+      return actual.arcBuffer(...args);
+    },
+    arcBufferToPoint: (...args: Parameters<typeof actual.arcBufferToPoint>) =>
+      crashes-- > 0
+        ? Promise.reject(new actual.GeometryWorkerError("crashed"))
+        : actual.arcBufferToPoint(...args),
+  };
+});
 
 const local = new Map<string, string>();
 let idb: FakeIndexedDB;
@@ -11,11 +36,7 @@ async function loadStore() {
   vi.resetModules();
   idb = new FakeIndexedDB();
   vi.stubGlobal("indexedDB", idb);
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => local.get(key) ?? null,
-    setItem: (key: string, value: string) => local.set(key, value),
-    removeItem: (key: string) => local.delete(key),
-  });
+  vi.stubGlobal("localStorage", memoryStorage(local, { plain: true }));
   vi.stubEnv("PUBLIC_BUILD_ID", "build-1");
   const { verifiedUserId } = await import("@/lib/activeSession");
   verifiedUserId.set("alice");
@@ -171,5 +192,118 @@ describe("kept map results", () => {
     await settle();
     await clearing;
     expect(idb.stores.get("values")!.size).toBe(0);
+  });
+});
+
+describe("a reload", () => {
+  let setActiveGameDefinition: typeof import("@/game-definition/store").setActiveGameDefinition;
+  let compiledGameAtom: typeof import("@/game-definition/store").compiledGameAtom;
+  let polyGeoJSON: typeof import("@/lib/context").polyGeoJSON;
+  let computePerQuestionRegions: typeof import("@/maps").computePerQuestionRegions;
+  let determinePlanningPolygons: typeof import("@/maps").determinePlanningPolygons;
+  let eliminationMask: typeof import("@/maps").eliminationMask;
+  let survivingZoneIndexes: typeof import("@/maps/geo-utils/hidingZones").survivingZoneIndexes;
+  let calculateFilterZoneIndexes: typeof import("@/maps/geo-utils/zoneFilter").calculateFilterZoneIndexes;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    buffers = 0;
+    crashes = 0;
+    local.clear();
+    local.set(STORED_USER_KEY, "alice");
+    await loadStore();
+    ({ compiledGameAtom, setActiveGameDefinition } = await import("@/game-definition/store"));
+    ({ polyGeoJSON } = await import("@/lib/context"));
+    ({ computePerQuestionRegions, determinePlanningPolygons, eliminationMask } = await import(
+      "@/maps"
+    ));
+    ({ survivingZoneIndexes } = await import("@/maps/geo-utils/hidingZones"));
+    ({ calculateFilterZoneIndexes } = await import("@/maps/geo-utils/zoneFilter"));
+  });
+
+  afterEach(() => {
+    setActiveGameDefinition(null);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  // A fresh load of the game: new objects, so nothing is cached in memory.
+  function load() {
+    setActiveGameDefinition(fixture("stockholm-2026"));
+    const compiled = compiledGameAtom.get()!;
+    polyGeoJSON.set(compiled.playArea);
+    return compiled;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const radar = (key: number, radius: number, drag = false): any => ({
+    id: "radius",
+    key,
+    data: { lat: 59.33, lng: 18.06, radius, unit: "kilometers", within: true, drag },
+  });
+
+  async function draw() {
+    const compiled = load();
+    const regions = await computePerQuestionRegions(
+      [radar(1, 5), radar(2, 3)],
+      compiled.playArea,
+      false,
+    );
+    const board = await eliminationMask(regions, compiled.playArea);
+    const zones = await survivingZoneIndexes(compiled, regions, calculateFilterZoneIndexes);
+    const outlines = await determinePlanningPolygons([radar(1, 5), radar(3, 2, true)], true);
+    return { regions, board, zones, outlines };
+  }
+
+  it("draws the map from the results kept by the load before", async () => {
+    const firstPromise = draw();
+    await settle();
+    const first = await firstPromise;
+    expect(buffers).toBe(3);
+    expect(first.outlines[1]).toBeTruthy();
+    // Regions, mask, zones and the outline, written once the page is quiet.
+    expect(idb.stores.get("values")?.size).toBe(5);
+
+    buffers = 0;
+    const secondPromise = draw();
+    await settle();
+    const second = await secondPromise;
+    expect(buffers).toBe(0);
+    expect(second).toEqual(first);
+  });
+
+  it("doesn't keep an outline that failed", async () => {
+    load();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const drawn: any = {
+      id: "measuring",
+      key: 4,
+      data: {
+        type: "custom-measure",
+        lat: 59.33,
+        lng: 18.06,
+        geo: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: { type: "Point", coordinates: [18.1, 59.34] },
+            },
+          ],
+        },
+        hiderCloser: true,
+        drag: true,
+      },
+    };
+    crashes = 1;
+    const failed = determinePlanningPolygons([drawn], true);
+    await settle();
+    expect((await failed)[0]).toBe(false);
+    load();
+    const retried = determinePlanningPolygons([drawn], true);
+    await settle();
+    expect((await retried)[0]).toBeTruthy();
   });
 });

@@ -1,711 +1,332 @@
-import { type PlayAreaFeatureCollection, validateGameDefinition } from "@searchlight/shared";
-import { describe, expect, it } from "vitest";
+import { validateGameDefinition } from "@searchlight/shared";
+import { expect, it } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
 import { checkGameQuality } from "@/game-definition/inspect";
-import { assembleGameDefinition, validateCreatorLayers } from "@/lib/creator/assemble";
+import {
+  assembleGameDefinition,
+  type CreatorGeometryLayer,
+  validateCreatorLayers,
+} from "@/lib/creator/assemble";
 import { sanitizeDefinitionForCreatorCopy } from "@/lib/creator/handoff";
 import { buildGameKml, hexToKmlColor, planKmlFolders } from "@/lib/creator/kml";
-import { rectanglePlayArea } from "@/lib/creator/overpass";
 
-describe("assembleGameDefinition", () => {
-  const playArea = rectanglePlayArea([8.5, 47.35, 8.6, 47.42], "Zurich");
+import {
+  areaOf,
+  box,
+  draft,
+  expectText,
+  layer,
+  poi,
+  pts,
+  station,
+  zurich,
+} from "./helpers/creatorFixtures";
 
-  it("produces a valid, compilable, check-game-clean GameDefinition", async () => {
-    const def = assembleGameDefinition({
-      name: "Zurich Casual",
-      size: "medium",
-      unit: "meters",
-      hidingRadius: 400,
+const strictIssues = async (def: Parameters<typeof checkGameQuality>[0]) =>
+  (await checkGameQuality(def)).filter((i) => i.level === "error" || i.strict);
+const zurichPolygon = zurich().features[0].geometry;
+
+it("assembles a valid, compilable, check-game-clean GameDefinition", async () => {
+  const def = assembleGameDefinition(
+    draft({
       tierOverrides: { Outer: 600, Unused: 900 },
       radars: [250, 400, 800],
-      thermometer: true,
       stationNameLength: true,
-      playArea,
       stations: [
-        {
-          uid: "1",
-          name: "Central",
-          lng: 8.540123456,
-          lat: 47.377987654,
-          enabled: true,
-        },
-        {
-          uid: "2",
-          name: "Central",
-          lng: 8.56,
-          lat: 47.39,
-          enabled: true,
-          tier: "Outer",
-        },
-        {
-          uid: "3",
-          name: "Disabled Stop",
-          lng: 8.52,
-          lat: 47.36,
-          enabled: false,
-        },
+        station("1", "Central", 8.540123456, 47.377987654),
+        station("2", "Central", 8.56, 47.39, { tier: "Outer" }),
+        station("3", "Disabled Stop", 8.52, 47.36, { enabled: false }),
       ],
       layers: [
-        {
-          id: "museum",
-          name: "Museum",
-          family: "points",
-          osmFilter: '["tourism"="museum"]',
-          enabledFor: ["matching", "measuring", "tentacle"],
-          color: "#e11d48",
-          selected: true,
-          sourceLabel: "OSM POI",
-          vertexCount: 3,
-          items: [
-            {
-              uid: "m1",
-              name: "Art & Craft",
-              geometry: { type: "Point", coordinates: [8.545, 47.37] },
-              enabled: true,
-            },
-            {
-              uid: "m2",
-              name: "Science Hall",
-              geometry: { type: "Point", coordinates: [8.555, 47.38] },
-              enabled: true,
-            },
-            {
-              uid: "m3",
-              name: "Excluded Museum",
-              geometry: { type: "Point", coordinates: [8.53, 47.36] },
-              enabled: false,
-            },
+        layer(
+          "Museum",
+          [
+            poi("Art & Craft", 8.545, 47.37),
+            poi("Science Hall", 8.555, 47.38),
+            poi("Excluded Museum", 8.53, 47.36, false),
           ],
-        },
+          { enabledFor: ["matching", "measuring", "tentacle"], osmFilter: '["tourism"="museum"]' },
+        ),
       ],
-    });
+    }),
+  );
+  expect(validateGameDefinition(def)).toEqual({ valid: true, errors: [], warnings: [] });
+  const compiled = compileGameDefinition(def);
+  expect(compiled.questionMap.get("station-name-length")?.family).toBe("matching");
+  expect(compiled.hidingZones.features.features).toHaveLength(2);
+  expect(def.hidingZones.features.features.map((f) => f.id)).toEqual(["central", "central-2"]);
+  // Only referenced tiers are emitted.
+  expect(def.hidingZones.tierOverrides).toEqual({ Outer: 600 });
+  expect(def.features?.[0].data.features).toHaveLength(2);
+  expect(await strictIssues(def)).toEqual([]);
+});
 
-    expect(validateGameDefinition(def)).toEqual({
-      valid: true,
-      errors: [],
-      warnings: [],
-    });
-    const compiled = compileGameDefinition(def);
-    expect(compiled.questionMap.get("station-name-length")?.family).toBe("matching");
-    expect(compiled.hidingZones.features.features).toHaveLength(2);
-    expect(def.hidingZones.features.features.map((f) => f.id)).toEqual(["central", "central-2"]);
-    // Only referenced tiers are emitted.
-    expect(def.hidingZones.tierOverrides).toEqual({ Outer: 600 });
-    expect(def.features?.[0].data.features).toHaveLength(2);
+it("validateCreatorLayers flags empty-slug and colliding question ids, but not distinct question kinds", () => {
+  const l = (name: string, extra = {}) =>
+    ({ name, selected: true, enabledFor: ["matching"], ...extra }) as CreatorGeometryLayer;
+  const errors = validateCreatorLayers([
+    l("博物館"),
+    l("Cafe"),
+    l("Café"),
+    l("博物館", { selected: false }),
+  ]);
+  expect(errors).toEqual([expect.stringContaining("ASCII"), expect.stringContaining("collides")]);
+  expect(validateCreatorLayers([l("Café"), l("Cafe", { enabledFor: ["measuring"] })])).toEqual([]);
+});
 
-    const issues = await checkGameQuality(def);
-    expect(issues.filter((i) => i.level === "error" || i.strict)).toEqual([]);
+it("assembling round-trips serverId, visibility, polygon zones and per-zone properties", () => {
+  const visibility = {
+    kind: "discord-role" as const,
+    guildId: "123456789012345678",
+    roleId: "987654321098765432",
+  };
+  const library = layer("Library", [poi("Main", 8.54, 47.37)]);
+  Object.assign(library.items[0], {
+    originalId: 91,
+    originalProperties: { name: "Main", code: "UL" },
   });
-
-  it("flags empty-slug and colliding question IDs while allowing distinct question kinds", () => {
-    const errors = validateCreatorLayers([
-      { name: "博物館", selected: true, enabledFor: ["matching"] },
-      { name: "Cafe", selected: true, enabledFor: ["matching"] },
-      { name: "Café", selected: true, enabledFor: ["matching"] },
-      { name: "博物館", selected: false, enabledFor: ["matching"] }, // unselected layers ignored
-    ]);
-    expect(errors).toHaveLength(2);
-    expect(errors[0]).toContain("ASCII");
-    expect(errors[1]).toContain("collides");
-
-    // Distinct question kinds with the same slug are valid in Searchlight.
-    expect(
-      validateCreatorLayers([
-        { name: "Café", selected: true, enabledFor: ["matching"] },
-        { name: "Cafe", selected: true, enabledFor: ["measuring"] },
-      ]),
-    ).toEqual([]);
-  });
-
-  it("preserves serverId, visibility, polygon hiding zones, and per-zone properties on round-trip", () => {
-    const def = assembleGameDefinition({
+  const def = assembleGameDefinition(
+    draft({
       name: "Gated Game",
       id: "gated-game",
       size: "small",
-      unit: "meters",
-      hidingRadius: 400,
       tierOverrides: { "1": 900 },
       radars: true,
-      thermometer: true,
-      playArea,
-      preservedMetadata: {
-        serverId: "server-123",
-        visibility: {
-          kind: "discord-role",
-          guildId: "123456789012345678",
-          roleId: "987654321098765432",
-        },
-      },
+      preservedMetadata: { serverId: "server-123", visibility },
       stations: [
-        // Newly added station prepended at index 0 whose slug collides with both
-        // the loaded point zone ("permanent") and polygon zone ("poly-zone").
-        {
-          uid: "st-new-1",
-          name: "Permanent",
-          lng: 8.545,
-          lat: 47.375,
-          tier: "DisplayOnly",
-          enabled: true,
-        },
-        {
-          uid: "st-new-2",
-          name: "Poly Zone",
-          lng: 8.546,
-          lat: 47.376,
-          enabled: true,
-        },
-        {
-          uid: "st-1",
-          name: "Gare",
-          lng: 8.54,
-          lat: 47.37,
+        // New stations prepended, whose slugs collide with the loaded point zone
+        // ("permanent") and polygon zone ("poly-zone").
+        station("st-new-1", "Permanent", 8.545, 47.375, { tier: "DisplayOnly" }),
+        station("st-new-2", "Poly Zone", 8.546, 47.376),
+        station("st-1", "Gare", 8.54, 47.37, {
           tier: "1",
-          enabled: true,
           originalId: "permanent",
-          originalProperties: {
-            name: "Gare",
-            tier: 1,
-            radius: 900,
-          },
-        },
+          originalProperties: { name: "Gare", tier: 1, radius: 900 },
+        }),
       ],
       extraHidingZones: [
         {
           type: "Feature",
           id: "poly-zone",
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [8.51, 47.36],
-                [8.52, 47.36],
-                [8.52, 47.37],
-                [8.51, 47.37],
-                [8.51, 47.36],
-              ],
-            ],
-          },
+          geometry: { type: "Polygon", coordinates: [box(8.51, 47.36, 8.52, 47.37)] },
           properties: { name: "Polygon Zone" },
         },
       ],
-      layers: [
-        {
-          id: "g-1",
-          name: "Library",
-          family: "points",
-          enabledFor: ["matching"],
-          color: "#2563eb",
-          selected: true,
-          sourceLabel: "Loaded .game.json",
-          vertexCount: 1,
-          items: [
-            {
-              uid: "f-1",
-              name: "Main",
-              enabled: true,
-              geometry: { type: "Point", coordinates: [8.54, 47.37] },
-              originalId: 91,
-              originalProperties: { name: "Main", code: "UL" },
-            },
-          ],
-        },
-      ],
-    });
-
-    // Left out when off, not written as false.
-    expect(def).not.toHaveProperty("stationNameLength");
-    expect(validateGameDefinition(def).valid).toBe(true);
-    expect(def.unit).toBe("meters");
-    expect(def.hidingZones.unit).toBe("meters");
-    expect(def.serverId).toBe("server-123");
-    expect(def.visibility).toEqual({
-      kind: "discord-role",
-      guildId: "123456789012345678",
-      roleId: "987654321098765432",
-    });
-    expect(def.radars).toBe(true);
-    expect(def.hidingZones.features.features).toHaveLength(4);
-    // Newly added stops must get disambiguated IDs without stealing loaded IDs.
-    expect(def.hidingZones.features.features.map((f) => f.id)).toEqual([
-      "permanent-2",
-      "poly-zone-2",
-      "permanent",
-      "poly-zone",
-    ]);
-    // Tier without radius override is preserved on the station; numeric tier & radius stay intact.
-    expect(def.hidingZones.features.features[0].properties).toMatchObject({
-      tier: "DisplayOnly",
-    });
-    expect(def.hidingZones.features.features[2].properties).toMatchObject({
-      tier: 1,
-      radius: 900,
-    });
-    expect(def.hidingZones.features.features[3].geometry.type).toBe("Polygon");
-    // Feature layer original ID and extra properties survive round-trip.
-    expect(def.features?.[0].data.features[0]).toMatchObject({
-      id: 91,
-      properties: { name: "Main", code: "UL" },
-    });
-    // Numeric tier also serializes to KML ExtendedData, and each station's
-    // radius goes with it so a re-import keeps it.
-    const kml = buildGameKml(def);
-    expect(kml.kml).toContain(
-      '<Data name="tier"><value>1</value></Data><Data name="radius_m"><value>900</value></Data>',
-    );
-    expect(kml.kml).toContain(
-      '<Data name="tier"><value>DisplayOnly</value></Data><Data name="radius_m"><value>400</value></Data>',
-    );
-    // Polygon zones have no radius.
-    expect(kml.kml.match(/name="radius_m"/g)).toHaveLength(3);
-    // A miles game's radius is written exactly.
-    const miles = buildGameKml({
-      ...def,
-      unit: "miles",
-      hidingZones: { ...def.hidingZones, unit: "miles", radius: 1.5 },
-    });
-    expect(miles.kml).toContain(
-      '<Data name="tier"><value>DisplayOnly</value></Data><Data name="radius_m"><value>2414.016</value></Data>',
-    );
-
-    // Copy sanitization strips server/id/revision/visibility so non-editors cannot accidentally replace the original.
-    const copy = sanitizeDefinitionForCreatorCopy({
-      ...def,
-      revision: 4,
-    });
-    expect(copy.id).toBeUndefined();
-    expect(copy.revision).toBeUndefined();
-    expect(copy.visibility).toBeUndefined();
-    expect(copy.serverId).toBe("home-games");
-    expect(copy.name).toBe("Gated Game (Copy)");
-    expect(validateGameDefinition(copy).valid).toBe(true);
+      layers: [library],
+    }),
+  );
+  // Left out when off, not written as false.
+  expect(def).not.toHaveProperty("stationNameLength");
+  expect(validateGameDefinition(def).valid).toBe(true);
+  expect(def).toMatchObject({
+    unit: "meters",
+    hidingZones: { unit: "meters" },
+    serverId: "server-123",
+    visibility,
+    radars: true,
   });
+  const zones = def.hidingZones.features.features;
+  // New stops get disambiguated ids without stealing the loaded ones.
+  expect(zones.map((f) => f.id)).toEqual(["permanent-2", "poly-zone-2", "permanent", "poly-zone"]);
+  expect(zones[0].properties).toMatchObject({ tier: "DisplayOnly" });
+  expect(zones[2].properties).toMatchObject({ tier: 1, radius: 900 });
+  expect(zones[3].geometry.type).toBe("Polygon");
+  expect(def.features?.[0].data.features[0]).toMatchObject({
+    id: 91,
+    properties: { name: "Main", code: "UL" },
+  });
+  // Each station's tier and radius go into the KML so a re-import keeps them; polygon zones
+  // have no radius, and a miles game's radius is written exactly.
+  const tierRadius = (tier: string, m: string) =>
+    `<Data name="tier"><value>${tier}</value></Data><Data name="radius_m"><value>${m}</value></Data>`;
+  const { kml } = buildGameKml(def);
+  expectText(kml, [tierRadius("1", "900"), tierRadius("DisplayOnly", "400")]);
+  expect(kml.match(/name="radius_m"/g)).toHaveLength(3);
+  const miles = buildGameKml({
+    ...def,
+    unit: "miles",
+    hidingZones: { ...def.hidingZones, unit: "miles", radius: 1.5 },
+  });
+  expect(miles.kml).toContain(tierRadius("DisplayOnly", "2414.016"));
+
+  // A copy drops id/revision/visibility so non-editors can't replace the original.
+  const copy = sanitizeDefinitionForCreatorCopy({ ...def, revision: 4 });
+  expect(copy).toMatchObject({ serverId: "home-games", name: "Gated Game (Copy)" });
+  expect([copy.id, copy.revision, copy.visibility]).toEqual([undefined, undefined, undefined]);
+  expect(validateGameDefinition(copy).valid).toBe(true);
 });
 
-describe("buildGameKml", () => {
-  const playArea = rectanglePlayArea([8.5, 47.35, 8.6, 47.42], "Zurich");
+it("hexToKmlColor converts hex colors to KML aabbggrr", () => {
+  expect(hexToKmlColor("#2563eb", "ff")).toBe("ffeb6325");
+  expect(hexToKmlColor("#112233", "22")).toBe("22332211");
+});
 
-  it("converts hex colors to KML aabbggrr format", () => {
-    expect(hexToKmlColor("#2563eb", "ff")).toBe("ffeb6325");
-    expect(hexToKmlColor("#112233", "22")).toBe("22332211");
-  });
-
-  it("escapes XML, combines POIs by default, optionally emits zone circles, and warns past 10 layers", () => {
-    const manyLayers = Array.from({ length: 10 }, (_, idx) => ({
-      id: `l-${idx}`,
-      name: `Category ${idx + 1}`,
-      family: "points" as const,
-      osmFilter: '["tourism"="museum"]',
-      enabledFor: ["matching" as const, "measuring" as const],
-      color: "#e11d48",
-      selected: true,
-      sourceLabel: "OSM POI",
-      vertexCount: 2,
-      items: [
-        {
-          uid: `p-${idx}-1`,
-          name: `Art & Craft <${idx + 1}>`,
-          geometry: {
-            type: "Point" as const,
-            coordinates: [8.54 + idx * 0.002, 47.37] as [number, number],
-          },
-          enabled: true,
-        },
-        {
-          uid: `p-${idx}-2`,
-          name: `Hall ${idx + 1}`,
-          geometry: {
-            type: "Point" as const,
-            coordinates: [8.55 + idx * 0.002, 47.38] as [number, number],
-          },
-          enabled: true,
-        },
-      ],
-    }));
-
-    const def = assembleGameDefinition({
+it("the KML escapes XML, combines POIs for My Maps, emits zone circles and warns past 9 layers", () => {
+  const def = assembleGameDefinition(
+    draft({
       name: "Zurich & Friends",
-      size: "medium",
-      unit: "meters",
-      hidingRadius: 400,
-      tierOverrides: {},
-      radars: [400],
-      thermometer: true,
-      playArea,
-      stations: [
-        {
-          uid: "s1",
-          name: "Main <HB>\u000b",
-          lng: 8.54,
-          lat: 47.37,
-          enabled: true,
-        },
-      ],
-      layers: manyLayers,
-    });
+      stations: [station("s1", "Main <HB>\u000b", 8.54, 47.37)],
+      layers: Array.from({ length: 10 }, (_, i) =>
+        layer(
+          `Category ${i + 1}`,
+          [
+            poi(`Art & Craft <${i + 1}>`, 8.54 + i * 0.002, 47.37),
+            poi(`Hall ${i + 1}`, 8.55 + i * 0.002, 47.38),
+          ],
+          { enabledFor: ["matching", "measuring"] },
+        ),
+      ),
+    }),
+  );
+  // Play Area + Stations + Circles = 3, plus 10 POI categories packed into 6 folders.
+  const both = buildGameKml(def, { combinePoisForMyMaps: true, includeHidingZoneCircles: true });
+  expect(both).toMatchObject({ folderCount: 9, myMapsWarnings: [] });
+  expectText(both.kml, [
+    "Zurich &amp; Friends",
+    "Main &lt;HB&gt;",
+    "Art &amp; Craft &lt;1&gt;",
+    "<name>Hiding Zone Circles</name>",
+  ]);
+  const split = buildGameKml(def, { combinePoisForMyMaps: false, includeHidingZoneCircles: false });
+  expect(split.folderCount).toBe(12); // Play Area + Stations + 10 layers
+  expect(split.myMapsWarnings[0]).toContain("9 layers");
+});
 
-    // Default mobile My Maps mode (maxLayers=9) packs 10 POI categories into
-    // the remaining 6 slots (Play Area + Stations + Circles = 3, + 6 POI folders = 9).
-    const combined = buildGameKml(def, {
-      combinePoisForMyMaps: true,
-      includeHidingZoneCircles: true,
-    });
-    expect(combined.folderCount).toBe(9);
-    expect(combined.myMapsWarnings).toEqual([]);
-    expect(combined.kml).toContain("Zurich &amp; Friends");
-    expect(combined.kml).toContain("Main &lt;HB&gt;");
-    expect(combined.kml).toContain("Art &amp; Craft &lt;1&gt;");
-    expect(combined.kml).toContain("<name>Hiding Zone Circles</name>");
-
-    // Separate folders exceed My Maps' 9-layer mobile limit and emit a warning.
-    const split = buildGameKml(def, {
-      combinePoisForMyMaps: false,
-      includeHidingZoneCircles: false,
-    });
-    expect(split.folderCount).toBe(12); // Play Area + Stations + 10 layers
-    expect(split.myMapsWarnings[0]).toContain("9 layers");
-  });
-
-  it("keeps polygons/lines separate by default, fills remaining mobile 9-layer slots with thematic POIs, and allows manual overrides", () => {
-    const def = assembleGameDefinition({
-      name: "Randstad Style",
+it("planKmlFolders keeps polygon and line layers in their own folders and honours manual folder overrides", () => {
+  const def = assembleGameDefinition(
+    draft({
       size: "large",
       unit: "kilometers",
       hidingRadius: 1,
-      tierOverrides: {},
       radars: [1, 5],
-      thermometer: true,
-      playArea,
-      stations: [{ uid: "s1", name: "Central", lng: 8.54, lat: 47.37, enabled: true }],
       layers: [
-        {
-          id: "prov",
-          name: "Province",
-          family: "polygons",
-          enabledFor: ["matching"],
-          color: "#f59e0b",
-          selected: true,
-          sourceLabel: "Imported KML",
-          vertexCount: 5,
-          items: [
-            {
-              uid: "p1",
-              name: "Utrecht",
-              enabled: true,
-              geometry: playArea.features[0].geometry,
-            },
-          ],
-        },
-        {
-          id: "muni",
-          name: "Municipality",
-          family: "polygons",
-          enabledFor: ["matching"],
-          color: "#111827",
-          selected: true,
-          sourceLabel: "Imported KML",
-          vertexCount: 5,
-          items: [
-            {
-              uid: "m1",
-              name: "Haarlem",
-              enabled: true,
-              geometry: playArea.features[0].geometry,
-            },
-          ],
-        },
-        {
-          id: "coast",
-          name: "Coastline",
-          family: "lines",
-          enabledFor: ["measuring"],
-          color: "#0284c7",
-          selected: true,
-          sourceLabel: "Imported KML",
-          vertexCount: 2,
-          items: [
-            {
-              uid: "c1",
-              name: "North Sea",
-              enabled: true,
-              geometry: {
-                type: "LineString",
-                coordinates: [
-                  [8.5, 47.35],
-                  [8.6, 47.42],
-                ],
-              },
-            },
-          ],
-        },
-        {
-          id: "rail",
-          name: "Train Line",
-          family: "lines",
-          enabledFor: ["measuring"],
-          color: "#334155",
-          selected: true,
-          sourceLabel: "Imported KML",
-          vertexCount: 2,
-          items: [
-            {
-              uid: "r1",
-              name: "IC",
-              enabled: true,
-              geometry: {
-                type: "LineString",
-                coordinates: [
-                  [8.5, 47.36],
-                  [8.6, 47.41],
-                ],
-              },
-            },
-          ],
-        },
-        ...["Hospital", "Airport", "University", "Museum", "Zoo", "Cinema"].map((name, i) => ({
-          id: `poi-${i}`,
-          name,
-          family: "points" as const,
-          enabledFor: ["matching" as const],
-          color: "#e11d48",
-          selected: true,
-          sourceLabel: "OSM POI",
-          vertexCount: 1,
-          items: [
-            {
-              uid: `pt-${i}`,
-              name: `${name} 1`,
-              enabled: true,
-              geometry: {
-                type: "Point" as const,
-                coordinates: [8.54 + i * 0.001, 47.37] as [number, number],
-              },
-            },
-          ],
-        })),
+        layer("Province", [["Utrecht", zurichPolygon]]),
+        layer("Municipality", [["Haarlem", zurichPolygon]]),
+        ...[
+          ["Coastline", "North Sea", "8.5,47.35 8.6,47.42"],
+          ["Train Line", "IC", "8.5,47.36 8.6,47.41"],
+        ].map(([name, line, coords]) =>
+          layer(name, [[line, { type: "LineString", coordinates: pts(coords) }]], {
+            family: "lines",
+            enabledFor: ["measuring"],
+          }),
+        ),
+        ...["Hospital", "Airport", "University", "Museum", "Zoo", "Cinema"].map((name, i) =>
+          layer(name, [poi(`${name} 1`, 8.54 + i * 0.001, 47.37)]),
+        ),
       ],
-    });
-
-    // Without Play Area, with Hiding Zone Circles:
-    // Stations + Circles (2) + Province + Municipality + Coastline + Train Line (4) = 6 fixed -> 3 slots left for 6 POIs!
-    const plan = planKmlFolders(def, {
-      maxLayers: 9,
-      includePlayArea: false,
-      includeHidingZoneCircles: true,
-    });
-    expect(plan.totalFolders).toBe(9);
-    expect(plan.warnings).toEqual([]);
-    expect(plan.layerAssignments.Province).toBe("Province");
-    expect(plan.layerAssignments.Municipality).toBe("Municipality");
-    expect(plan.layerAssignments.Coastline).toBe("Coastline");
-    expect(plan.layerAssignments["Train Line"]).toBe("Train Line");
-
-    // Manual override lets a user combine a line layer and a POI layer into one folder.
-    const overridden = planKmlFolders(def, {
-      maxLayers: 8,
-      includePlayArea: false,
-      includeHidingZoneCircles: true,
-      layerFolderOverrides: {
-        Coastline: "Lines & Transit",
-        "Train Line": "Lines & Transit",
-        Airport: "Lines & Transit",
-      },
-    });
-    expect(overridden.layerAssignments.Coastline).toBe("Lines & Transit");
-    expect(overridden.layerAssignments["Train Line"]).toBe("Lines & Transit");
-    expect(overridden.layerAssignments.Airport).toBe("Lines & Transit");
-    expect(overridden.totalFolders).toBeLessThanOrEqual(8);
+    }),
+  );
+  // Stations + Circles + 4 region/line layers = 6 fixed folders, so 3 left for 6 POI layers.
+  const plan = planKmlFolders(def, {
+    maxLayers: 9,
+    includePlayArea: false,
+    includeHidingZoneCircles: true,
   });
+  expect(plan).toMatchObject({ totalFolders: 9, warnings: [] });
+  for (const name of ["Province", "Municipality", "Coastline", "Train Line"])
+    expect(plan.layerAssignments[name]).toBe(name);
+  const lines = "Lines & Transit";
+  const overridden = planKmlFolders(def, {
+    maxLayers: 8,
+    includePlayArea: false,
+    includeHidingZoneCircles: true,
+    layerFolderOverrides: { Coastline: lines, "Train Line": lines, Airport: lines },
+  });
+  expect(overridden.layerAssignments).toMatchObject({
+    Coastline: lines,
+    "Train Line": lines,
+    Airport: lines,
+  });
+  expect(overridden.totalFolders).toBeLessThanOrEqual(8);
+});
 
-  it("handles __proto__ layer names safely, omits HTML descriptions, and outputs CCW KML outer rings", () => {
-    const cwPlayArea: PlayAreaFeatureCollection = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          geometry: {
-            type: "Polygon",
-            // Intentionally clockwise outer ring
-            coordinates: [
-              [
-                [8.5, 47.35],
-                [8.5, 47.42],
-                [8.6, 47.42],
-                [8.6, 47.35],
-                [8.5, 47.35],
-              ],
-            ],
-          },
-          properties: { name: "CW Area" },
-        },
-      ],
-    };
-    const def = assembleGameDefinition({
-      name: "Proto Safe",
-      size: "small",
-      unit: "meters",
-      hidingRadius: 400,
-      tierOverrides: {},
+it("the KML handles a __proto__ layer, writes no HTML descriptions, and makes outer rings CCW", () => {
+  const clockwise = areaOf(pts("8.5,47.35 8.5,47.42 8.6,47.42 8.6,47.35 8.5,47.35"));
+  const def = assembleGameDefinition(
+    draft({
       radars: false,
       thermometer: false,
-      playArea: cwPlayArea,
-      stations: [{ uid: "s1", name: "S1", lng: 8.54, lat: 47.37, enabled: true }],
-      layers: [
-        {
-          id: "p1",
-          name: "__proto__",
-          family: "points",
-          osmFilter: '["amenity"="cafe"]',
-          enabledFor: ["matching"],
-          color: "#2563eb",
-          selected: true,
-          sourceLabel: "OSM POI",
-          vertexCount: 1,
-          items: [
-            {
-              uid: "i1",
-              name: "<b>Spot</b>",
-              geometry: { type: "Point", coordinates: [8.55, 47.38] },
-              enabled: true,
-            },
-          ],
-        },
-      ],
-    });
-
-    const res = buildGameKml(def, {
-      maxLayers: 9,
-      layerColors: {},
-      layerFolderOverrides: { __proto__: "POIs" },
-    });
-    expect(res.kml).not.toContain("<description>");
-    // First two coordinates in Play Area should now be reversed to CCW: (8.5,47.35) -> (8.6,47.35)
-    expect(res.kml).toContain("8.5,47.35,0 8.6,47.35,0 8.6,47.42,0");
+      playArea: clockwise,
+      layers: [layer("__proto__", [poi("<b>Spot</b>", 8.55, 47.38)])],
+    }),
+  );
+  const { kml } = buildGameKml(def, {
+    maxLayers: 9,
+    layerColors: {},
+    layerFolderOverrides: { __proto__: "POIs" },
   });
+  expectText(kml, ["8.5,47.35,0 8.6,47.35,0 8.6,47.42,0"], ["<description>"]);
+});
 
-  it("stores layer color & semantic icon in .game.json and emits native Google My Maps KML styles", async () => {
-    const def = assembleGameDefinition({
-      name: "Styled Randstad",
-      size: "large",
-      unit: "kilometers",
-      hidingRadius: 1,
-      tierOverrides: {},
-      radars: [1],
-      thermometer: true,
-      playArea,
-      stations: [{ uid: "s1", name: "Utrecht", lng: 8.54, lat: 47.37, enabled: true }],
+it("assembling stores layer color, icon and folder in the definition and emits My Maps styles", async () => {
+  const def = assembleGameDefinition(
+    draft({
+      size: "large", // check-game validates the size
       layers: [
-        {
-          id: "hosp",
-          name: "Hospital",
-          family: "points",
+        layer("Hospital", [poi("UMC", 8.55, 47.38), poi("Diakonessenhuis", 8.56, 47.39)], {
           enabledFor: ["matching", "measuring"],
           color: "#FF5252",
           icon: "hospital",
           kmlFolder: "Public Amenities",
-          selected: true,
-          sourceLabel: "OSM POI",
-          vertexCount: 2,
-          items: [
-            {
-              uid: "h1",
-              name: "UMC",
-              enabled: true,
-              geometry: { type: "Point", coordinates: [8.55, 47.38] },
-            },
-            {
-              uid: "h2",
-              name: "Diakonessenhuis",
-              enabled: true,
-              geometry: { type: "Point", coordinates: [8.56, 47.39] },
-            },
-          ],
-        },
-        {
-          id: "prov",
-          name: "Province",
-          family: "polygons",
-          enabledFor: ["matching"],
-          color: "#FFD600",
-          selected: true,
-          sourceLabel: "Imported KML",
-          vertexCount: 10,
-          items: [
-            {
-              uid: "p1",
-              name: "Utrecht",
-              enabled: true,
-              geometry: playArea.features[0].geometry,
-            },
-            {
-              uid: "p2",
-              name: "Flevoland",
-              enabled: true,
-              geometry: playArea.features[0].geometry,
-            },
-          ],
-        },
+        }),
+        layer(
+          "Province",
+          ["Utrecht", "Flevoland"].map((n) => [n, zurichPolygon]),
+          { color: "#FFD600" },
+        ),
       ],
-    });
+    }),
+  );
+  expect(validateGameDefinition(def).valid).toBe(true);
+  expect(def.features?.map(({ color, icon, kmlFolder }) => ({ color, icon, kmlFolder }))).toEqual([
+    { color: "#FF5252", icon: "hospital", kmlFolder: "Public Amenities" },
+    { color: "#FFD600", icon: undefined, kmlFolder: undefined },
+  ]);
+  expect(await strictIssues(def)).toEqual([]);
 
-    expect(validateGameDefinition(def).valid).toBe(true);
-    expect(def.features?.[0].color).toBe("#FF5252");
-    expect(def.features?.[0].icon).toBe("hospital");
-    expect(def.features?.[0].kmlFolder).toBe("Public Amenities");
-    expect(def.features?.[1].color).toBe("#FFD600");
-    expect(def.features?.[1].icon).toBeUndefined();
-
-    const issues = await checkGameQuality(def);
-    expect(issues.filter((i) => i.level === "error" || i.strict)).toEqual([]);
-
-    const kml = buildGameKml(def, { includeHidingZoneCircles: true });
-    // Stations get My Maps train icon (1739), Hospital gets 1807-FF5252 with hover-only labels
-    expect(kml.kml).toContain('<StyleMap id="icon-1739-1A237E">');
-    expect(kml.kml).toContain('<StyleMap id="icon-1807-FF5252">');
-    expect(kml.kml).toContain("<name>Public Amenities</name>");
-    expect(kml.kml).toContain("<LabelStyle><scale>0</scale></LabelStyle>");
-    expect(kml.kml).toContain(
+  const STATION_ICON = '<StyleMap id="icon-1739-1A237E">';
+  const HOSPITAL_ICON = '<StyleMap id="icon-1807-FF5252">';
+  const { kml } = buildGameKml(def, { includeHidingZoneCircles: true });
+  expectText(
+    kml,
+    [
+      STATION_ICON,
+      HOSPITAL_ICON,
+      "<name>Public Amenities</name>",
+      "<LabelStyle><scale>0</scale></LabelStyle>", // hover-only labels
       "https://www.gstatic.com/mapspro/images/stock/503-wht-blank_maps.png",
-    );
-    // Explicit polygon color is honored in KML export
-    expect(kml.kml).toContain("#poly-FFD600-");
-    expect(kml.kml).not.toContain("#poly-7CB342-");
+      "#poly-FFD600-", // the layer's own polygon color
+    ],
+    ["#poly-7CB342-"],
+  );
 
-    // Uncolored small multi-region polygon layer falls back to distinct per-region colors
-    const uncoloredDef = {
-      ...def,
-      features: def.features?.map((f) => (f.name === "Province" ? { ...f, color: undefined } : f)),
-    };
-    const uncoloredKml = buildGameKml(uncoloredDef);
-    expect(uncoloredKml.kml).toContain("#poly-FFD600-");
-    expect(uncoloredKml.kml).toContain("#poly-7CB342-");
-
-    // Feature folder colliding with base "Stations" folder is disambiguated
-    const collidingDef = {
-      ...def,
-      features: def.features?.map((f) =>
-        f.name === "Hospital" ? { ...f, kmlFolder: "Stations" } : f,
-      ),
-    };
-    const collidingStationsOnly = buildGameKml(collidingDef, {
-      onlyFolder: "Stations",
-    });
-    expect(collidingStationsOnly.folderCount).toBe(1);
-
-    // Single-folder KML export (for Google My Maps "Replace all items")
-    const stationsOnly = buildGameKml(def, { onlyFolder: "Stations" });
-    expect(stationsOnly.folderCount).toBe(1);
-    expect(stationsOnly.kml).toContain("<name>Stations</name>");
-    expect(stationsOnly.kml).toContain('<StyleMap id="icon-1739-1A237E">');
-    expect(stationsOnly.kml).not.toContain("icon-1807-FF5252");
-    expect(stationsOnly.kml).not.toContain("<name>Province</name>");
-
-    const amenitiesOnly = buildGameKml(def, {
-      onlyFolder: "Public Amenities",
-    });
-    expect(amenitiesOnly.folderCount).toBe(1);
-    expect(amenitiesOnly.kml).toContain("<name>Public Amenities</name>");
-    expect(amenitiesOnly.kml).toContain('<StyleMap id="icon-1807-FF5252">');
-    expect(amenitiesOnly.kml).not.toContain("icon-1739-1A237E");
+  // An uncolored multi-region layer gets a color per region.
+  const withLayer = (name: string, change: object) => ({
+    ...def,
+    features: def.features?.map((f) => (f.name === name ? { ...f, ...change } : f)),
   });
+  expectText(buildGameKml(withLayer("Province", { color: undefined })).kml, [
+    "#poly-FFD600-",
+    "#poly-7CB342-",
+  ]);
+  // A layer folder named like the base "Stations" folder is told apart.
+  expect(
+    buildGameKml(withLayer("Hospital", { kmlFolder: "Stations" }), { onlyFolder: "Stations" })
+      .folderCount,
+  ).toBe(1);
+
+  // Single-folder export, for My Maps' "Replace all items".
+  const only = (folder: string) => buildGameKml(def, { onlyFolder: folder });
+  const stations = only("Stations");
+  expect(stations.folderCount).toBe(1);
+  expectText(
+    stations.kml,
+    ["<name>Stations</name>", STATION_ICON],
+    ["icon-1807-FF5252", "<name>Province</name>"],
+  );
+  const amenities = only("Public Amenities");
+  expect(amenities.folderCount).toBe(1);
+  expectText(amenities.kml, ["<name>Public Amenities</name>", HOSPITAL_ICON], ["icon-1739-1A237E"]);
 });

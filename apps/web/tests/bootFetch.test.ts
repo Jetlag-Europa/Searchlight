@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { memoryStorage, tick } from "./helpers/browserFakes";
+
 const API = "http://localhost:3001";
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
 const local = new Map<string, string>();
 const session = new Map<string, string>();
-const storage = (map: Map<string, string>) => ({ getItem: (key: string) => map.get(key) ?? null });
 vi.stubGlobal(
   "window",
   Object.assign(new EventTarget(), {
-    localStorage: storage(local),
-    sessionStorage: storage(session),
+    localStorage: memoryStorage(local, { plain: true }),
+    sessionStorage: memoryStorage(session, { plain: true }),
   }),
 );
 
@@ -89,7 +90,7 @@ describe("the map page's first requests", () => {
     );
     bootAsThePageDoes();
     await vi.waitFor(() => expect(requested()).toHaveLength(6));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tick();
     expect(requested().some((url) => url.includes("/revisions/"))).toBe(false);
   });
 
@@ -148,7 +149,7 @@ describe("the map page's first requests", () => {
     bootAsThePageDoes();
     // The cursor still on its way, as a load with queued edits drops it.
     dropBootFetches(`${API}/sessions/s1`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tick();
     expect(requested().filter((url) => url.startsWith(`${API}/sessions/s1`))).toEqual([
       `${API}/sessions/s1`,
       `${API}/sessions/s1/events/cursor`,
@@ -191,11 +192,11 @@ describe("the map page's first requests", () => {
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
       .mockRejectedValue(new TypeError("Offline"));
     bootAsThePageDoes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
     const handlers = { signedIn: vi.fn(), signedOut: vi.fn(), unreachable: vi.fn() };
     const stop = watchAuth(`${API}/me`, handlers);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await tick();
       expect(handlers.signedOut).toHaveBeenCalledOnce();
       expect(handlers.unreachable).not.toHaveBeenCalled();
       expect(mockFetch).toHaveBeenCalledOnce();
@@ -230,7 +231,7 @@ describe("the map page's first requests", () => {
         }),
     );
     bootAsThePageDoes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
     mockFetch.mockRejectedValue(new TypeError("Offline"));
     expect(await fetchSessionDetails("s1")).toEqual({ kind: "unavailable", status });
   });
@@ -242,7 +243,7 @@ describe("the map page's first requests", () => {
       return new Response("", { status: 503 });
     });
     bootAsThePageDoes();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tick();
     expect(takeBootFetch(`${API}/me`)).toBeUndefined();
     expect(takeBootFetch(`${API}/sessions/s1`)).toBeUndefined();
     // Nor is the session's state asked for without its cursor.
@@ -253,7 +254,7 @@ describe("the map page's first requests", () => {
     session.set("taibled-active-session", "");
     local.set("taibled-last-session", "s1");
     bootAsThePageDoes();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await tick();
     expect(requested()).toEqual([`${API}/me`]);
   });
 });

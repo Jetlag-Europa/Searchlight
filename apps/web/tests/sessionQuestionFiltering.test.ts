@@ -1,13 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
+
 import { filterSupportedQuestions, isQuestionSupported } from "@/game-definition/store";
 
-function compiled(
-  ...entries: Array<[string, "radius" | "thermometer" | "matching" | "measuring" | "tentacle"]>
-) {
-  return {
-    questionMap: new Map(entries.map(([id, family]) => [id, { id, family }])),
-  } as any;
-}
+type Family = "radius" | "thermometer" | "matching" | "measuring" | "tentacle";
+// A ready game's compiled questions, or null while its definition loads.
+const game = (...entries: Array<[string, Family]>) =>
+  ({ questionMap: new Map(entries.map(([id, family]) => [id, { id, family }])) }) as any;
+const loading = null;
 
 const radius = { id: "radius", data: { lat: 1, lng: 2 } };
 const thermometer = { id: "thermometer", data: { latA: 1, lngA: 2, latB: 3, lngB: 4 } };
@@ -20,74 +19,54 @@ const customTentacle = {
   id: "tentacles",
   data: { locationType: "custom", lat: 1, lng: 2, places: [] },
 };
+const stationName = { id: "matching", data: { type: "station-name-length", lat: 1, lng: 2 } };
+const museumTentacle = {
+  id: "tentacles",
+  data: { locationType: "tentacle-museum", lat: 1, lng: 2 },
+};
 
-describe("session question support filtering", () => {
-  it("keeps the game's declared questions and player-drawn custom questions", () => {
-    const result = filterSupportedQuestions(
-      [radius, custom, legacy],
-      compiled(["radius", "radius"]),
-    );
-    expect(result).toEqual([radius, custom]);
-  });
+it.each([
+  // Radar and thermometer questions only when the game declares them.
+  ["thermometer", thermometer, game(["thermometer", "thermometer"]), true],
+  ["undeclared thermometer", thermometer, game(), false],
+  // Station Name Length is kept, declared or not.
+  ["station name length", stationName, game(), true],
+  // Never generic OSM-backed questions, even while the definition is loading.
+  ["generic matching", genericMatching, loading, false],
+  ["generic tentacle", genericTentacle, loading, false],
+  ["generic matching", genericMatching, game(["matching-museum", "matching"]), false],
+  ["generic tentacle", genericTentacle, game(["tentacle-museum", "tentacle"]), false],
+  ["custom tentacle", customTentacle, game(["tentacle-museum", "tentacle"]), true],
+  // What the game may support while its definition is loading.
+  ["canonical", canonical, loading, true],
+  ["canonical tentacle", museumTentacle, loading, true],
+  ["legacy", legacy, loading, false],
+  // Canonical questions belong to the ready game's family map.
+  ["canonical", canonical, game(["matching-borough", "matching"]), true],
+  ["canonical", canonical, game(["matching-other", "matching"]), false],
+  [
+    "canonical in another family",
+    { id: "measuring", data: { type: "matching-borough" } },
+    game(["matching-borough", "matching"]),
+    false,
+  ],
+])("supports a %s question (case %#)", (_, question, compiled, supported) => {
+  expect(isQuestionSupported(question, compiled)).toBe(supported);
+});
 
-  it("drops radar and thermometer questions the game does not declare", () => {
-    expect(filterSupportedQuestions([radius, thermometer, custom], compiled())).toEqual([custom]);
-    expect(isQuestionSupported(thermometer, compiled(["thermometer", "thermometer"]))).toBe(true);
-  });
-
-  it("keeps a Station Name Length question the game doesn't declare", () => {
-    const stationName = { id: "matching", data: { type: "station-name-length", lat: 1, lng: 2 } };
-    expect(isQuestionSupported(stationName, compiled())).toBe(true);
-  });
-
-  it("never falls back to generic OSM-backed questions, even while the definition is loading", () => {
-    expect(isQuestionSupported(genericMatching, null)).toBe(false);
-    expect(isQuestionSupported(genericTentacle, null)).toBe(false);
-    expect(isQuestionSupported(genericMatching, compiled(["matching-museum", "matching"]))).toBe(
-      false,
-    );
-    expect(isQuestionSupported(genericTentacle, compiled(["tentacle-museum", "tentacle"]))).toBe(
-      false,
-    );
-    expect(isQuestionSupported(customTentacle, compiled(["tentacle-museum", "tentacle"]))).toBe(
-      true,
-    );
-  });
-
-  it("keeps what the game may support while its definition is loading", () => {
-    expect(isQuestionSupported(canonical, null)).toBe(true);
-    expect(
-      isQuestionSupported(
-        { id: "tentacles", data: { locationType: "tentacle-museum", lat: 1, lng: 2 } },
-        null,
-      ),
-    ).toBe(true);
-    expect(isQuestionSupported(legacy, null)).toBe(false);
-    expect(
-      filterSupportedQuestions(
-        [radius, thermometer, custom, customTentacle, genericMatching, legacy],
-        null,
-      ),
-    ).toEqual([radius, thermometer, custom, customTentacle]);
-  });
-
-  it("requires canonical questions to belong to the ready game's family map", () => {
-    expect(isQuestionSupported(canonical, compiled(["matching-borough", "matching"]))).toBe(true);
-    expect(isQuestionSupported(canonical, compiled(["matching-other", "matching"]))).toBe(false);
-    expect(
-      isQuestionSupported(
-        { id: "measuring", data: { type: "matching-borough" } },
-        compiled(["matching-borough", "matching"]),
-      ),
-    ).toBe(false);
-  });
-
-  it("filters independently without discarding valid questions", () => {
-    expect(
-      filterSupportedQuestions(
-        [legacy, thermometer, custom],
-        compiled(["thermometer", "thermometer"]),
-      ),
-    ).toEqual([thermometer, custom]);
-  });
+it("filters each question on its own, keeping player-drawn custom ones", () => {
+  expect(filterSupportedQuestions([radius, custom, legacy], game(["radius", "radius"]))).toEqual([
+    radius,
+    custom,
+  ]);
+  expect(filterSupportedQuestions([radius, thermometer, custom], game())).toEqual([custom]);
+  expect(
+    filterSupportedQuestions([legacy, thermometer, custom], game(["thermometer", "thermometer"])),
+  ).toEqual([thermometer, custom]);
+  expect(
+    filterSupportedQuestions(
+      [radius, thermometer, custom, customTentacle, genericMatching, legacy],
+      loading,
+    ),
+  ).toEqual([radius, thermometer, custom, customTentacle]);
 });
