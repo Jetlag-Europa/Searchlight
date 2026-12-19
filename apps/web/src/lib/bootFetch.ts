@@ -35,12 +35,24 @@ export function startBootFetches(apiBase: string): void {
   const fetches: BootFetch[] = [];
   const dropped: string[] = [];
   const drop = (prefix: string, expiring = false) => {
+    if (!prefix) window.removeEventListener("storage", loginChanged);
     dropped.push(prefix);
     for (let i = fetches.length - 1; i >= 0; i--) {
       if (expiring && fetches[i].denied) continue;
       if (fetches[i].url.startsWith(prefix)) fetches.splice(i, 1)[0].controller.abort();
     }
   };
+  // Another tab may log out or switch accounts while the page loads.
+  const loginChanged = (event: StorageEvent) => {
+    if (
+      event.key === null ||
+      event.key === "taibled-authed-user" ||
+      event.key === "taibled-login-started"
+    ) {
+      drop("");
+    }
+  };
+  window.addEventListener("storage", loginChanged);
   window.__searchlightBoot = { fetches, drop };
   const start = (url: string) => {
     if (dropped.some((prefix) => url.startsWith(prefix))) return undefined;

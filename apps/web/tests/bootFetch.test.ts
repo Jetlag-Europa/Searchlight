@@ -156,6 +156,36 @@ describe("the map page's first requests", () => {
     expect(takeBootFetch(`${API}/sessions/s1/strokes`)).toBeUndefined();
   });
 
+  test("discard the first account's session when a fresh /me verifies another account", async () => {
+    session.set("taibled-active-session", "s1");
+    mockFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    bootAsThePageDoes();
+    await vi.waitFor(() => expect(requested()).toHaveLength(7));
+    mockFetch.mockImplementation(async (url: string) =>
+      url.endsWith("/me")
+        ? json({ user: { discordId: "u2" }, preferences: {} })
+        : new Response(JSON.stringify({ statusCode: 403 }), { status: 403 }),
+    );
+    const signedIn = vi.fn();
+    const stop = watchAuth(`${API}/me`, { signedIn, signedOut: vi.fn(), unreachable: vi.fn() });
+    try {
+      await vi.waitFor(() => expect(signedIn).toHaveBeenCalled());
+      expect(verifiedMe()?.user.discordId).toBe("u2");
+      expect(await fetchSessionDetails("s1")).toEqual({ kind: "unavailable", status: 403 });
+      expect(window.__searchlightBoot?.fetches).toHaveLength(0);
+    } finally {
+      stop();
+    }
+  });
+
+  test("drop speculative data when another tab changes the browser login", async () => {
+    session.set("taibled-active-session", "s1");
+    bootAsThePageDoes();
+    await vi.waitFor(() => expect(requested()).toHaveLength(7));
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: "taibled-authed-user" }));
+    expect(window.__searchlightBoot?.fetches).toHaveLength(0);
+  });
+
   test("honor a completed /me 401 even if the network then goes offline", async () => {
     mockFetch
       .mockResolvedValueOnce(new Response(null, { status: 401 }))

@@ -1,6 +1,6 @@
 import type { MeResponse } from "@searchlight/shared";
 
-import { takeBootFetch } from "@/lib/bootFetch";
+import { dropBootFetches, takeBootFetch } from "@/lib/bootFetch";
 
 export type AuthCheckOutcome = "signed-in" | "signed-out" | "unreachable";
 
@@ -71,7 +71,11 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     let status: number | undefined;
     let data: MeResponse | undefined;
     try {
-      const res = await (takeBootFetch(meUrl, current.signal) ??
+      // Only the original /me can vouch for requests made alongside it.
+      // A new check may already be using another account's cookie.
+      const initial = takeBootFetch(meUrl, current.signal);
+      if (!initial) dropBootFetches();
+      const res = await (initial ??
         fetch(meUrl, {
           credentials: "include",
           signal: current.signal,
@@ -87,6 +91,7 @@ export function watchAuth(meUrl: string, handlers: AuthHandlers): () => void {
     if (stopped || controller !== current) return;
 
     const outcome = authCheckOutcome(status);
+    if (outcome !== "signed-in" || !data) dropBootFetches();
     if (outcome === "signed-out") {
       handlers.signedOut();
     } else if (outcome === "unreachable" || !data) {
