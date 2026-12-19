@@ -24,6 +24,8 @@ const proxyAnswer = (status: number, body: string, type: string) =>
   new Response(body, { status, headers: { "content-type": type } });
 export const plainTextNotFound = () =>
   proxyAnswer(404, "404 page not found", "text/plain; charset=utf-8");
+export const htmlForbidden = () =>
+  proxyAnswer(403, "<html><body>Access denied</body></html>", "text/html");
 
 /**
  * 403s and 404s that say nothing about the session: a 404 for a route the running API doesn't
@@ -32,5 +34,5 @@ export const plainTextNotFound = () =>
 export const notTheSession: Array<[string, () => Response]> = [
   ["a route-not-found 404", () => routeNotFound()],
   ["a plain-text 404", () => plainTextNotFound()],
-  ["an HTML 403", () => proxyAnswer(403, "<html><body>Access denied</body></html>", "text/html")],
+  ["an HTML 403", () => htmlForbidden()],
 ];
