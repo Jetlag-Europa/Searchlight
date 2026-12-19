@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import prisma from "../src/lib/prisma.js";
 import { seedServers } from "./seed.js";
 
@@ -8,6 +8,10 @@ const fixtures = {
   rolePermissions: [
     { serverId: SERVER_ID, discordRoleId: "test-seed-role", permission: "server.admin" },
   ],
+};
+const seeded = {
+  name: "Seeded Name",
+  mappings: [{ discordRoleId: "test-seed-role", permission: "server.admin" }],
 };
 
 async function cleanup() {
@@ -25,35 +29,21 @@ async function seededState() {
 }
 
 describe("seedServers", () => {
-  beforeEach(cleanup);
+  beforeAll(cleanup);
   afterAll(cleanup);
 
-  test("on boot, creates a missing server with its default role mappings", async () => {
+  test("on boot only creates what is missing; a full seed restores the defaults", async () => {
+    // On boot, a missing server comes with its default role mappings…
     await seedServers(prisma, { missingOnly: true, ...fixtures });
-    expect(await seededState()).toEqual({
-      name: "Seeded Name",
-      mappings: [{ discordRoleId: "test-seed-role", permission: "server.admin" }],
-    });
-  });
+    expect(await seededState()).toEqual(seeded);
 
-  test("on boot, leaves an existing server's name and revoked mappings alone", async () => {
-    await seedServers(prisma, { missingOnly: true, ...fixtures });
+    // …and an existing server's name and revoked mappings are left alone.
     await prisma.server.update({ where: { id: SERVER_ID }, data: { name: "Renamed" } });
     await prisma.rolePermission.deleteMany({ where: { serverId: SERVER_ID } });
-
     await seedServers(prisma, { missingOnly: true, ...fixtures });
     expect(await seededState()).toEqual({ name: "Renamed", mappings: [] });
-  });
-
-  test("a full seed restores the default name and mappings", async () => {
-    await seedServers(prisma, { missingOnly: true, ...fixtures });
-    await prisma.server.update({ where: { id: SERVER_ID }, data: { name: "Renamed" } });
-    await prisma.rolePermission.deleteMany({ where: { serverId: SERVER_ID } });
 
     await seedServers(prisma, fixtures);
-    expect(await seededState()).toEqual({
-      name: "Seeded Name",
-      mappings: [{ discordRoleId: "test-seed-role", permission: "server.admin" }],
-    });
+    expect(await seededState()).toEqual(seeded);
   });
 });
