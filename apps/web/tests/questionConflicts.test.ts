@@ -1,4 +1,3 @@
-// @ts-nocheck
 import type { GameDefinition } from "@searchlight/shared";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -95,9 +94,17 @@ const putBodies = () =>
   mockFetch.mock.calls
     .filter(([, init]) => init?.method === "PUT")
     .map(([, init]) => JSON.parse(init.body as string));
-const sent = (put: { questions: Array<{ payloadJson: Q }> }) =>
-  put.questions.map((x) => x.payloadJson);
-const labels = (list: readonly Q[]) => list.map((x) => `${x.key}:${x.data.label}`);
+// A queued or sent save of the question list, as these tests read it.
+type Save = {
+  questions: Array<{ payloadJson: Q }>;
+  own?: Q[];
+  base: { sequence: number };
+  merged: { local: Q[]; base: { sequence: number } };
+};
+const payloadOf = (event: { payloadJson: unknown }) => event.payloadJson as Save;
+const sent = (put: unknown) => (put as Save).questions.map((x) => x.payloadJson);
+const labels = (list: readonly unknown[]) =>
+  (list as Q[]).map((x) => `${x.key}:${(x.data as { label?: string }).label}`);
 
 // The session as cached: its board and the server's list, both `list`.
 function cache(list: Questions, sequence: number, userId = "u1") {
@@ -150,8 +157,7 @@ function echo(after: number, sequence: number, list: Questions, clientUuid: stri
   } as MessageEvent);
 }
 
-type FakeServer = ReturnType<typeof fakeServer>;
-const servers: FakeServer[] = [];
+const servers: Array<{ release(): void }> = [];
 // Releases whatever a test left on its way.
 const releaseServers = () => servers.splice(0).forEach((server) => server.release());
 
@@ -229,22 +235,23 @@ function fakeServer(seq: number, list: Questions, committed = new Map<string, nu
   servers.push(server);
   return server;
 }
+type FakeServer = ReturnType<typeof fakeServer>;
 
-const keysIn = (list) => list.map((x) => x.key);
+const keysIn = (list: readonly Q[]) => list.map((x) => x.key);
 // The server's answers, in turn.
 const answers = (...list: Array<Response | Error>) =>
   list.forEach((a) =>
     a instanceof Error ? mockFetch.mockRejectedValueOnce(a) : mockFetch.mockResolvedValueOnce(a),
   );
 // Our save made on 4 meets theirs at 7, read and merged.
-const merging = (theirs, ...then) =>
+const merging = (theirs: Questions, ...then: Array<Response | Error>) =>
   answers(conflict409(), json(200, { questions: wire(theirs), sequence: 7 }), ...then);
 // Offline from now on.
 const goOffline = () => {
   mockFetch.mockReset();
   mockFetch.mockRejectedValue(offline());
 };
-const saveOffline = (list) => saveQuestionsToServer(SID, list).catch(() => {});
+const saveOffline = (list: Questions) => saveQuestionsToServer(SID, list).catch(() => {});
 const changeLookups = () =>
   mockFetch.mock.calls.filter(([url]) => String(url).includes("/questions/changes"));
 const held = () => questionConflicts.get();
@@ -263,7 +270,7 @@ function snapshot(list: Questions, sequence: number, userId = "u1") {
 
 // The session at 4 with `list`, on its board and the server, and then
 // another player's list, when given.
-function start(list: Questions, theirs?: Questions, ...by: [string, string]) {
+function start(list: Questions, theirs?: Questions, ...by: [] | [string, string]) {
   snapshot(list, 4);
   const server = fakeServer(4, list);
   if (theirs) server.other(theirs, ...by);
@@ -301,7 +308,7 @@ async function onItsWay(theirs: Questions, ours = [q(1, "mine"), q(2)]) {
   return { server, first: saveNow() };
 }
 // Released, the board's save fires, and the queue goes out.
-async function settle(server, ...saving: Promise<unknown>[]) {
+async function settle(server: { release(): void }, ...saving: Promise<unknown>[]) {
   server.release();
   await Promise.all(saving);
   await saveNow();
@@ -322,7 +329,7 @@ async function saveBoard() {
 }
 
 // Our save of `list` lands, its answer lost.
-async function lost(server, list: Questions) {
+async function lost(server: FakeServer, list: Questions) {
   server.lose = true;
   await saveQuestionsToServer(SID, list).catch(() => {});
   server.lose = false;
@@ -553,7 +560,7 @@ describe("deciding", () => {
     expect(server.seq).toBe(seq);
   });
 
-  for (const choice of ["mine", "theirs"]) {
+  for (const choice of ["mine", "theirs"] as const) {
     test(`keep ${choice} while the merged save is still unanswered`, async () => {
       const server = start([q(1), q(2)], [q(1, "theirs"), q(2)]);
       server.hold = true;
@@ -775,7 +782,8 @@ describe("two players editing online", () => {
     const server = start([q(1), q(2), q(3)]);
     for (let round = 0; round < 4; round++) {
       // They edit question 2 and add one; we edit question 1 and add one.
-      const set = (list, key, label) => list.map((x) => (x.key === key ? q(key, label) : x));
+      const set = (list: Questions, key: number, label: string) =>
+        list.map((x) => (x.key === key ? q(key, label) : x));
       server.other([...set(server.list, 2, `theirs ${round}`), q(100 + round)]);
       await edit([...set(questions.get(), 1, `mine ${round}`), q(10 + round)]);
     }
@@ -972,7 +980,7 @@ describe("versions of ours that may be on the server", () => {
     await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
     const waiting = saveQuestionsToServer(SID, [q(1, "b")]);
     const last = saveQuestionsToServer(SID, [q(1, "c")]);
-    expect(labels(getPendingEvents(SID).at(-1)!.payloadJson.own ?? [])).toEqual(["1:a"]);
+    expect(labels(payloadOf(getPendingEvents(SID).at(-1)!).own ?? [])).toEqual(["1:a"]);
     open();
     await Promise.all([sending, waiting, last].map((p) => p.catch(() => {})));
   });
@@ -992,11 +1000,11 @@ describe("versions of ours that may be on the server", () => {
     const server = start([q(1)]);
     await lost(server, [q(1), q(3, "added")]);
     server.other([q(1)]);
-    document.visibilityState = "hidden";
+    (document as { visibilityState: string }).visibilityState = "hidden";
     try {
       await saveQuestionsToServer(SID, [q(1, "mine"), q(3, "added")]).catch(() => {});
     } finally {
-      document.visibilityState = "visible";
+      (document as { visibilityState: string }).visibilityState = "visible";
     }
     expect(changeLookups()).toHaveLength(0);
   });
@@ -1018,7 +1026,7 @@ describe("versions of ours that may be on the server", () => {
     mockFetch.mockRejectedValue(offline());
     await saveQuestionsToServer(SID, [q(1, "x".repeat(70 * 1024)), q(2, "small")]).catch(() => {});
     await saveQuestionsToServer(SID, [q(1, "b"), q(2, "smaller")]).catch(() => {});
-    expect(labels(getPendingEvents(SID)[0].payloadJson.own ?? [])).toEqual(["2:small"]);
+    expect(labels(payloadOf(getPendingEvents(SID)[0]).own ?? [])).toEqual(["2:small"]);
   });
 });
 
@@ -1196,7 +1204,7 @@ describe("decisions and our own saves", () => {
       [q(1)],
       ["1:mine"],
     ],
-  ]) {
+  ] as Array<[string, Questions, Questions | null, string[]]>) {
     test(`a question we added, its save's answer lost, then ${what}`, async () => {
       const server = start([q(1)]);
       server.lose = true;
@@ -1519,7 +1527,17 @@ describe("a decision over a question restored meanwhile", () => {
       "theirs",
       [q(0.1), answered],
     ],
-  ]) {
+  ] as Array<
+    [
+      string,
+      Questions,
+      Questions,
+      Questions,
+      { key: number; kind: string },
+      "mine" | "theirs",
+      Questions,
+    ]
+  >) {
     test(what, async () => {
       const server = start(base, theirs);
       await edit(ours);
@@ -1616,10 +1634,11 @@ describe("saving question lists", () => {
     test("queues offline edits as one list, sent once, made from the same base", async () => {
       cache([], 4);
       goOffline();
-      for (const list of [[1], [1, 2], [1, 2, 3], [2, 3]]) await saveOffline(list.map(q));
+      for (const list of [[1], [1, 2], [1, 2, 3], [2, 3]])
+        await saveOffline(list.map((key) => q(key)));
       const queued = getPendingEvents(SID);
       expect(queued).toHaveLength(1);
-      expect(queued[0].payloadJson.base.sequence).toBe(4);
+      expect(payloadOf(queued[0]).base.sequence).toBe(4);
       expect(queued[0].payloadJson).not.toHaveProperty("prior");
 
       mockFetch.mockReset();
@@ -1654,7 +1673,7 @@ describe("saving question lists", () => {
     // commits at 8 but its answer is lost.
     merging([q(2)], offline());
     await saveOffline([q(1)]);
-    const payload = getPendingEvents(SID)[0].payloadJson;
+    const payload = payloadOf(getPendingEvents(SID)[0]);
     expect(sent(payload)).toEqual([q(1), q(2)]);
     expect(payload.base.sequence).toBe(7);
     expect(payload.merged.local).toEqual([q(1)]);
@@ -1681,7 +1700,7 @@ describe("saving question lists", () => {
   describe("a board reopened offline after a merged save's answer was lost", () => {
     const [A, Q1, B2] = [q(1), q(2), q(3)];
     // Then they removed B2 at 9; `landed`: the merged save had committed at 8.
-    function laterServer(list, landed?: string) {
+    function laterServer(list: Questions, landed?: string) {
       mockFetch.mockReset();
       mockFetch.mockImplementation(async (_u: string, init?: RequestInit) => {
         if (init?.method !== "PUT") return json(200, { questions: wire(list), sequence: 9 });

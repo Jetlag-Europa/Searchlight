@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { type BackoffRetry, createBackoffRetry } from "@/lib/backoffRetry";
@@ -11,13 +10,13 @@ const failing = () => vi.fn(async () => false);
 const okSecondTime = () =>
   vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValue(true);
 // Each `[ms, n]`: after `ms` more, `attempt` has been called `n` times.
-async function expectCalls(attempt, ...steps: Array<[number, number]>) {
+async function expectCalls(attempt: ReturnType<typeof vi.fn>, ...steps: Array<[number, number]>) {
   for (const [ms, n] of steps) {
     await vi.advanceTimersByTimeAsync(ms);
     expect(attempt).toHaveBeenCalledTimes(n);
   }
 }
-const show = (visibilityState) => {
+const show = (visibilityState: DocumentVisibilityState) => {
   page.visibilityState = visibilityState;
   page.dispatchEvent(new Event("visibilitychange"));
 };
@@ -27,7 +26,7 @@ function pending() {
   let finish: (done: boolean) => void = () => {};
   return {
     attempt: vi.fn(() => new Promise<boolean>((r) => (finish = r))),
-    finish: (d) => finish(d),
+    finish: (d: boolean) => finish(d),
   };
 }
 

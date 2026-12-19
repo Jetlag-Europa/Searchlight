@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Two tabs (or windows) of one account on one session. They share
 // localStorage (the queue and the kept copy), fetch and the event streams,
 // as tabs of one browser profile do; each has its own module graph. The fake
@@ -51,8 +50,18 @@ class FakeLocks {
 }
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
-let server;
-function broadcast(ev: any) {
+// What the fake server holds and has sent.
+type Ev = { type: string; sequence: number; clientUuid: string; [field: string]: unknown };
+type Put = { replacementId: string; baseSequence: number; questions: unknown[] };
+let server: {
+  seq: number;
+  questions: unknown[];
+  events: Ev[];
+  online: boolean;
+  mode: string;
+  outbox: Array<[FakeEventSource, string]>;
+};
+function broadcast(ev: Ev) {
   server.events.push(ev);
   // Streams in connection order, like the API's set of connections.
   for (const es of FakeEventSource.all)
@@ -61,7 +70,7 @@ function broadcast(ev: any) {
 function deliver() {
   for (const [es, data] of server.outbox.splice(0)) es.push(data);
 }
-function putQuestions(body) {
+function putQuestions(body: Put) {
   const dup = server.events.find((e) => e.clientUuid === `questions-replace-${body.replacementId}`);
   if (dup) return json({ sequence: dup.sequence, duplicate: true });
   if (
@@ -282,7 +291,7 @@ test("B's stream dropped (backgrounded): A adds Q1, B reconnects, replays, then 
   b.es.fail();
   await vi.advanceTimersByTimeAsync(31_000);
   await tick(100);
-  FakeEventSource.all.findLast((es) => es.tab === "B").open();
+  FakeEventSource.all.findLast((es) => es.tab === "B")!.open();
   await tick(100);
   await vi.advanceTimersByTimeAsync(1000);
   await tick(100);
@@ -330,13 +339,13 @@ test("offline: A's edit still in its debounce is queued as A's window loses focu
   const a = await openTab("A");
   const stopFlushing = a.state.flushSavesOnPageExit();
   server.online = false;
-  navigator.locks.deferred = true;
+  (navigator.locks as unknown as FakeLocks).deferred = true;
   debounced(a, 1);
   // The player goes to another window and opens the session there; A
   // hears of it only after B shows its board.
   window.dispatchEvent(new Event("blur"));
   const b = await openTab("B", { offlineStart: true });
-  navigator.locks.deliver();
+  (navigator.locks as unknown as FakeLocks).deliver();
   await tick(100);
   expect(a.readOnly()).toBe(true);
   expect(b.board()).toEqual([1]);

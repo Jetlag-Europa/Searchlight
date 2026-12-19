@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from "vitest";
 
 import {
@@ -22,9 +21,10 @@ const r1 = (data?: Record<string, unknown>) => r(1, data);
 const keyless = (size: number) => ({ id: "zone-size", data: { size } });
 const curse = (key: number) => ({ id: "zone-size", key, data: { multiplier: 1.5 } });
 const restored = (key: number, from: number) => r(key, { restoredFrom: [from] });
-const keys = (list: { key: number }[]) => list.map((x) => x.key);
+const keys = (list: readonly unknown[]) => list.map((x) => (x as { key: number }).key);
+type List = readonly unknown[];
 // Where a merge puts each question, by both merges.
-const order = (base, local, server) => {
+const order = (base: List, local: List, server: List) => {
   const merged = keys(merge(base, local, server));
   expect(keys(withConflicts(base, local, server).merged)).toEqual(merged);
   return merged;
@@ -178,7 +178,8 @@ describe("merging with conflicts held", () => {
   });
 
   test("doesn't hold the same change on both sides, a change by one side, or a keyless question", () => {
-    const none = (base, local, server) => withConflicts(base, local, server).conflicts;
+    const none = (base: List, local: List, server: List) =>
+      withConflicts(base, local, server).conflicts;
     expect(none([r1()], [r1({ radius: 10 })], [r1({ radius: 10, collapsed: true })])).toEqual([]);
     // A fold or lock is no change to what it asks.
     expect(none([r1()], [r1({ drag: false })], [r1({ within: false })])).toEqual([]);

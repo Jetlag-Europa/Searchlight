@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
@@ -57,7 +56,7 @@ const send = (type: string, payloadJson: unknown, overrides = {}) =>
   es().send(ev(type, payloadJson, overrides));
 const drawn = (uuid: string, sequence = 1) => ev("stroke.create", stroke(uuid), { sequence });
 const strokeIds = () => strokes.get().map((s) => s.properties.clientUuid);
-const replayPage = (events = []) => Response.json({ events, nextAfter: null });
+const replayPage = (events: unknown[] = []) => Response.json({ events, nextAfter: null });
 const answerAll = (answer: () => Response) => mockFetch.mockImplementation(async () => answer());
 const keep = (overrides = {}) => setCachedSession(snapshot(SID, overrides));
 const ours = q(1);
@@ -147,7 +146,7 @@ describe("the stream", () => {
     for (const [then, expected] of [
       [() => {}, "live"],
       [() => es().fail(), "synced"],
-    ]) {
+    ] as Array<[() => void, string]>) {
       then();
       syncStatus.set("syncing");
       refreshSyncCounts(SID);
@@ -161,7 +160,7 @@ describe("the stream", () => {
       gameRevisionId: "rev-1",
       currentRevision: 1,
       hasNewerRevision: false,
-    });
+    } as Parameters<typeof activeSessionData.set>[0]);
     startSSE(SID);
     const revision = (gameRevisionId: string, revision: number) =>
       es().send({ type: "game.revision-changed", payloadJson: { gameRevisionId, revision } });
@@ -227,13 +226,13 @@ describe("events", () => {
   });
 
   describe("the echo of our own list", () => {
-    const echo = (local) =>
+    const echo = (local: ReturnType<typeof queueList>) =>
       send("questions.replace", local.payloadJson, { clientUuid: local.clientUuid, sequence: 1 });
 
     test("says our list was saved, and another player's list right after it shows", () => {
       questions.set([ours]);
       const local = queueList("r-ours");
-      const saved = [];
+      const saved: unknown[] = [];
       const stop = onQuestionsSaved((s) => saved.push(s));
       startSSE(SID);
       // The echo of our PUT arrives before the PUT's response: the History refreshes on it...
@@ -655,7 +654,9 @@ describe("catching up after our own save", () => {
     );
   }
   // The retry is answered as the duplicate it is; the read answers `first()`, then the list.
-  async function retry(first: () => Promise<Response> = async () => serverList()) {
+  async function retry(
+    first: (url: string, init?: RequestInit) => Promise<Response> = async () => serverList(),
+  ) {
     let reads = 0;
     mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return Response.json({ sequence: 1, duplicate: true });

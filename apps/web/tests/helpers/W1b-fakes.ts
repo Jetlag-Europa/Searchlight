@@ -1,6 +1,9 @@
-// @ts-nocheck
 // Browser stand-ins for the outgoing queue, sync and event stream tests (Vitest runs in Node).
 import { vi } from "vitest";
+
+import type { StrokeFeature } from "@/annotations/types";
+import type { CachedSessionState, EventType } from "@/lib/eventQueue";
+import type { Questions } from "@/maps/schema";
 
 /**
  * localStorage over `store`. `quota()` (UTF-16 chars, keys included, as browsers count) makes
@@ -113,13 +116,16 @@ export function quietConsole() {
     vi.spyOn(console, m).mockImplementation(() => {});
 }
 
-export const stroke = (clientUuid: string) => ({
-  type: "Feature",
-  geometry: { type: "LineString", coordinates: [[8.54, 47.37]] },
-  properties: { tool: "pen", color: "#000000", widthMeters: 3, createdAt: 0, clientUuid },
-});
+export const stroke = (clientUuid: string) =>
+  ({
+    type: "Feature",
+    geometry: { type: "LineString", coordinates: [[8.54, 47.37]] },
+    properties: { tool: "pen", color: "#000000", widthMeters: 3, createdAt: 0, clientUuid },
+  }) as StrokeFeature;
 
-export const q = (key: number, data: object = {}) => ({ id: "radius", key, data });
+/** A question as the board keeps it; `data` holds only what a test looks at. */
+export const q = (key: number, data: object = {}) =>
+  ({ id: "radius", key, data }) as unknown as Questions[number];
 
 /** A question list as the API sends and takes it. */
 export const wire = (list: unknown[], prefix = "q") =>
@@ -130,7 +136,10 @@ export const wire = (list: unknown[], prefix = "q") =>
   }));
 
 /** A kept copy of a session, for setCachedSession. */
-export const snapshot = (sessionId: string, overrides: object = {}) => ({
+export const snapshot = (
+  sessionId: string,
+  overrides: Partial<CachedSessionState> = {},
+): CachedSessionState => ({
   sessionId,
   strokes: [],
   questions: [],
@@ -142,7 +151,7 @@ export const snapshot = (sessionId: string, overrides: object = {}) => ({
 /** An edit to queue with enqueueEvent. */
 export const edit = (
   sessionId: string,
-  type: string,
+  type: EventType,
   payloadJson: unknown = {},
   clientUuid = `${type}-${crypto.randomUUID()}`,
 ) => ({ sessionId, type, payloadJson, clientUuid, clientCreatedAt: 1 });

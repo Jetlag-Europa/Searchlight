@@ -1,7 +1,9 @@
-// @ts-nocheck
 // Sending the queue: retries, edits the server refuses, requests that never answer, and saves
 // that race each other.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import type { EventType } from "@/lib/eventQueue";
+import type { Questions } from "@/maps/schema";
 
 import {
   edit,
@@ -65,10 +67,12 @@ import { notTheSession, routeNotFound, sessionNotFound } from "./apiResponses";
 const SID = "retry-session";
 const ok = () => status(200);
 const hider = () => executeHiderPatch(SID, { latitude: 1, longitude: 2 });
-const queue = (type: string, payloadJson = {}) =>
+const queue = (type: EventType, payloadJson = {}) =>
   enqueueEvent(edit(SID, type, payloadJson, `${type}-offline`));
 const body = (call: number) => JSON.parse(mockFetch.mock.calls[call][1].body as string);
-const radius = [{ id: "radius", key: 1, data: {} }];
+// Questions with only what these tests look at.
+const list = (...items: object[]) => items as unknown as Questions;
+const radius = list({ id: "radius", key: 1, data: {} });
 async function expectFetches(ms: number, n: number) {
   await vi.advanceTimersByTimeAsync(ms);
   expect(mockFetch).toHaveBeenCalledTimes(n);
@@ -174,7 +178,10 @@ describe("with the sync manager running", () => {
     ["429", () => Promise.resolve(status(429))],
     ["500", () => Promise.resolve(status(500))],
     ["a network error", () => Promise.reject(new TypeError("offline"))],
-    ...notTheSession.map(([name, answer]) => [name, async () => answer()]),
+    ...notTheSession.map(([name, answer]): [string, () => Promise<Response>] => [
+      name,
+      async () => answer(),
+    ]),
   ])("keeps an edit that failed with %s and retries it, unreported", async (_, fail) => {
     mockFetch.mockImplementationOnce(fail).mockResolvedValue(ok());
     await expect(hider()).rejects.toThrow();
@@ -221,19 +228,19 @@ describe("with the sync manager running", () => {
     },
   );
 
-  test.each([
-    ...notTheSession.map(([name, answer]) => [name, answer]),
-    ["a 502", () => status(502)],
-  ])("a flush stops at an edit answered with %s, keeping it", async (_, answer) => {
-    activeSessionId.set("other-session");
-    queue("hider.update");
-    queue("planning.toggle");
-    mockFetch.mockImplementation(async () => answer());
-    await flushPendingEvents(SID);
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(getPendingEvents(SID)).toHaveLength(2);
-    expect(rejected).not.toHaveBeenCalled();
-  });
+  test.each([...notTheSession, ["a 502", () => status(502)] as [string, () => Response]])(
+    "a flush stops at an edit answered with %s, keeping it",
+    async (_, answer) => {
+      activeSessionId.set("other-session");
+      queue("hider.update");
+      queue("planning.toggle");
+      mockFetch.mockImplementation(async () => answer());
+      await flushPendingEvents(SID);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(getPendingEvents(SID)).toHaveLength(2);
+      expect(rejected).not.toHaveBeenCalled();
+    },
+  );
 
   test("a flush goes on to the edits queued after a rejected one", async () => {
     activeSessionId.set("other-session");
@@ -440,8 +447,8 @@ describe("rejected edits", () => {
 describe.each([
   {
     name: "questions",
-    save: (id: string, v: number) => saveQuestionsToServer(id, [{ id: `q-${v}` }]),
-    debounce: (id: string, v: number) => saveQuestionsDebounced(id, [{ id: `q-${v}` }]),
+    save: (id: string, v: number) => saveQuestionsToServer(id, list({ id: `q-${v}` })),
+    debounce: (id: string, v: number) => saveQuestionsDebounced(id, list({ id: `q-${v}` })),
     flush: (id: string) => flushQuestionSave(id, true),
     payload: (v: number) => ({ questions: [{ payloadJson: { id: `q-${v}` } }] }),
   },
@@ -470,7 +477,7 @@ describe.each([
     });
     return {
       sent,
-      bodies: () => sent.map((s) => JSON.parse(s.body)),
+      bodies: () => sent.map((s) => JSON.parse(s.body as string)),
       release: () => first.resolve(ok()),
     };
   }
@@ -507,7 +514,7 @@ describe.each([
     await flushPendingEvents(sid);
     expect(sent).toHaveLength(2);
     expect(sent[1].keepalive).toBe(true);
-    expect(JSON.parse(sent[1].body)).toMatchObject(field.payload(2));
+    expect(JSON.parse(sent[1].body as string)).toMatchObject(field.payload(2));
     expect(getPendingEvents(sid)).toEqual([]);
   });
 
@@ -555,7 +562,7 @@ describe.each([
 describe("session sync race conditions", () => {
   test("a PUT acknowledged after its echo leaves newer cached questions alone", async () => {
     const sid = "sess-late-ack";
-    const theirs = { id: "radius", key: 2, data: {} };
+    const [theirs] = list({ id: "radius", key: 2, data: {} });
     let acknowledge!: () => void;
     mockFetch.mockImplementation(
       () =>
@@ -582,14 +589,14 @@ describe("session sync race conditions", () => {
 
   test("rapid question saves serialize and end in the latest list, sent and kept", async () => {
     const sid = "sess-q-race";
-    const puts: unknown[] = [];
+    const puts: Array<{ questions: Array<{ payloadJson: { id: string } }> }> = [];
     mockFetch.mockImplementation(async (_url: string, init: RequestInit) => {
       puts.push(JSON.parse(init.body as string));
       return { ok: true, json: async () => ({}) };
     });
-    await Promise.all([1, 2, 3].map((v) => saveQuestionsToServer(sid, [{ id: `q${v}` }])));
+    await Promise.all([1, 2, 3].map((v) => saveQuestionsToServer(sid, list({ id: `q${v}` }))));
     // The first save goes out with q1; the two after it coalesce into q3.
-    expect(puts.at(-1).questions[0].payloadJson.id).toBe("q3");
+    expect(puts.at(-1)!.questions[0].payloadJson.id).toBe("q3");
     expect(getCachedSession(sid)?.questions[0].id).toBe("q3");
   });
 
@@ -597,7 +604,7 @@ describe("session sync race conditions", () => {
     const order: string[] = [];
     const created = Promise.withResolvers<void>();
     mockFetch.mockImplementation(async (_url: string, init: RequestInit) => {
-      order.push(init.method);
+      order.push(init.method!);
       if (init.method === "POST") {
         await created.promise;
         order.push("POST done");

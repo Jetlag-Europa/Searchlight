@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { GameSessionSummary } from "@searchlight/shared";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   applyPendingEventsToState,
@@ -11,9 +11,11 @@ import {
   getPendingEvents,
   markEventFailed,
   markEventSynced,
+  type PendingEvent,
   setCachedSession,
 } from "@/lib/eventQueue";
 import { verifiedUserId } from "@/lib/activeSession";
+import type { Questions } from "@/maps/schema";
 
 import {
   edit,
@@ -79,7 +81,7 @@ describe("the queue", () => {
 });
 
 describe("applyPendingEventsToState", () => {
-  const ev = (type: string, payloadJson: unknown) => ({ type, payloadJson });
+  const ev = (type: string, payloadJson: unknown) => ({ type, payloadJson }) as PendingEvent;
   const del = (clientUuid: string) => ev("stroke.delete", { clientUuid });
   test.each([
     ["adds a new stroke", [], [ev("stroke.create", stroke("new"))], ["new"]],
@@ -102,10 +104,11 @@ describe("applyPendingEventsToState", () => {
 
   test("questions.replace replaces the list, unwrapping wire entries", () => {
     const plain = [{ id: "q1" }, { id: "q2" }];
-    const apply = (questions) =>
-      applyPendingEventsToState({ strokes: [], questions: [{ id: "old" }] }, [
-        ev("questions.replace", { questions }),
-      ]).questions;
+    const apply = (questions: unknown[]) =>
+      applyPendingEventsToState(
+        { strokes: [], questions: [{ id: "old" }] as unknown as Questions },
+        [ev("questions.replace", { questions })],
+      ).questions;
     expect(apply(plain)).toEqual(plain);
     expect(apply(wire(plain))).toEqual(plain);
   });
@@ -192,9 +195,10 @@ describe("the kept copy", () => {
       planningModeEnabled: false,
       disabledZoneIds: [],
       gameRevisionId: "rev",
-    };
+    } as GameSessionSummary;
     const kept = snapshot(SID, { userId: "u1", lastSyncedAt: 1 });
-    const mode = (type: string, payloadJson: unknown) => ({ type, payloadJson, status: "pending" });
+    const mode = (type: string, payloadJson: unknown) =>
+      ({ type, payloadJson, status: "pending" }) as PendingEvent;
 
     test("are kept with it, unless they belong to another session or lack its game", () => {
       setCachedSession({ ...kept, session });
@@ -279,7 +283,11 @@ describe("restoring the active session", () => {
   const tabStore = new Map<string, string>();
   const SS_KEY = "taibled-active-session";
   const LS_KEY = "taibled-last-session";
-  const summary = { id: SID, gameId: "test-game", gameRevisionId: "test-revision" };
+  const summary = {
+    id: SID,
+    gameId: "test-game",
+    gameRevisionId: "test-revision",
+  } as GameSessionSummary;
   async function reload() {
     vi.resetModules();
     return import("@/lib/activeSession");
@@ -462,7 +470,7 @@ describe("an old-format queue", () => {
             return Response.json({ sequence: 2 });
           }
           sent.push(body.replacementId);
-          server = body.questions.map((x) => x.payloadJson.key);
+          server = body.questions.map((x: { payloadJson: { key: number } }) => x.payloadJson.key);
           return body.baseSequence === undefined
             ? new Response(null, { status: 204 })
             : Response.json({ sequence: 1 });
