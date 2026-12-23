@@ -191,6 +191,11 @@ function posKey(p: Position): string {
  * whenever an interior vertex is visited more than once.
  */
 function splitSelfTouchingRing(ring: Position[]): Position[][] {
+  // Most rings visit no vertex twice. Equal positions give equal sums.
+  const sums = new Set<number>();
+  for (let i = 1; i < ring.length; i++) sums.add(ring[i][0] * 1000 * Math.PI + ring[i][1]);
+  if (ring.length >= 4 && sums.size === ring.length - 1) return [ring];
+
   const simple: Position[][] = [];
   const queue: Position[][] = [ring];
   while (queue.length > 0) {
@@ -227,54 +232,55 @@ function splitSelfTouchingRing(ring: Position[]): Position[][] {
  * figure-8 rings touching at a shared corner.
  */
 export function stitchWaysToRings(ways: readonly Position[][]): Position[][] {
-  const remaining: Position[][] = [];
+  const open: Position[][] = [];
   const rings: Position[][] = [];
+  // The open ways ending at a position, in order.
+  const waysAt = new Map<string, number[]>();
 
   for (const raw of ways) {
     if (raw.length < 2) continue;
     if (raw.length >= 4 && posEqual(raw[0], raw[raw.length - 1])) {
       rings.push(...splitSelfTouchingRing(raw));
-    } else {
-      remaining.push([...raw]);
+      continue;
     }
+    for (const key of new Set([posKey(raw[0]), posKey(raw[raw.length - 1])])) {
+      const known = waysAt.get(key);
+      if (known) known.push(open.length);
+      else waysAt.set(key, [open.length]);
+    }
+    open.push(raw);
   }
 
-  while (remaining.length > 0) {
-    const current = remaining.shift()!;
-    let progress = true;
-    while (
-      progress &&
-      !(current.length >= 4 && posEqual(current[0], current[current.length - 1]))
-    ) {
-      progress = false;
-      const headKey = posKey(current[0]);
-      const tailKey = posKey(current[current.length - 1]);
-
-      for (let i = 0; i < remaining.length; i++) {
-        const seg = remaining[i];
-        const segStart = posKey(seg[0]);
-        const segEnd = posKey(seg[seg.length - 1]);
-
-        if (segStart === tailKey) {
-          current.push(...seg.slice(1));
-        } else if (segEnd === tailKey) {
-          current.push(...seg.slice(0, -1).reverse());
-        } else if (segEnd === headKey) {
-          current.unshift(...seg.slice(0, -1));
-        } else if (segStart === headKey) {
-          current.unshift(...seg.slice(1).reverse());
-        } else {
-          continue;
-        }
-        remaining.splice(i, 1);
-        progress = true;
-        break;
-      }
+  const used = new Uint8Array(open.length);
+  const firstAt = (position: Position): number => {
+    const known = waysAt.get(posKey(position))!;
+    while (known.length > 0 && used[known[0]]) known.shift();
+    return known[0] ?? Infinity;
+  };
+  for (let first = 0; first < open.length; first++) {
+    if (used[first]) continue;
+    used[first] = 1;
+    // The path so far is `front` backwards, then `back`.
+    const front: Position[] = [];
+    const back = [...open[first]];
+    const isClosed = () => {
+      const head = front.length > 0 ? front[front.length - 1] : back[0];
+      return front.length + back.length >= 4 && posEqual(head, back[back.length - 1]);
+    };
+    while (!isClosed()) {
+      const head = front.length > 0 ? front[front.length - 1] : back[0];
+      const tail = back[back.length - 1];
+      const next = Math.min(firstAt(tail), firstAt(head));
+      if (next === Infinity) break;
+      used[next] = 1;
+      const way = open[next];
+      const last = way.length - 1;
+      if (posEqual(way[0], tail)) for (let i = 1; i <= last; i++) back.push(way[i]);
+      else if (posEqual(way[last], tail)) for (let i = last - 1; i >= 0; i--) back.push(way[i]);
+      else if (posEqual(way[last], head)) for (let i = last - 1; i >= 0; i--) front.push(way[i]);
+      else for (let i = 1; i <= last; i++) front.push(way[i]);
     }
-
-    if (current.length >= 4 && posEqual(current[0], current[current.length - 1])) {
-      rings.push(...splitSelfTouchingRing(current));
-    }
+    if (isClosed()) rings.push(...splitSelfTouchingRing([...front.reverse(), ...back]));
   }
 
   return rings;

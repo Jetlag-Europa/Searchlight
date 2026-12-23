@@ -49,7 +49,7 @@ const MAX_EXTENT = 6e7;
 // Vertices fit in one number: x * 2^26 + y.
 const KEY = 2 ** 26;
 // Grid steps two points on an edge must be apart for their order to be certain.
-const CERTAIN = 1e-5;
+const CERTAIN = 1e-7;
 
 const polygonsOf = (area: Area): Position[][][] =>
   area.type === "Polygon" ? [area.coordinates] : area.coordinates;
@@ -178,11 +178,13 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
   };
   const before = (a: number, b: number) => xs[a] - xs[b] || ys[a] - ys[b];
 
-  // ── Edges as drawn, from their left end (or lower, if vertical) ──────────
+  // ── Edges, from their left end (or lower, if vertical), each once ─────────
   const from: number[] = [];
   const to: number[] = [];
-  const edgeRing: number[] = [];
-  const edgeWinding: number[] = [];
+  // The rings an edge is part of, as neighbours share theirs, and which way.
+  const edgeRings: number[][] = [];
+  const edgeWindings: number[][] = [];
+  const edgeIds = new Map<number, number>();
   const ringPolygon: number[] = [];
   const ringIsHole: boolean[] = [];
   const polygonArea: number[] = [];
@@ -208,10 +210,18 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
           if (a < 0 || b < 0) return undefined;
           if (a === b) continue;
           const forward = before(a, b) < 0;
+          const key = forward ? a * KEY + b : b * KEY + a;
+          const known = edgeIds.get(key);
+          if (known !== undefined) {
+            edgeRings[known].push(id);
+            edgeWindings[known].push(forward ? 1 : -1);
+            continue;
+          }
+          edgeIds.set(key, from.length);
           from.push(forward ? a : b);
           to.push(forward ? b : a);
-          edgeRing.push(id);
-          edgeWinding.push(forward ? 1 : -1);
+          edgeRings.push([id]);
+          edgeWindings.push([forward ? 1 : -1]);
         }
       }
     }
@@ -271,7 +281,7 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
   // ── Pieces of edges between those points, each drawn once ────────────────
   const start: number[] = [];
   const end: number[] = [];
-  // The edge a piece lies on, and the edges drawn over it.
+  // The edges a piece is part of: one, or several along the same line.
   const drawn: number[][] = [];
   const pieceIds = new Map<number, number>();
   for (let e = 0; e < from.length; e++) {
@@ -360,13 +370,15 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
       const rings = below.rings.slice();
       const windings = below.windings.slice();
       for (const e of drawn[p]) {
-        const known = rings.indexOf(edgeRing[e]);
-        if (known < 0) {
-          rings.push(edgeRing[e]);
-          windings.push(edgeWinding[e]);
-        } else if ((windings[known] += edgeWinding[e]) === 0) {
-          rings.splice(known, 1);
-          windings.splice(known, 1);
+        for (let r = 0; r < edgeRings[e].length; r++) {
+          const known = rings.indexOf(edgeRings[e][r]);
+          if (known < 0) {
+            rings.push(edgeRings[e][r]);
+            windings.push(edgeWindings[e][r]);
+          } else if ((windings[known] += edgeWindings[e][r]) === 0) {
+            rings.splice(known, 1);
+            windings.splice(known, 1);
+          }
         }
       }
       // A polygon covers what its outline winds around and none of its holes do.
@@ -396,9 +408,6 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
     }
     active.splice(at, 0, ...pieces);
   }
-  // Where the result touches itself, Turf decides which way its outline goes.
-  for (const met of atVertex.values()) if (met.length !== 2) return undefined;
-
   // ── Outlines ─────────────────────────────────────────────────────────────
   const positionOf = (v: number): Position => {
     const crossing = crossings.get(v);
@@ -413,32 +422,89 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
       );
     return [along(xs, originX), along(ys, originY)];
   };
+  /** Of `onward`, the piece turning left most sharply when coming along `last` to `v`. */
+  const sharpestLeft = (v: number, last: number, onward: number[]): number | undefined => {
+    const direction = (p: number) => {
+      const e = drawn[p][0];
+      const sign = start[p] === v ? 1 : -1;
+      const x = sign * (xs[to[e]] - xs[from[e]]);
+      const y = sign * (ys[to[e]] - ys[from[e]]);
+      return [x / Math.hypot(x, y), y / Math.hypot(x, y)];
+    };
+    const [baseX, baseY] = direction(last);
+    // Falls from 2 to -2 as the angle to the left opens.
+    const ranked = onward
+      .map((p) => {
+        const [x, y] = direction(p);
+        const cosine = x * baseX + y * baseY;
+        const onLeft = turn(drawn[last][0], drawn[p][0]) === 0 || x * baseY - y * baseX > 0;
+        return { p, rank: onLeft ? 1 + cosine : -1 - cosine };
+      })
+      .sort((p, q) => q.rank - p.rank);
+    return ranked[0].rank - ranked[1].rank > 1e-9 ? ranked[0].p : undefined;
+  };
+  // Each piece's outline. An outline's piece i leads from its vertex i to the next.
   const outlineOf = new Map<number, number>();
-  const outlinePolygon: number[] = [];
-  const polygons: Position[][][] = [];
+  const outlines: { vertices: number[]; pieces: number[] }[] = [];
+  const addOutline = (vertices: number[], pieces: number[]) => {
+    for (const p of pieces) outlineOf.set(p, outlines.length);
+    outlines.push({ vertices, pieces });
+  };
   for (const first of result) {
     if (outlineOf.has(first)) continue;
-    const outline = outlinePolygon.length;
     const vertices = [start[first]];
     const pieces = [first];
-    outlineOf.set(first, outline);
-    for (let p = first, v = end[first]; v !== start[first]; ) {
+    // Where the way on was a choice, as the result touches itself there.
+    const choices: number[] = [];
+    for (let v = end[first]; v !== vertices[0]; ) {
+      const last = pieces[pieces.length - 1];
+      const visited = choices.findIndex((at) => vertices[at] === v);
+      if (visited >= 0) {
+        // Back at one: what lies between is an outline of its own.
+        const at = choices[visited];
+        choices.length = visited;
+        addOutline([v, ...vertices.splice(at + 1).reverse()], pieces.splice(at).reverse());
+        vertices.length = at;
+      }
+      const onward = atVertex.get(v)!.filter((p) => p !== last && !outlineOf.has(p));
+      let next = onward[0];
+      if (onward.length !== 1) {
+        if (!onward.length || crossings.has(v)) return undefined;
+        choices.push(vertices.length);
+        const chosen = sharpestLeft(v, last, onward);
+        if (chosen === undefined || pieces.includes(chosen)) return undefined;
+        next = chosen;
+      }
       vertices.push(v);
-      const [a, b] = atVertex.get(v)!;
-      p = a === p ? b : a;
-      outlineOf.set(p, outline);
-      pieces.push(p);
-      v = start[p] === v ? end[p] : start[p];
+      pieces.push(next);
+      v = start[next] === v ? end[next] : start[next];
     }
+    addOutline(vertices, pieces);
+  }
+
+  const polygons: Position[][][] = [];
+  const polygonOf: number[] = [];
+  /** The polygon an outline bounds, added when it is first needed. */
+  const shell = (outline: number, ring: Position[]) => {
+    polygonOf[outline] ??= polygons.push([ring]) - 1;
+  };
+  const lowest = outlines.map(({ vertices, pieces }) => {
+    // Of the pieces at its leftmost vertex, the lower one.
+    let v = vertices[0];
+    for (const w of vertices) if (before(w, v) < 0) v = w;
+    return pieces
+      .filter((p) => start[p] === v)
+      .reduce((p, q) => (turn(drawn[p][0], drawn[q][0]) < 0 ? q : p));
+  });
+  const rings: Position[][] = [];
+  for (const { vertices, pieces } of outlines) {
     // Corners only: drop vertices on a straight line.
     const kept: number[] = [];
     let previous = vertices[0];
     for (let i = 1; i <= vertices.length; i++) {
       const v = vertices[i % vertices.length];
       const next = vertices[(i + 1) % vertices.length];
-      const incoming = drawn[pieces[i - 1]][0];
-      const outgoing = drawn[pieces[i % pieces.length]][0];
-      if (turn(incoming, outgoing) === 0) {
+      if (turn(drawn[pieces[i - 1]][0], drawn[pieces[i % pieces.length]][0]) === 0) {
         // Rounding decides whether Turf keeps one beside a crossing.
         if (crossings.has(previous) || crossings.has(v) || crossings.has(next)) return undefined;
         continue;
@@ -450,17 +516,23 @@ function gridOverlay(operation: Operation, areas: readonly Area[]): Position[][]
     // From the first corner met: the last one here is the vertex it began at.
     if (kept[kept.length - 1] === vertices[0]) kept.unshift(kept.pop()!);
     kept.push(kept[0]);
-    // Going right along the bottom; the inside is above that, except of a hole.
-    if (sides[first].inside) {
-      outlinePolygon.push(polygons.length);
-      polygons.push([kept.map(positionOf)]);
-    } else {
-      const beneath = resultBelow[first];
-      if (beneath === undefined) return undefined;
-      const polygon = outlinePolygon[outlineOf.get(beneath)!];
-      outlinePolygon.push(polygon);
-      polygons[polygon].push(kept.reverse().map(positionOf));
+    if (!sides[lowest[rings.length]].inside) kept.reverse();
+    rings.push(kept.map(positionOf));
+  }
+  for (let outline = 0; outline < outlines.length; outline++) {
+    if (sides[lowest[outline]].inside) {
+      shell(outline, rings[outline]);
+      continue;
     }
+    // A hole, in the polygon whose border comes next below it.
+    let around = outline;
+    do {
+      const beneath = resultBelow[lowest[around]];
+      if (beneath === undefined) return undefined;
+      around = outlineOf.get(beneath)!;
+    } while (!sides[lowest[around]].inside);
+    shell(around, rings[around]);
+    polygons[polygonOf[around]].push(rings[outline]);
   }
   return polygons;
 }
