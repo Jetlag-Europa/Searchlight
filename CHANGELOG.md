@@ -4,6 +4,15 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Faster Map Creator, question list and map (2026-12-24)
+
+- **Map Creator:** large games no longer freeze it. With 10,000 stations, opening **Stops** takes well under a second instead of 6 s and turning a station on or off is immediate instead of taking 3 s. Opening **Export** on a game the size of Randstad no longer blocks the page for over 4 s. Fetching regions from OpenStreetMap and checking them for overlaps is about 8 to 20 times faster once the data has arrived.
+- **Questions:** with many questions, opening the list on a phone and changing one is about 8 times faster. The first cards show at once and the rest follow a moment later. Coming back to a session after missing many changes is up to 4 times faster, and shows the final board instead of each step on the way.
+- **Map:** moving a question redraws up to about twice as fast. Looking at a zone, striking one out and panning with many drawings no longer stutter, and neither do tentacle questions with hundreds of places.
+- **Pages** show without waiting for Google Fonts, so a slow connection to them no longer leaves the page blank. The login, game link and invite pages load almost no scripts.
+- Opening a large game from a game link downloads half as much, uploading one is about 4 times faster, and saving questions with large drawn zones is too.
+- **Upgrading:** the database gets a new column with each game version's compressed download, filled in the first time someone opens that version.
+
 ## Faster map (2026-12-18)
 
 - The map works out answered questions about 4 times faster when a session first opens, and about 30 times faster when you come back to it on the same device, because the results are kept in the browser. Moving a question redraws about 2.5 times faster. On a fast computer a Randstad session now opens in about 1.2 s instead of 4–5 s, and a Belgium one in 1.7 s instead of 6.4 s.
