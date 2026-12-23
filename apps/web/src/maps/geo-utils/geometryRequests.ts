@@ -5,9 +5,11 @@ import {
   calculateBoundaryTarget,
   calculateClip,
   calculateIntersectMask,
+  calculateSiteCells,
   calculateUnion,
   type ClipRequest,
   type IntersectMaskRequest,
+  type SiteCellsRequest,
   type UnionRequest,
 } from "./clipGeometry";
 import { calculateLineVoronoi, type LineVoronoiRequest } from "./lineVoronoi";
@@ -29,6 +31,7 @@ export type GeometryRequest =
   | LineVoronoiRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
+  | SiteCellsRequest
   | UnionRequest;
 
 export function calculateGeometry(
@@ -52,6 +55,8 @@ export function calculateGeometry(
       return findRegionOverlaps(request);
     case "removeRegionOverlaps":
       return removeRegionOverlaps(request);
+    case "siteCells":
+      return calculateSiteCells(request);
     case "union":
       return calculateUnion(request);
     default:

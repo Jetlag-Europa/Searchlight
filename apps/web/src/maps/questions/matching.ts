@@ -3,13 +3,7 @@ import * as turf from "@turf/turf";
 import { compiledGameAtom } from "@/game-definition/store";
 import { hiderMode, mapGeoJSON, polyGeoJSON } from "@/lib/context";
 import { nameLength, nearestZone, STATION_NAME_LENGTH } from "@/lib/stationNameLength";
-import {
-  geoSpatialVoronoiSafe,
-  holedMask,
-  identityKey,
-  requestGeometry,
-  setBounded,
-} from "@/maps/geo-utils";
+import { holedMask, identityKey, requestGeometry, setBounded, siteCells } from "@/maps/geo-utils";
 import type { CustomMatchingQuestion, MatchingQuestion } from "@/maps/schema";
 
 // Manual memoize so we can skip caching undefined results, such as a custom
@@ -51,18 +45,13 @@ const determineMatchingBoundaryInner = async (question: MatchingQuestion) => {
       }
       const padX = (maxX - minX) * 0.1 || 0.1;
       const padY = (maxY - minY) * 0.1 || 0.1;
-      const voronoi = geoSpatialVoronoiSafe(turf.featureCollection(data), [
-        minX - padX,
-        minY - padY,
-        maxX + padX,
-        maxY + padY,
-      ]);
+      const cells = await siteCells(data, [minX - padX, minY - padY, maxX + padX, maxY + padY]);
       // The pin's cell is its nearest POI's, found by the cell's own site.
       const nearest = turf.nearestPoint(
         point,
-        turf.featureCollection(voronoi.features.map((cell) => cell.properties!.site)),
+        turf.featureCollection(cells.map((cell) => cell.properties.site)),
       );
-      boundary = voronoi.features[nearest.properties.featureIndex];
+      boundary = cells[nearest.properties.featureIndex];
       break;
     }
   }
@@ -137,13 +126,18 @@ export const hiderifyMatching = async (question: MatchingQuestion) => {
   const $mapGeoJSON = mapGeoJSON.get();
   if ($mapGeoJSON === null) return question;
 
+  const hiderPoint = turf.point([$hiderMode.longitude, $hiderMode.latitude]);
   let feature = null;
 
   try {
     const adjusted = await adjustPerMatching(asked, $mapGeoJSON);
     // Nothing drawn yet: nothing to answer from.
     if (adjusted === $mapGeoJSON) return question;
-    feature = holedMask(adjusted!);
+    // Nothing left of the map: looked for outside it below.
+    if (!adjusted) throw new Error("Nothing left");
+    const inside = turf.booleanPointInPolygon(hiderPoint, adjusted, { ignoreBoundary: true });
+    question.same = inside ? start : !start;
+    return question;
   } catch {
     try {
       feature = await adjustPerMatching(asked, {
@@ -156,8 +150,6 @@ export const hiderifyMatching = async (question: MatchingQuestion) => {
   }
 
   if (feature === null || feature === undefined) return question;
-
-  const hiderPoint = turf.point([$hiderMode.longitude, $hiderMode.latitude]);
 
   question.same = turf.booleanPointInPolygon(hiderPoint, feature) ? !start : start;
 

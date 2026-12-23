@@ -10,6 +10,8 @@ import {
 } from "clipper2-ts";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { withoutSharedEdges } from "./sharedEdges";
+
 type Region = Feature<Polygon | MultiPolygon>;
 type RegionInput = Region | Polygon | MultiPolygon;
 type Box = [number, number, number, number];
@@ -28,23 +30,17 @@ interface TreeNode<P> {
   child(index: number): TreeNode<P>;
 }
 
-export function treeToPolygons<P extends { x: number; y: number }>(
-  tree: TreeNode<P>,
-  ring: (path: P[]) => Position[],
-): Position[][][] {
-  const polygons: Position[][][] = [];
-  const closed = (path: P[], outer: boolean) => {
-    const positions = ring(path);
-    if (signedArea(path) > 0 !== outer) positions.reverse();
-    positions.push([...positions[0]]);
-    return positions;
-  };
+/** Each outer ring of a clipped tree with its holes: outers run anticlockwise, holes clockwise. */
+export function treeToPolygons<P extends { x: number; y: number }>(tree: TreeNode<P>): P[][][] {
+  const polygons: P[][][] = [];
+  const turned = (path: P[], outer: boolean) =>
+    signedArea(path) > 0 === outer ? path : [...path].reverse();
   const addOuter = (node: TreeNode<P>) => {
     if (!node.poly || node.poly.length < 3) return;
-    const polygon = [closed(node.poly, true)];
+    const polygon = [turned(node.poly, true)];
     for (let i = 0; i < node.count; i++) {
       const hole = node.child(i);
-      if (hole.poly && hole.poly.length >= 3) polygon.push(closed(hole.poly, false));
+      if (hole.poly && hole.poly.length >= 3) polygon.push(turned(hole.poly, false));
       for (let j = 0; j < hole.count; j++) addOuter(hole.child(j));
     }
     polygons.push(polygon);
@@ -186,7 +182,15 @@ function run(clipType: ClipType, subject: Paths64, clip: Paths64 | null): Region
   if (!subject.length) return null;
   const tree = new PolyTree64();
   booleanOpWithPolyTree(clipType, subject, clip, tree, FillRule.NonZero);
-  return toFeature(treeToPolygons(tree, (path) => path.map(({ x, y }) => [x / SCALE, y / SCALE])));
+  return toFeature(
+    treeToPolygons(tree).map((rings) =>
+      rings.map((path) => {
+        const ring: Position[] = path.map(({ x, y }) => [x / SCALE, y / SCALE]);
+        ring.push([...ring[0]]);
+        return ring;
+      }),
+    ),
+  );
 }
 
 function intersectBoxes(a: Box, b: Box): Box | null {
@@ -270,7 +274,7 @@ export function polygonUnion(regions: readonly RegionInput[]): Region | null {
   for (const region of regions) {
     for (const rings of polygonsOf(region)) ringsToPaths(rings, false, paths);
   }
-  return run(ClipType.Union, paths, null);
+  return run(ClipType.Union, paths.length > 1 ? withoutSharedEdges(paths) : paths, null);
 }
 
 export function clipDrawnZones(base: Region, zones: Region[], within: boolean): Region | null {

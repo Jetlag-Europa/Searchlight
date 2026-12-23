@@ -1,10 +1,11 @@
 import type { Evaluator } from "@searchlight/shared";
 import * as turf from "@turf/turf";
-import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon } from "geojson";
+import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon, Position } from "geojson";
 
 import { arcBuffer, arcBufferToPoint, arcDistanceToPoint } from "@/maps/geo-utils";
 import { bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
 
 import {
   borderNetwork,
@@ -154,7 +155,7 @@ export async function measureToTargets(
     if (geometry.type === "Point") {
       distance = turf.distance(point, geometry);
     } else if (geometry.type === "LineString") {
-      distance = turf.pointToLineDistance(point, geometry);
+      distance = lineDistanceKm([lng, lat], geometry.coordinates, nearest);
     } else if (geometry.type === "Polygon") {
       // A drawn custom measure can hold areas, measured from their
       // edge and 0 inside, as the map's buffers measure them.
@@ -163,7 +164,9 @@ export async function measureToTargets(
         : Math.min(
             ...turf
               .flatten(turf.polygonToLine(geometry))
-              .features.map((line) => turf.pointToLineDistance(point, line)),
+              .features.map((line) =>
+                lineDistanceKm([lng, lat], line.geometry.coordinates as Position[]),
+              ),
           );
     } else {
       return;

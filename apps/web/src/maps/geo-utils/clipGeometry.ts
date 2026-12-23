@@ -1,5 +1,5 @@
 import * as turf from "@turf/turf";
-import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import {
   clipDrawnZones,
@@ -8,6 +8,7 @@ import {
   polygonIntersectAndMask,
   polygonUnion,
 } from "./polygonOps";
+import { geoSpatialVoronoiSafe } from "./voronoi";
 
 type Region = Feature<Polygon | MultiPolygon>;
 
@@ -35,6 +36,30 @@ export interface BoundaryTargetRequest {
   regions: Region[];
   candidates: number[];
   buffers: Region[];
+}
+
+export interface SiteCellsRequest {
+  kind: "siteCells";
+  sites: Feature<Point>[];
+  /** Where the cells are drawn finely; see geoSpatialVoronoiSafe. */
+  domain: BBox;
+  /** Keeps only each cell's part of this region. */
+  within?: Region;
+}
+
+/** The places nearest one of the sites. */
+export interface SiteCell {
+  site: number;
+  region: Region;
+}
+
+/** Divides the world, or a region, between sites; repeated sites have no cell of their own. */
+export function calculateSiteCells({ sites, domain, within }: SiteCellsRequest): SiteCell[] {
+  const points = sites.map(({ geometry }, site) => turf.feature(geometry, { site }));
+  return geoSpatialVoronoiSafe(turf.featureCollection(points), domain).features.flatMap((cell) => {
+    const region = within ? polygonIntersect([cell, within]) : turf.feature(cell.geometry);
+    return region ? [{ site: cell.properties!.site.properties.site, region }] : [];
+  });
 }
 
 export function calculateBoundaryTarget({

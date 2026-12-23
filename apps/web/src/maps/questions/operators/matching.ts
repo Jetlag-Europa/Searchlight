@@ -3,8 +3,9 @@ import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import { compiledGameAtom } from "@/game-definition/store";
-import { cellOfSite, geoSpatialVoronoiSafe, safeUnion } from "@/maps/geo-utils";
+import { cellOfSite, siteCells } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
 
 import {
   cachedGeometry,
@@ -101,7 +102,7 @@ async function nearestLineRegion(
   domainBbox: BBox,
 ): Promise<Region | undefined> {
   const domainKey = domainBbox.map((value) => value.toFixed(4)).join(",");
-  const cells = await cachedGeometry(
+  const regions = await cachedGeometry(
     source,
     `matching:line-voronoi:${domainKey}`,
     () =>
@@ -115,18 +116,7 @@ async function nearestLineRegion(
       }),
     true,
   );
-  const region = await cachedGeometry(
-    source,
-    `matching:line:${featureOrdinal}:${domainKey}`,
-    async () =>
-      cells[featureOrdinal]?.length
-        ? requestGeometry({
-            kind: "union",
-            regions: cells[featureOrdinal],
-          })
-        : null,
-    true,
-  );
+  const region = regions[featureOrdinal];
   if (!region) return undefined;
   if (turf.booleanPointInPolygon(seekerPoint, region)) return region;
   const [lng, lat] = seekerPoint.geometry.coordinates;
@@ -139,7 +129,7 @@ async function nearestLineRegion(
       let own = Infinity;
       let other = Infinity;
       for (const part of source.lines) {
-        const distance = turf.pointToLineDistance(seekerPoint, part.line, { units: "kilometers" });
+        const distance = lineDistanceKm([lng, lat], part.line.geometry.coordinates);
         if (part.featureOrdinal === featureOrdinal) {
           own = Math.min(own, distance);
         } else {
@@ -196,10 +186,10 @@ export async function determineMatchingGeometry(
       const nearest = turf.nearestPoint(seekerPoint, turf.featureCollection(source.points));
       const domainBbox = resolvePlayAreaBbox(mapGeoData, [...source.points, seekerPoint]);
       const domainKey = `${domainBbox[0].toFixed(4)},${domainBbox[1].toFixed(4)},${domainBbox[2].toFixed(4)},${domainBbox[3].toFixed(4)}`;
-      const voronoi = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () =>
-        geoSpatialVoronoiSafe(turf.featureCollection(source.points), domainBbox),
+      const cells = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () =>
+        siteCells(source.points, domainBbox),
       );
-      const region = cellOfSite(voronoi.features, nearest.geometry.coordinates);
+      const region = cellOfSite(cells, nearest.geometry.coordinates);
       return region ? { region, sameInside: true } : undefined;
     }
 
@@ -210,7 +200,11 @@ export async function determineMatchingGeometry(
       const region = await cachedGeometry(
         source,
         "matching:region-union",
-        () => safeUnion(turf.featureCollection(source.regions)),
+        async () => {
+          const union = await requestGeometry({ kind: "union", regions: source.regions });
+          if (!union) throw new Error("The regions merged to nothing");
+          return union;
+        },
         true,
       );
       // Outside every region is itself a matching category. Previously neither

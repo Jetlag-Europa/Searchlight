@@ -1,6 +1,7 @@
 import { offlineUserId, STORED_USER_KEY, verifiedUserId } from "@/lib/activeSession";
 import { HANDOVER_MS } from "@/lib/calculating";
 import { readStorage } from "@/lib/safeStorage";
+import { pack, unpack } from "@/maps/geo-utils/packGeometry";
 
 const DB_NAME = "searchlight-map-results";
 const VALUES = "values";
@@ -105,7 +106,7 @@ export async function readResults(
       const value = tx.objectStore(VALUES).get(key);
       value.onsuccess = () => {
         if (meta.result?.owner === keeper.owner && value.result !== undefined) {
-          found.set(key, value.result);
+          found.set(key, unpack(value.result));
         }
       };
     }
@@ -160,9 +161,11 @@ async function write(): Promise<void> {
     const now = Date.now();
     let wroteAny = false;
     for (const [key, { keeper, value }] of writes) {
-      const size = sizeOf(value);
-      if (!holds(keeper) || size > MAX_STORED_BYTES / 4) continue;
-      values.put(value, key);
+      if (!holds(keeper)) continue;
+      const packed = pack(value);
+      const size = sizeOf(packed.shape) + packed.xy.byteLength + packed.sizes.byteLength;
+      if (size > MAX_STORED_BYTES / 4) continue;
+      values.put(packed, key);
       meta.put({ owner: keeper.owner, used: now, size }, key);
       wroteAny = true;
     }

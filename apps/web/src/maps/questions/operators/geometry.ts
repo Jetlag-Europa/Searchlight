@@ -11,6 +11,8 @@ import type {
   Position,
 } from "geojson";
 
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
+
 export type Region = Feature<Polygon | MultiPolygon>;
 
 export interface GeometrySource {
@@ -202,30 +204,42 @@ export function regionLines(region: Region): FeatureCollection<LineString> {
  * border two neighbours share is buffered once instead of twice.
  */
 export function borderNetwork(regions: Region[]): Feature<MultiLineString> {
-  const key = (a: Position, b: Position) => {
-    const p = `${a[0]},${a[1]}`;
-    const q = `${b[0]},${b[1]}`;
-    return p < q ? `${p} ${q}` : `${q} ${p}`;
+  // Points by longitude, then latitude: far quicker than by a key with both.
+  const ids = new Map<number, Map<number, number>>();
+  let points = 0;
+  const idOf = ([lng, lat]: Position) => {
+    let column = ids.get(lng);
+    if (!column) ids.set(lng, (column = new Map()));
+    let id = column.get(lat);
+    if (id === undefined) column.set(lat, (id = points++));
+    return id;
   };
-  const seen = new Set<string>();
+  let most = 0;
+  const rings = regions.flatMap((region) =>
+    regionLines(region).features.map(({ geometry }) => {
+      most += geometry.coordinates.length;
+      return geometry.coordinates;
+    }),
+  );
+  const seen = new Set<number>();
   const paths: Position[][] = [];
-  for (const region of regions) {
-    for (const line of regionLines(region).features) {
-      const ring = line.geometry.coordinates;
-      let path: Position[] = [];
-      for (let i = 0; i + 1 < ring.length; i++) {
-        const edge = key(ring[i], ring[i + 1]);
-        if (seen.has(edge)) {
-          if (path.length > 1) paths.push(path);
-          path = [];
-          continue;
-        }
-        seen.add(edge);
-        if (!path.length) path.push(ring[i]);
-        path.push(ring[i + 1]);
+  for (const ring of rings) {
+    let path: Position[] = [];
+    let from = idOf(ring[0]);
+    for (let i = 0; i + 1 < ring.length; i++) {
+      const to = idOf(ring[i + 1]);
+      const edge = from < to ? from * most + to : to * most + from;
+      from = to;
+      if (seen.has(edge)) {
+        if (path.length > 1) paths.push(path);
+        path = [];
+        continue;
       }
-      if (path.length > 1) paths.push(path);
+      seen.add(edge);
+      if (!path.length) path.push(ring[i]);
+      path.push(ring[i + 1]);
     }
+    if (path.length > 1) paths.push(path);
   }
   return turf.multiLineString(paths);
 }
@@ -241,9 +255,11 @@ export function nearestLine(
   let nearest: Feature | undefined;
   let distance = Infinity;
   for (const { source, line } of lines) {
-    const candidate = turf.pointToLineDistance(point, line, {
-      units: "kilometers",
-    });
+    const candidate = lineDistanceKm(
+      point.geometry.coordinates,
+      line.geometry.coordinates,
+      distance,
+    );
     if (candidate < distance) {
       nearest = source;
       distance = candidate;

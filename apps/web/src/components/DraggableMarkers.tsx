@@ -74,7 +74,8 @@ const ColoredMarker = ({
   const $readOnly = useStore(sessionReadOnly);
   const hiderLocalLocations: LocalLocation[] | undefined = useMemo(
     () =>
-      $trainStations.length > 0
+      // Only the hider's marker lists them.
+      questionKey === -1 && $trainStations.length > 0
         ? $trainStations
             .map((s) => {
               const name = extractStationLabel(s.properties) as string;
@@ -83,7 +84,7 @@ const ColoredMarker = ({
             })
             .filter((loc) => loc.name)
         : undefined,
-    [$trainStations],
+    [$trainStations, questionKey],
   );
   const [open, setOpen] = useState(false);
 
