@@ -49,7 +49,6 @@ import {
   extractStationName,
   hidingZoneLayer,
   lngLatToText,
-  safeUnion,
   sameZones,
   survivingHidingZones,
   type ZoneDisplayStyle,
@@ -708,11 +707,13 @@ async function selectionProcess(
     [bbox[3], bbox[2]],
   ];
 
-  const mapData = turf.featureCollection([
-    safeUnion(turf.featureCollection([...$questionFinishedMapData.features, turf.mask(station)])),
-  ]);
+  const mapData = await requestGeometry({
+    kind: "union",
+    regions: [...$questionFinishedMapData.features, turf.mask(station)],
+  });
 
   if (!isCurrent()) return;
+  if (!mapData) throw new Error("The zone's surroundings merged to nothing");
   showGeoJSON(mapData);
   if (autoZoom.get()) {
     if (animateMapMovements.get()) {

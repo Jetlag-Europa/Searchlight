@@ -137,13 +137,18 @@ export const hiderifyMatching = async (question: MatchingQuestion) => {
   const $mapGeoJSON = mapGeoJSON.get();
   if ($mapGeoJSON === null) return question;
 
+  const hiderPoint = turf.point([$hiderMode.longitude, $hiderMode.latitude]);
   let feature = null;
 
   try {
     const adjusted = await adjustPerMatching(asked, $mapGeoJSON);
     // Nothing drawn yet: nothing to answer from.
     if (adjusted === $mapGeoJSON) return question;
-    feature = holedMask(adjusted!);
+    // Nothing left of the map: looked for outside it below.
+    if (!adjusted) throw new Error("Nothing left");
+    const inside = turf.booleanPointInPolygon(hiderPoint, adjusted, { ignoreBoundary: true });
+    question.same = inside ? start : !start;
+    return question;
   } catch {
     try {
       feature = await adjustPerMatching(asked, {
@@ -156,8 +161,6 @@ export const hiderifyMatching = async (question: MatchingQuestion) => {
   }
 
   if (feature === null || feature === undefined) return question;
-
-  const hiderPoint = turf.point([$hiderMode.longitude, $hiderMode.latitude]);
 
   question.same = turf.booleanPointInPolygon(hiderPoint, feature) ? !start : start;
 

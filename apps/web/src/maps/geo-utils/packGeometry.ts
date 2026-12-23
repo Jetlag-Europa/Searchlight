@@ -14,40 +14,41 @@ export interface Packed {
 
 const POSITIONS = "\0positions";
 
-const isPositions = (value: unknown[]): value is Position[] =>
-  value.length > 0 &&
-  value.every(
-    (position) =>
-      Array.isArray(position) &&
-      position.length === 2 &&
-      typeof position[0] === "number" &&
-      typeof position[1] === "number",
-  );
-
 export function pack(value: unknown): Packed {
-  const lists: Position[][] = [];
-  const shapeOf = (part: unknown): unknown => {
-    if (Array.isArray(part)) {
-      if (!isPositions(part)) return part.map(shapeOf);
-      lists.push(part);
-      return POSITIONS;
+  const sizes: number[] = [];
+  let xy = new Float64Array(1024);
+  let at = 0;
+  /** Adds a list if it is all plain positions, and says whether it was. */
+  const addPositions = (list: unknown[]) => {
+    if (typeof (list[0] as unknown[] | null | undefined)?.[0] !== "number") return false;
+    if (at + 2 * list.length > xy.length) {
+      const larger = new Float64Array(2 * (at + 2 * list.length));
+      larger.set(xy.subarray(0, at));
+      xy = larger;
     }
+    let next = at;
+    for (let i = 0; i < list.length; i++) {
+      const position = list[i];
+      if (!Array.isArray(position) || position.length !== 2) return false;
+      const x: unknown = position[0];
+      const y: unknown = position[1];
+      if (typeof x !== "number" || typeof y !== "number") return false;
+      xy[next++] = x;
+      xy[next++] = y;
+    }
+    at = next;
+    sizes.push(list.length);
+    return true;
+  };
+  const shapeOf = (part: unknown): unknown => {
+    if (Array.isArray(part)) return addPositions(part) ? POSITIONS : part.map(shapeOf);
     if (part && typeof part === "object") {
       return Object.fromEntries(Object.entries(part).map(([key, item]) => [key, shapeOf(item)]));
     }
     return part;
   };
   const shape = shapeOf(value);
-  const sizes = Uint32Array.from(lists, (list) => list.length);
-  const xy = new Float64Array(2 * sizes.reduce((sum, size) => sum + size, 0));
-  let at = 0;
-  for (const list of lists) {
-    for (let i = 0; i < list.length; i++) {
-      xy[at++] = list[i][0];
-      xy[at++] = list[i][1];
-    }
-  }
-  return { shape, xy, sizes };
+  return { shape, xy: xy.slice(0, at), sizes: Uint32Array.from(sizes) };
 }
 
 export function unpack({ shape, xy, sizes }: Packed): unknown {
