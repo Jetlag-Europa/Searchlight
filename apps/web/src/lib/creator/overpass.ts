@@ -632,8 +632,9 @@ export function dedupePointItems(
   const latDelta = maxDistKm / 110.57 + 0.001;
   // The kept points by cell, as wide as they are high, so each item is only
   // compared with those around it.
-  const cells = new Map<string, { item: CreatorPointItem; norm: string }[]>();
+  const cells = new Map<number, { item: CreatorPointItem; norm: string }[]>();
   const cellOf = (degrees: number) => Math.floor(degrees / latDelta);
+  const cellKey = (x: number, y: number) => x * 1e6 + y;
 
   for (const item of items) {
     const norm = normalizeMatchName(item.name);
@@ -657,12 +658,14 @@ export function dedupePointItems(
       );
     };
     let duplicate = false;
-    // One cell further than the reach, so rounding never leaves a point out.
-    const lastX = cellOf(item.lng + lngDelta) + 1;
-    const lastY = cellOf(item.lat + latDelta) + 1;
-    for (let x = cellOf(item.lng - lngDelta) - 1; x <= lastX && !duplicate; x++) {
-      for (let y = cellOf(item.lat - latDelta) - 1; y <= lastY && !duplicate; y++) {
-        duplicate = cells.get(`${x},${y}`)?.some(isDuplicateOf) ?? false;
+    // Slightly further than the deltas, so rounding never leaves a point out.
+    const reachX = lngDelta * 1.0001;
+    const reachY = latDelta * 1.0001;
+    const lastX = cellOf(item.lng + reachX);
+    const lastY = cellOf(item.lat + reachY);
+    for (let x = cellOf(item.lng - reachX); x <= lastX && !duplicate; x++) {
+      for (let y = cellOf(item.lat - reachY); y <= lastY && !duplicate; y++) {
+        duplicate = cells.get(cellKey(x, y))?.some(isDuplicateOf) ?? false;
       }
     }
 
@@ -671,7 +674,7 @@ export function dedupePointItems(
       continue;
     }
     kept.push(item);
-    const key = `${cellOf(item.lng)},${cellOf(item.lat)}`;
+    const key = cellKey(cellOf(item.lng), cellOf(item.lat));
     const cell = cells.get(key);
     if (cell) cell.push({ item, norm });
     else cells.set(key, [{ item, norm }]);
@@ -804,7 +807,7 @@ export function thinStationsBySpacing(
   const isProtected = (s: CreatorPointItem) =>
     Boolean(s.custom) || (busOnly && (s.modePriority ?? 0) !== 1);
 
-  const ordered = stations.map((s, index) => ({ s, index }));
+  const ordered = stations.map((s, index) => ({ s, index, allCaps: isAllCapsName(s.name) }));
   ordered.sort((a, b) => {
     const protDiff = Number(isProtected(b.s)) - Number(isProtected(a.s));
     if (protDiff !== 0) return protDiff;
@@ -812,7 +815,7 @@ export function thinStationsBySpacing(
     if (modeDiff !== 0) return modeDiff;
     const impDiff = (b.s.importance ?? 0) - (a.s.importance ?? 0);
     if (impDiff !== 0) return impDiff;
-    const capsDiff = Number(isAllCapsName(a.s.name)) - Number(isAllCapsName(b.s.name));
+    const capsDiff = Number(a.allCaps) - Number(b.allCaps);
     if (capsDiff !== 0) return capsDiff;
     return a.s.name.localeCompare(b.s.name) || a.s.uid.localeCompare(b.s.uid);
   });
@@ -1004,10 +1007,11 @@ export async function fetchStationsFromTransitous({
   // Prefer mixed-case names and higher GTFS importance when deduplicating
   // international hubs that appear across multiple national feeds (e.g.
   // "Zürich HB" from SBB vs "ZUERICH HB" from Trenitalia).
+  const allCaps = new Map(inside.map((stop) => [stop, isAllCapsName(stop.name)]));
   inside.sort((a, b) => {
     const impDiff = Math.round((b.importance - a.importance) * 1000);
     if (impDiff !== 0) return impDiff;
-    const capsDiff = Number(isAllCapsName(a.name)) - Number(isAllCapsName(b.name));
+    const capsDiff = Number(allCaps.get(a)) - Number(allCaps.get(b));
     if (capsDiff !== 0) return capsDiff;
     return a.name.localeCompare(b.name);
   });

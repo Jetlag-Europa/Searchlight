@@ -7,7 +7,11 @@ import {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
-import { countGeometryVertices, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
+import {
+  countGeometryVertices,
+  type CreatorGeoFeatureItem,
+  hasKinks,
+} from "@/lib/creator/osmGeometry";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
 import { unionAreas } from "@/maps/geo-utils/gridOverlay";
 
@@ -76,6 +80,7 @@ const NAMED_XML_ENTITIES: Record<string, string> = {
  * My Maps KML `<![CDATA[...]]>` blocks).
  */
 export function decodeImportedText(raw: string): string {
+  if (!raw.includes("&") && !raw.includes("<![CDATA[")) return raw.trim();
   let text = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
   for (let pass = 0; pass < 3; pass++) {
     const next = text.replace(
@@ -795,9 +800,7 @@ function isValidPlayAreaPolygon(
       const f = turf.polygon(poly);
       // Skip O(n^2) segment-pair kinks scan on huge rings (>2k vertices) to avoid UI freezes.
       const ringVerts = poly.reduce((s, r) => s + r.length, 0);
-      if (ringVerts <= 2000 && turf.kinks(f).features.length > 0) {
-        return false;
-      }
+      if (ringVerts <= 2000 && hasKinks(poly)) return false;
       if (turf.area(f) < 1) return false;
     } catch {
       return false;
