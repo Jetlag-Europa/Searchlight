@@ -1124,12 +1124,20 @@ export function buildBatchedPoiOverpassQuery(
   return `[out:json][timeout:120];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
 }
 
+const lastMasks = new WeakMap<
+  PlayAreaFeatureCollection,
+  { bufferKm: number; mask: PlayAreaFeatureCollection }
+>();
+
 function buildBufferedMask(
   playArea: PlayAreaFeatureCollection,
   bufferKm: number,
 ): PlayAreaFeatureCollection {
   if (bufferKm <= 0) return playArea;
-  return {
+  // Refreshing a layer asks for the same mask again.
+  const last = lastMasks.get(playArea);
+  if (last?.bufferKm === bufferKm) return last.mask;
+  const mask: PlayAreaFeatureCollection = {
     type: "FeatureCollection",
     features: playArea.features.flatMap((f) => {
       try {
@@ -1146,6 +1154,8 @@ function buildBufferedMask(
       return [f];
     }),
   };
+  lastMasks.set(playArea, { bufferKm, mask });
+  return mask;
 }
 
 function boundsFromMask(mask: PlayAreaFeatureCollection): Bounds {
