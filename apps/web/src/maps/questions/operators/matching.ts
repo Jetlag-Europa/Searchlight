@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import { compiledGameAtom } from "@/game-definition/store";
-import { cellOfSite, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
+import { cellOfSite, siteCells } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
 
@@ -186,10 +186,10 @@ export async function determineMatchingGeometry(
       const nearest = turf.nearestPoint(seekerPoint, turf.featureCollection(source.points));
       const domainBbox = resolvePlayAreaBbox(mapGeoData, [...source.points, seekerPoint]);
       const domainKey = `${domainBbox[0].toFixed(4)},${domainBbox[1].toFixed(4)},${domainBbox[2].toFixed(4)},${domainBbox[3].toFixed(4)}`;
-      const voronoi = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () =>
-        geoSpatialVoronoiSafe(turf.featureCollection(source.points), domainBbox),
+      const cells = await cachedGeometry(source, `matching:point-voronoi:${domainKey}`, () =>
+        siteCells(source.points, domainBbox),
       );
-      const region = cellOfSite(voronoi.features, nearest.geometry.coordinates);
+      const region = cellOfSite(cells, nearest.geometry.coordinates);
       return region ? { region, sameInside: true } : undefined;
     }
 

@@ -8,7 +8,7 @@ import {
   cellOfSite,
   geoSpatialVoronoiSafe,
   modifyMapData,
-  requestGeometry,
+  siteCells,
 } from "@/maps/geo-utils";
 import type { TentacleQuestion } from "@/maps/schema";
 
@@ -106,8 +106,7 @@ async function cellsInCircle(question: TentacleQuestion, places: Feature<Point>[
     question.radius,
     question.unit,
   );
-  const cells = await requestGeometry({ kind: "siteCells", sites: places, within: circle });
-  return cells.map(({ site, region }) => turf.feature(region.geometry, { site: places[site] }));
+  return siteCells(places, turf.bbox(circle), circle);
 }
 
 export const adjustPerTentacle = async (question: TentacleQuestion, mapData: any) => {

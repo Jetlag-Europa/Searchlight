@@ -2,7 +2,7 @@ import type { Evaluator } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
-import { arcBuffer, cellOfSite } from "@/maps/geo-utils";
+import { arcBuffer, cellOfSite, siteCells } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
 import { cachedGeometry, geometrySource, type Region } from "./geometry";
@@ -99,10 +99,7 @@ export async function determineTentacleGeometry({
         points,
         cells: turf.featureCollection<Polygon | MultiPolygon>([]),
       };
-    const divided = await requestGeometry({ kind: "siteCells", sites: points, within: circle });
-    const cells = divided.map(({ site, region }) =>
-      turf.feature(region.geometry, { site: points[site] }),
-    );
+    const cells = await siteCells(points, turf.bbox(circle), circle);
     return { circle, points, cells: turf.featureCollection(cells) };
   };
   if (!source) return build();

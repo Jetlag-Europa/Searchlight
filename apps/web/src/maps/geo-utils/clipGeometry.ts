@@ -41,21 +41,23 @@ export interface BoundaryTargetRequest {
 export interface SiteCellsRequest {
   kind: "siteCells";
   sites: Feature<Point>[];
-  within: Region;
+  /** Where the cells are drawn finely; see geoSpatialVoronoiSafe. */
+  domain: BBox;
+  /** Keeps only each cell's part of this region. */
+  within?: Region;
 }
 
-/** The part of a region nearest one of the sites. */
+/** The places nearest one of the sites. */
 export interface SiteCell {
   site: number;
   region: Region;
 }
 
-/** Divides a region between the sites in it; repeated sites have no cell of their own. */
-export function calculateSiteCells({ sites, within }: SiteCellsRequest): SiteCell[] {
+/** Divides the world, or a region, between sites; repeated sites have no cell of their own. */
+export function calculateSiteCells({ sites, domain, within }: SiteCellsRequest): SiteCell[] {
   const points = sites.map(({ geometry }, site) => turf.feature(geometry, { site }));
-  const cells = geoSpatialVoronoiSafe(turf.featureCollection(points), turf.bbox(within));
-  return cells.features.flatMap((cell) => {
-    const region = polygonIntersect([cell, within]);
+  return geoSpatialVoronoiSafe(turf.featureCollection(points), domain).features.flatMap((cell) => {
+    const region = within ? polygonIntersect([cell, within]) : turf.feature(cell.geometry);
     return region ? [{ site: cell.properties!.site.properties.site, region }] : [];
   });
 }
