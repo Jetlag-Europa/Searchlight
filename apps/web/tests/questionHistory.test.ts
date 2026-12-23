@@ -8,8 +8,8 @@ import { setQuestionDecisionsPossible } from "@/lib/questionConflicts";
 import {
   appendOlderPage,
   fetchQuestionHistory,
-  formatHistoryTime,
   historyOf,
+  historyTimeFormatter,
   loadedHistory,
   loadNewerHistory,
   loadNewestHistory,
@@ -503,8 +503,11 @@ describe("restoring from the history", () => {
   });
 
   it("shows only the time today, and the day before it otherwise", () => {
-    const now = new Date(2026, 10, 2, 18, 0);
-    expect(formatHistoryTime(new Date(2026, 10, 2, 14, 5).toISOString(), now).day).toBeNull();
-    expect(formatHistoryTime(new Date(2026, 10, 1, 14, 5).toISOString(), now).day).not.toBeNull();
+    const format = historyTimeFormatter(new Date(2026, 10, 2, 18, 0));
+    expect(format(new Date(2026, 10, 2, 14, 5).toISOString()).day).toBeNull();
+    const yesterday = new Date(2026, 10, 1, 14, 5);
+    const { day, full } = format(yesterday.toISOString());
+    expect(day).not.toBeNull();
+    expect(full).toBe(yesterday.toLocaleString());
   });
 });
