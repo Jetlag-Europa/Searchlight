@@ -61,13 +61,14 @@ const preloadImports = {
           for (const imported of importsOf.get(script) ?? []) scripts.add(imported);
         }
         const names = [...scripts].map((script) => script.slice("_astro/".length, -".js".length));
-        // A script here runs once the page's stylesheet is in: named in the
-        // <head>, the scripts would share the connection with it, and the page
-        // would show nothing until most of them had loaded.
-        const preload = `<script>for (const name of "${names.join(" ")}".split(" ")) document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href: "/_astro/" + name + ".js" }));</script>`;
+        // At the first frame, once the page's stylesheet is in: sooner, the
+        // scripts would share the connection with it, and the page would show
+        // nothing until most of them had loaded. Before that stylesheet's link,
+        // which scripts after it wait for. The service worker has them at hand.
+        const preload = `<script>if (!navigator.serviceWorker?.controller) requestAnimationFrame(() => { for (const name of "${names.join(" ")}".split(" ")) document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href: "/_astro/" + name + ".js" })); });</script>`;
         await writeFile(
           file,
-          html.replace("</body>", () => `${preload}</body>`),
+          html.replace('<link rel="stylesheet" href="/_astro/', (link) => preload + link),
         );
       }
     },
