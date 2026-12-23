@@ -408,6 +408,30 @@ describe("gap fill", () => {
     expect(strokeIds()).toEqual(["gap", "live"]);
   });
 
+  test("a long one shows its last question list only, whether or not all of it arrives", async () => {
+    const pages: Record<string, unknown> = {
+      "after=0&limit=50": {
+        events: [listEvent("a", [q(1)], 1), drawn("s", 2), listEvent("b", [q(1), q(2)], 3)],
+        nextAfter: 3,
+      },
+      "after=3&limit=250": { events: [listEvent("c", [theirs], 4)], nextAfter: 4 },
+    };
+    mockFetch.mockImplementation(async (url: string) => {
+      const page = pages[url.split("?")[1]];
+      return page ? Response.json(page) : status(503);
+    });
+    keep();
+    const shown: unknown[] = [];
+    const stop = questions.listen((list) => shown.push(list.map((question) => question.key)));
+    startSSE(SID);
+    es().open();
+    await vi.waitFor(() => expect(syncStatus.get()).toBe("offline"));
+    stop();
+    expect(shown).toEqual([[2]]);
+    expect(strokeIds()).toEqual(["s"]);
+    expect(getCachedSession(SID)).toMatchObject({ lastSequence: 4, questions: [theirs] });
+  });
+
   test("a gap fill for A ending after a switch to B doesn't touch B", async () => {
     for (const sid of ["session-a", "session-b"]) setCachedSession(snapshot(sid));
     const late = Promise.withResolvers<void>();

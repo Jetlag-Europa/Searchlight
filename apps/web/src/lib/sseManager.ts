@@ -32,7 +32,7 @@ import {
   resetPlanningModeSaveSuppression,
   suppressPlanningModeSave,
 } from "@/lib/planningModeSaveSuppress";
-import { reconcileQuestionConflicts } from "@/lib/questionConflicts";
+import { hasHeldConflicts, reconcileQuestionConflicts } from "@/lib/questionConflicts";
 import { keepSameQuestions, sameQuestionList } from "@/lib/questionMerge";
 import { suppressQuestionSave } from "@/lib/questionSaveSuppress";
 import {
@@ -65,6 +65,12 @@ let replayRetry: NodeJS.Timeout | undefined;
 let reconnectTimer: NodeJS.Timeout | undefined;
 let onSessionUnavailable: ((status: number) => void) | undefined;
 const MAX_BUFFERED_EVENTS = 500;
+// How many events to ask for at a time: a few first, then as many as the API
+// gives, unless they are large (drawn zones can take a megabyte per event).
+const FIRST_PAGE = 50;
+const NEXT_PAGES = 250;
+// Pages up to this size together are shown at once, not one after the other.
+const SMALL_PAGES_CHARS = 500_000;
 
 // Failed replays and closed streams retry with a doubling, capped delay
 // (RETRY_MIN_MS, RETRY_MAX_MS).
@@ -224,7 +230,36 @@ onQuestionsSaved(({ sessionId, sequence }) => {
   void runCatchUp();
 });
 
-function handleServerEvent(event: EventRecord, targetSessionId: string, persist = true): void {
+/** Apply events read from the server, and keep the result once. */
+function applyReplayed(sessionId: string, events: EventRecord[]): void {
+  const lastList = lastListAlone(sessionId, events);
+  for (const event of events) {
+    handleServerEvent(event, sessionId, { persist: false, lastList });
+  }
+  persistSessionCache();
+}
+
+/**
+ * The sequence of the last question list in `events`, if the ones before it
+ * can be passed over: each list replaces the one before, so they matter only
+ * to an edit of ours or a question held for a decision.
+ */
+function lastListAlone(sessionId: string, events: EventRecord[]): number | undefined {
+  if (
+    hasScheduledQuestionSave(sessionId) ||
+    getPendingEvents(sessionId).some((event) => event.type === "questions.replace") ||
+    hasHeldConflicts(sessionId)
+  ) {
+    return undefined;
+  }
+  return events.findLast((event) => event.type === "questions.replace")?.sequence;
+}
+
+function handleServerEvent(
+  event: EventRecord,
+  targetSessionId: string,
+  { persist = true, lastList = 0 } = {},
+): void {
   if (!currentSessionId || currentSessionId !== targetSessionId) {
     console.info(
       "[searchlight:sse] discarding event for mismatched session:",
@@ -307,6 +342,7 @@ function handleServerEvent(event: EventRecord, targetSessionId: string, persist 
       `(${before} → ${after} strokes)`,
     );
   } else if (event.type === "questions.replace") {
+    if (eventSeq < lastList) return;
     const unsynced = getPendingEvents(targetSessionId).filter(
       (e) => e.type === "questions.replace",
     );
@@ -484,18 +520,24 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
 
   let complete = false;
   let unavailableStatus: number | undefined;
+  let events: EventRecord[] = [];
   try {
     let after = lastAppliedSequence;
+    let limit = FIRST_PAGE;
+    let chars = 0;
     while (isCurrent()) {
-      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=50`;
+      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=${limit}`;
       const { res, data } = await withTimeout(async (signal) => {
         const res = await fetch(url, { credentials: "include", signal });
+        const text = res.ok ? await res.text() : "";
         const data = res.ok
-          ? ((await res.json()) as {
+          ? (JSON.parse(text) as {
               events: EventRecord[];
               nextAfter: number | null;
             })
           : undefined;
+        limit = text.length < SMALL_PAGES_CHARS ? NEXT_PAGES : FIRST_PAGE;
+        chars += text.length;
         return { res, data };
       });
       if (!isCurrent()) return;
@@ -509,11 +551,13 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
         throw new Error(`Gap fill failed: ${res.status}`);
       }
       if (!Array.isArray(data.events)) throw new Error("Invalid event page");
-      for (const event of data.events) {
-        handleServerEvent(event, sessionId, false);
+      events.push(...data.events);
+      if (data.nextAfter === null || chars >= SMALL_PAGES_CHARS) {
+        const read = events;
+        events = [];
+        chars = 0;
+        applyReplayed(sessionId, read);
       }
-      // Persist once per page, not once per stroke in a long replay.
-      persistSessionCache();
       if (data.nextAfter === null) {
         complete = true;
         break;
@@ -531,6 +575,15 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
     if (isCurrent()) console.warn("[searchlight:sse] gap fill error:", error);
   }
   if (!isCurrent()) return;
+  if (events.length > 0) {
+    // What was read before a failure: the next try goes on from there.
+    try {
+      applyReplayed(sessionId, events);
+    } catch (error) {
+      console.warn("[searchlight:sse] gap fill error:", error);
+    }
+    if (!isCurrent()) return;
+  }
   if (unavailableStatus !== undefined) {
     sessionUnavailable(sessionId, unavailableStatus);
   } else if (complete) {
