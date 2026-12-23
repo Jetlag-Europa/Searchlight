@@ -38,17 +38,61 @@ export const STRICT_CODES = new Set([
 const HAIRLINE = 0.5;
 const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 
+const ringIndexes = new WeakMap();
+
+/**
+ * A ring's edges (by the index of their second position) filed under the
+ * horizontal bands they reach into, so a test at one point only looks at the
+ * edges beside it. The checks below test every zone and every corner against
+ * regions of thousands of vertices.
+ */
+function ringIndex(ring) {
+  let index = ringIndexes.get(ring);
+  if (index) return index;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const count = Math.max(1, Math.ceil(ring.length / 8));
+  const height = (maxY - minY) / count || 1;
+  const bandOf = (y) => Math.min(count - 1, Math.max(0, Math.floor((y - minY) / height)));
+  const bands = Array.from({ length: count }, () => []);
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = bandOf(ring[i][1]),
+      b = bandOf(ring[j][1]);
+    for (let band = Math.min(a, b); band <= Math.max(a, b); band++) bands[band].push(i);
+  }
+  index = { minX, maxX, minY, maxY, bandOf, bands };
+  ringIndexes.set(ring, index);
+  return index;
+}
+
+/** Whether a point is inside one ring. */
+function inRing(pt, ring) {
+  const { minX, maxX, minY, maxY, bandOf, bands } = ringIndex(ring);
+  const [x, y] = pt;
+  if (!(y >= minY && y <= maxY)) return false;
+  // Well clear of rounding in where an edge crosses.
+  if (x < minX - 1e-6 || x > maxX + 1e-6) return false;
+  let inside = false;
+  for (const i of bands[bandOf(y)]) {
+    const [xi, yi] = ring[i],
+      [xj, yj] = ring[i ? i - 1 : ring.length - 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 /** Whether a point is inside a polygon's rings (holes taken out). */
 function inRings(pt, polygon) {
   let inside = false;
-  for (const ring of polygon) {
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i],
-        [xj, yj] = ring[j];
-      if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi)
-        inside = !inside;
-    }
-  }
+  for (const ring of polygon) if (inRing(pt, ring)) inside = !inside;
   return inside;
 }
 
@@ -56,14 +100,23 @@ function inRings(pt, polygon) {
 function nearEdge(pt, rings, limit) {
   const k = Math.cos((pt[1] * Math.PI) / 180);
   const toXY = ([x, y]) => [(x - pt[0]) * k * METERS_PER_DEGREE, (y - pt[1]) * METERS_PER_DEGREE];
+  // Slightly more than `limit`, so rounding never leaves an edge out.
+  const reach = (limit * 1.01) / METERS_PER_DEGREE;
   for (const ring of rings) {
-    for (let i = 1; i < ring.length; i++) {
-      const [ax, ay] = toXY(ring[i - 1]),
-        [bx, by] = toXY(ring[i]);
-      const dx = bx - ax,
-        dy = by - ay;
-      const t = dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
-      if (Math.hypot(ax + t * dx, ay + t * dy) <= limit) return true;
+    const { minY, maxY, bandOf, bands } = ringIndex(ring);
+    if (pt[1] + reach < minY || pt[1] - reach > maxY) continue;
+    const last = bandOf(pt[1] + reach);
+    for (let band = bandOf(pt[1] - reach); band <= last; band++) {
+      for (const i of bands[band]) {
+        if (!i) continue;
+        const [ax, ay] = toXY(ring[i - 1]),
+          [bx, by] = toXY(ring[i]);
+        const dx = bx - ax,
+          dy = by - ay;
+        const t =
+          dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
+        if (Math.hypot(ax + t * dx, ay + t * dy) <= limit) return true;
+      }
     }
   }
   return false;
@@ -108,6 +161,16 @@ function interiorPoint(polygon) {
  * the other's border; interior points catch identical regions.
  */
 function cornersInsideOthers(feats) {
+  // One number per distinct corner: comparing positions as text is slow.
+  const columns = new Map();
+  let nextCorner = 0;
+  const cornerId = ([x, y]) => {
+    let column = columns.get(x);
+    if (!column) columns.set(x, (column = new Map()));
+    let id = column.get(y);
+    if (id === undefined) column.set(y, (id = nextCorner++));
+    return id;
+  };
   const regions = feats.map((f) => {
     const polygons =
       f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
@@ -119,37 +182,26 @@ function cornersInsideOthers(feats) {
       box[2] = Math.max(box[2], x);
       box[3] = Math.max(box[3], y);
     }
-    const corners = new Set(rings.flat().map(([x, y]) => `${x},${y}`));
-    return { name: f.properties?.name ?? "(unnamed)", polygons, rings, box, corners };
+    const ids = rings.map((ring) => ring.map(cornerId));
+    const corners = new Set(ids.flat());
+    return { name: f.properties?.name ?? "(unnamed)", polygons, rings, box, ids, corners };
   });
   let count = 0,
     example = null;
   regions.forEach((region, r) => {
-    // Each point with the corners it lies on or between, plus an interior point.
-    const points = [
-      ...region.rings.flatMap((ring) =>
-        ring.flatMap((pt, i) =>
-          i
-            ? [
-                {
-                  pt: [(ring[i - 1][0] + pt[0]) / 2, (ring[i - 1][1] + pt[1]) / 2],
-                  ends: [ring[i - 1], pt],
-                },
-                { pt, ends: [pt] },
-              ]
-            : [{ pt, ends: [pt] }],
-        ),
-      ),
-      ...region.polygons.flatMap((polygon) => {
-        const pt = interiorPoint(polygon);
-        return pt ? [{ pt, ends: [] }] : [];
-      }),
-    ];
-    for (const { pt, ends } of points) {
-      for (let o = 0; o < regions.length; o++) {
-        const other = regions[o];
+    const others = regions.filter(
+      (other, o) =>
+        o !== r &&
+        region.box[0] <= other.box[2] &&
+        region.box[2] >= other.box[0] &&
+        region.box[1] <= other.box[3] &&
+        region.box[3] >= other.box[1],
+    );
+    if (!others.length) return;
+    // `ends` are the corners a point lies on or between; none for an interior point.
+    const visit = (pt, ...ends) => {
+      for (const other of others) {
         if (
-          o === r ||
           pt[0] < other.box[0] ||
           pt[0] > other.box[2] ||
           pt[1] < other.box[1] ||
@@ -157,13 +209,27 @@ function cornersInsideOthers(feats) {
         )
           continue;
         // A corner, or an edge, the two regions share is on its border.
-        if (ends.length && ends.every(([x, y]) => other.corners.has(`${x},${y}`))) continue;
+        if (ends.length && ends.every((id) => other.corners.has(id))) continue;
         if (!other.polygons.some((polygon) => inRings(pt, polygon))) continue;
         if (nearEdge(pt, other.rings, HAIRLINE)) continue;
         count++;
         example ??= [region.name, other.name];
         break;
       }
+    };
+    region.rings.forEach((ring, k) => {
+      const ids = region.ids[k];
+      for (let i = 0; i < ring.length; i++) {
+        if (i) {
+          const [x, y] = ring[i - 1];
+          visit([(x + ring[i][0]) / 2, (y + ring[i][1]) / 2], ids[i - 1], ids[i]);
+        }
+        visit(ring[i], ids[i]);
+      }
+    });
+    for (const polygon of region.polygons) {
+      const pt = interiorPoint(polygon);
+      if (pt) visit(pt);
     }
   });
   return { count, example };
@@ -361,18 +427,20 @@ export function checkGame(def, { fileSize } = {}) {
     err("/radars", "boolean or non-empty array of positive numbers");
   }
 
-  function checkPosition(p, path) {
+  // `index` is the position's place in `path`, put together only for an error.
+  function checkPosition(p, parent, index) {
+    const path = () => (index === undefined ? parent : `${parent}/${index}`);
     if (
       !Array.isArray(p) ||
       p.length !== 2 ||
       typeof p[0] !== "number" ||
       typeof p[1] !== "number"
     ) {
-      err(path, "position must be exactly [lng, lat] (no altitude)");
+      err(path(), "position must be exactly [lng, lat] (no altitude)");
       return false;
     }
     if (Math.abs(p[0]) > 180 || Math.abs(p[1]) > 90) {
-      err(path, `[${p}] out of range; positions are [lng, lat]`);
+      err(path(), `[${p}] out of range; positions are [lng, lat]`);
       return false;
     }
     return true;
@@ -383,7 +451,7 @@ export function checkGame(def, { fileSize } = {}) {
     rings.forEach((r, i) => {
       if (!Array.isArray(r) || r.length < 4)
         return err(`${path}/${i}`, "ring needs at least 4 positions");
-      if (!r.every((p, j) => checkPosition(p, `${path}/${i}/${j}`))) return;
+      if (!r.every((p, j) => checkPosition(p, `${path}/${i}`, j))) return;
       const a = r[0],
         b = r[r.length - 1];
       if (a[0] !== b[0] || a[1] !== b[1])
@@ -393,7 +461,7 @@ export function checkGame(def, { fileSize } = {}) {
   function checkLine(coords, path) {
     if (!Array.isArray(coords) || coords.length < 2)
       return err(path, "line needs at least 2 positions");
-    coords.forEach((p, j) => checkPosition(p, `${path}/${j}`));
+    coords.forEach((p, j) => checkPosition(p, path, j));
   }
   function checkGeometry(g, allowed, path) {
     if (!isObj(g) || !allowed.includes(g.type)) {
@@ -601,16 +669,6 @@ export function checkGame(def, { fileSize } = {}) {
 
   // ── Quality (imports fine, plays badly) ────────────────────────────────────
 
-  function inRing(pt, ring) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i],
-        [xj, yj] = ring[j];
-      if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi)
-        inside = !inside;
-    }
-    return inside;
-  }
   const inPolygon = (pt, rings) =>
     inRing(pt, rings[0]) && !rings.slice(1).some((h) => inRing(pt, h));
   function contains(geom, pt) {
@@ -642,7 +700,7 @@ export function checkGame(def, { fileSize } = {}) {
   const swap = (c) => (typeof c?.[0] === "number" ? [c[1], c[0]] : c.map(swap));
   const tooPrecise = (c) =>
     typeof c?.[0] === "number"
-      ? c.some((n) => String(n).split(".")[1]?.length > 6)
+      ? c.some((n) => Math.round(n * 1e6) / 1e6 !== n && String(n).split(".")[1]?.length > 6)
       : Array.isArray(c) && c.some(tooPrecise);
   const pointOf = (f) => (f.geometry.type === "Point" ? f.geometry.coordinates : null);
   const escapedNames = (feats) =>

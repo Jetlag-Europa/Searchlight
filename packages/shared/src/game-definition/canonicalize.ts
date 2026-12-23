@@ -1,109 +1,126 @@
 import { type GameDefinition, resolveGameDefinitionId } from "./schema.js";
 
+const SHA256_START = new Int32Array(8);
+const SHA256_ROUNDS = new Int32Array(64);
+for (let candidate = 2, found = 0; found < 64; candidate++) {
+  let prime = true;
+  for (let i = 2; i * i <= candidate && prime; i++) prime = candidate % i !== 0;
+  if (!prime) continue;
+  if (found < 8) SHA256_START[found] = (candidate ** (1 / 2) * 2 ** 32) | 0;
+  SHA256_ROUNDS[found++] = (candidate ** (1 / 3) * 2 ** 32) | 0;
+}
+
 /**
  * Computes SHA-256 of a UTF-8 string without Node built-ins.
  */
 function sha256Utf8(str: string): string {
-  function rightRotate(value: number, amount: number) {
-    return (value >>> amount) | (value << (32 - amount));
-  }
+  const text = new TextEncoder().encode(str);
+  // The text, a 1 bit, and its length in bits at the end of the last block.
+  const bytes = new Uint8Array((((text.length + 8) >> 6) + 1) * 64);
+  bytes.set(text);
+  bytes[text.length] = 0x80;
+  const view = new DataView(bytes.buffer);
+  view.setUint32(bytes.length - 8, Math.floor((text.length * 8) / 2 ** 32));
+  view.setUint32(bytes.length - 4, (text.length * 8) >>> 0);
 
-  const mathPow = Math.pow;
-  const maxWord = mathPow(2, 32);
-  const bytes = new TextEncoder().encode(str);
-  const bitLength = bytes.length * 8;
-
-  const words: number[] = [];
-  for (let i = 0; i < bytes.length; i++) {
-    words[i >> 2] |= bytes[i] << ((3 - (i % 4)) * 8);
-  }
-
-  // Padding
-  words[bytes.length >> 2] |= 0x80 << ((3 - (bytes.length % 4)) * 8);
-
-  const totalWords = (((bytes.length + 8) >> 6) + 1) * 16;
-  while (words.length < totalWords) {
-    words.push(0);
-  }
-  words[totalWords - 2] = Math.floor(bitLength / maxWord);
-  words[totalWords - 1] = bitLength >>> 0;
-
-  // Constants & Initial hash values
-  const hash: number[] = [];
-  const k: number[] = [];
-  let primeCounter = 0;
-  const isComposite: Record<number, number> = {};
-  for (let candidate = 2; primeCounter < 64; candidate++) {
-    if (!isComposite[candidate]) {
-      for (let i = 0; i < 313; i += candidate) {
-        isComposite[i] = candidate;
-      }
-      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
-      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+  const hash = SHA256_START.slice();
+  const w = new Int32Array(64);
+  for (let block = 0; block < bytes.length; block += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getInt32(block + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
-  }
-
-  for (let j = 0; j < words.length; j += 16) {
-    const w = words.slice(j, j + 16);
-    const oldHash = [...hash];
-
+    let a = hash[0];
+    let b = hash[1];
+    let c = hash[2];
+    let d = hash[3];
+    let e = hash[4];
+    let f = hash[5];
+    let g = hash[6];
+    let h = hash[7];
     for (let i = 0; i < 64; i++) {
-      if (i >= 16) {
-        const w15 = w[i - 15];
-        const w2 = w[i - 2];
-        const s0 = rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3);
-        const s1 = rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10);
-        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
-      }
-
-      const s0 = rightRotate(hash[0], 2) ^ rightRotate(hash[0], 13) ^ rightRotate(hash[0], 22);
-      const maj = (hash[0] & hash[1]) ^ (hash[0] & hash[2]) ^ (hash[1] & hash[2]);
-      const t2 = (s0 + maj) | 0;
-      const s1 = rightRotate(hash[4], 6) ^ rightRotate(hash[4], 11) ^ rightRotate(hash[4], 25);
-      const ch = (hash[4] & hash[5]) ^ (~hash[4] & hash[6]);
-      const t1 = (hash[7] + s1 + ch + k[i] + w[i]) | 0;
-
-      hash[7] = hash[6];
-      hash[6] = hash[5];
-      hash[5] = hash[4];
-      hash[4] = (hash[3] + t1) | 0;
-      hash[3] = hash[2];
-      hash[2] = hash[1];
-      hash[1] = hash[0];
-      hash[0] = (t1 + t2) | 0;
+      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const t1 = (h + s1 + ((e & f) ^ (~e & g)) + SHA256_ROUNDS[i] + w[i]) | 0;
+      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const t2 = (s0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) | 0;
     }
-
-    for (let i = 0; i < 8; i++) {
-      hash[i] = (hash[i] + oldHash[i]) | 0;
-    }
+    hash[0] += a;
+    hash[1] += b;
+    hash[2] += c;
+    hash[3] += d;
+    hash[4] += e;
+    hash[5] += f;
+    hash[6] += g;
+    hash[7] += h;
   }
-
-  let result = "";
-  for (let i = 0; i < 8; i++) {
-    for (let j = 3; j >= 0; j--) {
-      const b = (hash[i] >>> (j * 8)) & 0xff;
-      result += b.toString(16).padStart(2, "0");
-    }
-  }
-  return result;
+  return Array.from(hash, (word) => (word >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
 /**
  * Normalizes defaults on game definition prior to hashing.
  */
 export function materializeCanonicalDefaults(definition: GameDefinition): GameDefinition {
-  const cloned: GameDefinition = JSON.parse(JSON.stringify(definition));
-  const id = resolveGameDefinitionId(cloned);
-  cloned.id = id;
-  cloned.revision = cloned.revision ?? 1;
-  cloned.size = cloned.size ?? "medium";
-  cloned.visibility = cloned.visibility ?? { kind: "server-members" };
+  return withCanonicalDefaults(JSON.parse(JSON.stringify(definition)));
+}
 
-  if (cloned.hidingZones && !cloned.hidingZones.unit) {
-    cloned.hidingZones.unit = "meters";
+function withCanonicalDefaults(definition: GameDefinition): GameDefinition {
+  const filled: GameDefinition = {
+    ...definition,
+    id: resolveGameDefinitionId(definition),
+    revision: definition.revision ?? 1,
+    size: definition.size ?? "medium",
+    visibility: definition.visibility ?? { kind: "server-members" },
+  };
+  if (filled.hidingZones && !filled.hidingZones.unit) {
+    filled.hidingZones = { ...filled.hidingZones, unit: "meters" };
   }
+  return filled;
+}
 
-  return cloned;
+/** Whether an array holds only finite numbers, however deeply nested, as positions do. */
+function isNumbers(values: unknown[]): boolean {
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (!(Array.isArray(value) ? isNumbers(value) : Number.isFinite(value))) return false;
+  }
+  return true;
+}
+
+/**
+ * `canonicalizeJson(JSON.parse(JSON.stringify(value)))` without the copies of
+ * the value. Coordinates, nearly all of a game, are left to `JSON.stringify`.
+ */
+function canonicalText(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return JSON.stringify(value);
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+    return canonicalizeJson(JSON.parse(JSON.stringify(value)));
+  }
+  if (Array.isArray(value)) {
+    return isNumbers(value)
+      ? JSON.stringify(value)
+      : `[${value.map((item) => canonicalText(item) ?? "null").join(",")}]`;
+  }
+  // As an object again: JSON writes keys like "10" by number, before the rest.
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(value).sort()) sorted[key] = true;
+  const members: string[] = [];
+  for (const key of Object.keys(sorted)) {
+    const text = canonicalText((value as Record<string, unknown>)[key]);
+    if (text !== undefined) members.push(`${JSON.stringify(key)}:${text}`);
+  }
+  return `{${members.join(",")}}`;
 }
 
 /**
@@ -151,7 +168,5 @@ export function canonicalizePrettyJson(value: unknown): string {
 }
 
 export function computeGameDefinitionChecksum(definition: GameDefinition): string {
-  const materialized = materializeCanonicalDefaults(definition);
-  const canonical = canonicalizeJson(materialized);
-  return sha256Utf8(canonical);
+  return sha256Utf8(canonicalText(withCanonicalDefaults(definition))!);
 }

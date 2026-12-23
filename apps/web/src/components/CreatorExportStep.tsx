@@ -19,8 +19,8 @@ interface Props {
     definition: GameDefinition | null;
     compiled: CompiledGame | null;
     validationErrors: string[];
-    jsonSize: number;
   };
+  jsonSize: number;
   activeStationCount: number;
   extraHidingZones: readonly HidingZoneFeature[];
   activeLayerCount: number;
@@ -62,6 +62,7 @@ interface Props {
 
 export function CreatorExportStep({
   assembled,
+  jsonSize,
   activeStationCount,
   extraHidingZones,
   activeLayerCount,
@@ -138,9 +139,7 @@ export function CreatorExportStep({
           <section className="space-y-2 rounded-lg border border-border bg-background/40 p-3 text-xs">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-semibold">{def.name}</span>
-              <span className="font-mono text-muted-foreground">
-                {formatFileSize(assembled.jsonSize)}
-              </span>
+              <span className="font-mono text-muted-foreground">{formatFileSize(jsonSize)}</span>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
               <span>{activeStationCount + extraHidingZones.length} hiding zones</span>

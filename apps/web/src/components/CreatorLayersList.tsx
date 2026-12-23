@@ -39,9 +39,10 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
+import { LONG_LIST_ROW, RowCheckbox, useLongList } from "@/components/CreatorRowCheckbox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RawInput } from "@/components/ui/input";
@@ -106,6 +107,62 @@ interface Props {
   onSimplifyPreviewChange?: (preview: SimplifyPreviewState | null) => void;
   onOpenImportTab: () => void;
   onOpenOsmTab: () => void;
+}
+
+// Memoized: a layer can hold thousands of features, and an edit changes one.
+const FeatureRow = memo(function FeatureRow({
+  layerId,
+  item,
+  setLayers,
+}: {
+  layerId: string;
+  item: CreatorGeoFeatureItem;
+  setLayers: Props["setLayers"];
+}) {
+  return (
+    <label
+      className={cn(
+        "flex cursor-pointer items-center gap-2 px-2 py-1 text-xs [contain-intrinsic-height:auto_24px]",
+        LONG_LIST_ROW,
+      )}
+    >
+      <RowCheckbox
+        checked={item.enabled}
+        onCheckedChange={(enabled) =>
+          setLayers((prev) =>
+            prev.map((l) => {
+              if (l.id !== layerId) {
+                return l;
+              }
+              const reenabled = enabled && !item.enabled;
+              return {
+                ...l,
+                noOverlaps: reenabled ? false : l.noOverlaps,
+                items: l.items.map((x) => (x.uid === item.uid ? { ...x, enabled } : x)),
+              };
+            }),
+          )
+        }
+      />
+      <span className={cn("truncate", !item.enabled && "text-muted-foreground line-through")}>
+        {item.name}
+      </span>
+    </label>
+  );
+});
+
+function FeatureRows({
+  layerId,
+  items,
+  setLayers,
+}: {
+  layerId: string;
+  items: CreatorGeoFeatureItem[];
+  setLayers: Props["setLayers"];
+}) {
+  return useLongList(items).map((item) => (
+    <FeatureRow key={item.uid} layerId={layerId} item={item} setLayers={setLayers} />
+  ));
 }
 
 export function CreatorLayersList({
@@ -920,46 +977,7 @@ export function CreatorLayersList({
 
             {expanded && (
               <div className="mt-2 max-h-40 divide-y divide-border overflow-y-auto rounded border border-border bg-card">
-                {layer.items.map((item) => (
-                  <label
-                    key={item.uid}
-                    className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs"
-                  >
-                    <Checkbox
-                      checked={item.enabled}
-                      onCheckedChange={(v) =>
-                        setLayers((prev) =>
-                          prev.map((l) => {
-                            if (l.id !== layer.id) {
-                              return l;
-                            }
-                            const reenabled = v === true && !item.enabled;
-                            return {
-                              ...l,
-                              noOverlaps: reenabled ? false : l.noOverlaps,
-                              items: l.items.map((x) =>
-                                x.uid === item.uid
-                                  ? {
-                                      ...x,
-                                      enabled: v === true,
-                                    }
-                                  : x,
-                              ),
-                            };
-                          }),
-                        )
-                      }
-                    />
-                    <span
-                      className={cn(
-                        "truncate",
-                        !item.enabled && "text-muted-foreground line-through",
-                      )}
-                    >
-                      {item.name}
-                    </span>
-                  </label>
-                ))}
+                <FeatureRows layerId={layer.id} items={layer.items} setLayers={setLayers} />
               </div>
             )}
           </div>

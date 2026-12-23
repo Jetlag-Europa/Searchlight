@@ -224,3 +224,19 @@ it("region cropping keeps tiny regions inside, crops slight overhangs, with over
   expect(overhang?.type).toBe("Polygon");
   expect(Math.max(...lngs(ring(overhang)))).toBeLessThanOrEqual(8.600001);
 });
+
+it("a line turning back on itself keeps its own shape and leaves its neighbour's alone", () => {
+  const item = (uid: string, coordinates: Position[]) => ({
+    uid,
+    name: uid,
+    geometry: { type: "LineString" as const, coordinates },
+    enabled: true,
+  });
+  const back = pts("8.5,47.30001 8.50002,47.3 8.5,47.30001");
+  const onward = pts("8.5,47.30001 8.50002,47.3 8.50001,47.3 8.50001,47.30001");
+  const { items } = simplifyLineLayerTopology([item("back", back), item("onward", onward)], 100);
+  expect(items.map((i) => i.geometry.coordinates)).toEqual([
+    back,
+    pts("8.5,47.30001 8.50001,47.30001"),
+  ]);
+});
