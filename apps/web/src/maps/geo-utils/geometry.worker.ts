@@ -1,13 +1,15 @@
 import * as buffers from "./bufferGeometry";
 import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
+import { pack, type Packed, unpack } from "./packGeometry";
 import { warmUp } from "./warmUp";
 
 let requests = 0;
 
-self.onmessage = async (event: MessageEvent<GeometryRequest>) => {
+self.onmessage = (event: MessageEvent<Packed>) => {
   requests++;
   try {
-    self.postMessage({ result: await calculateGeometry(event.data, buffers) });
+    const result = pack(calculateGeometry(unpack(event.data) as GeometryRequest, buffers));
+    self.postMessage({ result }, { transfer: [result.xy.buffer] });
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }
