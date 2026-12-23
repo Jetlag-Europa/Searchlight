@@ -5,6 +5,7 @@ import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } f
 import { compiledGameAtom } from "@/game-definition/store";
 import { cellOfSite, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
 
 import {
   cachedGeometry,
@@ -139,7 +140,7 @@ async function nearestLineRegion(
       let own = Infinity;
       let other = Infinity;
       for (const part of source.lines) {
-        const distance = turf.pointToLineDistance(seekerPoint, part.line, { units: "kilometers" });
+        const distance = lineDistanceKm([lng, lat], part.line.geometry.coordinates);
         if (part.featureOrdinal === featureOrdinal) {
           own = Math.min(own, distance);
         } else {

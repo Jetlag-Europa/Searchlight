@@ -11,6 +11,8 @@ import type {
   Position,
 } from "geojson";
 
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
+
 export type Region = Feature<Polygon | MultiPolygon>;
 
 export interface GeometrySource {
@@ -241,9 +243,11 @@ export function nearestLine(
   let nearest: Feature | undefined;
   let distance = Infinity;
   for (const { source, line } of lines) {
-    const candidate = turf.pointToLineDistance(point, line, {
-      units: "kilometers",
-    });
+    const candidate = lineDistanceKm(
+      point.geometry.coordinates,
+      line.geometry.coordinates,
+      distance,
+    );
     if (candidate < distance) {
       nearest = source;
       distance = candidate;

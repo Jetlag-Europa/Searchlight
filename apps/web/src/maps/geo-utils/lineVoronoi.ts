@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, LineString, MultiPolygon, Point, Polygon, Position } from "geojson";
 
+import { lineDistanceKm } from "./lineDistance";
 import { domainBoxes, geoSpatialVoronoiSafe } from "./voronoi";
 
 type Region = Feature<Polygon | MultiPolygon>;
@@ -29,17 +30,15 @@ function bboxGapKm(a: BBox, b: BBox): number {
   return Math.hypot(dx * 111.32 * Math.cos((lat * Math.PI) / 180), dy * 110.57);
 }
 
-/** Distance from a few of `from`'s vertices to `to`. */
-function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>) {
+/** Distance from a few of `from`'s vertices to `to`, or Infinity if that isn't less than `below`. */
+function vertexDistanceKm(from: Feature<LineString>, to: Feature<LineString>, below: number) {
   const coords = from.geometry.coordinates;
   const step = Math.max(1, (coords.length - 1) / 6);
   let distance = Infinity;
   for (let k = 0; k < coords.length; k += step) {
     distance = Math.min(
       distance,
-      turf.pointToLineDistance(turf.point(coords[Math.round(k)]), to, {
-        units: "kilometers",
-      }),
+      lineDistanceKm(coords[Math.round(k)], to.geometry.coordinates, Math.min(distance, below)),
     );
   }
   return distance;
@@ -55,7 +54,8 @@ export function lineSampleStep(lines: LineVoronoiRequest["lines"]): number {
       if (bboxGapKm(boxes[i], boxes[j]) >= separation) continue;
       const first = lines[i].line;
       const second = lines[j].line;
-      const gap = Math.min(vertexDistanceKm(first, second), vertexDistanceKm(second, first));
+      const there = vertexDistanceKm(first, second, separation);
+      const gap = Math.min(there, vertexDistanceKm(second, first, Math.min(there, separation)));
       // Lines that cross or touch have a straight bisector where they
       // meet, which samples at any step approximate to within a step.
       // Only lines that run close without meeting need finer samples.
