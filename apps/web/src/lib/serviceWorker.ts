@@ -11,6 +11,8 @@ const MIN_UPDATE_CHECK_GAP = 10 * 60 * 1000;
 
 export const RELOAD_FALLBACK_MS = 1500;
 
+const TAKE_OVER_MS = 500;
+
 export interface WaitingWorker {
   readonly state: ServiceWorkerState;
   addEventListener(type: "statechange", listener: () => void): void;
@@ -145,10 +147,15 @@ const updateServiceWorker = registerSW({
 
 function showUpdateToast() {
   reloader.onUpdateAvailable();
-  // Loaded only now: the login and link pages use no React otherwise.
-  import("@/components/UpdateToast")
-    .then(({ showUpdate }) => showUpdate(reloader.reload))
-    .catch((err) => console.warn("[searchlight:sw] couldn't offer the update:", err));
+  // Loaded only now: the login and link pages use no React otherwise. A worker
+  // that doesn't wait takes over meanwhile: Chromium holds that up for as long
+  // as the old one is asked for files, as this asks it.
+  setTimeout(() => {
+    if (registration && !registration.waiting) return;
+    import("@/components/UpdateToast")
+      .then(({ showUpdate }) => showUpdate(reloader.reload))
+      .catch((err) => console.warn("[searchlight:sw] couldn't offer the update:", err));
+  }, TAKE_OVER_MS);
 }
 
 // The browser looks for a new service worker only on navigations, and an
