@@ -21,6 +21,7 @@ import type {
   Position,
 } from "geojson";
 
+import { traceBuffer } from "./bufferOutline";
 import { bufferDeviation, featuresReaching } from "./bufferReach";
 import {
   azimuthalEquidistant,
@@ -101,39 +102,10 @@ const toCm = (meters: number) =>
   meters > 0 ? Math.round(meters * CM) : -Math.round(-meters * CM) + 0;
 const PIECE_VERTICES = 24;
 const JOIN_AT_ONCE = 8;
+/** Centimetres to move points by when moving them less left the outline in pieces. */
+const WIDER_NUDGE = 0.05;
 
-interface BoundedPart {
-  paths: Paths64;
-  simple: boolean;
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-
-interface PlanarResult {
-  trees: PolyTree64[];
-  simpleRings: Path64[];
-}
-
-function pathsBounds(paths: Paths64): [number, number, number, number] {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const path of paths) {
-    for (let i = 0; i < path.length; i++) {
-      const { x, y } = path[i];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-  }
-  return [minX, minY, maxX, maxY];
-}
-
-function unionAll(parts: Paths64[]): PolyTree64 {
+function unionAll(parts: Paths64[]): Path64[][] {
   let level = parts;
   while (level.length > JOIN_AT_ONCE) {
     const next: Paths64[] = [];
@@ -144,96 +116,16 @@ function unionAll(parts: Paths64[]): PolyTree64 {
   }
   const tree = new PolyTree64();
   booleanOpWithPolyTree(ClipType.Union, level.flat(), null, tree, FillRule.NonZero);
-  return tree;
+  return treeToPolygons(tree);
 }
 
-function circleTemplate(radiusCm: number, dipCm: number): { dx: number[]; dy: number[] } | null {
-  if (radiusCm < 2 || dipCm <= 0) return null;
-  const ratio = dipCm / radiusCm;
-  const steps =
-    ratio >= 1 ? 8 : Math.max(8, Math.ceil(Math.PI / Math.acos(Math.max(-1, 1 - ratio))));
-  const dx: number[] = [];
-  const dy: number[] = [];
-  const stepAngle = (2 * Math.PI) / steps;
-  for (let i = 0; i < steps; i++) {
-    const angle = i * stepAngle;
-    const x = Math.round(radiusCm * Math.cos(angle));
-    const y = Math.round(radiusCm * Math.sin(angle));
-    if (dx.length && x === dx[dx.length - 1] && y === dy[dy.length - 1]) continue;
-    dx.push(x);
-    dy.push(y);
-  }
-  while (dx.length > 1 && dx[0] === dx[dx.length - 1] && dy[0] === dy[dy.length - 1]) {
-    dx.pop();
-    dy.pop();
-  }
-  if (dx.length < 3) return null;
-  const ring = dx.map((x, i) => ({ x, y: dy[i] }));
-  return signedArea(ring) > 0 ? { dx, dy } : null;
-}
-
-function unionDisjointComponents(parts: BoundedPart[]): PlanarResult {
-  const count = parts.length;
-  if (!count) return { trees: [], simpleRings: [] };
-  if (count === 1) {
-    return parts[0].simple
-      ? { trees: [], simpleRings: [parts[0].paths[0]] }
-      : { trees: [unionAll([parts[0].paths])], simpleRings: [] };
-  }
-
-  parts.sort((a, b) => a.minX - b.minX);
-  const parent = new Int32Array(count);
-  for (let i = 0; i < count; i++) parent[i] = i;
-  const find = (x: number) => {
-    while (parent[x] !== x) {
-      parent[x] = parent[parent[x]];
-      x = parent[x];
-    }
-    return x;
-  };
-
-  for (let i = 0; i < count; i++) {
-    const a = parts[i];
-    for (let j = i + 1; j < count; j++) {
-      const b = parts[j];
-      if (b.minX > a.maxX) break;
-      if (a.minY <= b.maxY && a.maxY >= b.minY) {
-        const ra = find(i);
-        const rb = find(j);
-        if (ra !== rb) parent[rb] = ra;
-      }
-    }
-  }
-
-  const groups = new Map<number, BoundedPart[]>();
-  for (let i = 0; i < count; i++) {
-    const root = find(i);
-    let group = groups.get(root);
-    if (!group) {
-      group = [];
-      groups.set(root, group);
-    }
-    group.push(parts[i]);
-  }
-
-  const trees: PolyTree64[] = [];
-  const simpleRings: Path64[] = [];
-  for (const group of groups.values()) {
-    if (group.length === 1 && group[0].simple) {
-      simpleRings.push(group[0].paths[0]);
-    } else {
-      trees.push(unionAll(group.map((part) => part.paths)));
-    }
-  }
-  return { trees, simpleRings };
-}
-
+/** The outline of a buffer on the projection's plane: each outer ring with its holes. */
 function planarBuffer(
   { lines, polygons }: Shapes,
   projection: Projection,
   distance: number,
   deviation: number,
-): PlanarResult {
+): Path64[][] {
   const { dip, radius } = arcs(distance, deviation);
   const radiusCm = radius * CM;
   const dipCm = dip * CM;
@@ -242,57 +134,33 @@ function planarBuffer(
       const [x, y] = projection.forward(position);
       return { x: toCm(x), y: toCm(y) };
     });
-  const offset = (paths: Paths64) =>
-    inflatePaths(paths, radiusCm, JoinType.Round, EndType.Round, 2, dipCm);
-
-  const parts: BoundedPart[] = [];
-  let template: { dx: number[]; dy: number[] } | null | undefined;
-  const pushPaths = (paths: Paths64) => {
-    if (!paths.length) return;
-    const [minX, minY, maxX, maxY] = pathsBounds(paths);
-    parts.push({ paths, simple: false, minX, minY, maxX, maxY });
-  };
-  const addPoint = (cx: number, cy: number) => {
-    if (template === undefined) template = circleTemplate(radiusCm, dipCm);
-    if (!template) {
-      pushPaths(offset([[{ x: cx, y: cy }]]));
-      return;
-    }
-    const { dx, dy } = template;
-    const ring: Path64 = new Array(dx.length);
-    for (let i = 0; i < dx.length; i++) {
-      ring[i] = { x: cx + dx[i], y: cy + dy[i] };
-    }
-    const r = Math.ceil(radiusCm);
-    parts.push({
-      paths: [ring],
-      simple: true,
-      minX: cx - r,
-      minY: cy - r,
-      maxX: cx + r,
-      maxY: cy + r,
-    });
-  };
-  const addLine = (path: Path64) => {
-    if (path.length === 1) {
-      addPoint(path[0].x, path[0].y);
-      return;
-    }
-    for (let start = 0; start < path.length - 1; start += PIECE_VERTICES - 1) {
-      pushPaths(offset([path.slice(start, start + PIECE_VERTICES)]));
-    }
-  };
-
-  lines.forEach((line) => addLine(project(line)));
+  const paths = lines.map(project);
+  const areas: Paths64 = [];
   for (const rings of polygons) {
-    const paths = rings.map(project);
-    const area = paths.map((path, i) =>
+    const area = rings.map(project);
+    paths.push(...area);
+    const turned = area.map((path, i) =>
       (i === 0) === signedArea(path) > 0 ? path : [...path].reverse(),
     );
-    pushPaths(union(area, FillRule.NonZero));
-    paths.forEach(addLine);
+    areas.push(...union(turned, FillRule.NonZero));
   }
-  return unionDisjointComponents(parts);
+
+  const traced =
+    traceBuffer(paths, radiusCm, dipCm) ?? traceBuffer(paths, radiusCm, dipCm, WIDER_NUDGE);
+  if (traced && !areas.length) return traced;
+  const parts = traced ? [traced.flat()] : paths.flatMap((path) => offset(path, radiusCm, dipCm));
+  if (areas.length) parts.push(areas);
+  return parts.length ? unionAll(parts) : [];
+}
+
+/** A line's buffer in overlapping pieces, for the few lines that can't be traced. */
+function offset(path: Path64, radiusCm: number, dipCm: number): Paths64[] {
+  const pieces: Paths64[] = [];
+  for (let start = 0; start === 0 || start < path.length - 1; start += PIECE_VERTICES - 1) {
+    const piece = path.slice(start, start + PIECE_VERTICES);
+    pieces.push(inflatePaths([piece], radiusCm, JoinType.Round, EndType.Round, 2, dipCm));
+  }
+  return pieces;
 }
 
 const world = turf.bboxPolygon([-180, -90, 180, 90]);
@@ -338,7 +206,7 @@ function wrapPolygon([outer, ...holes]: Position[][]): Position[][][] {
   return geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
 }
 
-function unproject(result: PlanarResult, projection: Projection, maxEdge: number): Position[][][] {
+function unproject(outline: Path64[][], projection: Projection, maxEdge: number): Position[][][] {
   let needsWrap = false;
   const maxEdgeCm = maxEdge * CM;
   const unprojectPath = (path: Path64): Position[] => {
@@ -360,18 +228,11 @@ function unproject(result: PlanarResult, projection: Projection, maxEdge: number
       }
     }
     if (Math.abs(ring[0][0] - ring[ring.length - 1][0]) > 180) needsWrap = true;
+    ring.push([...ring[0]]);
     return ring;
   };
 
-  const polygons: Position[][][] = [];
-  for (const path of result.simpleRings) {
-    const positions = unprojectPath(path);
-    positions.push([...positions[0]]);
-    polygons.push([positions]);
-  }
-  for (const tree of result.trees) {
-    polygons.push(...treeToPolygons(tree, unprojectPath));
-  }
+  const polygons = outline.map((rings) => rings.map(unprojectPath));
   return needsWrap ? polygons.flatMap(wrapPolygon) : polygons;
 }
 
