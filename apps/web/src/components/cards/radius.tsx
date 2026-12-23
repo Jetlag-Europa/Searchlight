@@ -9,15 +9,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { UnitSelect } from "@/components/UnitSelect";
 import { formatRadius, radarRadii } from "@/game-definition/compile";
 import { compiledGameAtom } from "@/game-definition/store";
-import { askedVariants, isRadius, radarVariant, storedRadarVariant } from "@/lib/askedQuestions";
-import {
-  autoLockQuestions,
-  hiderMode,
-  isLoading,
-  questionModified,
-  questions,
-  triggerLocalRefresh,
-} from "@/lib/context";
+import { useBoard } from "@/hooks/useBoard";
+import { askedHints, isRadius, radarVariant, storedRadarVariant } from "@/lib/askedQuestions";
+import { autoLockQuestions, hiderMode, isLoading, questionModified } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { cn } from "@/lib/utils";
 import type { RadiusQuestion } from "@/maps/schema";
@@ -34,9 +28,7 @@ export const RadiusQuestionComponent = ({
   questionKey: number;
   sub?: string;
 }) => {
-  useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
   const $compiledGame = useStore(compiledGameAtom);
   // Radii the game declares, offered as quick picks when there are several.
@@ -46,8 +38,8 @@ export const RadiusQuestionComponent = ({
     (r) => radarVariant(r.value, r.unit) === storedRadarVariant(data.radius, data.unit),
   );
   // Sizes other radars asked, marked (but still offered) in the quick picks.
-  const askedRadii = askedVariants($questions, "radius", questionKey);
-  const label = defaultQuestionLabel($questions, questionKey);
+  const askedRadii = useBoard((questions) => askedHints(questions, "radius", questionKey));
+  const label = useBoard((questions) => defaultQuestionLabel(questions, questionKey));
 
   return (
     <QuestionCard
@@ -104,7 +96,7 @@ export const RadiusQuestionComponent = ({
           disabled={!data.drag || $isLoading}
         >
           {declaredRadii.map((radius, index) => {
-            const asked = askedRadii.has(radarVariant(radius.value, radius.unit));
+            const asked = radarVariant(radius.value, radius.unit) in askedRadii;
             return (
               <ToggleGroupItem
                 key={index}

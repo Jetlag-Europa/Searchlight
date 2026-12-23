@@ -33,7 +33,7 @@ import {
   suppressPlanningModeSave,
 } from "@/lib/planningModeSaveSuppress";
 import { reconcileQuestionConflicts } from "@/lib/questionConflicts";
-import { sameQuestionList } from "@/lib/questionMerge";
+import { keepSameQuestions, sameQuestionList } from "@/lib/questionMerge";
 import { suppressQuestionSave } from "@/lib/questionSaveSuppress";
 import {
   applyDisabledZonesEvent,
@@ -140,7 +140,8 @@ function showServerQuestions(sessionId: string, serverList: Questions, sequence:
   // Questions held for a decision may be settled by it, or changed again.
   reconcileQuestionConflicts(sessionId, serverList, sequence);
   console.info("[searchlight:sse] applying questions.replace", newQs.length, "question(s)");
-  questions.set(suppressQuestionSave(newQs));
+  // Cards whose question stayed the same don't render again.
+  questions.set(suppressQuestionSave(keepSameQuestions(questions.get(), newQs)));
   return true;
 }
 
