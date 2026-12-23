@@ -2,6 +2,7 @@ import { useStore } from "@nanostores/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { compiledGameAtom } from "@/game-definition/store";
+import { useStoreWhile } from "@/hooks/useBoard";
 import { resultsPending } from "@/lib/calculating";
 import {
   gameDefinitionReady,
@@ -33,14 +34,21 @@ export const AnswerSplitPreview = ({
 }) => {
   const $planningMode = useStore(planningModeEnabled);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const compiled = useStore(compiledGameAtom);
   const ready = useStore(gameDefinitionReady);
-  const $resultsPending = useStore(resultsPending);
-  const $perQuestionMapData = useStore(perQuestionMapData);
-  const $ruledOut = useStore(ruledOutZones);
-  const $polyGeoJSON = useStore(polyGeoJSON);
-  const $mapGeoJSON = useStore(mapGeoJSON);
+  const wanted =
+    $planningMode &&
+    $hiderMode === false &&
+    !!data.drag &&
+    data.enabled !== false &&
+    ready &&
+    !!compiled?.hidingZones.stations?.length;
+  const $questions = useStoreWhile(wanted, questions) ?? [];
+  const $resultsPending = useStoreWhile(wanted, resultsPending);
+  const $perQuestionMapData = useStoreWhile(wanted, perQuestionMapData) ?? [];
+  const $ruledOut = useStoreWhile(wanted, ruledOutZones);
+  const $polyGeoJSON = useStoreWhile(wanted, polyGeoJSON);
+  const $mapGeoJSON = useStoreWhile(wanted, mapGeoJSON);
   const boundary = $polyGeoJSON ?? $mapGeoJSON;
   const task = useMemo(() => createLatestTask(), []);
   // The last count, with what it was counted from. Null answers when it
@@ -52,15 +60,7 @@ export const AnswerSplitPreview = ({
 
   const position = $questions.findIndex(({ key }) => key === questionKey);
   const question = $questions[position];
-  const shown =
-    $planningMode &&
-    $hiderMode === false &&
-    !!data.drag &&
-    data.enabled !== false &&
-    ready &&
-    !!compiled?.hidingZones.stations?.length &&
-    !!boundary &&
-    !!question;
+  const shown = wanted && !!boundary && !!question;
 
   // Each map refresh publishes a new list, mostly of the same regions.
   // Only a changed region calls for a new count. This question's own
@@ -68,12 +68,13 @@ export const AnswerSplitPreview = ({
   const others = $perQuestionMapData.filter((entry) => entry.question?.key !== questionKey);
   const answered = useRef(others);
   if (
-    others.length !== answered.current.length ||
-    others.some(
-      (entry, index) =>
-        entry.region !== answered.current[index].region ||
-        entry.zoneScale !== answered.current[index].zoneScale,
-    )
+    wanted &&
+    (others.length !== answered.current.length ||
+      others.some(
+        (entry, index) =>
+          entry.region !== answered.current[index].region ||
+          entry.zoneScale !== answered.current[index].zoneScale,
+      ))
   ) {
     answered.current = others;
   }
@@ -100,7 +101,7 @@ export const AnswerSplitPreview = ({
             $questions,
             compiled,
             answered.current,
-            $ruledOut,
+            $ruledOut ?? [],
             boundary,
             filterZoneIndexes,
             isCurrent,

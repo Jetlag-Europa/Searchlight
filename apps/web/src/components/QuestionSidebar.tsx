@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { ArrowLeftIcon, HistoryIcon, SidebarCloseIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -31,7 +31,6 @@ import {
   questions,
   save,
   sessionPickerOpen,
-  triggerLocalRefresh,
   unsavedChanges,
   warningAlarm,
 } from "@/lib/context";
@@ -43,9 +42,52 @@ import { AddQuestionDialog } from "./AddQuestionDialog";
 import { CardForQuestion } from "./QuestionCards";
 import { QuestionHistory } from "./QuestionHistory";
 
-export const QuestionSidebar = () => {
-  useStore(triggerLocalRefresh);
+// About as many as fit on a phone.
+const FIRST_CARDS = 2;
+const CARDS_PER_STEP = 4;
+
+const CardList = () => {
   const $questions = useStore(questions);
+  const cardToShow = useStore(questionCardToShow);
+  const sidebar = useStore(SidebarContext);
+  const ref = useRef<HTMLDivElement>(null);
+  // The first cards show at once and the rest follow a few at a time, so that
+  // opening a long list doesn't hold up the page.
+  const [shown, setShown] = useState(FIRST_CARDS);
+  const allShown = shown >= $questions.length;
+  useEffect(() => {
+    if (!allShown) startTransition(() => setShown(shown + CARDS_PER_STEP));
+  }, [shown, allShown]);
+
+  // Show (after a Restore): once the sidebar is open on the cards, scroll
+  // to the card and move focus to it. Not on the board any more (taken
+  // away meanwhile), there is nothing to show.
+  useEffect(() => {
+    if (cardToShow === null) return;
+    if (!$questions.some((q) => sameQuestionKey(q.key, cardToShow))) {
+      questionCardToShow.set(null);
+      return;
+    }
+    if (!allShown || !(sidebar.isMobile ? sidebar.openMobile : sidebar.open)) return;
+    const card = Array.from(
+      ref.current?.querySelectorAll<HTMLElement>("[data-question-key]") ?? [],
+    ).find((el) => sameQuestionKey(Number(el.dataset.questionKey), cardToShow));
+    if (!card) return;
+    questionCardToShow.set(null);
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
+    card.querySelector<HTMLElement>("[data-question-card-header]")?.focus({ preventScroll: true });
+  }, [cardToShow, $questions, allShown, sidebar.isMobile, sidebar.open, sidebar.openMobile]);
+
+  return (
+    <div ref={ref} className="contents">
+      {$questions.slice(0, shown).map((question) => (
+        <CardForQuestion key={question.key} question={question} />
+      ))}
+    </div>
+  );
+};
+
+export const QuestionSidebar = () => {
   const $autoSave = useStore(autoSave);
   const $unsaved = useStore(unsavedChanges);
   const $isLoading = useStore(isLoading);
@@ -58,31 +100,8 @@ export const QuestionSidebar = () => {
   const rawTab = useStore(questionSidebarTab);
   const tab = $isLocalBoard ? "questions" : rawTab;
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const cardToShow = useStore(questionCardToShow);
   const sidebar = useStore(SidebarContext);
   const pickerOpen = useStore(sessionPickerOpen);
-  // State, not a ref: a phone's sheet draws its content only once open,
-  // a moment after it says so, and the card is looked for again then.
-  const [content, setContent] = useState<HTMLDivElement | null>(null);
-
-  // Show (after a Restore): once the sidebar is open on the cards, scroll
-  // to the card and move focus to it. Not on the board any more (taken
-  // away meanwhile), there is nothing to show.
-  useEffect(() => {
-    if (cardToShow === null || tab !== "questions") return;
-    if (!$questions.some((q) => sameQuestionKey(q.key, cardToShow))) {
-      questionCardToShow.set(null);
-      return;
-    }
-    if (!(sidebar.isMobile ? sidebar.openMobile : sidebar.open)) return;
-    const card = Array.from(
-      content?.querySelectorAll<HTMLElement>("[data-question-key]") ?? [],
-    ).find((el) => sameQuestionKey(Number(el.dataset.questionKey), cardToShow));
-    if (!card) return;
-    questionCardToShow.set(null);
-    card.scrollIntoView({ block: "center", behavior: "smooth" });
-    card.querySelector<HTMLElement>("[data-question-card-header]")?.focus({ preventScroll: true });
-  }, [cardToShow, tab, $questions, content, sidebar.isMobile, sidebar.open, sidebar.openMobile]);
 
   const startAlarm = () => {
     if (!$warningAlarm) return;
@@ -138,15 +157,11 @@ export const QuestionSidebar = () => {
           />
         </div>
         <SidebarContent
-          ref={setContent}
           // On a phone the session chips float over the sheet's top.
           className="mt-8 md:mt-0"
         >
           {tab === "history" && <QuestionHistory />}
-          {tab === "questions" &&
-            $questions.map((question) => (
-              <CardForQuestion key={question.key} question={question} />
-            ))}
+          {tab === "questions" && <CardList />}
         </SidebarContent>
         <SidebarGroup>
           {/* A spectator can't add, delete or save questions. */}

@@ -9,7 +9,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 /**
- * Service worker updates (src/lib/serviceWorker.tsx) with a real build: a
+ * Service worker updates (src/lib/serviceWorker.ts) with a real build: a
  * page reloads once when a new worker takes over from the one it loaded with,
  * whichever tab accepted the update, and the first install doesn't reload it.
  *

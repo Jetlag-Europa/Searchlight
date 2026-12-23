@@ -10,8 +10,8 @@ import { showAlreadyOnBoard, showRestoredToast } from "@/lib/deleteQuestionsWith
 import { type HistoryLine, historyLines, type RemovedQuestion } from "@/lib/historyLines";
 import { questionConflicts, questionDecisionsPossible } from "@/lib/questionConflicts";
 import {
-  formatHistoryTime,
   historyOf,
+  historyTimeFormatter,
   loadedHistory,
   loadNewerHistory,
   loadNewestHistory,
@@ -97,10 +97,11 @@ export const HistoryList = ({
     );
   };
 
+  const format = historyTimeFormatter();
   return (
     <ul className="flex flex-col">
       {lines.map((line) => {
-        const { day, time } = formatHistoryTime(line.at);
+        const { day, time, full } = format(line.at);
         return (
           <li
             key={line.id}
@@ -108,7 +109,7 @@ export const HistoryList = ({
           >
             <time
               dateTime={line.at}
-              title={new Date(line.at).toLocaleString()}
+              title={full}
               className="shrink-0 whitespace-nowrap text-xs leading-5 tabular-nums text-muted-foreground"
             >
               {day && <span className="block">{day}</span>}

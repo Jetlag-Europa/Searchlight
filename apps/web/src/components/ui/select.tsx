@@ -24,6 +24,10 @@ const Select = <T extends string>({
   onValueChange?: (value: T) => void;
   value: T;
 }) => {
+  // Radix keeps a closed list's options rendered, for typing on the trigger to
+  // pick one. That takes focus, so they aren't needed before it.
+  const [used, setUsed] = React.useState(false);
+  const use = () => setUsed(true);
   const { placeholder, className } =
     typeof trigger == "string" ? { placeholder: trigger } : trigger;
   const mapObj = <T,>(
@@ -52,27 +56,29 @@ const Select = <T extends string>({
   })();
   return (
     <SelectPrimitive.Root {...rest}>
-      <SelectTrigger {...{ className, id }}>
+      <SelectTrigger {...{ className, id }} onFocus={use} onPointerDown={use}>
         <SelectValue placeholder={placeholder}>{currentLabel}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
-        {options && <Options {...{ options }} />}
-        {groups &&
-          mapObj(groups, (children, optionsOrConfig) => {
-            return (
-              <SelectGroup key={children}>
-                <SelectLabel {...{ children }} />
-                <Options
-                  {...("options" in optionsOrConfig && typeof optionsOrConfig.options == "object"
-                    ? optionsOrConfig
-                    : {
-                        options: optionsOrConfig as Record<T, string>,
-                      })}
-                />
-              </SelectGroup>
-            );
-          })}
-      </SelectContent>
+      {used && (
+        <SelectContent>
+          {options && <Options {...{ options }} />}
+          {groups &&
+            mapObj(groups, (children, optionsOrConfig) => {
+              return (
+                <SelectGroup key={children}>
+                  <SelectLabel {...{ children }} />
+                  <Options
+                    {...("options" in optionsOrConfig && typeof optionsOrConfig.options == "object"
+                      ? optionsOrConfig
+                      : {
+                          options: optionsOrConfig as Record<T, string>,
+                        })}
+                  />
+                </SelectGroup>
+              );
+            })}
+        </SelectContent>
+      )}
     </SelectPrimitive.Root>
   );
 };

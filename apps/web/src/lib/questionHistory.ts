@@ -336,21 +336,36 @@ export function restoreFromHistory(targets: readonly RemovedQuestion[]): Restore
   };
 }
 
-/** "14:05", with the day ("3 Nov") when it isn't today. */
-export function formatHistoryTime(
-  at: string,
-  now = new Date(),
-): { day: string | null; time: string } {
-  const date = new Date(at);
-  const time = date.toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  if (date.toDateString() === now.toDateString()) return { day: null, time };
-  const day = date.toLocaleDateString([], {
+/**
+ * Formats the times of a history's lines: "14:05", with the day ("3 Nov") when
+ * it isn't today, and in full. One for a whole list: making the formats takes
+ * far longer than using them.
+ */
+export function historyTimeFormatter(now = new Date()) {
+  const today = now.toDateString();
+  const timeFormat = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+  const dayFormat = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
+  const yearFormat = new Intl.DateTimeFormat([], {
     day: "numeric",
     month: "short",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    year: "numeric",
   });
-  return { day, time };
+  // As toLocaleString() gives it.
+  const fullFormat = new Intl.DateTimeFormat([], {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  });
+  return (at: string): { day: string | null; time: string; full: string } => {
+    const date = new Date(at);
+    const sameYear = date.getFullYear() === now.getFullYear();
+    return {
+      day: date.toDateString() === today ? null : (sameYear ? dayFormat : yearFormat).format(date),
+      time: timeFormat.format(date),
+      full: fullFormat.format(date),
+    };
+  };
 }
