@@ -37,8 +37,9 @@ function isRequestedKey(key: unknown, keys: number[]): boolean {
 // Prisma's query engine reads a Json value's numbers inexactly: a double
 // needing all 17 digits (0.47550004144641034) can come out one unit in the
 // last place off (0.4755000414464103). Question keys are such doubles, and
-// a question is known by its key, so the payloads are written again as the
-// JSON text received, which Postgres stores exactly. Reads are exact.
+// a question is known by its key, so the payloads are written as the JSON
+// text received, which Postgres stores exactly. That is also far faster for
+// long lists of coordinates (custom zones). Reads are exact.
 async function storeExactly(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -515,7 +516,8 @@ export async function sessionContentRoutes(app: FastifyInstance) {
                 sessionId,
                 clientUuid: q.clientUuid,
                 ordinal: q.ordinal,
-                payloadJson: q.payloadJson as object,
+                // storeExactly fills it in. Null isn't allowed: Prisma refuses it.
+                payloadJson: q.payloadJson === null ? (q.payloadJson as never) : {},
               })),
             });
             await storeExactly(tx, sessionId, incoming);
@@ -533,7 +535,7 @@ export async function sessionContentRoutes(app: FastifyInstance) {
               userId: user.discordId,
               sequence: nextSequence,
               type: "questions.replace",
-              payloadJson: eventPayload as object,
+              payloadJson: {},
               clientUuid: `questions-replace-${replacementId}`,
               clientCreatedAt: new Date(),
             },

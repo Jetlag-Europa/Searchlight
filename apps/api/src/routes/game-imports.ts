@@ -12,7 +12,7 @@ import { assertGameAccess } from "../lib/game-access.js";
 import { badRequest, notFound } from "../lib/http-errors.js";
 import { getUserPermissions, isMemberOfSomeServer } from "../lib/permissions.js";
 import prisma from "../lib/prisma.js";
-import { revisionCache } from "../lib/revision-cache.js";
+import { sendRevision } from "../lib/revision-cache.js";
 import { resolveSession } from "../lib/session.js";
 import { listedSessionsWhere } from "../lib/session-access.js";
 import { acquireUploadSlot, assertWithinWriteLimit } from "../lib/write-limit.js";
@@ -67,13 +67,6 @@ export async function resolveImportActor(req: FastifyRequest): Promise<ImportAct
   };
 }
 
-// A proxy that compresses or recompresses responses weakens ETags (W/"..."),
-// and If-None-Match may list several tags.
-function matchesETag(ifNoneMatch: string | undefined, etag: string): boolean {
-  if (!ifNoneMatch) return false;
-  return ifNoneMatch.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
-}
-
 // RFC 6266: the quoted filename must be plain ASCII, so non-ASCII names go in
 // the RFC 5987 filename* parameter (which clients prefer when present).
 function attachmentDisposition(filename: string): string {
@@ -83,44 +76,6 @@ function attachmentDisposition(filename: string): string {
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
   );
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
-
-async function loadDefinition(revisionId: string): Promise<unknown> {
-  const rev = await prisma.gameRevision.findUnique({
-    where: { id: revisionId },
-    select: { definition: true },
-  });
-  return rev?.definition;
-}
-
-async function sendRevision(
-  req: FastifyRequest,
-  reply: FastifyReply,
-  rev: { id: string; checksum: string },
-  notFoundError = "Revision not found",
-  headers: Record<string, string> = {},
-): Promise<FastifyReply> {
-  const etag = `"${rev.checksum}"`;
-  if (matchesETag(req.headers["if-none-match"], etag)) {
-    return reply.status(304).send();
-  }
-  let body: Buffer | string | undefined = revisionCache.get(req, rev.id);
-  if (body) {
-    const vary = reply.getHeader("Vary");
-    void reply
-      .header("Content-Encoding", "br")
-      .header("Vary", vary ? `${String(vary)}, accept-encoding` : "accept-encoding");
-  } else {
-    const definition = await loadDefinition(rev.id);
-    if (!definition) return reply.status(404).send({ error: notFoundError });
-    body = JSON.stringify(definition);
-    revisionCache.add(rev.id, body);
-  }
-  return reply
-    .headers(headers)
-    .header("Content-Type", "application/json; charset=utf-8")
-    .header("ETag", etag)
-    .send(body);
 }
 
 async function assertGameDefinitionAccess({
@@ -357,8 +312,11 @@ export async function gameImportRoutes(app: FastifyInstance) {
       revisionIds: [revision.id],
     });
 
-    return sendRevision(req, reply, revision, "Game definition not found", {
-      "Content-Disposition": attachmentDisposition(`${game.gameKey}.game.json`),
+    return sendRevision(req, reply, revision, {
+      notFoundError: "Game definition not found",
+      headers: {
+        "Content-Disposition": attachmentDisposition(`${game.gameKey}.game.json`),
+      },
     });
   });
 

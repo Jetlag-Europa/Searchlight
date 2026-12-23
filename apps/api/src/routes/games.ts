@@ -17,6 +17,7 @@ import {
   canManageGame,
   isOwnCasualGame,
   isUnlisted,
+  revisionVisibilities,
 } from "../lib/game-access.js";
 import { forbidden, notFound } from "../lib/http-errors.js";
 import { connectedUserIds } from "../lib/broadcaster.js";
@@ -124,29 +125,13 @@ export async function gameRoutes(app: FastifyInstance) {
       }
 
       // Every gate passes for the viewer: their own Casual games, or a global
-      // admin. Reading `visibility` detoasts each definition.
+      // admin.
       if (casual || isAdmin(user.discordId)) return { games: await serializeGames(games) };
 
-      // Only `visibility` is needed here; loading every multi-MB definition
-      // made listing a server's games pull its whole game catalogue.
-      const revisionIds = games
-        .map((game) => game.currentRevisionId)
-        .filter((id): id is string => Boolean(id));
-      const visibilityByRevision = new Map<string, any>();
-      if (revisionIds.length > 0) {
-        const rows = await prisma.$queryRaw<{ id: string; visibility: any }[]>`
-          SELECT id, definition->'visibility' AS visibility
-          FROM "GameRevision"
-          WHERE id IN (${Prisma.join(revisionIds)})
-        `;
-        for (const row of rows) visibilityByRevision.set(row.id, row.visibility);
-      }
-
+      const visibilities = await revisionVisibilities(games.map((game) => game.currentRevisionId));
       const visible = [];
       for (const game of games) {
-        const visibility = game.currentRevisionId
-          ? visibilityByRevision.get(game.currentRevisionId)
-          : undefined;
+        const visibility = visibilities.get(game.currentRevisionId ?? "") as any;
         if (visibility?.kind === "discord-role") {
           const passes = await userPassesDiscordRoleGate(
             user.discordId,

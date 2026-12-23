@@ -301,7 +301,8 @@ describe("import service", () => {
       // As after a session delete.
       const { id } = await gameOf(key);
       await prisma.$transaction((tx) => pruneGame(tx, id));
-      expect(executeRaw).not.toHaveBeenCalled();
+      const statements = executeRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join("?"));
+      expect(statements.filter((sql) => sql.includes("DELETE"))).toEqual([]);
       executeRaw.mockRestore();
       expect(await numbers(key)).toEqual([1, 2, 3]);
     });

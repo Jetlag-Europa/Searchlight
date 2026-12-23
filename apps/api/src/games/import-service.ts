@@ -414,21 +414,17 @@ async function importDefinition(
         },
       });
 
-      const rev = await tx.gameRevision.create({
-        data: {
-          gameId: game.id,
-          revision,
-          formatVersion: 1,
-          definition: def as unknown as Prisma.InputJsonValue,
-          checksum: ctx.checksum,
-          source,
-          createdBy: actor?.userId ?? null,
-        },
+      const revisionId = await createRevision(tx, def, {
+        gameId: game.id,
+        revision,
+        checksum: ctx.checksum,
+        source,
+        createdBy: actor?.userId ?? null,
       });
 
       await tx.game.update({
         where: { id: game.id },
-        data: { currentRevisionId: rev.id },
+        data: { currentRevisionId: revisionId },
       });
       if (limited) await assertCasualLimits(tx, limited, true);
       await audit(tx, {
@@ -640,19 +636,13 @@ async function importRevision(
 
     const revId =
       previous?.id ??
-      (
-        await tx.gameRevision.create({
-          data: {
-            gameId: game.id,
-            revision: targetRevision,
-            formatVersion: 1,
-            definition: def as unknown as Prisma.InputJsonValue,
-            checksum,
-            source,
-            createdBy: actor?.userId ?? null,
-          },
-        })
-      ).id;
+      (await createRevision(tx, def, {
+        gameId: game.id,
+        revision: targetRevision,
+        checksum,
+        source,
+        createdBy: actor?.userId ?? null,
+      }));
 
     const size = def.size ?? "medium";
     await tx.game.update({
@@ -697,6 +687,23 @@ async function importRevision(
   });
   announce?.();
   return imported;
+}
+
+// Prisma takes seconds to write a multi-MB Json value and sends it back, so
+// the definition is written as JSON text.
+async function createRevision(
+  tx: Prisma.TransactionClient,
+  def: GameDefinition,
+  data: Omit<Prisma.GameRevisionUncheckedCreateInput, "definition">,
+): Promise<string> {
+  const { id } = await tx.gameRevision.create({
+    data: { ...data, definition: {} },
+    select: { id: true },
+  });
+  await tx.$executeRaw`
+    UPDATE "GameRevision" SET definition = ${JSON.stringify(def)}::jsonb WHERE id = ${id}
+  `;
+  return id;
 }
 
 function gameChanged(): ImportConflictError {
