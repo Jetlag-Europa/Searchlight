@@ -63,7 +63,7 @@ function downloadedWithin(maxAgeSeconds: number): WorkboxPlugin {
 }
 
 // The page asks a waiting update to take over when the player chooses to
-// reload (src/lib/serviceWorker.tsx); it never takes over on its own while
+// reload (src/lib/serviceWorker.ts); it never takes over on its own while
 // the old version has pages open.
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") void self.skipWaiting();

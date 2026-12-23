@@ -1,4 +1,3 @@
-import { toast } from "react-toastify";
 import { registerSW } from "virtual:pwa-register";
 
 import { editingInOtherTab } from "@/lib/otherTab";
@@ -9,8 +8,6 @@ import { editingInOtherTab } from "@/lib/otherTab";
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 // Phones switch apps often; coming back checks at most this often.
 const MIN_UPDATE_CHECK_GAP = 10 * 60 * 1000;
-
-const UPDATE_TOAST_ID = "service-worker-update";
 
 export const RELOAD_FALLBACK_MS = 1500;
 
@@ -148,24 +145,10 @@ const updateServiceWorker = registerSW({
 
 function showUpdateToast() {
   reloader.onUpdateAvailable();
-  toast(
-    () => (
-      <div className="flex w-full items-center justify-between gap-3">
-        <span>A new version of Searchlight is available</span>
-        <button
-          className="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
-          onClick={reloader.reload}
-        >
-          Reload
-        </button>
-      </div>
-    ),
-    {
-      toastId: UPDATE_TOAST_ID,
-      autoClose: false,
-      closeOnClick: false,
-    },
-  );
+  // Loaded only now: the login and link pages use no React otherwise.
+  import("@/components/UpdateToast")
+    .then(({ showUpdate }) => showUpdate(reloader.reload))
+    .catch((err) => console.warn("[searchlight:sw] couldn't offer the update:", err));
 }
 
 // The browser looks for a new service worker only on navigations, and an
