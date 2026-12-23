@@ -135,9 +135,7 @@ export function requestGeometry(
   request: UnionRequest,
   options?: RequestOptions,
 ): Promise<GeometryResult>;
-export function requestGeometry(
-  request: LineVoronoiRequest,
-): Promise<Feature<Polygon | MultiPolygon>[][]>;
+export function requestGeometry(request: LineVoronoiRequest): Promise<GeometryResult[]>;
 export function requestGeometry(request: RegionOverlapsRequest): Promise<RegionOverlaps>;
 export function requestGeometry(
   request: RemoveRegionOverlapsRequest,

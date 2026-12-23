@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, LineString, MultiPolygon, Point, Polygon, Position } from "geojson";
 
+import { calculateUnion } from "./clipGeometry";
 import { lineDistanceKm } from "./lineDistance";
 import { domainBoxes, geoSpatialVoronoiSafe } from "./voronoi";
 
@@ -119,13 +120,12 @@ function clipCell(cell: Region, boxes: BBox[]): Region[] {
 }
 
 /**
- * Partition the domain by nearest line. The result holds the Voronoi cells of
- * each line feature's samples clipped to the domain, indexed by feature
- * ordinal; each feature's region is the union of its cells. Samples along a
- * line have long, thin cells that reach far outside the domain, which would
- * make that union slow.
+ * Partition the domain by nearest line: each line feature's region, indexed by
+ * feature ordinal, is the union of its samples' Voronoi cells clipped to the
+ * domain. Samples along a line have long, thin cells that reach far outside
+ * the domain, which would make that union slow.
  */
-export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): Region[][] {
+export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): (Region | null)[] {
   const step = lineSampleStep(lines);
   const samples: Feature<Point>[] = [];
   for (const { featureOrdinal, line } of lines) {
@@ -140,5 +140,5 @@ export function calculateLineVoronoi({ lines, domain }: LineVoronoiRequest): Reg
     const ordinal = site?.properties?.featureOrdinal as number;
     (cells[ordinal] ??= []).push(...clipCell(cell, boxes));
   }
-  return cells;
+  return Array.from(cells, (own) => calculateUnion({ kind: "union", regions: own ?? [] }));
 }

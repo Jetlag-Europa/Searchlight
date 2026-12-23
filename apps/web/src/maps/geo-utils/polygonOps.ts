@@ -10,6 +10,8 @@ import {
 } from "clipper2-ts";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { withoutSharedEdges } from "./sharedEdges";
+
 type Region = Feature<Polygon | MultiPolygon>;
 type RegionInput = Region | Polygon | MultiPolygon;
 type Box = [number, number, number, number];
@@ -267,25 +269,12 @@ export function polygonDifference([first, ...rest]: readonly RegionInput[]): Reg
   return run(ClipType.Difference, toPaths(first), clip.length ? clip : null);
 }
 
-const JOIN_AT_ONCE = 16;
-const MANY_REGIONS = 500;
-
 export function polygonUnion(regions: readonly RegionInput[]): Region | null {
-  let parts = regions.map((region) => {
-    const paths: Paths64 = [];
+  const paths: Paths64 = [];
+  for (const region of regions) {
     for (const rings of polygonsOf(region)) ringsToPaths(rings, false, paths);
-    return paths;
-  });
-  // Clipper slows down with the number of edges side by side, so join many
-  // regions a few neighbours (they mostly come in order) at a time.
-  while (regions.length > MANY_REGIONS && parts.length > JOIN_AT_ONCE) {
-    const joined: Paths64[] = [];
-    for (let i = 0; i < parts.length; i += JOIN_AT_ONCE) {
-      joined.push(union(parts.slice(i, i + JOIN_AT_ONCE).flat(), FillRule.NonZero));
-    }
-    parts = joined;
   }
-  return run(ClipType.Union, parts.flat(), null);
+  return run(ClipType.Union, paths.length > 1 ? withoutSharedEdges(paths) : paths, null);
 }
 
 export function clipDrawnZones(base: Region, zones: Region[], within: boolean): Region | null {

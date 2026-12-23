@@ -102,7 +102,7 @@ async function nearestLineRegion(
   domainBbox: BBox,
 ): Promise<Region | undefined> {
   const domainKey = domainBbox.map((value) => value.toFixed(4)).join(",");
-  const cells = await cachedGeometry(
+  const regions = await cachedGeometry(
     source,
     `matching:line-voronoi:${domainKey}`,
     () =>
@@ -116,18 +116,7 @@ async function nearestLineRegion(
       }),
     true,
   );
-  const region = await cachedGeometry(
-    source,
-    `matching:line:${featureOrdinal}:${domainKey}`,
-    async () =>
-      cells[featureOrdinal]?.length
-        ? requestGeometry({
-            kind: "union",
-            regions: cells[featureOrdinal],
-          })
-        : null,
-    true,
-  );
+  const region = regions[featureOrdinal];
   if (!region) return undefined;
   if (turf.booleanPointInPolygon(seekerPoint, region)) return region;
   const [lng, lat] = seekerPoint.geometry.coordinates;
