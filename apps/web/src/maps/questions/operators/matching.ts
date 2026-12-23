@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import { compiledGameAtom } from "@/game-definition/store";
-import { cellOfSite, geoSpatialVoronoiSafe, safeUnion } from "@/maps/geo-utils";
+import { cellOfSite, geoSpatialVoronoiSafe } from "@/maps/geo-utils";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
 import {
@@ -210,7 +210,11 @@ export async function determineMatchingGeometry(
       const region = await cachedGeometry(
         source,
         "matching:region-union",
-        () => safeUnion(turf.featureCollection(source.regions)),
+        async () => {
+          const union = await requestGeometry({ kind: "union", regions: source.regions });
+          if (!union) throw new Error("The regions merged to nothing");
+          return union;
+        },
         true,
       );
       // Outside every region is itself a matching category. Previously neither
