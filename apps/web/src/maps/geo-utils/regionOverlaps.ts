@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { intersectOnGrid } from "./gridOverlay";
 import { polygonDifference } from "./polygonOps";
 
 type Region = Feature<Polygon | MultiPolygon>;
@@ -195,8 +196,9 @@ function reach(piece: Polygon, regions: [Region, Region]): number {
   return deepest;
 }
 
-/** The pieces where two regions overlap, measured as OverlapPiece is. */
-function overlapPieces(a: Region, b: Region) {
+function intersectRegions(a: Region, b: Region): Polygon | MultiPolygon | null {
+  const onGrid = intersectOnGrid(a.geometry, b.geometry);
+  if (onGrid !== undefined) return onGrid;
   // Two regions can only overlap where their boxes do, and clipping both
   // to that first leaves the intersection far fewer vertices to work
   // through. A side a clip joins along is the other region's outermost
@@ -211,8 +213,13 @@ function overlapPieces(a: Region, b: Region) {
   ];
   const clippedA = clipToBox(a, box);
   const clippedB = clipToBox(b, box);
-  if (!clippedA || !clippedB) return [];
-  const overlap = turf.intersect(turf.featureCollection([clippedA, clippedB]));
+  if (!clippedA || !clippedB) return null;
+  return turf.intersect(turf.featureCollection([clippedA, clippedB]))?.geometry ?? null;
+}
+
+/** The pieces where two regions overlap, measured as OverlapPiece is. */
+function overlapPieces(a: Region, b: Region) {
+  const overlap = intersectRegions(a, b);
   if (!overlap) return [];
   const pieces = turf.flatten(overlap).features.map((piece) => ({
     area: turf.area(piece),

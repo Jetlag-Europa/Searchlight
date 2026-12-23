@@ -9,6 +9,7 @@ import * as turf from "@turf/turf";
 
 import { countGeometryVertices, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
+import { unionAreas } from "@/maps/geo-utils/gridOverlay";
 
 export type GeometryFamily = "points" | "lines" | "polygons";
 
@@ -816,19 +817,9 @@ function unionValidatedPlayAreaPolygons(
 
   if (valid.length >= 2) {
     try {
-      const fc = turf.featureCollection(
-        valid.map((g) => ({
-          type: "Feature" as const,
-          geometry: g,
-          properties: {},
-        })),
-      );
-      const merged = turf.union(fc);
-      if (
-        merged &&
-        (merged.geometry.type === "Polygon" || merged.geometry.type === "MultiPolygon")
-      ) {
-        const truncated = turf.truncate(merged, { precision: 6 });
+      const merged = unionAreas(valid);
+      if (merged) {
+        const truncated = turf.truncate(turf.feature(merged), { precision: 6 });
         return {
           type: "FeatureCollection",
           features: [

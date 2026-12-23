@@ -11,6 +11,8 @@ import type {
 import * as turf from "@turf/turf";
 
 import { playAreaBounds, runOverpassQuery } from "@/lib/creator/overpass";
+import { pointInArea } from "@/lib/creator/pointInArea";
+import { intersectAreas, unionAreas } from "@/maps/geo-utils/gridOverlay";
 
 const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -324,19 +326,9 @@ function unionMaskFeatures(
 ): PlayAreaFeatureCollection["features"] {
   if (features.length <= 1) return features;
   try {
-    const fc = turf.featureCollection(
-      features.map((f) => ({
-        type: "Feature" as const,
-        properties: {},
-        geometry: f.geometry,
-      })),
-    );
-    const merged = turf.union(fc);
-    if (
-      merged?.geometry &&
-      (merged.geometry.type === "Polygon" || merged.geometry.type === "MultiPolygon")
-    ) {
-      const rounded = roundPolygonGeom(merged.geometry as PolygonGeometry | MultiPolygonGeometry);
+    const merged = unionAreas(features.map((f) => f.geometry));
+    if (merged) {
+      const rounded = roundPolygonGeom(merged as PolygonGeometry | MultiPolygonGeometry);
       if (rounded) {
         return [
           {
@@ -641,11 +633,10 @@ export function pointInPlayAreaMask(
   if (lng < idx.bbox[0] || lng > idx.bbox[2] || lat < idx.bbox[1] || lat > idx.bbox[3]) {
     return false;
   }
-  const pt = turf.point([lng, lat]);
   return idx.features.some(({ feature, bbox }) => {
     if (lng < bbox[0] || lng > bbox[2] || lat < bbox[1] || lat > bbox[3]) return false;
     try {
-      return turf.booleanPointInPolygon(pt, feature.geometry);
+      return pointInArea(feature, lng, lat);
     } catch {
       return false;
     }
@@ -715,15 +706,13 @@ export function cropRegionToPlayAreaMask(
   for (const { feature: maskFeat, bbox: maskBbox } of idx.features) {
     if (!bboxesOverlap(geomBbox, maskBbox)) continue;
     try {
-      const inter = turf.intersect(turf.featureCollection([regionFeat, maskFeat]));
-      if (!inter?.geometry) continue;
-      if (inter.geometry.type === "Polygon" || inter.geometry.type === "MultiPolygon") {
-        clippedFeats.push({
-          type: "Feature",
-          properties: {},
-          geometry: inter.geometry as PolygonGeometry | MultiPolygonGeometry,
-        });
-      }
+      const inter = intersectAreas(geom, maskFeat.geometry);
+      if (!inter) continue;
+      clippedFeats.push({
+        type: "Feature",
+        properties: {},
+        geometry: inter as PolygonGeometry | MultiPolygonGeometry,
+      });
     } catch {
       // Fallback: if Turf intersection fails on an invalid ring, keep only if an
       // interior point of the region falls inside the mask.

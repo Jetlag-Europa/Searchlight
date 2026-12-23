@@ -3,6 +3,8 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 import { orient2d } from "robust-predicates";
 
+import { pointInArea } from "@/lib/creator/pointInArea";
+
 export const DEFAULT_OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
@@ -624,51 +626,62 @@ export function dedupePointItems(
   }: { sameNameMeters?: number; nearCoordMeters?: number } = {},
 ): { items: CreatorPointItem[]; mergedCount: number } {
   const kept: CreatorPointItem[] = [];
-  const keptNormNames: string[] = [];
   let mergedCount = 0;
 
   const maxDistKm = Math.max(sameNameMeters, nearCoordMeters) / 1000;
   const latDelta = maxDistKm / 110.57 + 0.001;
+  // The kept points by cell, as wide as they are high, so each item is only
+  // compared with those around it.
+  const cells = new Map<string, { item: CreatorPointItem; norm: string }[]>();
+  const cellOf = (degrees: number) => Math.floor(degrees / latDelta);
 
   for (const item of items) {
     const norm = normalizeMatchName(item.name);
-    const pt = turf.point([item.lng, item.lat]);
     const cosLat = Math.max(0.05, Math.cos((item.lat * Math.PI) / 180));
     const lngDelta = maxDistKm / (111.32 * cosLat) + 0.001;
-    let duplicate = false;
 
-    for (let i = 0; i < kept.length; i++) {
-      const other = kept[i];
-      if (Math.abs(item.lat - other.lat) > latDelta || Math.abs(item.lng - other.lng) > lngDelta) {
-        continue;
+    const isDuplicateOf = (other: { item: CreatorPointItem; norm: string }) => {
+      if (
+        Math.abs(item.lat - other.item.lat) > latDelta ||
+        Math.abs(item.lng - other.item.lng) > lngDelta
+      ) {
+        return false;
       }
       const distMeters =
-        turf.distance(pt, turf.point([other.lng, other.lat]), {
+        turf.distance([item.lng, item.lat], [other.item.lng, other.item.lat], {
           units: "kilometers",
         }) * 1000;
-      if (
+      return (
         distMeters <= nearCoordMeters ||
-        (norm !== "" && norm === keptNormNames[i] && distMeters <= sameNameMeters)
-      ) {
-        duplicate = true;
-        break;
+        (norm !== "" && norm === other.norm && distMeters <= sameNameMeters)
+      );
+    };
+    let duplicate = false;
+    // One cell further than the reach, so rounding never leaves a point out.
+    const lastX = cellOf(item.lng + lngDelta) + 1;
+    const lastY = cellOf(item.lat + latDelta) + 1;
+    for (let x = cellOf(item.lng - lngDelta) - 1; x <= lastX && !duplicate; x++) {
+      for (let y = cellOf(item.lat - latDelta) - 1; y <= lastY && !duplicate; y++) {
+        duplicate = cells.get(`${x},${y}`)?.some(isDuplicateOf) ?? false;
       }
     }
 
     if (duplicate) {
       mergedCount++;
-    } else {
-      kept.push(item);
-      keptNormNames.push(norm);
+      continue;
     }
+    kept.push(item);
+    const key = `${cellOf(item.lng)},${cellOf(item.lat)}`;
+    const cell = cells.get(key);
+    if (cell) cell.push({ item, norm });
+    else cells.set(key, [{ item, norm }]);
   }
 
   return { items: kept, mergedCount };
 }
 
 function pointInPlayArea(lng: number, lat: number, playArea: PlayAreaFeatureCollection): boolean {
-  const pt = turf.point([lng, lat]);
-  return playArea.features.some((f) => turf.booleanPointInPolygon(pt, f.geometry));
+  return playArea.features.some((f) => pointInArea(f, lng, lat));
 }
 
 export function buildStationOverpassQuery(filters: readonly string[], bounds: Bounds): string {
