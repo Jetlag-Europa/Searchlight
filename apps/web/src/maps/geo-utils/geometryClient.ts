@@ -6,6 +6,8 @@ import type {
   BoundaryTargetRequest,
   ClipRequest,
   IntersectMaskRequest,
+  SiteCell,
+  SiteCellsRequest,
   UnionRequest,
 } from "./clipGeometry";
 import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
@@ -143,6 +145,7 @@ export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
+export function requestGeometry(request: SiteCellsRequest): Promise<SiteCell[]>;
 export async function requestGeometry(
   request: GeometryRequest,
   options?: RequestOptions,
