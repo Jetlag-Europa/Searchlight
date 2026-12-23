@@ -96,6 +96,14 @@ interface Props {
   visibleLayerIds: ReadonlySet<string>;
 }
 
+// Constant: a new object restyles the play area, which redraws all in it.
+const PLAY_AREA_STYLE = {
+  color: "#111827",
+  weight: 2.5,
+  fillColor: "#2563eb",
+  fillOpacity: 0.06,
+};
+
 const stationLook = (station: CreatorPointItem): PinLook => ({
   center: [station.lat, station.lng],
   radius: station.enabled ? 6 : 3.5,
@@ -286,12 +294,7 @@ export const CreatorMapPane = memo(function CreatorMapPane({
             key={`play-area-${playAreaVersion}`}
             data={playArea}
             interactive={false}
-            style={{
-              color: "#111827",
-              weight: 2.5,
-              fillColor: "#2563eb",
-              fillOpacity: 0.06,
-            }}
+            style={PLAY_AREA_STYLE}
           />
         )}
 

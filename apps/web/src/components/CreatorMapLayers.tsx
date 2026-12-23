@@ -19,6 +19,7 @@ export interface PinLook {
 interface Pin<T> {
   item: T;
   look: (item: T) => PinLook;
+  shape: string;
   marker: L.CircleMarker;
 }
 
@@ -53,13 +54,17 @@ export function Pins<T extends { uid: string }>({
         continue;
       }
       const { center, radius, style, label } = look(item);
+      const shape = JSON.stringify([center, radius, style]);
       // A node, never a string: Leaflet would read it as HTML.
       const tooltip = () => document.createTextNode(label) as unknown as HTMLElement;
       let marker = known?.marker;
       if (marker) {
-        if (!marker.getLatLng().equals(center, 0)) marker.setLatLng(center);
-        marker.setRadius(radius);
-        marker.setStyle(style);
+        // Each of these redraws the map around the pin.
+        if (known?.shape !== shape) {
+          marker.setLatLng(center);
+          marker.setRadius(radius);
+          marker.setStyle(style);
+        }
         marker.setTooltipContent(tooltip());
       } else {
         marker = L.circleMarker(center, { ...style, radius })
@@ -67,7 +72,7 @@ export function Pins<T extends { uid: string }>({
           .on("click", () => click.current(item.uid))
           .addTo(map);
       }
-      next.set(key, { item, look, marker });
+      next.set(key, { item, look, shape, marker });
     }
     for (const { marker } of previous.values()) marker.remove();
     shown.current = next;

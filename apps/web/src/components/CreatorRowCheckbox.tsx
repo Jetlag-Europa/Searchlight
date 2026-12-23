@@ -46,7 +46,8 @@ export function RowCheckbox({
       {checked && (
         <span
           data-state={state}
-          className="pointer-events-none flex items-center justify-center text-current"
+          className="flex items-center justify-center text-current"
+          style={{ pointerEvents: "none" }}
         >
           <Check className="h-4 w-4" />
         </span>

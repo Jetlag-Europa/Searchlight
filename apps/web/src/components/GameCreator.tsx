@@ -1216,8 +1216,11 @@ export function GameCreator() {
     };
   }, [step, assembled.coreRevision, assembled.compiled]);
 
-  // Preview hiding zones when enabled on map.
-  const previewZones = (showZoneCircles && assembled.compiled?.hidingZones.stations) || null;
+  // Preview hiding zones when enabled on map. Deferred, as the settings they
+  // depend on are: a loaded game's are drawn once, with its own radius.
+  const previewZones = useDeferredValue(
+    (showZoneCircles && assembled.compiled?.hidingZones.stations) || null,
+  );
 
   // Only the Export step shows the size, so other edits needn't write out the game.
   const jsonSize = useMemo(

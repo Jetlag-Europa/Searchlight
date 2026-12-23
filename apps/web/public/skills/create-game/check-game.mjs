@@ -49,9 +49,13 @@ const ringIndexes = new WeakMap();
 function ringIndex(ring) {
   let index = ringIndexes.get(ring);
   if (index) return index;
-  let minY = Infinity,
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
     maxY = -Infinity;
-  for (const [, y] of ring) {
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
@@ -64,16 +68,18 @@ function ringIndex(ring) {
       b = bandOf(ring[j][1]);
     for (let band = Math.min(a, b); band <= Math.max(a, b); band++) bands[band].push(i);
   }
-  index = { minY, maxY, bandOf, bands };
+  index = { minX, maxX, minY, maxY, bandOf, bands };
   ringIndexes.set(ring, index);
   return index;
 }
 
 /** Whether a point is inside one ring. */
 function inRing(pt, ring) {
-  const { minY, maxY, bandOf, bands } = ringIndex(ring);
+  const { minX, maxX, minY, maxY, bandOf, bands } = ringIndex(ring);
   const [x, y] = pt;
   if (!(y >= minY && y <= maxY)) return false;
+  // Well clear of rounding in where an edge crosses.
+  if (x < minX - 1e-6 || x > maxX + 1e-6) return false;
   let inside = false;
   for (const i of bands[bandOf(y)]) {
     const [xi, yi] = ring[i],

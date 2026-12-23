@@ -12,7 +12,7 @@ import {
 import * as turf from "@turf/turf";
 import type { Feature, GeoJsonObject } from "geojson";
 import * as L from "leaflet";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { GeoJSON, MapContainer, Rectangle, ScaleControl, TileLayer, useMap } from "react-leaflet";
 
 import { ImportPanel } from "@/components/ImportPanel";
@@ -50,6 +50,9 @@ const layerColor = (index: number) => LAYER_COLORS[index % LAYER_COLORS.length];
 const ZONE_COLOR = "#2563eb";
 const PLAY_AREA_COLOR = "#111827";
 const OVERLAP_COLOR = "#dc2626";
+// Constant, as a new style object restyles every shape of its layer.
+const PLAY_AREA_STYLE = { color: PLAY_AREA_COLOR, weight: 2, fillOpacity: 0.05 };
+const ZONE_STYLE = { color: ZONE_COLOR, weight: 1.5, fillOpacity: 0.1 };
 
 interface Loaded {
   fileName: string;
@@ -75,7 +78,15 @@ function bindText(layer: L.Layer, text: string) {
   layer.bindTooltip(el, { sticky: true });
 }
 
-function FeatureLayer({ data, name, color }: { data: GeoJsonObject; name: string; color: string }) {
+const FeatureLayer = memo(function FeatureLayer({
+  data,
+  name,
+  color,
+}: {
+  data: GeoJsonObject;
+  name: string;
+  color: string;
+}) {
   return (
     <GeoJSON
       data={data}
@@ -96,7 +107,7 @@ function FeatureLayer({ data, name, color }: { data: GeoJsonObject; name: string
       }}
     />
   );
-}
+});
 
 function FitBounds({
   bounds,
@@ -495,22 +506,14 @@ export function GameImporter() {
                 <GeoJSON
                   key={`play-area-${loadCount}`}
                   data={compiled.playArea}
-                  style={{
-                    color: PLAY_AREA_COLOR,
-                    weight: 2,
-                    fillOpacity: 0.05,
-                  }}
+                  style={PLAY_AREA_STYLE}
                 />
               )}
               {showZones && (
                 <GeoJSON
                   key={`zones-${loadCount}`}
                   data={turf.featureCollection(zones)}
-                  style={{
-                    color: ZONE_COLOR,
-                    weight: 1.5,
-                    fillOpacity: 0.1,
-                  }}
+                  style={ZONE_STYLE}
                   onEachFeature={(f, l) => {
                     const { name, tier } = f.properties?.properties ?? {};
                     bindText(l, tier ? `${name} (${tier})` : name);
