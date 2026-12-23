@@ -1,4 +1,5 @@
 // @ts-check
+import { glob, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import react from "@astrojs/react";
@@ -30,6 +31,49 @@ const leafletDrawSideEffectImport = {
   },
 };
 
+// A page names only its islands' own scripts, and the browser finds what those
+// import by reading them: up to four round trips on /map. preloadImports names
+// the rest in the page too, so that all of them load in one.
+/** @type {Map<string, string[]>} */
+const importsOf = new Map();
+/** @type {NonNullable<NonNullable<import("astro").ViteUserConfig["plugins"]>[number]>} */
+const collectImports = {
+  name: "searchlight:collect-imports",
+  generateBundle(_, bundle) {
+    if (this.environment.name !== "client") return;
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type === "chunk") importsOf.set(chunk.fileName, chunk.imports);
+    }
+  },
+};
+/** @type {import("astro").AstroIntegration} */
+const preloadImports = {
+  name: "searchlight:preload-imports",
+  hooks: {
+    "astro:build:done": async ({ dir }) => {
+      for await (const page of glob("**/*.html", { cwd: fileURLToPath(dir) })) {
+        const file = new URL(page, dir);
+        const html = await readFile(file, "utf8");
+        const scripts = new Set(
+          [...html.matchAll(/"\/(_astro\/[^"]+\.js)"/g)].map(([, script]) => script),
+        );
+        for (const script of scripts) {
+          for (const imported of importsOf.get(script) ?? []) scripts.add(imported);
+        }
+        const names = [...scripts].map((script) => script.slice("_astro/".length, -".js".length));
+        // A script here runs once the page's stylesheet is in: named in the
+        // <head>, the scripts would share the connection with it, and the page
+        // would show nothing until most of them had loaded.
+        const preload = `<script>for (const name of "${names.join(" ")}".split(" ")) document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href: "/_astro/" + name + ".js" }));</script>`;
+        await writeFile(
+          file,
+          html.replace("</body>", () => `${preload}</body>`),
+        );
+      }
+    },
+  },
+};
+
 // https://astro.build/config
 export default defineConfig({
   // Astro 7 strips whitespace between inline elements JSX-style by default;
@@ -37,12 +81,14 @@ export default defineConfig({
   compressHTML: true,
   integrations: [
     react(),
+    // Before the service worker lists the pages as they are.
+    preloadImports,
     AstroPWA({
       // src/sw.ts, built with the precache list injected.
       strategies: "injectManifest",
       srcDir: "src",
       filename: "sw.ts",
-      // src/lib/serviceWorker.tsx registers it and offers new builds.
+      // src/lib/serviceWorker.ts registers it and offers new builds.
       registerType: "prompt",
       injectRegister: false,
       injectManifest: {
@@ -141,7 +187,7 @@ export default defineConfig({
     }),
   ],
   vite: {
-    plugins: [leafletDrawSideEffectImport],
+    plugins: [leafletDrawSideEffectImport, collectImports],
     // The dev server pre-bundles react-leaflet-draw, outside Vite's plugins.
     optimizeDeps: {
       rolldownOptions: { plugins: [leafletDrawSideEffectImport] },
