@@ -42,7 +42,8 @@ import { AddQuestionDialog } from "./AddQuestionDialog";
 import { CardForQuestion } from "./QuestionCards";
 import { QuestionHistory } from "./QuestionHistory";
 
-// More than fit on a screen.
+// About as many as fit on a phone.
+const FIRST_CARDS = 2;
 const CARDS_PER_STEP = 4;
 
 const CardList = () => {
@@ -52,7 +53,7 @@ const CardList = () => {
   const ref = useRef<HTMLDivElement>(null);
   // The first cards show at once and the rest follow a few at a time, so that
   // opening a long list doesn't hold up the page.
-  const [shown, setShown] = useState(CARDS_PER_STEP);
+  const [shown, setShown] = useState(FIRST_CARDS);
   const allShown = shown >= $questions.length;
   useEffect(() => {
     if (!allShown) startTransition(() => setShown(shown + CARDS_PER_STEP));
