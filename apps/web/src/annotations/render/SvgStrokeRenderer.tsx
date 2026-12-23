@@ -1,5 +1,5 @@
 import type * as L from "leaflet";
-import { useEffect, useReducer } from "react";
+import { memo, useEffect, useMemo, useReducer } from "react";
 
 import type { StrokeFeature, StrokeProperties } from "@/annotations/types";
 import { metersToPixels } from "@/annotations/utils/geoMath";
@@ -47,27 +47,32 @@ function projectLatLngs(map: L.Map, latlngs: L.LatLng[]): XY[] {
   return latlngs.map((ll) => map.latLngToContainerPoint(ll));
 }
 
-function projectGeoJson(map: L.Map, coords: GeoJSON.Position[]): { pts: XY[]; midLat: number } {
-  const pts: XY[] = new Array(coords.length);
-  let latSum = 0;
-  for (let i = 0; i < coords.length; i++) {
-    const [lng, lat] = coords[i];
-    pts[i] = map.latLngToContainerPoint([lat, lng]);
-    latSum += lat;
-  }
-  return { pts, midLat: coords.length > 0 ? latSum / coords.length : 0 };
+interface StrokePathProps {
+  map: L.Map;
+  stroke: StrokeFeature;
+  zoom: number;
+  origin: L.Point;
 }
 
-function renderStrokeFeature(map: L.Map, feature: StrokeFeature, key: string): React.ReactNode {
-  const { pts, midLat } = projectGeoJson(map, feature.geometry.coordinates);
-  if (pts.length === 0) return null;
-  const props: StrokeProperties = feature.properties;
-  const widthPx = Math.max(1, metersToPixels(map, props.widthMeters, midLat));
+/**
+ * A stroke's path, on whole pixels of the world at one zoom, from `origin`.
+ * Moving the map leaves it alone, so only the group it is in moves.
+ */
+function DrawnStroke({ map, stroke, zoom, origin }: StrokePathProps) {
+  const coords = stroke.geometry.coordinates;
+  if (coords.length === 0) return null;
+  let latSum = 0;
+  const pts = coords.map(([lng, lat]) => {
+    latSum += lat;
+    // As latLngToContainerPoint rounds it.
+    return map.project([lat, lng], zoom).round().subtract(origin);
+  });
+  const { color, widthMeters }: StrokeProperties = stroke.properties;
+  const widthPx = Math.max(1, metersToPixels(map, widthMeters, latSum / coords.length));
   return (
     <path
-      key={key}
       d={buildSmoothPath(pts)}
-      stroke={props.color}
+      stroke={color}
       strokeWidth={widthPx}
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -75,6 +80,7 @@ function renderStrokeFeature(map: L.Map, feature: StrokeFeature, key: string): R
     />
   );
 }
+const StrokePath = memo(DrawnStroke);
 
 export function SvgStrokeRenderer({ map, strokes, active }: Props) {
   const [, force] = useReducer((c: number) => c + 1, 0);
@@ -88,6 +94,10 @@ export function SvgStrokeRenderer({ map, strokes, active }: Props) {
   }, [map]);
 
   const size = map.getSize();
+  const zoom = map.getZoom();
+  // Any origin does, as long as it is kept while the zoom is.
+  const origin = useMemo(() => map.getPixelOrigin(), [map, zoom]);
+  const moved = map.layerPointToContainerPoint(origin.subtract(map.getPixelOrigin()));
 
   let activePath: React.ReactNode = null;
   if (active && active.points.length > 0) {
@@ -120,7 +130,17 @@ export function SvgStrokeRenderer({ map, strokes, active }: Props) {
         zIndex: 450,
       }}
     >
-      {strokes.map((s, i) => renderStrokeFeature(map, s, `stroke-${i}-${s.properties.createdAt}`))}
+      <g transform={`translate(${moved.x} ${moved.y})`}>
+        {strokes.map((s, i) => (
+          <StrokePath
+            key={`stroke-${i}-${s.properties.createdAt}`}
+            map={map}
+            stroke={s}
+            zoom={zoom}
+            origin={origin}
+          />
+        ))}
+      </g>
       {activePath}
     </svg>
   );

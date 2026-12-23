@@ -25,6 +25,24 @@ function distSqPointToSegment(p: Point2D, a: Point2D, b: Point2D): number {
   return ex * ex + ey * ey;
 }
 
+/** Each stroke's box: west, south, east, north. Strokes are replaced, never changed. */
+const boxes = new WeakMap<StrokeFeature, [number, number, number, number]>();
+
+function boxOf(stroke: StrokeFeature): [number, number, number, number] {
+  let box = boxes.get(stroke);
+  if (!box) {
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [lng, lat] of stroke.geometry.coordinates) {
+      if (lng < box[0]) box[0] = lng;
+      if (lat < box[1]) box[1] = lat;
+      if (lng > box[2]) box[2] = lng;
+      if (lat > box[3]) box[3] = lat;
+    }
+    boxes.set(stroke, box);
+  }
+  return box;
+}
+
 export function strokeIntersectsErasePoint(
   stroke: StrokeFeature,
   map: L.Map,
@@ -33,6 +51,21 @@ export function strokeIntersectsErasePoint(
 ): boolean {
   const coords = stroke.geometry.coordinates;
   if (coords.length === 0) return false;
+
+  // Most strokes are nowhere near: tell without working out all their pixels.
+  // Those are rounded, hence the extra reach.
+  const reach = radiusPx + 2;
+  const northWest = map.containerPointToLatLng([pointerPx.x - reach, pointerPx.y - reach]);
+  const southEast = map.containerPointToLatLng([pointerPx.x + reach, pointerPx.y + reach]);
+  const [west, south, east, north] = boxOf(stroke);
+  if (
+    east < northWest.lng ||
+    west > southEast.lng ||
+    north < southEast.lat ||
+    south > northWest.lat
+  ) {
+    return false;
+  }
 
   const pts: Point2D[] = coords.map(([lng, lat]) => map.latLngToContainerPoint([lat, lng]));
 
