@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 import * as L from "leaflet";
 import { SidebarCloseIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 import {
@@ -142,6 +142,7 @@ const ZoneSidebarContent = () => {
   // Disabled by hand, or by a station name length answer.
   const $ruledOut = useStore(ruledOutZones);
   const $ruledOutByName = useStore(zonesRuledOutByName);
+  const ruledOut = useMemo(() => new Set($ruledOut), [$ruledOut]);
   // The list shows the live zones first, then the disabled ones, each by
   // name. Sorted only when the zones are worked out again or an answer rules
   // zones out by name: a zone tapped to disable stays under the finger, so
@@ -214,7 +215,45 @@ const ZoneSidebarContent = () => {
     };
   }, [map, $showZoneNames, LABEL_MIN_ZOOM]);
 
-  const removeHidingZones = () => removeZoneLayers(map);
+  // The zones or stations on the map with each one's layers, to take single
+  // ones off without drawing the rest again.
+  const drawnZones = useRef<{
+    group: L.GeoJSON;
+    style: ZoneDisplayStyle;
+    names: boolean;
+    layers: Map<StationCircle, L.Layer[]>;
+  } | null>(null);
+
+  const removeHidingZones = () => {
+    drawnZones.current = null;
+    removeZoneLayers(map);
+  };
+
+  /** Takes zones off the map if nothing else changed; returns whether it could. */
+  const keepOnlyZones = (zones: StationCircle[]) => {
+    const drawn = drawnZones.current;
+    if (
+      !drawn ||
+      !map?.hasLayer(drawn.group) ||
+      drawn.style !== $displayHidingZonesStyle ||
+      drawn.names !== $showZoneNames ||
+      // Drawing a few again is quicker than taking many off.
+      zones.length < drawn.layers.size / 2 ||
+      !zones.every((zone) => drawn.layers.has(zone))
+    ) {
+      return false;
+    }
+    const kept = new Set(zones);
+    for (const [zone, layers] of drawn.layers) {
+      for (const layer of layers) {
+        // As drawing them all again would.
+        layer.closePopup();
+        if (!kept.has(zone)) drawn.group.removeLayer(layer);
+      }
+      if (!kept.has(zone)) drawn.layers.delete(zone);
+    }
+    return true;
+  };
 
   const showGeoJSON = (
     geoJSONData: any,
@@ -226,6 +265,7 @@ const ZoneSidebarContent = () => {
     removeHidingZones();
 
     const labels: [L.Polygon, string][] = [];
+    const layers: L.Layer[][] = [];
     const geoJsonLayer = L.geoJSON(geoJSONData, {
       pane: zonePane(map),
       // Only zones take taps (to focus one): the merged outline and the
@@ -237,6 +277,7 @@ const ZoneSidebarContent = () => {
         fillOpacity: 0.2,
       },
       onEachFeature: (feature, layer) => {
+        layers.push([layer]);
         if (nonOverlappingStations) {
           layer.on("click", async () => {
             if (!map) return;
@@ -281,9 +322,13 @@ const ZoneSidebarContent = () => {
     geoJsonLayer.addTo(map);
     // getCenter() needs the polygon on the map. In the same group, the
     // labels go when the zones do.
+    const partOf = new Map(layers.map((part) => [part[0], part]));
     for (const [layer, name] of labels) {
-      geoJsonLayer.addLayer(zoneNameLabel(layer.getCenter(), name));
+      const label = zoneNameLabel(layer.getCenter(), name);
+      geoJsonLayer.addLayer(label);
+      partOf.get(layer)!.push(label);
     }
+    return { group: geoJsonLayer, layers };
   };
 
   useEffect(() => {
@@ -391,9 +436,7 @@ const ZoneSidebarContent = () => {
     if (!map) return;
 
     if ($displayHidingZones && !hidingZoneModeStationID) {
-      const activeStations = stations.filter(
-        (x) => !$ruledOut.includes(x.properties.properties.id),
-      );
+      const activeStations = stations.filter((x) => !ruledOut.has(x.properties.properties.id));
       if ($displayHidingZonesStyle === "no-overlap" && activeStations.length > 1) {
         const last = lastOutline.current;
         if (last && sameZones(last.zones, activeStations)) {
@@ -436,10 +479,19 @@ const ZoneSidebarContent = () => {
         return () => outlineTaskQueue.cancel();
       }
       try {
-        showGeoJSON(
+        if (keepOnlyZones(activeStations)) return;
+        const shown = showGeoJSON(
           hidingZoneLayer(activeStations, $displayHidingZonesStyle),
           $displayHidingZonesStyle === "zones",
         );
+        if (shown?.layers.length === activeStations.length) {
+          drawnZones.current = {
+            group: shown.group,
+            style: $displayHidingZonesStyle,
+            names: $showZoneNames,
+            layers: new Map(activeStations.map((zone, i) => [zone, shown.layers[i]])),
+          };
+        }
       } catch (error) {
         console.error("Error drawing hiding zones:", error);
         // A throw while drawing would leave part of the zones up.
@@ -594,56 +646,13 @@ const ZoneSidebarContent = () => {
                     <CommandEmpty>No hiding zones found.</CommandEmpty>
                     <CommandGroup>
                       {listedStations.map((station) => (
-                        <CommandItem
+                        <ZoneRow
                           key={station.properties.properties.id}
-                          data-station-id={station.properties.properties.id}
-                          className={cn(
-                            $ruledOut.includes(station.properties.properties.id) && "line-through",
-                          )}
-                          onSelect={async () => {
-                            if (!map) return;
-
-                            const id = station.properties.properties.id;
-                            const disable = !disabledStations.get().includes(id);
-                            const sessionId = activeSessionId.get();
-
-                            setTimeout(() => {
-                              if (buttonJustClicked) {
-                                buttonJustClicked = false;
-                                return;
-                              }
-                              if (activeSessionId.get() !== sessionId) {
-                                return;
-                              }
-                              // Its answer rules it out, not a hand: a tap can't bring it back.
-                              if (disable && zonesRuledOutByName.get().includes(id)) {
-                                toast.info("Ruled out by a Station Name Length answer");
-                                return;
-                              }
-
-                              // Apply what the player chose at click time against
-                              // the current list, so a concurrent update making
-                              // the same change isn't undone.
-                              setZoneDisabled(id, disable);
-                            }, 100);
-                          }}
-                          disabled={$isLoading}
-                        >
-                          {extractStationLabel(station.properties)}
-                          <button
-                            onClick={async () => {
-                              if (!map) return;
-
-                              buttonJustClicked = true;
-
-                              setHidingZoneModeStationID(station.properties.properties.id);
-                            }}
-                            className="bg-slate-600 p-0.5 rounded-md"
-                            disabled={$isLoading}
-                          >
-                            View
-                          </button>
-                        </CommandItem>
+                          station={station}
+                          struckOut={ruledOut.has(station.properties.properties.id)}
+                          loading={$isLoading}
+                          map={map}
+                        />
                       ))}
                     </CommandGroup>
                   </CommandList>
@@ -656,6 +665,66 @@ const ZoneSidebarContent = () => {
     </Sidebar>
   );
 };
+
+interface ZoneRowProps {
+  station: StationCircle;
+  struckOut: boolean;
+  loading: boolean;
+  map: L.Map | null;
+}
+
+/** Its own component, so that striking out one zone renders one row of hundreds. */
+const ZoneRow = memo(function ZoneRow({ station, struckOut, loading, map }: ZoneRowProps) {
+  const id = station.properties.properties.id;
+  return (
+    <CommandItem
+      data-station-id={id}
+      className={cn(struckOut && "line-through")}
+      onSelect={async () => {
+        if (!map) return;
+
+        const disable = !disabledStations.get().includes(id);
+        const sessionId = activeSessionId.get();
+
+        setTimeout(() => {
+          if (buttonJustClicked) {
+            buttonJustClicked = false;
+            return;
+          }
+          if (activeSessionId.get() !== sessionId) {
+            return;
+          }
+          // Its answer rules it out, not a hand: a tap can't bring it back.
+          if (disable && zonesRuledOutByName.get().includes(id)) {
+            toast.info("Ruled out by a Station Name Length answer");
+            return;
+          }
+
+          // Apply what the player chose at click time against
+          // the current list, so a concurrent update making
+          // the same change isn't undone.
+          setZoneDisabled(id, disable);
+        }, 100);
+      }}
+      disabled={loading}
+    >
+      {extractStationLabel(station.properties)}
+      <button
+        onClick={async () => {
+          if (!map) return;
+
+          buttonJustClicked = true;
+
+          hidingZoneFocusedStationID.set(id);
+        }}
+        className="bg-slate-600 p-0.5 rounded-md"
+        disabled={loading}
+      >
+        View
+      </button>
+    </CommandItem>
+  );
+});
 
 /** Shown in place of the sidebar once it has failed. */
 function ZoneSidebarFallback({ retry }: { retry: () => void }) {
