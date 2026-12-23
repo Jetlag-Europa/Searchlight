@@ -214,6 +214,8 @@ export function GameCreator() {
   const deferredGameName = useDeferredValue(gameName);
   const deferredCustomId = useDeferredValue(customId);
   const deferredRadarsText = useDeferredValue(radarsText);
+  // The list can hold thousands of stations.
+  const deferredStationSearch = useDeferredValue(stationSearch);
   // Zone settings redraw every station's circle, so typing a radius renders first.
   // Unit and tiers are deferred too: a unit change converts all three at once.
   const deferredUnit = useDeferredValue(unit);
@@ -1763,10 +1765,10 @@ export function GameCreator() {
   ).length;
 
   const filteredStations = useMemo(() => {
-    const q = stationSearch.trim().toLowerCase();
+    const q = deferredStationSearch.trim().toLowerCase();
     if (!q) return stations;
     return stations.filter((s) => s.name.toLowerCase().includes(q));
-  }, [stations, stationSearch]);
+  }, [stations, deferredStationSearch]);
 
   const tierNames = useMemo(() => Object.keys(tierOverrides), [tierOverrides]);
 

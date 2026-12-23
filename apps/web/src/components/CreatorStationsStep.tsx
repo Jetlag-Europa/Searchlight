@@ -7,6 +7,7 @@ import type {
 import { Code2, MapPin, RefreshCw, Trash2, X } from "lucide-react";
 import { memo } from "react";
 
+import { LONG_LIST_ROW, RowCheckbox, useLongList } from "@/components/CreatorRowCheckbox";
 import { StationFileImporter } from "@/components/StationFileImporter";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -90,8 +91,16 @@ const StationRow = memo(function StationRow({
   setStations: Props["setStations"];
 }) {
   return (
-    <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-      <Checkbox
+    <div
+      className={cn(
+        "flex items-center gap-2 px-2.5 py-1.5 text-xs",
+        LONG_LIST_ROW,
+        tierNames.length > 0
+          ? "[contain-intrinsic-height:auto_36px]"
+          : "[contain-intrinsic-height:auto_28px]",
+      )}
+    >
+      <RowCheckbox
         checked={s.enabled}
         onCheckedChange={(v) =>
           setStations((prev) =>
@@ -99,7 +108,7 @@ const StationRow = memo(function StationRow({
               x.uid === s.uid
                 ? {
                     ...x,
-                    enabled: v === true,
+                    enabled: v,
                   }
                 : x,
             ),
@@ -223,6 +232,7 @@ export function CreatorStationsStep({
   setStationSearch,
   onNext,
 }: Props) {
+  const listedStations = useLongList(filteredStations);
   // Types with no GTFS modes (e.g. bus stations) can only be fetched from OSM.
   const stationTypeOptions = STATION_TYPES.filter(
     (opt) => stationSource === "osm" || opt.transitousModes.length > 0,
@@ -719,7 +729,7 @@ export function CreatorStationsStep({
             />
 
             <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-background/40">
-              {filteredStations.map((s) => (
+              {listedStations.map((s) => (
                 <StationRow
                   key={s.uid}
                   station={s}
