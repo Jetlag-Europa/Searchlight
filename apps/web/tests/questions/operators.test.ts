@@ -171,7 +171,8 @@ describe("clustered consulates (South Limburg)", () => {
       });
       expect(build).toHaveBeenCalledTimes(call + 1);
       expect(covers(build.mock.calls[call][1], [...area])).toBe(true);
-      expect(build.mock.results[call].value.features).toContain(res!.region);
+      const cells: Feature[] = build.mock.results[call].value.features;
+      expect(cells.map(({ geometry }) => geometry)).toContain(res!.region.geometry);
       if (call) {
         expect(build.mock.calls[1][1]).not.toEqual(build.mock.calls[0][1]);
         expect(turf.nearestPoint(P(5.3, 50.5), points).id).toBe(points.features[0].id);

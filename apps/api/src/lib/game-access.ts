@@ -106,19 +106,37 @@ function getDiscordRoleGate(visibility: unknown): { guildId: string; roleId: str
   return null;
 }
 
-// Access checks only need each definition's `visibility`. Definitions embed
-// multi-MB GeoJSON, so read just that field instead of the whole document.
-async function revisionVisibilities(
+const MAX_KNOWN_VISIBILITIES = 10_000;
+const knownVisibilities = new Map<string, unknown>();
+
+/**
+ * Each revision's `visibility`, by revision id. Reading it makes Postgres
+ * decompress the whole multi-MB definition, and revisions never change, so
+ * each is read once.
+ */
+export async function revisionVisibilities(
   revisionIds: (string | null | undefined)[],
-): Promise<unknown[]> {
-  const ids = [...new Set(revisionIds.filter((id): id is string => Boolean(id)))];
-  if (ids.length === 0) return [];
-  const rows = await prisma.$queryRaw<{ visibility: unknown }[]>`
-    SELECT definition->'visibility' AS visibility
-    FROM "GameRevision"
-    WHERE id IN (${Prisma.join(ids)})
-  `;
-  return rows.map((row) => row.visibility);
+): Promise<Map<string, unknown>> {
+  const visibilities = new Map<string, unknown>();
+  const unread: string[] = [];
+  for (const id of new Set(revisionIds)) {
+    if (!id) continue;
+    if (knownVisibilities.has(id)) visibilities.set(id, knownVisibilities.get(id));
+    else unread.push(id);
+  }
+  if (unread.length > 0) {
+    const rows = await prisma.$queryRaw<{ id: string; visibility: unknown }[]>`
+      SELECT id, definition->'visibility' AS visibility
+      FROM "GameRevision"
+      WHERE id IN (${Prisma.join(unread)})
+    `;
+    if (knownVisibilities.size + rows.length > MAX_KNOWN_VISIBILITIES) knownVisibilities.clear();
+    for (const { id, visibility } of rows) {
+      knownVisibilities.set(id, visibility);
+      visibilities.set(id, visibility);
+    }
+  }
+  return visibilities;
 }
 
 /**
@@ -149,7 +167,7 @@ export async function assertGameAccess(
   }
 
   if (isOwnCasualGame(userId, game)) return;
-  for (const visibility of await revisionVisibilities(revisionIds)) {
+  for (const visibility of (await revisionVisibilities(revisionIds)).values()) {
     const gate = getDiscordRoleGate(visibility);
     if (gate) {
       const passes = await userPassesDiscordRoleGate(userId, gate.guildId, gate.roleId, logger);

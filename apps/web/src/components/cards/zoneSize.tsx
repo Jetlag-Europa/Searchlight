@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { MENU_ITEM_CLASSNAME, SidebarMenuItem } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { compiledGameAtom } from "@/game-definition/store";
-import { isLoading, questionModified, questions, triggerLocalRefresh } from "@/lib/context";
+import { useBoard } from "@/hooks/useBoard";
+import { isLoading, questionModified, questions } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { cn } from "@/lib/utils";
 import {
@@ -35,18 +36,22 @@ export const ZoneSizeComponent = ({
   data: ZoneSizeChange;
   questionKey: number;
 }) => {
-  useStore(triggerLocalRefresh);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
   const $compiledGame = useStore(compiledGameAtom);
-  const label = defaultQuestionLabel($questions, questionKey);
 
   const multiplier = validMultiplier(data.multiplier);
-  const index = $questions.findIndex((q) => q.key === questionKey);
-  const scale = zoneScaleAfter($questions, index + 1);
-  const affected = $questions
-    .slice(index + 1)
-    .filter((q) => !isZoneSizeChange(q) && q.data.enabled !== false).length;
+  const { label, scale, affected, first, last } = useBoard((questions) => {
+    const index = questions.findIndex((q) => q.key === questionKey);
+    return {
+      label: defaultQuestionLabel(questions, questionKey),
+      scale: zoneScaleAfter(questions, index + 1),
+      affected: questions
+        .slice(index + 1)
+        .filter((q) => !isZoneSizeChange(q) && q.data.enabled !== false).length,
+      first: index <= 0,
+      last: index >= questions.length - 1,
+    };
+  });
   const circles = ($compiledGame?.hidingZones.stations ?? []).filter((zone) => !zone.area);
   const baseRadius = $compiledGame?.hidingZones.baseRadius;
   // Tier and per-zone radii differ from the game's, as in the zone sidebar.
@@ -140,20 +145,10 @@ export const ZoneSizeComponent = ({
         </p>
       </SidebarMenuItem>
       <SidebarMenuItem className="flex gap-2 px-2 justify-center">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => move(-1)}
-          disabled={$isLoading || index <= 0}
-        >
+        <Button variant="outline" size="sm" onClick={() => move(-1)} disabled={$isLoading || first}>
           <ArrowUpIcon /> Earlier
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => move(1)}
-          disabled={$isLoading || index >= $questions.length - 1}
-        >
+        <Button variant="outline" size="sm" onClick={() => move(1)} disabled={$isLoading || last}>
           <ArrowDownIcon /> Later
         </Button>
       </SidebarMenuItem>

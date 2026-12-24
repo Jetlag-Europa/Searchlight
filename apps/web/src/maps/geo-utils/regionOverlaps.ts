@@ -1,6 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { intersectOnGrid } from "./gridOverlay";
 import { polygonDifference } from "./polygonOps";
 
 type Region = Feature<Polygon | MultiPolygon>;
@@ -195,8 +196,9 @@ function reach(piece: Polygon, regions: [Region, Region]): number {
   return deepest;
 }
 
-/** The pieces where two regions overlap, measured as OverlapPiece is. */
-function overlapPieces(a: Region, b: Region) {
+function intersectRegions(a: Region, b: Region): Polygon | MultiPolygon | null {
+  const onGrid = intersectOnGrid(a.geometry, b.geometry);
+  if (onGrid !== undefined) return onGrid;
   // Two regions can only overlap where their boxes do, and clipping both
   // to that first leaves the intersection far fewer vertices to work
   // through. A side a clip joins along is the other region's outermost
@@ -211,8 +213,13 @@ function overlapPieces(a: Region, b: Region) {
   ];
   const clippedA = clipToBox(a, box);
   const clippedB = clipToBox(b, box);
-  if (!clippedA || !clippedB) return [];
-  const overlap = turf.intersect(turf.featureCollection([clippedA, clippedB]));
+  if (!clippedA || !clippedB) return null;
+  return turf.intersect(turf.featureCollection([clippedA, clippedB]))?.geometry ?? null;
+}
+
+/** The pieces where two regions overlap, measured as OverlapPiece is. */
+function overlapPieces(a: Region, b: Region) {
+  const overlap = intersectRegions(a, b);
   if (!overlap) return [];
   const pieces = turf.flatten(overlap).features.map((piece) => ({
     area: turf.area(piece),
@@ -262,7 +269,7 @@ export function findRegionOverlaps({
     // (earlier regions may overlap each other too), so a region with
     // more than a hairline's area left over can't be covered.
     if (turf.area(regions[second]) - covered >= HAIRLINE_AREA) continue;
-    const left = removeOverlapsOf(regions, second);
+    const left = removeOverlapsOf(regions, second, boxes);
     if (!left || turf.area(left) < HAIRLINE_AREA) {
       hidden.push({ region: second, by });
     }
@@ -275,11 +282,10 @@ export function findRegionOverlaps({
  * or null when nothing is left. A region that only touches its earlier
  * neighbours, or overlaps them by hairlines, comes back as it was.
  */
-function removeOverlapsOf(regions: Region[], index: number): Region | null {
+function removeOverlapsOf(regions: Region[], index: number, boxes: BBox[]): Region | null {
   let left: Region | null = regions[index];
-  const box = boxOf(left);
   for (let earlier = 0; earlier < index && left; earlier++) {
-    if (!boxesMeet(boxOf(regions[earlier]), box)) continue;
+    if (!boxesMeet(boxes[earlier], boxes[index])) continue;
     if (overlapPieces(left, regions[earlier]).every((p) => p.hairline)) continue;
     left = polygonDifference([left, regions[earlier]]);
   }
@@ -291,6 +297,8 @@ function precision(regions: Region[]): number {
   let decimals = 0;
   for (const position of turf.coordAll(turf.featureCollection(regions))) {
     for (const value of position) {
+      // No more decimals than found already: rounding to them changes nothing.
+      if (Math.round(value * 10 ** decimals) / 10 ** decimals === value) continue;
       // As written in the file: 0.0000001 prints as 1e-7.
       const [digits, exponent] = String(value).split("e");
       const dot = digits.indexOf(".");
@@ -352,8 +360,9 @@ export function removeRegionOverlaps({
   regions,
 }: Omit<RemoveRegionOverlapsRequest, "kind">): Region[] {
   const decimals = Math.min(Math.max(precision(regions), 6), 15);
+  const boxes = regions.map(boxOf);
   return regions.map((region, index) => {
-    const left = removeOverlapsOf(regions, index);
+    const left = removeOverlapsOf(regions, index, boxes);
     if (!left || turf.area(left) < HAIRLINE_AREA) {
       throw new Error(`Region ${index + 1} lies entirely inside earlier regions`);
     }

@@ -1,12 +1,7 @@
-import type {
-  Bounds,
-  DistanceUnit,
-  HidingZoneFeature,
-  PlayAreaFeatureCollection,
-} from "@searchlight/shared";
+import type { Bounds, PlayAreaFeatureCollection, PointGeometry } from "@searchlight/shared";
 import type * as L from "leaflet";
 import { Layers } from "lucide-react";
-import { memo, useEffect } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import {
   CircleMarker,
   GeoJSON,
@@ -15,14 +10,16 @@ import {
   Polyline,
   ScaleControl,
   TileLayer,
-  Tooltip,
   useMap,
   useMapEvents,
 } from "react-leaflet";
 
 import type { SimplifyPreviewState } from "@/components/CreatorLayersList";
+import { type PinLook, Pins, ZoneOutlines } from "@/components/CreatorMapLayers";
+import type { CompiledHidingZone } from "@/game-definition/compile";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
 import type { CreatorGeometryLayer } from "@/lib/creator/assemble";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
 
 type MapInteractionMode = "browse" | "draw-area" | "add-station";
@@ -90,11 +87,7 @@ interface Props {
   handleMapClick: (lat: number, lng: number) => void;
   playArea: PlayAreaFeatureCollection | null;
   playAreaVersion: number;
-  previewCircles: GeoJSON.FeatureCollection | null;
-  hidingRadius: number;
-  unit: DistanceUnit;
-  extraHidingZones: readonly HidingZoneFeature[];
-  tierOverrides: Record<string, number>;
+  previewZones: readonly CompiledHidingZone[] | null;
   stations: CreatorPointItem[];
   setStations: React.Dispatch<React.SetStateAction<CreatorPointItem[]>>;
   hideDisabledStations?: boolean;
@@ -103,7 +96,107 @@ interface Props {
   visibleLayerIds: ReadonlySet<string>;
 }
 
-// Memoized so typing in the sidebar doesn't re-render every station marker per key.
+// Constant: a new object restyles the play area, which redraws all in it.
+const PLAY_AREA_STYLE = {
+  color: "#111827",
+  weight: 2.5,
+  fillColor: "#2563eb",
+  fillOpacity: 0.06,
+};
+
+const stationLook = (station: CreatorPointItem): PinLook => ({
+  center: [station.lat, station.lng],
+  radius: station.enabled ? 6 : 3.5,
+  style: {
+    color: station.enabled ? "#ffffff" : "#9ca3af",
+    weight: station.enabled ? 1.5 : 1,
+    fillColor: station.enabled ? "#2563eb" : "#6b7280",
+    fillOpacity: station.enabled ? 0.95 : 0.3,
+  },
+  label: `${station.name}${station.tier ? ` (${station.tier})` : ""}${station.enabled ? "" : " (disabled)"}`,
+});
+
+/** A point layer's places. */
+const PointLayer = memo(function PointLayer({
+  layer: { id, name, color, items },
+  browsing,
+  setLayers,
+}: {
+  layer: CreatorGeometryLayer;
+  browsing: boolean;
+  setLayers: Props["setLayers"];
+}) {
+  const pins = useMemo(() => items.filter((item) => item.geometry.type === "Point"), [items]);
+  const look = useCallback(
+    (item: CreatorGeoFeatureItem): PinLook => {
+      const [lng, lat] = (item.geometry as PointGeometry).coordinates;
+      return {
+        center: [lat, lng],
+        radius: item.enabled ? 5 : 4,
+        style: {
+          color: "#ffffff",
+          weight: 1,
+          fillColor: item.enabled ? color : "#9ca3af",
+          fillOpacity: item.enabled ? 0.9 : 0.35,
+        },
+        label: `${item.name} (${name}${item.enabled ? "" : ", excluded"})`,
+      };
+    },
+    [name, color],
+  );
+  const toggle = (uid: string) => {
+    if (!browsing) return;
+    setLayers((prev) =>
+      prev.map((l) =>
+        l.id === id
+          ? {
+              ...l,
+              items: l.items.map((x) => (x.uid === uid ? { ...x, enabled: !x.enabled } : x)),
+            }
+          : l,
+      ),
+    );
+  };
+  return <Pins items={pins} look={look} onClick={toggle} />;
+});
+
+/** A line or region layer's enabled features. */
+const ShapeLayer = memo(function ShapeLayer({ layer }: { layer: CreatorGeometryLayer }) {
+  const activeItems = layer.items.filter((item) => item.enabled);
+  if (activeItems.length === 0) return null;
+  const fc = {
+    type: "FeatureCollection" as const,
+    features: activeItems.map((item) => ({
+      type: "Feature" as const,
+      geometry: item.geometry,
+      properties: { name: item.name },
+    })),
+  };
+  const activeSig = activeItems.map((i) => i.uid).join("|");
+  return (
+    <GeoJSON
+      key={`${layer.color}-${layer.vertexCount}-${layer.noOverlaps ? 1 : 0}-${activeSig}`}
+      data={fc}
+      style={() => ({
+        color: layer.color,
+        weight: layer.family === "lines" ? 3 : 2,
+        fillColor: layer.color,
+        fillOpacity: layer.family === "polygons" ? 0.14 : 0.85,
+      })}
+      onEachFeature={(feature, leafletLayer) => {
+        const name =
+          typeof feature.properties?.name === "string" ? feature.properties.name : layer.name;
+        const el = document.createElement("span");
+        el.textContent = `${name} (${layer.name})`;
+        leafletLayer.bindTooltip(el, {
+          sticky: true,
+        });
+      }}
+    />
+  );
+});
+
+// Memoized so typing in the sidebar doesn't check every station's pin per key.
 export const CreatorMapPane = memo(function CreatorMapPane({
   interactionMode,
   setInteractionMode,
@@ -116,11 +209,7 @@ export const CreatorMapPane = memo(function CreatorMapPane({
   handleMapClick,
   playArea,
   playAreaVersion,
-  previewCircles,
-  hidingRadius,
-  unit,
-  extraHidingZones,
-  tierOverrides,
+  previewZones,
   stations,
   setStations,
   hideDisabledStations = false,
@@ -128,6 +217,16 @@ export const CreatorMapPane = memo(function CreatorMapPane({
   setLayers,
   visibleLayerIds,
 }: Props) {
+  const stationPins = useMemo(() => {
+    const enabled = stations.filter((s) => s.enabled);
+    return hideDisabledStations ? enabled : [...stations.filter((s) => !s.enabled), ...enabled];
+  }, [stations, hideDisabledStations]);
+
+  const toggleStation = (uid: string) => {
+    if (interactionMode !== "browse") return;
+    setStations((prev) => prev.map((s) => (s.uid === uid ? { ...s, enabled: !s.enabled } : s)));
+  };
+
   return (
     <div className="relative h-[55dvh] overflow-hidden md:h-full md:flex-1">
       {interactionMode !== "browse" && (
@@ -195,12 +294,7 @@ export const CreatorMapPane = memo(function CreatorMapPane({
             key={`play-area-${playAreaVersion}`}
             data={playArea}
             interactive={false}
-            style={{
-              color: "#111827",
-              weight: 2.5,
-              fillColor: "#2563eb",
-              fillOpacity: 0.06,
-            }}
+            style={PLAY_AREA_STYLE}
           />
         )}
 
@@ -238,92 +332,15 @@ export const CreatorMapPane = memo(function CreatorMapPane({
           />
         ))}
 
-        {previewCircles && (
-          <GeoJSON
-            key={`circles-${hidingRadius}-${unit}-${extraHidingZones.length}-${JSON.stringify(tierOverrides)}-${stations
-              .filter((s) => s.enabled)
-              .map((s) => `${s.uid}:${s.lat}:${s.lng}:${s.tier ?? ""}`)
-              .join("|")}`}
-            data={previewCircles}
-            interactive={false}
-            style={{
-              color: "#2563eb",
-              weight: 1,
-              fillOpacity: 0.08,
-            }}
-          />
-        )}
+        {previewZones && <ZoneOutlines zones={previewZones} />}
 
-        {(hideDisabledStations
-          ? stations.filter((s) => s.enabled)
-          : [...stations.filter((s) => !s.enabled), ...stations.filter((s) => s.enabled)]
-        ).map((station) => (
-          <CircleMarker
-            key={station.uid}
-            center={[station.lat, station.lng]}
-            radius={station.enabled ? 6 : 3.5}
-            pathOptions={{
-              color: station.enabled ? "#ffffff" : "#9ca3af",
-              weight: station.enabled ? 1.5 : 1,
-              fillColor: station.enabled ? "#2563eb" : "#6b7280",
-              fillOpacity: station.enabled ? 0.95 : 0.3,
-            }}
-            eventHandlers={{
-              click: () => {
-                if (interactionMode !== "browse") return;
-                setStations((prev) =>
-                  prev.map((s) => (s.uid === station.uid ? { ...s, enabled: !s.enabled } : s)),
-                );
-              },
-            }}
-          >
-            <Tooltip sticky>
-              {station.name}
-              {station.tier ? ` (${station.tier})` : ""}
-              {!station.enabled ? " (disabled)" : ""}
-            </Tooltip>
-          </CircleMarker>
-        ))}
+        <Pins items={stationPins} look={stationLook} onClick={toggleStation} />
 
         {layers
           .filter((l) => l.family !== "points" && visibleLayerIds.has(l.id))
-          .map((layer) => {
-            const activeItems = layer.items.filter((item) => item.enabled);
-            if (activeItems.length === 0) return null;
-            const fc = {
-              type: "FeatureCollection" as const,
-              features: activeItems.map((item) => ({
-                type: "Feature" as const,
-                geometry: item.geometry,
-                properties: { name: item.name },
-              })),
-            };
-            const activeSig = activeItems.map((i) => i.uid).join("|");
-            const layerKey = `${layer.id}-${layer.color}-${layer.vertexCount}-${layer.noOverlaps ? 1 : 0}-${activeSig}`;
-            return (
-              <GeoJSON
-                key={layerKey}
-                data={fc}
-                style={() => ({
-                  color: layer.color,
-                  weight: layer.family === "lines" ? 3 : 2,
-                  fillColor: layer.color,
-                  fillOpacity: layer.family === "polygons" ? 0.14 : 0.85,
-                })}
-                onEachFeature={(feature, leafletLayer) => {
-                  const name =
-                    typeof feature.properties?.name === "string"
-                      ? feature.properties.name
-                      : layer.name;
-                  const el = document.createElement("span");
-                  el.textContent = `${name} (${layer.name})`;
-                  leafletLayer.bindTooltip(el, {
-                    sticky: true,
-                  });
-                }}
-              />
-            );
-          })}
+          .map((layer) => (
+            <ShapeLayer key={layer.id} layer={layer} />
+          ))}
 
         {simplifyPreview &&
           (() => {
@@ -354,54 +371,14 @@ export const CreatorMapPane = memo(function CreatorMapPane({
 
         {layers
           .filter((l) => l.family === "points" && visibleLayerIds.has(l.id))
-          .flatMap((layer) =>
-            layer.items.map((item) => {
-              if (item.geometry.type !== "Point") return null;
-              const [lng, lat] = item.geometry.coordinates;
-              return (
-                <CircleMarker
-                  key={item.uid}
-                  center={[lat, lng]}
-                  radius={item.enabled ? 5 : 4}
-                  pathOptions={{
-                    color: "#ffffff",
-                    weight: 1,
-                    fillColor: item.enabled ? layer.color : "#9ca3af",
-                    fillOpacity: item.enabled ? 0.9 : 0.35,
-                  }}
-                  eventHandlers={{
-                    click: () => {
-                      if (interactionMode !== "browse") {
-                        return;
-                      }
-                      setLayers((prev) =>
-                        prev.map((l) =>
-                          l.id === layer.id
-                            ? {
-                                ...l,
-                                items: l.items.map((x) =>
-                                  x.uid === item.uid
-                                    ? {
-                                        ...x,
-                                        enabled: !x.enabled,
-                                      }
-                                    : x,
-                                ),
-                              }
-                            : l,
-                        ),
-                      );
-                    },
-                  }}
-                >
-                  <Tooltip sticky>
-                    {item.name} ({layer.name}
-                    {!item.enabled ? ", excluded" : ""})
-                  </Tooltip>
-                </CircleMarker>
-              );
-            }),
-          )}
+          .map((layer) => (
+            <PointLayer
+              key={layer.id}
+              layer={layer}
+              browsing={interactionMode === "browse"}
+              setLayers={setLayers}
+            />
+          ))}
       </MapContainer>
     </div>
   );

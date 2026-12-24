@@ -1,5 +1,5 @@
 import * as turf from "@turf/turf";
-import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import { BLANK_GEOJSON } from "@/maps/api";
 
@@ -7,6 +7,8 @@ import type { LengthUnit } from "./bufferGeometry";
 import { requestGeometry } from "./geometryClient";
 
 export { geoSpatialVoronoi, geoSpatialVoronoiSafe } from "@/maps/geo-utils/voronoi";
+
+type Region = Feature<Polygon | MultiPolygon>;
 
 export const safeUnion = (input: FeatureCollection<Polygon | MultiPolygon>) => {
   if (input.features.length === 0) throw new Error("safeUnion: no features");
@@ -61,6 +63,15 @@ export const arcBuffer = (
     maxDeviation,
     origin,
   });
+
+/**
+ * What is nearer each site than any other, with the site as `properties.site`:
+ * geoSpatialVoronoiSafe's cells, or only their part `within` a region.
+ */
+export async function siteCells(sites: Feature<Point>[], domain: BBox, within?: Region) {
+  const cells = await requestGeometry({ kind: "siteCells", sites, domain, within });
+  return cells.map(({ site, region }) => turf.feature(region.geometry, { site: sites[site] }));
+}
 
 /**
  * Buffers `geometry` by its distance to the point. With `within`, the result

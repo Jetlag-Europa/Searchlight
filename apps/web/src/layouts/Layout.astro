@@ -7,9 +7,11 @@ import { pwaInfo } from "virtual:pwa-info";
 
 export interface Props {
     className?: string;
+    /** For a page without islands, which then loads no React: false. */
+    toasts?: boolean;
 }
 
-const { className } = Astro.props;
+const { className, toasts = true } = Astro.props;
 ---
 
 <!doctype html>
@@ -74,10 +76,14 @@ const { className } = Astro.props;
         <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <!-- With CORS, so the service worker can keep it (src/sw.ts, which
-             fetches the same URL as it installs) -->
+             fetches the same URL as it installs). Loaded as if for print, so
+             the page shows without waiting for it, as it does for the fonts
+             it names (display=swap). -->
         <link
             href={FONT_STYLESHEET_URL}
             rel="stylesheet"
+            media="print"
+            onload="this.media='all'"
             crossorigin
         />
         <meta name="generator" content={Astro.generator} />
@@ -111,7 +117,7 @@ const { className } = Astro.props;
     </head>
     <body class:list={[className, "dark"]}>
         <slot />
-        <ToastContainer client:only />
+        {toasts && <ToastContainer client:only />}
     </body>
 </html>
 

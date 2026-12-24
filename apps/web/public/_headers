@@ -4,6 +4,9 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
+# Built files have a new name whenever they change (nginx.conf does the same).
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
 # The service worker and the manifest are revalidated on every check, so a new
 # build is found as soon as it is deployed (nginx.conf does the same).
 /sw.js

@@ -42,7 +42,7 @@ export default defineConfig({
       strategies: "injectManifest",
       srcDir: "src",
       filename: "sw.ts",
-      // src/lib/serviceWorker.tsx registers it and offers new builds.
+      // src/lib/serviceWorker.ts registers it and offers new builds.
       registerType: "prompt",
       injectRegister: false,
       injectManifest: {
@@ -68,6 +68,8 @@ export default defineConfig({
           // it (and its client bundle) out of the offline PWA precache.
           "create/**",
           "_astro/GameCreator*.js",
+          // Only for installing the app, by the browser itself
+          "*-512x512.png",
         ],
         manifestTransforms: [
           // Pages by the URL the server shows them at (src/sw.ts

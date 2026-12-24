@@ -10,7 +10,6 @@ import {
   resolveGameDefinitionId,
   validateGameDefinition,
 } from "@searchlight/shared";
-import * as turf from "@turf/turf";
 import * as L from "leaflet";
 import { FolderOpen, Sparkles } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -90,7 +89,6 @@ import {
 } from "@/lib/localStore";
 import { countUsage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
-import { hidingZoneCircles } from "@/maps/geo-utils/hidingZones";
 
 type CreatorStep = "area" | "stations" | "features" | "export";
 type FeatureSubTab = "layers" | "import" | "osm";
@@ -216,6 +214,8 @@ export function GameCreator() {
   const deferredGameName = useDeferredValue(gameName);
   const deferredCustomId = useDeferredValue(customId);
   const deferredRadarsText = useDeferredValue(radarsText);
+  // The list can hold thousands of stations.
+  const deferredStationSearch = useDeferredValue(stationSearch);
   // Zone settings redraw every station's circle, so typing a radius renders first.
   // Unit and tiers are deferred too: a unit change converts all three at once.
   const deferredUnit = useDeferredValue(unit);
@@ -249,7 +249,6 @@ export function GameCreator() {
       definition: GameDefinition | null;
       compiled: CompiledGame | null;
       validationErrors: string[];
-      jsonSize: number;
       coreRevision: number;
     };
   } | null>(null);
@@ -971,7 +970,6 @@ export function GameCreator() {
     definition: GameDefinition | null;
     compiled: CompiledGame | null;
     validationErrors: string[];
-    jsonSize: number;
     coreRevision: number;
   }>(() => {
     const cached = coreAssemblyCacheRef.current;
@@ -1052,7 +1050,6 @@ export function GameCreator() {
       definition: GameDefinition | null;
       compiled: CompiledGame | null;
       validationErrors: string[];
-      jsonSize: number;
       coreRevision: number;
     }) => {
       coreAssemblyCacheRef.current = {
@@ -1091,7 +1088,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: ["Set a play area in Step 1."],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1101,7 +1097,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: ["Add or fetch at least one enabled station in Step 2."],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1112,7 +1107,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: layerNameErrors,
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1149,19 +1143,16 @@ export function GameCreator() {
         validationErrors: validation.errors.map(
           (e) => `${e.path && e.path !== "/" ? `${e.path}: ` : ""}${e.message}`,
         ),
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
 
     try {
       const compiled = compileGameDefinition(definition);
-      const compactSize = new TextEncoder().encode(JSON.stringify(definition)).byteLength;
       return saveCache({
         definition,
         compiled,
         validationErrors: [],
-        jsonSize: compactSize,
         coreRevision: nextCoreRev,
       });
     } catch (err) {
@@ -1171,7 +1162,6 @@ export function GameCreator() {
         validationErrors: [
           err instanceof Error ? err.message : "Failed to compile game definition",
         ],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1226,11 +1216,20 @@ export function GameCreator() {
     };
   }, [step, assembled.coreRevision, assembled.compiled]);
 
-  // Preview hiding zone circles when enabled on map.
-  const previewCircles = useMemo(() => {
-    if (!showZoneCircles || !assembled.compiled) return null;
-    return turf.featureCollection(hidingZoneCircles(assembled.compiled));
-  }, [showZoneCircles, assembled.compiled]);
+  // Preview hiding zones when enabled on map. Deferred, as the settings they
+  // depend on are: a loaded game's are drawn once, with its own radius.
+  const previewZones = useDeferredValue(
+    (showZoneCircles && assembled.compiled?.hidingZones.stations) || null,
+  );
+
+  // Only the Export step shows the size, so other edits needn't write out the game.
+  const jsonSize = useMemo(
+    () =>
+      step === "export" && assembled.compiled
+        ? new TextEncoder().encode(JSON.stringify(assembled.compiled.definition)).byteLength
+        : 0,
+    [step, assembled.compiled],
+  );
 
   const layerColorsMap = useMemo(() => {
     const map = Object.create(null) as Record<string, string>;
@@ -1769,12 +1768,12 @@ export function GameCreator() {
   ).length;
 
   const filteredStations = useMemo(() => {
-    const q = stationSearch.trim().toLowerCase();
+    const q = deferredStationSearch.trim().toLowerCase();
     if (!q) return stations;
     return stations.filter((s) => s.name.toLowerCase().includes(q));
-  }, [stations, stationSearch]);
+  }, [stations, deferredStationSearch]);
 
-  const tierNames = Object.keys(tierOverrides);
+  const tierNames = useMemo(() => Object.keys(tierOverrides), [tierOverrides]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground md:h-dvh md:flex-row">
@@ -2118,6 +2117,7 @@ export function GameCreator() {
           {step === "export" && (
             <CreatorExportStep
               assembled={assembled}
+              jsonSize={jsonSize}
               activeStationCount={activeStationCount}
               extraHidingZones={extraHidingZones}
               activeLayerCount={activeLayerCount}
@@ -2172,11 +2172,7 @@ export function GameCreator() {
         handleMapClick={handleMapClick}
         playArea={playArea}
         playAreaVersion={playAreaVersion}
-        previewCircles={previewCircles}
-        hidingRadius={deferredHidingRadius}
-        unit={deferredUnit}
-        extraHidingZones={extraHidingZones}
-        tierOverrides={deferredTierOverrides}
+        previewZones={previewZones}
         stations={stations}
         setStations={setStations}
         hideDisabledStations={hideDisabledStations}

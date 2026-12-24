@@ -161,6 +161,9 @@ model GameRevision {
   revision      Int
   formatVersion Int          @default(1)
   definition    Json
+  // The definition as downloads send it (brotli), added after the first one:
+  // see lib/revision-cache.ts.
+  compressed    Bytes?
   checksum      String
   source        String       @default("api") // "api" | "web" | "preload" | "migration"
   createdBy     String?

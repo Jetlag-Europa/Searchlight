@@ -267,12 +267,14 @@ describe("game imports and definition access", () => {
     });
 
     test("a revision deleted while it is being read is not found, not an empty 200", async () => {
-      const findRevision = prisma.gameRevision.findUnique.bind(prisma.gameRevision);
+      const queryRaw = prisma.$queryRaw.bind(prisma);
       // Gone between the lookup and the definition's load, as by a prune.
       const spy = vi
-        .spyOn(prisma.gameRevision, "findUnique")
-        .mockImplementation(((args: { select?: { definition?: boolean } }) =>
-          args.select?.definition ? Promise.resolve(null) : findRevision(args as never)) as never);
+        .spyOn(prisma, "$queryRaw")
+        .mockImplementation(((sql: TemplateStringsArray, ...values: unknown[]) =>
+          sql.join("").includes("definition::text")
+            ? Promise.resolve([])
+            : queryRaw(sql, ...values)) as never);
       await expectStatuses(send, [
         [MEMBER, `GET /games/revisions/${rev2Id}`, 404],
         [MEMBER, `GET /games/${gameA.id}/revisions/2`, 404],

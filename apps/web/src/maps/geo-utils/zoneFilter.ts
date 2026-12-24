@@ -10,7 +10,11 @@ export type FilterZoneRequest = {
 interface PreparedRing {
   ring: Position[];
   bbox: BBox;
+  /** The box of every RUN edges: west, south, east, north. */
+  runs: Float64Array;
 }
+
+const RUN = 32;
 
 interface PreparedPolygon {
   outer: PreparedRing;
@@ -50,24 +54,48 @@ function pointInBox([x, y]: Position, box: BBox): boolean {
   return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
 }
 
-function pointInRing([x, y]: Position, ring: Position[]): boolean {
+function pointInRing([x, y]: Position, { ring, runs }: PreparedRing): boolean {
   let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-      inside = !inside;
+  for (let run = 0, first = 0; run < runs.length; run += 4, first += RUN) {
+    // Only edges level with the point and east of it matter.
+    if (y < runs[run + 1] || y > runs[run + 3] || x > runs[run + 2]) continue;
+    const last = Math.min(first + RUN, ring.length);
+    for (let i = first; i < last; i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[i ? i - 1 : ring.length - 1];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+        inside = !inside;
+      }
     }
   }
   return inside;
 }
 
+/** Whether any edge may come into the box; if none does, the box is all inside or all outside. */
+function edgesNear(polygons: PreparedPolygon[], box: BBox): boolean {
+  const near = ({ bbox, runs }: PreparedRing) => {
+    if (boxesDisjoint(bbox, box)) return false;
+    for (let run = 0; run < runs.length; run += 4) {
+      if (
+        runs[run] <= box[2] &&
+        runs[run + 2] >= box[0] &&
+        runs[run + 1] <= box[3] &&
+        runs[run + 3] >= box[1]
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return polygons.some(({ outer, holes }) => near(outer) || holes.some(near));
+}
+
 function pointInsidePrepared(point: Position, polygons: PreparedPolygon[]): boolean {
   for (const { outer, holes } of polygons) {
-    if (!pointInBox(point, outer.bbox) || !pointInRing(point, outer.ring)) continue;
+    if (!pointInBox(point, outer.bbox) || !pointInRing(point, outer)) continue;
     let inHole = false;
     for (const hole of holes) {
-      if (pointInBox(point, hole.bbox) && pointInRing(point, hole.ring)) {
+      if (pointInBox(point, hole.bbox) && pointInRing(point, hole)) {
         inHole = true;
         break;
       }
@@ -124,6 +152,17 @@ function hasVertexOnEdge(rings: Position[][], others: Position[][]): boolean {
   return false;
 }
 
+function prepareRing(ring: Position[]): PreparedRing {
+  const runs = new Float64Array(4 * Math.ceil(ring.length / RUN));
+  for (let run = 0, first = 0; run < runs.length; run += 4, first += RUN) {
+    // Edge i runs from the point before to point i.
+    const points = ring.slice(Math.max(0, first - 1), first + RUN);
+    if (first === 0) points.push(ring[ring.length - 1]);
+    runs.set(ringBbox(points), run);
+  }
+  return { ring, bbox: ringBbox(ring), runs };
+}
+
 function prepareFeature(feature: Feature<Polygon | MultiPolygon>): PreparedFeature {
   let minX = Infinity;
   let minY = Infinity;
@@ -132,16 +171,13 @@ function prepareFeature(feature: Feature<Polygon | MultiPolygon>): PreparedFeatu
   const polygons: PreparedPolygon[] = [];
   for (const [outerRing, ...holeRings] of polygonsOf(feature.geometry)) {
     if (!outerRing?.length) continue;
-    const oBox = ringBbox(outerRing);
+    const outer = prepareRing(outerRing);
+    const oBox = outer.bbox;
     if (oBox[0] < minX) minX = oBox[0];
     if (oBox[1] < minY) minY = oBox[1];
     if (oBox[2] > maxX) maxX = oBox[2];
     if (oBox[3] > maxY) maxY = oBox[3];
-    const holes: PreparedRing[] = [];
-    for (const holeRing of holeRings) {
-      if (holeRing?.length) holes.push({ ring: holeRing, bbox: ringBbox(holeRing) });
-    }
-    polygons.push({ outer: { ring: outerRing, bbox: oBox }, holes });
+    polygons.push({ outer, holes: holeRings.filter((ring) => ring?.length).map(prepareRing) });
   }
   return { feature, bbox: [minX, minY, maxX, maxY], polygons };
 }
@@ -221,6 +257,7 @@ export function calculateFilterZoneIndexes(
           intersectsAnyFeature = true;
           break;
         }
+        if (!edgesNear(polygons, around)) continue;
         const nearby = partInBox(polygons, around);
         if (!nearby.length) continue;
         // Clipping can shift an edge by rounding error; fall back to full feature when touching.

@@ -362,6 +362,15 @@ export function placeVersion<Q>(
   return placeQuestion(list, key, shown, after);
 }
 
+/** `next`, with the object `current` has for each question that is the same in both. */
+export function keepSameQuestions<Q>(current: readonly Q[], next: readonly Q[]): Q[] {
+  return next.map((question) => {
+    const key = numericKey(question);
+    const before = key === undefined ? null : findQuestionByKey(current, key);
+    return before !== null && sameQuestion(before, question) ? before : question;
+  });
+}
+
 /** The index of the question with `key` in `list`, or -1. */
 export function indexOfQuestionKey(list: readonly Question[], key: number): number {
   return list.findIndex((q) => {

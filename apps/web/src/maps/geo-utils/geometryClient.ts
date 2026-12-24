@@ -6,10 +6,13 @@ import type {
   BoundaryTargetRequest,
   ClipRequest,
   IntersectMaskRequest,
+  SiteCell,
+  SiteCellsRequest,
   UnionRequest,
 } from "./clipGeometry";
 import { calculateGeometry, type GeometryRequest } from "./geometryRequests";
 import type { LineVoronoiRequest } from "./lineVoronoi";
+import { pack, type Packed, unpack } from "./packGeometry";
 import type {
   RegionOverlaps,
   RegionOverlapsRequest,
@@ -18,7 +21,7 @@ import type {
 import type { FilterZoneRequest } from "./zoneFilter";
 
 type GeometryResult = Feature<Polygon | MultiPolygon> | null;
-type Reply = { result: unknown } | { error: string };
+type Reply = { result: Packed } | { error: string };
 
 export interface RequestOptions {
   supersede?: string;
@@ -71,7 +74,7 @@ function startWorker(index: number): Slot {
     slot.job = undefined;
     const reply = event.data;
     if ("error" in reply) job.reject(new Error(reply.error));
-    else job.resolve(reply.result);
+    else job.resolve(unpack(reply.result));
     dispatch();
   };
   const fail = () => {
@@ -106,7 +109,8 @@ function dispatch(): void {
     if (!slot) return;
     const job = queue.splice(index, 1)[0];
     try {
-      slot.worker.postMessage(job.request);
+      const request = pack(job.request);
+      slot.worker.postMessage(request, [request.xy.buffer]);
       slot.job = job;
     } catch (error) {
       job.reject(error as Error);
@@ -135,14 +139,13 @@ export function requestGeometry(
   request: UnionRequest,
   options?: RequestOptions,
 ): Promise<GeometryResult>;
-export function requestGeometry(
-  request: LineVoronoiRequest,
-): Promise<Feature<Polygon | MultiPolygon>[][]>;
+export function requestGeometry(request: LineVoronoiRequest): Promise<GeometryResult[]>;
 export function requestGeometry(request: RegionOverlapsRequest): Promise<RegionOverlaps>;
 export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
+export function requestGeometry(request: SiteCellsRequest): Promise<SiteCell[]>;
 export async function requestGeometry(
   request: GeometryRequest,
   options?: RequestOptions,

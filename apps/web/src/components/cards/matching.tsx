@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select";
 import { MENU_ITEM_CLASSNAME, SidebarMenuItem } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { compiledGameAtom } from "@/game-definition/store";
+import { useBoard } from "@/hooks/useBoard";
 import { askedHints } from "@/lib/askedQuestions";
 import {
   autoLockQuestions,
@@ -19,10 +20,8 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   resetScopedLoading,
   setScopedLoading,
-  triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { nameLength, nearestZone, STATION_NAME_LENGTH } from "@/lib/stationNameLength";
@@ -58,9 +57,7 @@ export const MatchingQuestionComponent = ({
   questionKey: number;
   sub?: string;
 }) => {
-  useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const $customInitPref = useStore(customInitPreference);
@@ -86,7 +83,8 @@ export const MatchingQuestionComponent = ({
     };
   }, [prefillScope]);
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useBoard((questions) => defaultQuestionLabel(questions, questionKey));
+  const asked = useBoard((questions) => askedHints(questions, "matching", questionKey));
 
   // Starts a custom question blank or, copying custom points into a custom
   // zone, as the seeker's cell (see customSwitchStart).
@@ -190,7 +188,7 @@ export const MatchingQuestionComponent = ({
               [STATION_NAME_LENGTH]: "Station Name Length",
             }),
           }}
-          hints={askedHints($questions, "matching", questionKey)}
+          hints={asked}
           groups={{
             Custom: {
               disabled: false,

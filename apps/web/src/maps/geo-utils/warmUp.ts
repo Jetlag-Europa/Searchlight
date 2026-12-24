@@ -51,12 +51,11 @@ export async function warmUp(stop: () => boolean): Promise<void> {
     },
     () => calculateFilterZoneIndexes(circles, [turf.featureCollection(circles.slice(0, 2))]),
     () => {
-      const cells = calculateLineVoronoi({
+      calculateLineVoronoi({
         kind: "lineVoronoi",
         lines: lines.map((line, featureOrdinal) => ({ featureOrdinal, line })),
         domain: box,
       });
-      if (cells[0]?.length) calculateUnion({ kind: "union", regions: cells[0] });
     },
   ];
   for (const step of steps) {

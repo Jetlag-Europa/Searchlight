@@ -9,6 +9,7 @@ import {
 } from "@/lib/calculating";
 import { createLatestTask } from "@/lib/latestTask";
 import { LOAD_TIMEOUT_MS, LoadTimeoutError, startLoadDeadline } from "@/lib/loadDeadline";
+import { pack, type Packed, unpack } from "@/maps/geo-utils/packGeometry";
 
 describe("calculating question results", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -108,15 +109,15 @@ describe("geometry worker pool", () => {
     constructor() {
       FakeWorker.started.push(this);
     }
-    postMessage(request: Request) {
-      this.received.push(request);
+    postMessage(request: Packed) {
+      this.received.push(unpack(request) as Request);
     }
     terminate() {
       this.terminated = true;
     }
     /** Answers the request it is working on (the last one it received). */
     reply() {
-      this.onmessage?.({ data: { result: this.received.at(-1)!.tag } });
+      this.onmessage?.({ data: { result: pack(this.received.at(-1)!.tag) } });
     }
   }
 

@@ -184,6 +184,7 @@ const fakeResponse = (status: number, body: unknown) => {
       if (body === undefined) throw new SyntaxError("no body");
       return JSON.parse(JSON.stringify(body));
     },
+    text: async () => JSON.stringify(body) ?? "",
     clone: () => res,
   };
   return res;

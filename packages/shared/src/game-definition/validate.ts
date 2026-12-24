@@ -8,6 +8,8 @@ import {
   deriveFeatureQuestionId,
   type GameDefinition,
   GameDefinitionSchema,
+  type GeoJsonFeature,
+  type Position,
   PositionSchema,
   resolveGameDefinitionId,
 } from "./schema.js";
@@ -231,12 +233,100 @@ function validateClosedRings(
   }
 }
 
+type AnyGeometry = GeoJsonFeature["geometry"];
+
+// Per geometry type, the fewest items at each level of its coordinates, as in
+// the schema, and the smallest geometry the schema takes.
+const GEOMETRIES: Record<string, { minItems: number[]; smallest: AnyGeometry }> = {
+  Point: { minItems: [], smallest: { type: "Point", coordinates: [0, 0] } },
+  LineString: { minItems: [2], smallest: { type: "LineString", coordinates: positions(2) } },
+  Polygon: { minItems: [1, 4], smallest: { type: "Polygon", coordinates: [positions(4)] } },
+  MultiLineString: {
+    minItems: [1, 2],
+    smallest: { type: "MultiLineString", coordinates: [positions(2)] },
+  },
+  MultiPolygon: {
+    minItems: [1, 1, 4],
+    smallest: { type: "MultiPolygon", coordinates: [[positions(4)]] },
+  },
+};
+
+function positions(count: number): Position[] {
+  return Array.from({ length: count }, () => [0, 0]);
+}
+
+function validCoordinates(value: unknown, minItems: number[], level = 0): boolean {
+  if (!Array.isArray(value)) return false;
+  if (level === minItems.length) {
+    const [lng, lat] = value;
+    return (
+      value.length === 2 &&
+      typeof lng === "number" &&
+      typeof lat === "number" &&
+      lng >= -180 &&
+      lng <= 180 &&
+      lat >= -90 &&
+      lat <= 90
+    );
+  }
+  if (value.length < minItems[level]) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!validCoordinates(value[i], minItems, level + 1)) return false;
+  }
+  return true;
+}
+
+/** A collection with each geometry cut down to the smallest of its type, or null if one is invalid. */
+function withSmallestGeometries(collection: unknown): unknown {
+  if (!isPlainObject(collection) || !Array.isArray(collection.features)) return null;
+  const features: unknown[] = [];
+  for (const feature of collection.features as unknown[]) {
+    if (!isPlainObject(feature) || !isPlainObject(feature.geometry)) return null;
+    const { type, coordinates } = feature.geometry;
+    if (typeof type !== "string" || !Object.hasOwn(GEOMETRIES, type)) return null;
+    const { minItems, smallest } = GEOMETRIES[type];
+    if (!validCoordinates(coordinates, minItems)) return null;
+    features.push({ ...feature, geometry: smallest });
+  }
+  return { ...collection, features };
+}
+
+/**
+ * Whether a definition surely matches the schema. TypeBox takes far longer
+ * over a game's 100,000s of positions than over the rest of it, so those are
+ * checked here and TypeBox gets a stand-in for each geometry. Anything
+ * unusual is left to the full check, which also words the errors.
+ */
+function matchesSchema(raw: unknown): boolean {
+  if (!isPlainObject(raw) || !isPlainObject(raw.map) || !isPlainObject(raw.hidingZones)) {
+    return false;
+  }
+  const playArea = withSmallestGeometries(raw.map.playArea);
+  const zones = withSmallestGeometries(raw.hidingZones.features);
+  if (!playArea || !zones) return false;
+  const small: Record<string, unknown> = {
+    ...raw,
+    map: { ...raw.map, playArea },
+    hidingZones: { ...raw.hidingZones, features: zones },
+  };
+  if (Array.isArray(raw.features)) {
+    const layers: unknown[] = [];
+    for (const layer of raw.features as unknown[]) {
+      const data = isPlainObject(layer) && withSmallestGeometries(layer.data);
+      if (!data) return false;
+      layers.push({ ...(layer as object), data });
+    }
+    small.features = layers;
+  }
+  return Value.Check(GameDefinitionSchema, small);
+}
+
 export function validateGameDefinition(raw: unknown): ValidationResult {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
   // 1. Structural schema validation via TypeBox
-  const schemaErrors = [...Value.Errors(GameDefinitionSchema, raw)];
+  const schemaErrors = matchesSchema(raw) ? [] : [...Value.Errors(GameDefinitionSchema, raw)];
   if (schemaErrors.length > 0) {
     const seenMissingFeatureData = new Set<string>();
     for (const err of schemaErrors) {

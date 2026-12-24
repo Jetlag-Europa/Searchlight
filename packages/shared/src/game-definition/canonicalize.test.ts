@@ -53,4 +53,29 @@ describe("canonicalize", () => {
     expect(computeGameDefinitionChecksum(reversed)).toBe(hash);
     expect(hash).toHaveLength(64);
   });
+
+  it("keeps the checksum stored for a game with numeric keys, line separators and -0", () => {
+    const def = {
+      name: 'Zürich \u2028 "Ost"',
+      serverId: "s",
+      map: { center: [8.5, -0], playArea: empty() },
+      hidingZones: {
+        tierOverrides: { b: 1, 10: 2, 9: 3 },
+        features: {
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              id: undefined,
+              geometry: { type: "Point", coordinates: [8.541234, 47.1] },
+              properties: null,
+            },
+          ],
+        },
+      },
+    } as GameDefinition;
+    expect(computeGameDefinitionChecksum(def)).toBe(
+      "13d1c3f418551ddb881c12ebfe70830750612f7ee8a72cbf015f766a177516f9",
+    );
+  });
 });
