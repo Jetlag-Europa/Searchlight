@@ -107,9 +107,10 @@ export function CreatorImportPanel({
     if (!folder) return;
     setFolderIndex(idx);
     setLayerName(folder.name === "(Root)" ? "" : suggestSingularLayerName(folder.name));
-    setNameField(
-      folder.features.every((f) => f.unnamed) ? (detectNameFields(folder.features)[0] ?? "") : "",
-    );
+    const unnamed = folder.features.every((f) => f.unnamed);
+    setNameField(unnamed ? (detectNameFields(folder.features)[0] ?? "") : "");
+    // Official files hold one shape per region, and different regions share names ("St Mary's" ward).
+    setMergeByName(!unnamed);
     if (folder.counts.polygons > 0) setFamily("polygons");
     else if (folder.counts.lines > 0) setFamily("lines");
     else setFamily("points");

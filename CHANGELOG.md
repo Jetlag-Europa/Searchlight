@@ -6,7 +6,7 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 ## Station lists, UK wards and region names in the Map Creator (2026-12-26)
 
-- **Keep only these stations** in the Map Creator's Stops step takes a pasted list of station names, such as the stations a rail ticket covers, and turns off every loaded station that isn't on it. "Swinton" finds "Swinton (Manchester)". Names that aren't among the loaded stations, or that fit several of them, are listed for you to sort out instead of guessed.
+- **Keep only these stations** in the Map Creator's Stops step takes a pasted list of station names, such as the stations a rail ticket covers, and turns off every loaded station that isn't on it. "Swinton" finds "Swinton (Manchester)". Names that aren't among the loaded stations, fit several of them or match only partly are listed for you to sort out instead of guessed.
 - **Admin Division Polygons** offers **UK wards (ONS)**: the official electoral wards of December 2026, cropped to the play area. OpenStreetMap has few UK wards, and its level 10 is civil parishes there. Wards with the same name get their council's name added.
 - When importing a file as a layer, **Take names from** picks which of the file's fields holds the regions' names. If the file gives its regions no names, as with official boundary files, a likely field is picked for you. Regions without a name are no longer merged into one region called "Unnamed".
 

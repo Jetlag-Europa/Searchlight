@@ -3,14 +3,14 @@ import { expect, it } from "vitest";
 import { matchStationNames } from "@/lib/creator/stationNames";
 
 const NAMES = [
-  "Bolton",
+  "Bury",
   "Hayes & Harlington",
   "Hall-i'-th'-Wood",
   "Ince (Manchester)",
   "Ince & Elton",
   "Swinton (Manchester)",
   "Swinton (South Yorks)",
-  "Rose Hill Marple",
+  "Bolton-upon-Dearne",
   "Edgware Underground Station",
   "Edgware Road (Circle Line) Underground Station",
   "Dübendorf, Ringwiesen",
@@ -19,33 +19,39 @@ const NAMES = [
 const stations = NAMES.map((name) => ({ uid: name, name, lng: 0, lat: 0, enabled: false }));
 
 const match = (text: string, list = stations) => {
-  const { uids, notFound, ambiguous } = matchStationNames(text, list);
-  return { found: [...uids], notFound, ambiguous };
+  const { uids, notFound, unsure } = matchStationNames(text, list);
+  return { found: [...uids], notFound, unsure };
 };
-const found = (...names: string[]) => ({ found: names, notFound: [], ambiguous: [] });
+const found = (...names: string[]) => ({ found: names, notFound: [], unsure: [] });
 
 it.each([
-  ["bolton, HALL I TH WOOD", ["Bolton", "Hall-i'-th'-Wood"]],
-  ["Hayes and Harlington\nZurich HB\n\nBolton\n", ["Hayes & Harlington", "Zürich HB", "Bolton"]],
+  ["bury, HALL I TH WOOD", ["Bury", "Hall-i'-th'-Wood"]],
+  [
+    "Hayes and Harlington\nZurich HB\n\nBury Station\n",
+    ["Hayes & Harlington", "Zürich HB", "Bury"],
+  ],
   // Without the ending in brackets, before other stations that start with the name.
   ["Ince", ["Ince (Manchester)"]],
   ["Edgware", ["Edgware Underground Station"]],
-  ["Rose Hill", ["Rose Hill Marple"]],
   // A comma inside a name.
-  ["Dübendorf, Ringwiesen\nBolton", ["Dübendorf, Ringwiesen", "Bolton"]],
+  ["Dübendorf, Ringwiesen\nBury", ["Dübendorf, Ringwiesen", "Bury"]],
 ])("finds pasted names %j", (text, names) => {
   expect(match(text)).toEqual(found(...names));
 });
 
-it("reports names it can't find or that fit several stations, instead of guessing", () => {
-  expect(match("Swinton, Coventrey Arena, Swinton, Olton, -")).toEqual({
+it("reports names it can't find or isn't sure about, instead of guessing", () => {
+  expect(match("Swinton, Coventrey Arena, Swinton, Olton, -, Bolton, Bury (Suffolk)")).toEqual({
     found: [],
     notFound: ["Coventrey Arena", "Olton"],
-    ambiguous: [{ name: "Swinton", options: ["Swinton (Manchester)", "Swinton (South Yorks)"] }],
+    unsure: [
+      { name: "Swinton", options: ["Swinton (Manchester)", "Swinton (South Yorks)"] },
+      { name: "Bolton", options: ["Bolton-upon-Dearne"] },
+      { name: "Bury (Suffolk)", options: ["Bury"] },
+    ],
   });
 });
 
 it("finds every stop with the same name, such as a rail station and its tram stop", () => {
   const tram = { ...stations[0], uid: "tram" };
-  expect(match("Bolton", [...stations, tram]).found).toEqual(["Bolton", "tram"]);
+  expect(match("Bury", [...stations, tram]).found).toEqual(["Bury", "tram"]);
 });

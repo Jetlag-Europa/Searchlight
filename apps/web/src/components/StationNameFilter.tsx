@@ -57,7 +57,7 @@ export function StationNameFilter({ stations, setStations }: Props) {
           <p className={matches.uids.size > 0 ? "text-emerald-500" : "text-destructive"}>
             {matches.uids.size > 0
               ? `Kept ${matches.uids.size} station${matches.uids.size === 1 ? "" : "s"}.`
-              : "No station matches, so nothing was changed."}
+              : "No clear match, so nothing was changed."}
           </p>
           {matches.notFound.length > 0 && (
             <p className="text-destructive">
@@ -65,13 +65,14 @@ export function StationNameFilter({ stations, setStations }: Props) {
               {matches.notFound.join(", ")}
             </p>
           )}
-          {matches.ambiguous.length > 0 && (
+          {matches.unsure.length > 0 && (
             <>
               <p className="text-destructive">
-                Several stations fit these names. Turn the right ones on in the list below:
+                These names have no single clear match. Turn on the right stations in the list
+                below:
               </p>
               <ul className="list-disc pl-4 text-muted-foreground">
-                {matches.ambiguous.map(({ name, options }) => (
+                {matches.unsure.map(({ name, options }) => (
                   <li key={name}>
                     {name}: {options.join(", ")}
                   </li>

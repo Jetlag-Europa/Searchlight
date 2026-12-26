@@ -265,9 +265,9 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
       .join(" ")}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`;
   const { features } = folder(
     parseKmlText(`<kml><Document>
-      ${region({ FID: "1", LAD26CD: "E1", LAD26NM: "Bolton" }, -2.5)}
-      ${region({ FID: "2", LAD26CD: "E2", LAD26NM: "Bury" }, -2.4)}
-      ${region({ FID: "3", LAD26CD: "E2", LAD26NM: "Bury" }, -2.2)}
+      ${region({ FID: "1", LEVELNAME: "Council", LAD26CD: "E1", LAD26NM: "Bolton" }, -2.5)}
+      ${region({ FID: "2", LEVELNAME: "Council", LAD26CD: "E2", LAD26NM: "Bury" }, -2.4)}
+      ${region({ FID: "3", LEVELNAME: "Council", LAD26CD: "E3", LAD26NM: "Bury" }, -2.2)}
     </Document></kml>`),
   );
   const names = (items: { name: string }[]) => items.map((i) => i.name);
@@ -277,7 +277,7 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
     "Feature 2",
     "Feature 3",
   ]);
-  // Not the numeric FID; the name-like key comes before the code.
+  // Not the numeric FID, nor a value they all share; name-like keys come before codes.
   expect(detectNameFields(features)).toEqual(["LAD26NM", "LAD26CD"]);
   expect(names(mergeImportedByName(nameFeaturesBy(features, "LAD26NM"), "polygons"))).toEqual([
     "Bolton",

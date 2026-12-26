@@ -725,18 +725,25 @@ export function parseImportedFileText(fileName: string, text: string): ParsedImp
 
 /**
  * Attributes that could name the features, likeliest first: text that at least
- * half of them have, name-like keys before others (ONS files use e.g. `WD26NM`).
+ * half of them have and that tells them apart, name-like keys before others
+ * (official files use e.g. `WD26NM`, `NAMEUNIT`) and more distinct values first.
  */
 export function detectNameFields(features: readonly ImportedRawFeature[]): string[] {
-  const counts = new Map<string, number>();
+  const values = new Map<string, string[]>();
   for (const f of features) {
     for (const [key, val] of Object.entries(f.attributes ?? {})) {
-      if (val !== f.name && Number.isNaN(Number(val))) counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (val === f.name || !Number.isNaN(Number(val))) continue;
+      const list = values.get(key) ?? [];
+      list.push(val);
+      values.set(key, list);
     }
   }
-  const fields = [...counts].filter(([, n]) => n * 2 >= features.length).map(([key]) => key);
-  const nameLike = (key: string) => /(name|nm)$/i.test(key);
-  return [...fields.filter(nameLike), ...fields.filter((key) => !nameLike(key))];
+  const nameLike = (key: string) => Number(/name|naam|nom|nm$/i.test(key));
+  return [...values]
+    .map(([key, list]) => ({ key, count: list.length, distinct: new Set(list).size }))
+    .filter((v) => v.count * 2 >= features.length && (v.distinct > 1 || features.length === 1))
+    .sort((a, b) => nameLike(b.key) - nameLike(a.key) || b.distinct - a.distinct)
+    .map((v) => v.key);
 }
 
 /** Names features by an attribute; those without it keep their name. */
