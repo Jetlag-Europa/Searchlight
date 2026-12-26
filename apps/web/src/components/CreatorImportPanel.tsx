@@ -10,10 +10,12 @@ import { Label } from "@/components/ui/label";
 import { type CreatorGeometryLayer, layerSlugOf } from "@/lib/creator/assemble";
 import {
   detectFolderSplitFields,
+  detectNameFields,
   type GeometryFamily,
   importedFeaturesToStations,
   type ImportedStations,
   mergeImportedByName,
+  nameFeaturesBy,
   type ParsedImportFile,
   parseImportedFileText,
   splitFeaturesByField,
@@ -67,6 +69,8 @@ export function CreatorImportPanel({
   const [layerName, setLayerName] = useState("");
   const [family, setFamily] = useState<GeometryFamily>("points");
   const [mergeByName, setMergeByName] = useState(true);
+  /** Attribute to take feature names from; "" keeps the file's names. */
+  const [nameField, setNameField] = useState("");
   const [splitField, setSplitField] = useState<string>("none");
   const [splitDrafts, setSplitDrafts] = useState<SplitGroupDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +107,9 @@ export function CreatorImportPanel({
     if (!folder) return;
     setFolderIndex(idx);
     setLayerName(folder.name === "(Root)" ? "" : suggestSingularLayerName(folder.name));
+    setNameField(
+      folder.features.every((f) => f.unnamed) ? (detectNameFields(folder.features)[0] ?? "") : "",
+    );
     if (folder.counts.polygons > 0) setFamily("polygons");
     else if (folder.counts.lines > 0) setFamily("lines");
     else setFamily("points");
@@ -150,7 +157,18 @@ export function CreatorImportPanel({
     }
   };
 
-  const activeFolder = parsed?.ok && parsed.kind === "folders" ? parsed.folders[folderIndex] : null;
+  const fileFolder = parsed?.ok && parsed.kind === "folders" ? parsed.folders[folderIndex] : null;
+  const nameFields = useMemo(
+    () => (fileFolder ? detectNameFields(fileFolder.features) : []),
+    [fileFolder],
+  );
+  const activeFolder = useMemo(
+    () =>
+      fileFolder && nameField
+        ? { ...fileFolder, features: nameFeaturesBy(fileFolder.features, nameField) }
+        : fileFolder,
+    [fileFolder, nameField],
+  );
 
   const splitOptions = useMemo(
     () => (activeFolder ? detectFolderSplitFields(activeFolder.features) : []),
@@ -421,6 +439,27 @@ export function CreatorImportPanel({
               .filter(Boolean)
               .join(" · ")}
           </p>
+
+          {fileFolder && nameFields.length > 0 && (
+            <div className="space-y-1">
+              <Label htmlFor="creator-import-name-field" className="text-xs">
+                Take names from
+              </Label>
+              <select
+                id="creator-import-name-field"
+                value={nameField}
+                onChange={(e) => setNameField(e.target.value)}
+                className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+              >
+                {["", ...nameFields].map((field) => (
+                  <option key={field} value={field}>
+                    {field || "The file's own names"} (e.g.{" "}
+                    {nameFeaturesBy(fileFolder.features.slice(0, 1), field)[0].name})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Quick actions for Stations */}
           {activeFolder.counts.points > 0 && (

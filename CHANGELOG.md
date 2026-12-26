@@ -4,6 +4,12 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Station lists, UK wards and region names in the Map Creator (2026-12-26)
+
+- **Keep only these stations** in the Map Creator's Stops step takes a pasted list of station names, such as the stations a rail ticket covers, and turns off every loaded station that isn't on it. "Swinton" finds "Swinton (Manchester)". Names that aren't among the loaded stations, or that fit several of them, are listed for you to sort out instead of guessed.
+- **Admin Division Polygons** offers **UK wards (ONS)**: the official electoral wards of December 2026, cropped to the play area. OpenStreetMap has few UK wards, and its level 10 is civil parishes there. Wards with the same name get their council's name added.
+- When importing a file as a layer, **Take names from** picks which of the file's fields holds the regions' names. If the file gives its regions no names, as with official boundary files, a likely field is picked for you. Regions without a name are no longer merged into one region called "Unnamed".
+
 ## Faster map (2026-12-18)
 
 - The map works out answered questions about 4 times faster when a session first opens, and about 30 times faster when you come back to it on the same device, because the results are kept in the browser. Moving a question redraws about 2.5 times faster. On a fast computer a Randstad session now opens in about 1.2 s instead of 4–5 s, and a Belgium one in 1.7 s instead of 6.4 s.
