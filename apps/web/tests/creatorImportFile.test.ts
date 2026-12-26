@@ -6,14 +6,16 @@ import {
   buildSurroundingPlayArea,
   decodeImportedText,
   detectFolderSplitFields,
-  type ImportedRawFeature,
+  detectNameFields,
   importedFeaturesToPlayArea,
   importedFeaturesToStations,
+  type ImportedRawFeature,
   mergeImportedByName,
+  nameFeaturesBy,
   parseCsvText,
+  type ParsedImportFile,
   parseJsonImportText,
   parseKmlText,
-  type ParsedImportFile,
   SPLIT_BY_STYLE_KEY,
   splitFeaturesByField,
   suggestSingularLayerName,
@@ -246,6 +248,46 @@ it("KML import parses folders of points with ExtendedData and polygons with hole
       },
     ],
   });
+});
+
+it("KML regions without a name stay apart and can be named by an attribute", () => {
+  vi.stubGlobal("DOMParser", FakeDomParser);
+  const region = (data: Record<string, string>, w: number) =>
+    `<Placemark><ExtendedData>${Object.entries(data)
+      .map(([k, v]) => `<Data name="${k}"><value>${v}</value></Data>`)
+      .join("")}</ExtendedData><Polygon><outerBoundaryIs><LinearRing><coordinates>${box(
+      w,
+      53,
+      w + 0.1,
+      53.1,
+    )
+      .map((p) => p.join(","))
+      .join(" ")}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`;
+  const { features } = folder(
+    parseKmlText(`<kml><Document>
+      ${region({ FID: "1", LEVELNAME: "Council", LAD26CD: "E1", LAD26NM: "Bolton" }, -2.5)}
+      ${region({ FID: "2", LEVELNAME: "Council", LAD26CD: "E2", LAD26NM: "Bury" }, -2.4)}
+      ${region({ FID: "3", LEVELNAME: "Council", LAD26CD: "E3", LAD26NM: "Bury" }, -2.2)}
+    </Document></kml>`),
+  );
+  const names = (items: { name: string }[]) => items.map((i) => i.name);
+  expect(features.every((f) => f.unnamed)).toBe(true);
+  expect(names(mergeImportedByName(features, "polygons"))).toEqual([
+    "Feature 1",
+    "Feature 2",
+    "Feature 3",
+  ]);
+  // Not the numeric FID, nor a value they all share; name-like keys come before codes.
+  expect(detectNameFields(features)).toEqual(["LAD26NM", "LAD26CD"]);
+  expect(names(mergeImportedByName(nameFeaturesBy(features, "LAD26NM"), "polygons"))).toEqual([
+    "Bolton",
+    "Bury",
+  ]);
+  // A feature without the attribute keeps its name.
+  expect(names(nameFeaturesBy([...features.slice(0, 1), pin("Pin", {})], "LAD26NM"))).toEqual([
+    "Bolton",
+    "Pin",
+  ]);
 });
 
 it("splits grouped My Maps folders by ExtendedData type or styleUrl", () => {

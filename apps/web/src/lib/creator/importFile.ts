@@ -14,6 +14,8 @@ export type GeometryFamily = "points" | "lines" | "polygons";
 
 export interface ImportedRawFeature {
   name: string;
+  /** The file gives no name, so `name` is a numbered placeholder. */
+  unnamed?: true;
   tier?: string;
   geometry: GeoJsonGeometry;
   family: GeometryFamily;
@@ -394,15 +396,17 @@ export function parseKmlText(xmlText: string): ParsedImportFile {
         const name = directChildText(child, "name") || "(Unnamed folder)";
         walk(child, topFolder ?? name);
       } else if (child.localName === "Placemark") {
-        const name = directChildText(child, "name");
         const styleUrl = directChildText(child, "styleUrl") || undefined;
         const ext = extractKmlExtendedData(child);
+        const name = directChildText(child, "name") || ext.name || ext.Name;
         const tier = ext.tier || ext.Tier || undefined;
         const geoms = extractKmlGeometries(child);
         const hasAttrs = Object.keys(ext).length > 0;
         for (const geom of geoms) {
-          add(topFolder ?? "(Root)", {
-            name: name || ext.name || ext.Name || "Unnamed",
+          const folder = topFolder ?? "(Root)";
+          add(folder, {
+            name: name || `Feature ${(folderBuckets.get(folder)?.length ?? 0) + 1}`,
+            ...(!name && { unnamed: true }),
             tier,
             geometry: geom,
             family: familyOf(geom),
@@ -685,6 +689,7 @@ export function parseJsonImportText(jsonText: string, fileName = "GeoJSON"): Par
     for (const geom of normalizeAnyGeometry(f?.geometry)) {
       features.push({
         name: decodedName || `Feature ${features.length + 1}`,
+        ...(!decodedName && { unnamed: true }),
         tier,
         geometry: geom,
         family: familyOf(geom),
@@ -716,6 +721,37 @@ export function parseImportedFileText(fileName: string, text: string): ParsedImp
     return parseCsvText(text, fileName);
   }
   return parseJsonImportText(text, fileName);
+}
+
+/**
+ * Attributes that could name the features, likeliest first: text that at least
+ * half of them have and that tells them apart, name-like keys before others
+ * (official files use e.g. `WD26NM`, `NAMEUNIT`) and more distinct values first.
+ */
+export function detectNameFields(features: readonly ImportedRawFeature[]): string[] {
+  const values = new Map<string, string[]>();
+  for (const f of features) {
+    for (const [key, val] of Object.entries(f.attributes ?? {})) {
+      if (val === f.name || !Number.isNaN(Number(val))) continue;
+      const list = values.get(key) ?? [];
+      list.push(val);
+      values.set(key, list);
+    }
+  }
+  const nameLike = (key: string) => Number(/name|naam|nom|nm$/i.test(key));
+  return [...values]
+    .map(([key, list]) => ({ key, count: list.length, distinct: new Set(list).size }))
+    .filter((v) => v.count * 2 >= features.length && (v.distinct > 1 || features.length === 1))
+    .sort((a, b) => nameLike(b.key) - nameLike(a.key) || b.distinct - a.distinct)
+    .map((v) => v.key);
+}
+
+/** Names features by an attribute; those without it keep their name. */
+export function nameFeaturesBy(
+  features: readonly ImportedRawFeature[],
+  field: string,
+): ImportedRawFeature[] {
+  return features.map((f) => ({ ...f, name: f.attributes?.[field] ?? f.name }));
 }
 
 /**

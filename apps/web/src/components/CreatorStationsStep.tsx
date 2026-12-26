@@ -7,6 +7,7 @@ import type {
 import { Code2, MapPin, RefreshCw, Trash2, X } from "lucide-react";
 
 import { StationFileImporter } from "@/components/StationFileImporter";
+import { StationNameFilter } from "@/components/StationNameFilter";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, RawInput } from "@/components/ui/input";
@@ -523,6 +524,8 @@ export function CreatorStationsStep({
             </div>
           </div>
         )}
+
+        <StationNameFilter stations={stations} setStations={setStations} />
 
         {/* Optional radius tiers */}
         <div className="space-y-2 rounded-lg border border-border bg-background/40 p-2.5">

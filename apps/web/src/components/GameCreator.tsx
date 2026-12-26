@@ -265,8 +265,8 @@ export function GameCreator() {
       setStationSummary(null);
       // Keep user-placed and file-imported stations; only clear OSM-fetched stations.
       setStations((prev) => prev.filter((s) => s.custom));
-      // Drop OSM-fetched layers from the old area; keep file-imported & loaded layers.
-      setLayers((prev) => prev.filter((l) => !l.sourceLabel.startsWith("OSM ")));
+      // Drop OSM- and ONS-fetched layers from the old area; keep file-imported & loaded layers.
+      setLayers((prev) => prev.filter((l) => !/^(OSM|ONS) /.test(l.sourceLabel)));
       setVisibleLayerIds(new Set());
     }
     // Clear preserved authored view bounds/center once the user edits the play area.

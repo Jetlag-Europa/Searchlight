@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { type CreatorGeometryLayer, layerSlugOf } from "@/lib/creator/assemble";
 import type { GeometryFamily } from "@/lib/creator/importFile";
+import { fetchUkWardsFromOns } from "@/lib/creator/onsWards";
 import {
   buildAdminRegionsQuery,
   buildLineLayerQuery,
@@ -101,7 +102,7 @@ export function CreatorOsmFetchPanel({
   const [customPoiNotable, setCustomPoiNotable] = useState(false);
 
   // ── Admin Regions fetch form ─────────────────────────────────────────────
-  const [adminLevel, setAdminLevel] = useState<number>(8);
+  const [adminLevel, setAdminLevel] = useState<number | "uk-wards">(8);
   const [regionName, setRegionName] = useState("Municipality");
   const [regionTolerance, setRegionTolerance] = useState(15);
   const [regionBusy, setRegionBusy] = useState<string | null>(null);
@@ -252,7 +253,8 @@ export function CreatorOsmFetchPanel({
         toast.success(`Added "${trimmedName}" (${items.length} points)`);
       } else if (rawFamily === "polygons") {
         const result = await fetchAdminRegionsFromOsm({
-          adminLevel,
+          // Only shown while fetching: the raw query decides what is fetched.
+          adminLevel: adminLevel === "uk-wards" ? 10 : adminLevel,
           playArea,
           bufferKm: poiBufferKm,
           toleranceMeters: regionTolerance,
@@ -526,41 +528,52 @@ export function CreatorOsmFetchPanel({
     const areaGen = playAreaGenRef.current;
     setRegionError(null);
     setRegionBusy(
-      activeEngine === "qlever"
-        ? `Querying QLever for admin_level=${adminLevel}…`
-        : `Querying OpenStreetMap for admin_level=${adminLevel}…`,
+      adminLevel === "uk-wards"
+        ? "Querying ONS for wards…"
+        : activeEngine === "qlever"
+          ? `Querying QLever for admin_level=${adminLevel}…`
+          : `Querying OpenStreetMap for admin_level=${adminLevel}…`,
     );
 
     try {
       const result =
-        activeEngine === "qlever"
-          ? await fetchAdminRegionsFromQlever({
-              adminLevel,
+        adminLevel === "uk-wards"
+          ? await fetchUkWardsFromOns({
               playArea,
               bufferKm: poiBufferKm,
               toleranceMeters: regionTolerance,
-              preferEnglishName,
               signal: controller.signal,
-              onStatus: (msg) => {
-                if (playAreaGenRef.current === areaGen) setRegionBusy(msg);
-              },
             })
-          : await fetchAdminRegionsFromOsm({
-              adminLevel,
-              playArea,
-              bufferKm: poiBufferKm,
-              toleranceMeters: regionTolerance,
-              preferEnglishName,
-              customEndpoint: customEndpoint.trim() || undefined,
-              signal: controller.signal,
-              onStatus: (msg) => {
-                if (playAreaGenRef.current === areaGen) setRegionBusy(msg);
-              },
-            });
+          : activeEngine === "qlever"
+            ? await fetchAdminRegionsFromQlever({
+                adminLevel,
+                playArea,
+                bufferKm: poiBufferKm,
+                toleranceMeters: regionTolerance,
+                preferEnglishName,
+                signal: controller.signal,
+                onStatus: (msg) => {
+                  if (playAreaGenRef.current === areaGen) setRegionBusy(msg);
+                },
+              })
+            : await fetchAdminRegionsFromOsm({
+                adminLevel,
+                playArea,
+                bufferKm: poiBufferKm,
+                toleranceMeters: regionTolerance,
+                preferEnglishName,
+                customEndpoint: customEndpoint.trim() || undefined,
+                signal: controller.signal,
+                onStatus: (msg) => {
+                  if (playAreaGenRef.current === areaGen) setRegionBusy(msg);
+                },
+              });
       if (playAreaGenRef.current !== areaGen) return;
       if (result.items.length === 0) {
         setRegionError(
-          `No named admin_level=${adminLevel} boundaries found intersecting the play area. Try another admin level.`,
+          adminLevel === "uk-wards"
+            ? "No wards found: the play area is outside the UK."
+            : `No named admin_level=${adminLevel} boundaries found intersecting the play area. Try another admin level.`,
         );
         return;
       }
@@ -574,7 +587,7 @@ export function CreatorOsmFetchPanel({
         color,
         selected: true,
         noOverlaps: false,
-        sourceLabel: `OSM admin_level=${adminLevel}`,
+        sourceLabel: adminLevel === "uk-wards" ? "ONS UK wards" : `OSM admin_level=${adminLevel}`,
         items: result.items,
         vertexCount: result.vertexCount,
       });
@@ -588,9 +601,7 @@ export function CreatorOsmFetchPanel({
       ) {
         return;
       }
-      setRegionError(
-        err instanceof Error ? err.message : "Failed to fetch admin regions from OpenStreetMap.",
-      );
+      setRegionError(err instanceof Error ? err.message : "Failed to fetch admin regions.");
     } finally {
       if (regionAbortRef.current === controller) {
         regionAbortRef.current = null;
@@ -980,14 +991,14 @@ export function CreatorOsmFetchPanel({
       <section className="space-y-2.5 rounded-lg border border-border bg-background/40 p-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Admin Division Polygons (OSM)
+            Admin Division Polygons
           </p>
           <button
             type="button"
-            disabled={!hasPlayArea || !playArea}
+            disabled={!hasPlayArea || !playArea || adminLevel === "uk-wards"}
             title="Inspect or edit the Overpass QL query"
             onClick={() => {
-              if (!playArea) return;
+              if (!playArea || adminLevel === "uk-wards") return;
               openRawQueryEditor({
                 name: regionName.trim() || "Region",
                 family: "polygons",
@@ -1011,6 +1022,11 @@ export function CreatorOsmFetchPanel({
             id="creator-admin-level"
             value={adminLevel}
             onChange={(e) => {
+              if (e.target.value === "uk-wards") {
+                setAdminLevel("uk-wards");
+                setRegionName("Ward");
+                return;
+              }
               const lvl = Number(e.target.value);
               setAdminLevel(lvl);
               const preset = ADMIN_LEVEL_PRESETS.find((p) => p.level === lvl);
@@ -1023,7 +1039,23 @@ export function CreatorOsmFetchPanel({
                 {p.label}
               </option>
             ))}
+            <option value="uk-wards">UK wards (ONS)</option>
           </select>
+          {adminLevel === "uk-wards" && (
+            <p className="text-[11px] text-muted-foreground">
+              Official electoral wards, December 2026. Source: Office for National Statistics
+              licensed under the{" "}
+              <a
+                href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-foreground"
+              >
+                Open Government Licence v.3.0
+              </a>
+              . Contains OS data © Crown copyright and database right 2026.
+            </p>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2">
@@ -1059,7 +1091,7 @@ export function CreatorOsmFetchPanel({
           </div>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Shared OSM borders are simplified identically across neighbours to avoid gaps and slivers.
+          Shared borders are simplified identically across neighbours to avoid gaps and slivers.
         </p>
 
         <div className="flex gap-2">
@@ -1088,7 +1120,7 @@ export function CreatorOsmFetchPanel({
         {regionError && (
           <div className="space-y-1.5">
             <p className="text-xs text-destructive">{regionError}</p>
-            {osmEngine === "qlever" && !regionBusy && (
+            {osmEngine === "qlever" && adminLevel !== "uk-wards" && !regionBusy && (
               <Button
                 type="button"
                 size="sm"
