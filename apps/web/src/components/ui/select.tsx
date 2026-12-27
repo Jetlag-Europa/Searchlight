@@ -55,8 +55,8 @@ const Select = <T extends string>({
     return undefined;
   })();
   return (
-    <SelectPrimitive.Root {...rest}>
-      <SelectTrigger {...{ className, id }} onFocus={use} onPointerDown={use}>
+    <SelectPrimitive.Root {...rest} onOpenChange={use}>
+      <SelectTrigger {...{ className, id }} onFocus={use}>
         <SelectValue placeholder={placeholder}>{currentLabel}</SelectValue>
       </SelectTrigger>
       {used && (

@@ -93,7 +93,12 @@ export async function assertCanManageGame(
   }
 }
 
-function getDiscordRoleGate(visibility: unknown): { guildId: string; roleId: string } | null {
+interface RoleGate {
+  guildId: string;
+  roleId: string;
+}
+
+function getDiscordRoleGate(visibility: unknown): RoleGate | null {
   if (typeof visibility !== "object" || visibility === null) return null;
   const visObj = visibility as Record<string, unknown>;
   if (
@@ -106,26 +111,35 @@ function getDiscordRoleGate(visibility: unknown): { guildId: string; roleId: str
   return null;
 }
 
-const visibilities = new Map<string, unknown>();
+const MAX_ROLE_GATES = 10_000;
+const roleGates = new Map<string, RoleGate | null>();
 
 /**
- * Each revision's `visibility`. Reading that makes Postgres decompress the
- * whole multi-MB definition, and a revision never changes, so it is kept.
+ * The Discord role that each revision asks for, if any. Reading it makes
+ * Postgres decompress the whole multi-MB definition, and a revision never
+ * changes, so it is kept.
  */
-export async function revisionVisibilities(
+export async function revisionRoleGates(
   revisionIds: (string | null | undefined)[],
-): Promise<Map<string, unknown>> {
+): Promise<Map<string, RoleGate | null | undefined>> {
   const ids = [...new Set(revisionIds.filter((id): id is string => Boolean(id)))];
-  const unread = ids.filter((id) => !visibilities.has(id));
+  // Taken now: another request may empty the cache during the query.
+  const gates = new Map(ids.map((id) => [id, roleGates.get(id)]));
+  const unread = ids.filter((id) => gates.get(id) === undefined);
   if (unread.length > 0) {
     const rows = await prisma.$queryRaw<{ id: string; visibility: unknown }[]>`
       SELECT id, definition->'visibility' AS visibility
       FROM "GameRevision"
       WHERE id IN (${Prisma.join(unread)})
     `;
-    for (const { id, visibility } of rows) visibilities.set(id, visibility);
+    if (roleGates.size > MAX_ROLE_GATES) roleGates.clear();
+    for (const { id, visibility } of rows) {
+      const gate = getDiscordRoleGate(visibility);
+      roleGates.set(id, gate);
+      gates.set(id, gate);
+    }
   }
-  return new Map(ids.map((id) => [id, visibilities.get(id)]));
+  return gates;
 }
 
 /**
@@ -156,8 +170,7 @@ export async function assertGameAccess(
   }
 
   if (isOwnCasualGame(userId, game)) return;
-  for (const visibility of (await revisionVisibilities(revisionIds)).values()) {
-    const gate = getDiscordRoleGate(visibility);
+  for (const gate of (await revisionRoleGates(revisionIds)).values()) {
     if (gate) {
       const passes = await userPassesDiscordRoleGate(userId, gate.guildId, gate.roleId, logger);
       if (!passes) {

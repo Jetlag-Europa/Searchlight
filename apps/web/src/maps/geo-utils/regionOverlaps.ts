@@ -231,8 +231,10 @@ export function findRegionOverlaps({
     }
     // The overlaps add up to at least the ground they cover together
     // (earlier regions may overlap each other too), so a region with
-    // more than a hairline's area left over can't be covered.
-    if (turf.area(regions[second]) - covered >= HAIRLINE_AREA) continue;
+    // more than a hairline's area left over can't be covered. Up to a tenth
+    // may be from rounding the overlaps, as polygonIntersect does.
+    const area = turf.area(regions[second]);
+    if (area - covered >= Math.max(HAIRLINE_AREA, area / 10)) continue;
     const left = removeOverlapsOf(regions, second, boxes);
     if (!left || turf.area(left) < HAIRLINE_AREA) {
       hidden.push({ region: second, by });

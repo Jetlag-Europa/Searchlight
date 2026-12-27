@@ -11,13 +11,14 @@ const PIECE_EDGES = 200;
 
 type Line = Feature<LineString>;
 
-/** A layer's lines in short pieces, or none if it has anything but lines. */
+/** A layer's lines in short pieces, or none if it has anything but lines. One position is a point. */
 function cutLines(features: Feature[]): Line[] {
   const pieces: Line[] = [];
   for (const { geometry } of features) {
     if (geometry?.type !== "LineString" && geometry?.type !== "MultiLineString") return [];
     const lines = geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
     for (const line of lines) {
+      if (line.length < 2) return [];
       for (let start = 0; start < line.length - 1; start += PIECE_EDGES) {
         pieces.push(turf.lineString(line.slice(start, start + PIECE_EDGES + 1)));
       }
@@ -74,7 +75,7 @@ export async function requestBuffer(
     const maxDeviation = bufferDeviation(distance, unit);
     return requestBuffer(
       { kind: "radius", geometry: turf.featureCollection(near), distance, unit, maxDeviation },
-      { supersede },
+      step("radius"),
     );
   }
 

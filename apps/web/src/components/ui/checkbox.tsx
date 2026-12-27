@@ -3,7 +3,7 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-interface CheckboxProps extends React.ComponentProps<"button"> {
+interface CheckboxProps extends Omit<React.ComponentProps<"button">, "onClick" | "onKeyDown"> {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
 }

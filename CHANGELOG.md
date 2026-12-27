@@ -11,7 +11,7 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 - Moving a question updates the map about twice as fast, and opening a session works out its questions 1.2 to 1.7 times faster. Viewing a hiding zone no longer freezes the map for a moment.
 - A device that missed many changes catches up about 4 times faster, and shows the latest board rather than each step in between.
 - Pages show without waiting for the fonts, and the login and link pages load almost no script.
-- **Upgrading:** a migration adds an empty column to the game revisions. The API fills it with each revision's compressed download the first time it is downloaded, so later downloads are quick after a restart too: about 0.05 s instead of 0.5 s for a 5 MB game.
+- **Upgrading:** a migration adds an empty column to the game revisions. The API compresses a revision after a browser first downloads it and keeps the result there, so later downloads are quick after a restart too: about 0.05 s instead of 0.5 s for a 5 MB game.
 
 ## Faster map (2026-12-18)
 

@@ -17,7 +17,7 @@ import {
   canManageGame,
   isOwnCasualGame,
   isUnlisted,
-  revisionVisibilities,
+  revisionRoleGates,
 } from "../lib/game-access.js";
 import { forbidden, notFound } from "../lib/http-errors.js";
 import { connectedUserIds } from "../lib/broadcaster.js";
@@ -128,15 +128,15 @@ export async function gameRoutes(app: FastifyInstance) {
       // admin.
       if (casual || isAdmin(user.discordId)) return { games: await serializeGames(games) };
 
-      const visibilities = await revisionVisibilities(games.map((game) => game.currentRevisionId));
+      const gates = await revisionRoleGates(games.map((game) => game.currentRevisionId));
       const visible = [];
       for (const game of games) {
-        const visibility = visibilities.get(game.currentRevisionId ?? "") as any;
-        if (visibility?.kind === "discord-role") {
+        const gate = gates.get(game.currentRevisionId ?? "");
+        if (gate) {
           const passes = await userPassesDiscordRoleGate(
             user.discordId,
-            visibility.guildId,
-            visibility.roleId,
+            gate.guildId,
+            gate.roleId,
             req.log,
           );
           if (!passes) {

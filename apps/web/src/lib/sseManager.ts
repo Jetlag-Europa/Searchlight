@@ -65,11 +65,6 @@ let replayRetry: NodeJS.Timeout | undefined;
 let reconnectTimer: NodeJS.Timeout | undefined;
 let onSessionUnavailable: ((status: number) => void) | undefined;
 const MAX_BUFFERED_EVENTS = 500;
-const PAGE_EVENTS = 50;
-// The API's most. Events with drawn zones can take a megabyte each, so only
-// after a page smaller than LARGE_PAGE_CHARS.
-const MAX_PAGE_EVENTS = 250;
-const LARGE_PAGE_CHARS = 500_000;
 
 // Failed replays and closed streams retry with a doubling, capped delay
 // (RETRY_MIN_MS, RETRY_MAX_MS).
@@ -506,19 +501,16 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
   let unavailableStatus: number | undefined;
   try {
     let after = lastAppliedSequence;
-    let limit = PAGE_EVENTS;
     while (isCurrent()) {
-      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=${limit}`;
+      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=250`;
       const { res, data } = await withTimeout(async (signal) => {
         const res = await fetch(url, { credentials: "include", signal });
-        const text = res.ok ? await res.text() : "";
         const data = res.ok
-          ? (JSON.parse(text) as {
+          ? ((await res.json()) as {
               events: EventRecord[];
               nextAfter: number | null;
             })
           : undefined;
-        limit = text.length < LARGE_PAGE_CHARS ? MAX_PAGE_EVENTS : PAGE_EVENTS;
         return { res, data };
       });
       if (!isCurrent()) return;

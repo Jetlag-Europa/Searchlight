@@ -12,6 +12,7 @@
     <button
         type="button"
         data-reload
+        aria-keyshortcuts="Alt+T"
         class="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
     >
         Reload
@@ -27,7 +28,10 @@
         notice.classList.toggle("hidden", !shown);
         notice.classList.toggle("flex", shown);
     };
-    notice.querySelector("[data-reload]")!.addEventListener("click", () => appUpdate.get()?.reload());
+    const reload = notice.querySelector<HTMLButtonElement>("[data-reload]")!;
+    reload.addEventListener("click", () => appUpdate.get()?.reload());
+    // As on a toast.
+    document.addEventListener("keydown", (e) => e.altKey && e.code === "KeyT" && reload.focus());
     notice.querySelector("[data-close]")!.addEventListener("click", () => show(false));
     appUpdate.subscribe((update) => update && show(true));
 </script>

@@ -3,16 +3,15 @@ import type { Position } from "geojson";
 // Copying a geometry to or from a worker, or into the browser's storage, takes
 // far longer with an array per position than with a typed array per ring.
 
-/** A list of nothing but [x, y] positions as one array, or undefined. */
-function packPositions(list: unknown[]): Float64Array | undefined {
-  const packed = new Float64Array(2 * list.length);
-  for (let i = 0; i < list.length; i++) {
-    const position = list[i];
-    if (!Array.isArray(position) || position.length !== 2) return undefined;
-    if (typeof position[0] !== "number" || typeof position[1] !== "number") return undefined;
-    packed[2 * i] = position[0];
-    packed[2 * i + 1] = position[1];
-  }
+const isPosition = (value: unknown): value is [number, number] =>
+  Array.isArray(value) &&
+  value.length === 2 &&
+  typeof value[0] === "number" &&
+  typeof value[1] === "number";
+
+function packPositions(positions: [number, number][]): Float64Array {
+  const packed = new Float64Array(2 * positions.length);
+  positions.forEach((position, i) => packed.set(position, 2 * i));
   return packed;
 }
 
@@ -26,8 +25,8 @@ function convert(value: unknown, change: (item: unknown) => unknown): unknown {
 
 /** The value with a Float64Array in place of each list of positions. */
 export function pack(value: unknown): unknown {
-  const positions = Array.isArray(value) && value.length ? packPositions(value) : undefined;
-  return positions ?? convert(value, pack);
+  if (Array.isArray(value) && value.length && value.every(isPosition)) return packPositions(value);
+  return convert(value, pack);
 }
 
 export function unpack(value: unknown): unknown {

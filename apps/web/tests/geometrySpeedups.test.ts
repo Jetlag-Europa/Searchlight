@@ -115,4 +115,11 @@ describe("a buffer shared out over the worker pool", () => {
     const far = await shares.requestBuffer({ ...nearest, within: [20, 40, 21, 41] });
     expect(far.geometry.coordinates).toEqual([]);
   });
+
+  it("goes around a line of one position too", async () => {
+    const line = Array.from({ length: 1600 }, (_, i) => [4 + i / 1e5, 50]);
+    const geometry = turf.featureCollection([turf.multiLineString([line, [[4.1, 50]]])]);
+    const buffer = await shares.requestBuffer({ kind: "nearest", geometry, lat: 50.001, lng: 4.1 });
+    expect(turf.booleanPointInPolygon([4.1, 50], buffer)).toBe(true);
+  });
 });

@@ -408,11 +408,11 @@ describe("gap fill", () => {
     expect(strokeIds()).toEqual(["gap", "live"]);
   });
 
-  test("a long one asks for more at a time and shows only each page's last question list", async () => {
+  test("shows only each page's last question list", async () => {
     const list = (questions: unknown[], sequence: number) =>
       ev("questions.replace", { questions: wire(questions as never) }, { sequence });
     const pages: Record<string, unknown> = {
-      "after=0&limit=50": {
+      "after=0&limit=250": {
         events: [list([ours], 1), drawn("s", 2), list([ours, theirs], 3)],
         nextAfter: 3,
       },
