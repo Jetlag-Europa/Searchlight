@@ -11,7 +11,11 @@ const isPosition = (value: unknown): value is [number, number] =>
 
 function packPositions(positions: [number, number][]): Float64Array {
   const packed = new Float64Array(2 * positions.length);
-  positions.forEach((position, i) => packed.set(position, 2 * i));
+  // Twice as fast as packed.set().
+  positions.forEach(([x, y], i) => {
+    packed[2 * i] = x;
+    packed[2 * i + 1] = y;
+  });
   return packed;
 }
 
