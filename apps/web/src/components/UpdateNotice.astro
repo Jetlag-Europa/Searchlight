@@ -1,0 +1,33 @@
+---
+// The offer to reload into an update of the app, on a page without React. It
+// looks like the toast that Toasts.tsx shows elsewhere.
+---
+
+<div
+    id="update-notice"
+    role="alert"
+    class="fixed inset-x-0 top-0 z-50 hidden min-h-16 items-center gap-3 bg-white p-3.5 text-neutral-500 shadow-lg sm:left-auto sm:right-4 sm:top-4 sm:w-80 sm:rounded-md"
+>
+    <span class="flex-1">A new version of Searchlight is available</span>
+    <button
+        type="button"
+        data-reload
+        class="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
+    >
+        Reload
+    </button>
+    <button type="button" data-close aria-label="close" class="self-start leading-none">&times;</button>
+</div>
+
+<script>
+    import { appUpdate } from "@/lib/appUpdate";
+
+    const notice = document.getElementById("update-notice")!;
+    const show = (shown: boolean) => {
+        notice.classList.toggle("hidden", !shown);
+        notice.classList.toggle("flex", shown);
+    };
+    notice.querySelector("[data-reload]")!.addEventListener("click", () => appUpdate.get()?.reload());
+    notice.querySelector("[data-close]")!.addEventListener("click", () => show(false));
+    appUpdate.subscribe((update) => update && show(true));
+</script>

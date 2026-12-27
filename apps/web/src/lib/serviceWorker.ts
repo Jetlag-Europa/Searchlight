@@ -1,6 +1,6 @@
-import { toast } from "react-toastify";
 import { registerSW } from "virtual:pwa-register";
 
+import { appUpdate } from "@/lib/appUpdate";
 import { editingInOtherTab } from "@/lib/otherTab";
 
 // Registers the service worker (src/sw.ts); Layout.astro runs this on every
@@ -9,8 +9,6 @@ import { editingInOtherTab } from "@/lib/otherTab";
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 // Phones switch apps often; coming back checks at most this often.
 const MIN_UPDATE_CHECK_GAP = 10 * 60 * 1000;
-
-const UPDATE_TOAST_ID = "service-worker-update";
 
 export const RELOAD_FALLBACK_MS = 1500;
 
@@ -136,7 +134,7 @@ navigator.serviceWorker?.addEventListener("controllerchange", reloader.onControl
 
 const updateServiceWorker = registerSW({
   immediate: true,
-  onNeedRefresh: showUpdateToast,
+  onNeedRefresh: offerUpdate,
   // The listener above reloads. registerSW's own would reload on every
   // takeover, over and over in a second Chromium tab.
   onNeedReload() {},
@@ -146,26 +144,9 @@ const updateServiceWorker = registerSW({
   },
 });
 
-function showUpdateToast() {
+function offerUpdate() {
   reloader.onUpdateAvailable();
-  toast(
-    () => (
-      <div className="flex w-full items-center justify-between gap-3">
-        <span>A new version of Searchlight is available</span>
-        <button
-          className="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
-          onClick={reloader.reload}
-        >
-          Reload
-        </button>
-      </div>
-    ),
-    {
-      toastId: UPDATE_TOAST_ID,
-      autoClose: false,
-      closeOnClick: false,
-    },
-  );
+  appUpdate.set({ reload: reloader.reload });
 }
 
 // The browser looks for a new service worker only on navigations, and an
@@ -183,7 +164,7 @@ function checkForUpdates(registered: ServiceWorkerRegistration) {
       return;
     }
     await installed(registered.installing);
-    if (registered.waiting) showUpdateToast();
+    if (registered.waiting) offerUpdate();
   };
   setInterval(() => void check(), UPDATE_CHECK_INTERVAL);
   document.addEventListener("visibilitychange", () => {

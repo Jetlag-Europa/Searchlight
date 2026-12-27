@@ -4,6 +4,15 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Faster Map Creator, question list, map and downloads (2026-12-27)
+
+- **Map Creator** keeps up with games of thousands of stations: opening **Stops**, switching a station on or off and renaming one take a few hundredths of a second instead of up to several seconds, and the **Export** step no longer freezes the page for seconds. Fetching regions from QLever or Overpass, simplifying layers and finding overlaps is 2 to 20 times faster.
+- The question list opens faster on phones: with 60 questions the first cards show in about 0.4 s instead of 2.5 s and the rest follow a few at a time. Changing one question, or getting a teammate's change, no longer draws every card again.
+- Moving a question updates the map about twice as fast, and opening a session works out its questions 1.2 to 1.7 times faster. Viewing a hiding zone no longer freezes the map for a moment.
+- A device that missed many changes catches up about 4 times faster, and shows the latest board rather than each step in between.
+- Pages show without waiting for the fonts, and the login and link pages load almost no script.
+- **Upgrading:** a migration adds an empty column to the game revisions. The API fills it with each revision's compressed download the first time it is downloaded, so later downloads are quick after a restart too: about 0.05 s instead of 0.5 s for a 5 MB game.
+
 ## Faster map (2026-12-18)
 
 - The map works out answered questions about 4 times faster when a session first opens, and about 30 times faster when you come back to it on the same device, because the results are kept in the browser. Moving a question redraws about 2.5 times faster. On a fast computer a Randstad session now opens in about 1.2 s instead of 4–5 s, and a Belgium one in 1.7 s instead of 6.4 s.
