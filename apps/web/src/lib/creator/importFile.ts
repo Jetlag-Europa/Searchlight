@@ -7,6 +7,7 @@ import {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { extractKmlFromKmz, isZipBytes } from "@/lib/creator/kmz";
 import { countGeometryVertices, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
 
@@ -716,6 +717,29 @@ export function parseImportedFileText(fileName: string, text: string): ParsedImp
     return parseCsvText(text, fileName);
   }
   return parseJsonImportText(text, fileName);
+}
+
+/**
+ * Reads and parses an uploaded `.kmz`, `.kml`, `.csv`, `.tsv`, `.geojson`, or
+ * `.json` file. Handles `.kmz` ZIP decompression before delegating to KML.
+ */
+export async function parseImportedFile(file: File): Promise<ParsedImportFile> {
+  const lower = file.name.toLowerCase();
+  const isKmzName = lower.endsWith(".kmz");
+  if (isKmzName || file.type === "application/vnd.google-earth.kmz") {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const kml = isZipBytes(bytes)
+        ? await extractKmlFromKmz(bytes)
+        : new TextDecoder("utf-8").decode(bytes);
+      return parseKmlText(kml);
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : "Could not read KMZ";
+      return { ok: false, error: message };
+    }
+  }
+  const text = await file.text();
+  return parseImportedFileText(file.name, text);
 }
 
 /**

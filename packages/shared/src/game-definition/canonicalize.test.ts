@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   canonicalizeJson,
   canonicalizePrettyJson,
   computeGameDefinitionChecksum,
   materializeCanonicalDefaults,
+  normalizeValue,
 } from "./canonicalize.js";
 import type { GameDefinition } from "./schema.js";
 
@@ -52,5 +56,22 @@ describe("canonicalize", () => {
     const hash = computeGameDefinitionChecksum(def);
     expect(computeGameDefinitionChecksum(reversed)).toBe(hash);
     expect(hash).toHaveLength(64);
+  });
+
+  it("matches Node crypto SHA-256 on real fixture canonical JSON", () => {
+    const def = JSON.parse(
+      readFileSync(
+        resolve(
+          import.meta.dirname,
+          "../../../../apps/web/tests/fixtures/games/paris-2026.game.json",
+        ),
+        "utf8",
+      ),
+    ) as GameDefinition;
+    const expectedCanonical = JSON.stringify(normalizeValue(materializeCanonicalDefaults(def)));
+    const expectedHash = createHash("sha256").update(expectedCanonical).digest("hex");
+
+    expect(canonicalizeJson(materializeCanonicalDefaults(def))).toBe(expectedCanonical);
+    expect(computeGameDefinitionChecksum(def)).toBe(expectedHash);
   });
 });

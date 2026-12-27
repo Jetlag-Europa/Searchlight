@@ -13,7 +13,8 @@ import {
   buildSurroundingPlayArea,
   importedFeaturesToPlayArea,
   type ImportedFolder,
-  parseImportedFileText,
+  type ParsedImportFile,
+  parseImportedFile,
   unionPolygonsToPlayArea,
 } from "@/lib/creator/importFile";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
@@ -58,17 +59,14 @@ export function PlayAreaTools({ stations, layers, onSetPlayArea }: Props) {
       setError("File is too large (50 MB limit).");
       return;
     }
-    let text: string;
+    let parsed: ParsedImportFile;
     try {
-      text = await file.text();
+      parsed = await parseImportedFile(file);
     } catch {
       if (reqSeqRef.current !== seq) return;
       setError("Could not read file.");
       return;
     }
-    if (reqSeqRef.current !== seq) return;
-
-    const parsed = parseImportedFileText(file.name, text);
     if (reqSeqRef.current !== seq) return;
     if (!parsed.ok) {
       setPendingFile(null);
@@ -197,12 +195,12 @@ export function PlayAreaTools({ stations, layers, onSetPlayArea }: Props) {
           onClick={() => fileInputRef.current?.click()}
         >
           <FileUp className="mr-1.5 h-3.5 w-3.5" />
-          Import .kml / .geojson
+          Import .kml / .kmz / .geojson
         </Button>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".kml,.geojson,.json,application/json,application/vnd.google-earth.kml+xml"
+          accept=".kml,.kmz,.geojson,.json,application/json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz"
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];

@@ -3,6 +3,7 @@ import * as turf from "@turf/turf";
 import { isRadius } from "@/lib/askedQuestions";
 import { hiderMode } from "@/lib/context";
 import { arcBuffer, modifyMapData } from "@/maps/geo-utils";
+import { geodesicDistance } from "@/maps/geo-utils/geodesy";
 import type { RadiusQuestion } from "@/maps/schema";
 
 export const adjustPerRadius = async (question: RadiusQuestion, mapData: any) => {
@@ -22,11 +23,11 @@ export const hiderifyRadius = (question: RadiusQuestion) => {
     return question;
   }
 
-  const distance = turf.distance(
-    turf.point([question.lng, question.lat]),
-    turf.point([$hiderMode.longitude, $hiderMode.latitude]),
-    { units: question.unit },
+  const distanceMeters = geodesicDistance(
+    [question.lng, question.lat],
+    [$hiderMode.longitude, $hiderMode.latitude],
   );
+  const distance = turf.convertLength(distanceMeters, "meters", question.unit);
 
   if (distance <= question.radius) {
     question.within = true;

@@ -10,7 +10,8 @@ import {
   type ImportedFolder,
   type ImportedRawFeature,
   type ImportedStations,
-  parseImportedFileText,
+  type ParsedImportFile,
+  parseImportedFile,
 } from "@/lib/creator/importFile";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
 import { MAX_LOCAL_GAME_BYTES } from "@/lib/localGameLoader";
@@ -65,17 +66,14 @@ export function StationFileImporter({
       setError("File is too large (50 MB limit).");
       return;
     }
-    let text: string;
+    let parsed: ParsedImportFile;
     try {
-      text = await file.text();
+      parsed = await parseImportedFile(file);
     } catch {
       if (reqSeqRef.current !== seq) return;
       setError("Could not read file.");
       return;
     }
-    if (reqSeqRef.current !== seq) return;
-
-    const parsed = parseImportedFileText(file.name, text);
     if (reqSeqRef.current !== seq) return;
     if (!parsed.ok) {
       setPending(null);
@@ -203,7 +201,7 @@ export function StationFileImporter({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.tsv,.kml,.geojson,.json,text/csv,application/vnd.google-earth.kml+xml,application/json"
+          accept=".csv,.tsv,.kml,.kmz,.geojson,.json,text/csv,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/json"
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];

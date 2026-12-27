@@ -257,7 +257,7 @@ it("the KML handles a __proto__ layer, writes no HTML descriptions, and makes ou
     layerColors: {},
     layerFolderOverrides: { __proto__: "POIs" },
   });
-  expectText(kml, ["8.5,47.35,0 8.6,47.35,0 8.6,47.42,0"], ["<description>"]);
+  expectText(kml, ["8.5,47.35 8.6,47.35 8.6,47.42"], ["<description>"]);
 });
 
 it("assembling stores layer color, icon and folder in the definition and emits My Maps styles", async () => {

@@ -54,7 +54,13 @@ import {
   suggestSingularLayerName,
   sumFeatureVertices,
 } from "@/lib/creator/importFile";
-import { buildGameKml, MY_MAPS_MOBILE_MAX_LAYERS, planKmlFolders } from "@/lib/creator/kml";
+import {
+  buildGameKml,
+  MY_MAPS_MAX_BYTES,
+  MY_MAPS_MOBILE_MAX_LAYERS,
+  planKmlFolders,
+} from "@/lib/creator/kml";
+import { buildKmzFromKml } from "@/lib/creator/kmz";
 import { simplifyLineLayerTopology, simplifyPolygonLayerTopology } from "@/lib/creator/osmGeometry";
 import {
   buildStationOverpassQuery,
@@ -98,8 +104,8 @@ type MapInteractionMode = "browse" | "draw-area" | "add-station";
 
 const DEFAULT_SCALE: GameScale = "medium";
 
-function downloadBlob(fileName: string, content: string, mimeType: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+function downloadBlob(fileName: string, content: string | Uint8Array, mimeType: string) {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mimeType }));
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName;
@@ -1316,9 +1322,30 @@ export function GameCreator() {
     countUsage("creator:export-kml");
     const sizeWarn = result.myMapsWarnings.find((w) => w.includes("5 MB"));
     if (sizeWarn) {
-      toast.warn(`Downloaded ${fileStem}.kml (${sizeWarn})`);
+      toast.warn(`Downloaded ${fileStem}.kml (${sizeWarn} Try .kmz for smaller files.)`);
     } else {
       toast.success(`Downloaded ${fileStem}.kml (${formatFileSize(result.byteLength)})`);
+    }
+  };
+
+  const handleDownloadKmz = async () => {
+    if (!assembled.definition || assemblyPending) return;
+    const result = buildGameKml(assembled.definition, {
+      maxLayers: maxKmlLayers,
+      includePlayArea: includePlayAreaKml,
+      includeHidingZoneCircles: includeCirclesKml,
+      layerColors: layerColorsMap,
+      layerGroups: layerGroupsMap,
+    });
+    const kmz = await buildKmzFromKml(result.kml);
+    downloadBlob(`${fileStem}.kmz`, kmz, "application/vnd.google-earth.kmz");
+    countUsage("creator:export-kml");
+    if (kmz.byteLength > MY_MAPS_MAX_BYTES) {
+      toast.warn(
+        `Downloaded ${fileStem}.kmz (${formatFileSize(kmz.byteLength)} — exceeds Google My Maps' 5 MB limit)`,
+      );
+    } else {
+      toast.success(`Downloaded ${fileStem}.kmz (${formatFileSize(kmz.byteLength)})`);
     }
   };
 
@@ -2138,6 +2165,7 @@ export function GameCreator() {
               handleTestLocally={handleTestLocally}
               handleDownloadJson={handleDownloadJson}
               handleDownloadKml={handleDownloadKml}
+              handleDownloadKmz={handleDownloadKmz}
               handleDownloadSingleKmlFolder={handleDownloadSingleKmlFolder}
               handleImportToSearchlight={handleImportToSearchlight}
               maxKmlLayers={maxKmlLayers}

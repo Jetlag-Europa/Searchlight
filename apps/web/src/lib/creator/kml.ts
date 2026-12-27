@@ -111,8 +111,12 @@ export function hexToKmlColor(hex: string, alpha = "ff"): string {
   return `${alpha}${b}${g}${r}`.toLowerCase();
 }
 
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
 function coordsText(coords: readonly Position[]): string {
-  return coords.map(([lng, lat]) => `${lng},${lat},0`).join(" ");
+  // KML 2.2 §16.9: altitude is optional and defaults to 0. Rounding to 6
+  // decimals (~0.11 m) avoids 15-decimal bloat from external GeoJSON imports.
+  return coords.map(([lng, lat]) => `${round6(lng)},${round6(lat)}`).join(" ");
 }
 
 function orientRingForKml(ring: readonly Position[], clockwise: boolean): readonly Position[] {
@@ -141,7 +145,7 @@ function polygonKml(rings: readonly Position[][]): string {
 function geometryKml(geometry: GeoJsonGeometry): string {
   switch (geometry.type) {
     case "Point":
-      return `<Point><coordinates>${geometry.coordinates[0]},${geometry.coordinates[1]},0</coordinates></Point>`;
+      return `<Point><coordinates>${round6(geometry.coordinates[0])},${round6(geometry.coordinates[1])}</coordinates></Point>`;
     case "LineString":
       return `<LineString><coordinates>${coordsText(geometry.coordinates)}</coordinates></LineString>`;
     case "MultiLineString":
@@ -169,7 +173,7 @@ function placemarkXml(
           .map(([k, v]) => `<Data name="${escapeXml(k)}"><value>${escapeXml(v)}</value></Data>`)
           .join("")}</ExtendedData>`
       : "";
-  return `      <Placemark><name>${escapeXml(name)}</name><styleUrl>#${escapeXml(styleId)}</styleUrl>${ext}${geometryKml(geometry)}</Placemark>`;
+  return `<Placemark><name>${escapeXml(name)}</name><styleUrl>#${escapeXml(styleId)}</styleUrl>${ext}${geometryKml(geometry)}</Placemark>`;
 }
 
 const MY_MAPS_BLANK_PIN_HREF =
@@ -639,11 +643,13 @@ export function buildGameKml(
       layer.data.features.length >= 2 &&
       layer.data.features.length <= REGION_POLY_PALETTE.length;
 
-    const baseStyleId = allPoints
-      ? ensureStyle(myMapsPointStyleXml(icon, color))
-      : allLines
-        ? ensureStyle(lineStyleXml(color, 2.4))
-        : ensureStyle(polyStyleXml(color, 1.2, "20"));
+    const baseStyleId = usePerRegionColors
+      ? ""
+      : allPoints
+        ? ensureStyle(myMapsPointStyleXml(icon, color))
+        : allLines
+          ? ensureStyle(lineStyleXml(color, 2.4))
+          : ensureStyle(polyStyleXml(color, 1.2, "20"));
 
     const isSharedFolder = (layerCountByFolder.get(folderName) ?? 1) > 1;
 
@@ -661,7 +667,7 @@ export function buildGameKml(
         name,
         featureStyleId,
         f.geometry,
-        isSharedFolder ? { type: layer.name, category: layer.name } : undefined,
+        isSharedFolder ? { type: layer.name } : undefined,
       );
     });
 

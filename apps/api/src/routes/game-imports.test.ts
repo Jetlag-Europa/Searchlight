@@ -5,7 +5,7 @@ vi.mock("../lib/discord-client.js", () => ({
 }));
 
 import type { FastifyInstance } from "fastify";
-import zlib, { brotliDecompressSync, gunzipSync } from "node:zlib";
+import zlib, { brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { CASUAL_SERVER_ID } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
 import { discord } from "../lib/discord-client.js";
@@ -401,6 +401,30 @@ describe("game imports and definition access", () => {
         const gzip = await get(url, { "accept-encoding": "gzip" });
         expect(gunzipSync(gzip.rawPayload).toString(), url).toBe(plain.body);
       }
+    });
+
+    test("POST /games/import accepts gzip-compressed bodies and rejects corrupt or oversized gzip", async () => {
+      const gzipHeaders = { ...json, "content-encoding": "gzip" };
+      const ok = await send(
+        CREATOR,
+        "POST /games/import?dryRun=true",
+        gzipSync(JSON.stringify(file(SERVER_A))),
+        gzipHeaders,
+      );
+      expect(ok.statusCode, ok.body).toBe(201);
+
+      const corrupt = await send(
+        CREATOR,
+        "POST /games/import?dryRun=true",
+        Buffer.from("not-valid-gzip"),
+        gzipHeaders,
+      );
+      expect(corrupt.statusCode).toBe(400);
+
+      // Zip bomb: small compressed payload (~12 KB) that expands past 10 MiB.
+      const bomb = gzipSync(Buffer.alloc(10 * 1024 * 1024 + 1024, 0x20));
+      const tooBig = await send(CREATOR, "POST /games/import?dryRun=true", bomb, gzipHeaders);
+      expect(tooBig.statusCode).toBe(413);
     });
 
     test("the export is compressed and still an attachment", async () => {
