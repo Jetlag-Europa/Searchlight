@@ -110,9 +110,10 @@ export const drawPlace =
 export const zoneOutlineKey = ({ id, area, coordinates, radius }: CompiledHidingZone) =>
   area ?? [id, ...coordinates, radius.value, radius.unit].join();
 
+/** Under the pins, which may be on the map before it. */
 export const drawZoneOutline: Draw<CompiledHidingZone> = (zone, layer) =>
   layer ??
   L.geoJSON(hidingZoneCircles({ hidingZones: { stations: [zone] } }), {
     interactive: false,
     style: { color: "#2563eb", weight: 1, fillOpacity: 0.08 },
-  });
+  }).on("add", ({ target }) => target.bringToBack());
