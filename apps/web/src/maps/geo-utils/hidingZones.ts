@@ -19,7 +19,7 @@ export const zoneId = (zone: Pick<CompiledHidingZone, "id" | "coordinates">) => 
  * properties.
  */
 export function hidingZoneCircles(
-  compiled: Pick<CompiledGame, "hidingZones">,
+  compiled: { hidingZones: Pick<CompiledGame["hidingZones"], "stations"> },
   scale = 1,
 ): StationCircle[] {
   const { stations = [] } = compiled.hidingZones;

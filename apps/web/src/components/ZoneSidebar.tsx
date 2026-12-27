@@ -49,7 +49,6 @@ import {
   extractStationName,
   hidingZoneLayer,
   lngLatToText,
-  safeUnion,
   sameZones,
   survivingHidingZones,
   type ZoneDisplayStyle,
@@ -219,6 +218,22 @@ const ZoneSidebarContent = () => {
 
   const removeHidingZones = () => removeZoneLayers(map);
 
+  // The zones or stations drawn last, and what they were drawn with.
+  const drawn = useRef<{ group: L.GeoJSON; features: Set<unknown>; look: string } | null>(null);
+
+  /** Leaves only these on the map, if that takes no more than removing some. */
+  const keepOnly = (features: unknown[], look: string): boolean => {
+    const last = drawn.current;
+    if (!last || last.look !== look || !map?.hasLayer(last.group)) return false;
+    if (!features.length || !features.every((feature) => last.features.has(feature))) return false;
+    const kept = new Set(features);
+    last.group.eachLayer((layer) => {
+      if (!kept.has((layer as L.Polygon).feature)) last.group.removeLayer(layer);
+    });
+    last.features = kept;
+    return true;
+  };
+
   const showGeoJSON = (
     geoJSONData: any,
     nonOverlappingStations: boolean = false,
@@ -285,8 +300,11 @@ const ZoneSidebarContent = () => {
     // getCenter() needs the polygon on the map. In the same group, the
     // labels go when the zones do.
     for (const [layer, name] of labels) {
-      geoJsonLayer.addLayer(zoneNameLabel(layer.getCenter(), name));
+      const label = zoneNameLabel(layer.getCenter(), name);
+      label.feature = layer.feature as L.Marker["feature"];
+      geoJsonLayer.addLayer(label);
     }
+    return geoJsonLayer;
   };
 
   useEffect(() => {
@@ -394,9 +412,7 @@ const ZoneSidebarContent = () => {
     if (!map) return;
 
     if ($displayHidingZones && !hidingZoneModeStationID) {
-      const activeStations = stations.filter(
-        (x) => !$ruledOut.includes(x.properties.properties.id),
-      );
+      const activeStations = stations.filter((x) => !ruledOutSet.has(x.properties.properties.id));
       if ($displayHidingZonesStyle === "no-overlap" && activeStations.length > 1) {
         const last = lastOutline.current;
         if (last && sameZones(last.zones, activeStations)) {
@@ -439,10 +455,11 @@ const ZoneSidebarContent = () => {
         return () => outlineTaskQueue.cancel();
       }
       try {
-        showGeoJSON(
-          hidingZoneLayer(activeStations, $displayHidingZonesStyle),
-          $displayHidingZonesStyle === "zones",
-        );
+        const layer = hidingZoneLayer(activeStations, $displayHidingZonesStyle);
+        const look = `${$displayHidingZonesStyle} ${$showZoneNames}`;
+        if (keepOnly(layer.features, look)) return;
+        const group = showGeoJSON(layer, $displayHidingZonesStyle === "zones");
+        drawn.current = group ? { group, features: new Set(layer.features), look } : null;
       } catch (error) {
         console.error("Error drawing hiding zones:", error);
         // A throw while drawing would leave part of the zones up.
@@ -487,7 +504,6 @@ const ZoneSidebarContent = () => {
               <SidebarMenuItem className={MENU_ITEM_CLASSNAME}>
                 <Label className="font-semibold font-poppins">Display hiding zones?</Label>
                 <Checkbox
-                  defaultChecked={$displayHidingZones}
                   checked={$displayHidingZones}
                   onCheckedChange={displayHidingZones.set}
                   disabled={$isLoading}
@@ -710,9 +726,10 @@ async function selectionProcess(
     [bbox[3], bbox[2]],
   ];
 
-  const mapData = turf.featureCollection([
-    safeUnion(turf.featureCollection([...$questionFinishedMapData.features, turf.mask(station)])),
-  ]);
+  const mapData = await requestGeometry({
+    kind: "union",
+    regions: [...$questionFinishedMapData.features, turf.mask(station)],
+  });
 
   if (!isCurrent()) return;
   showGeoJSON(mapData);

@@ -10,6 +10,8 @@ import {
 } from "clipper2-ts";
 import type { BBox, Feature, MultiPolygon, Polygon, Position } from "geojson";
 
+import { positionIds } from "@/lib/positionIds";
+
 type Region = Feature<Polygon | MultiPolygon>;
 type RegionInput = Region | Polygon | MultiPolygon;
 type Box = [number, number, number, number];
@@ -265,11 +267,58 @@ export function polygonDifference([first, ...rest]: readonly RegionInput[]): Reg
   return run(ClipType.Difference, toPaths(first), clip.length ? clip : null);
 }
 
+/**
+ * The same paths without the edges that two follow in opposite directions, as
+ * neighbours follow the border between them. How often the paths wind around
+ * a place stays the same, but a union only has the outer borders to go through.
+ */
+function withoutSharedEdges(paths: Paths64): Paths64 {
+  const idOf = positionIds();
+  const points: Path64 = [];
+  /** For each point, those its edges lead to. */
+  const next: number[][] = [];
+  const visit = (point: Path64[number]) => {
+    const id = idOf([point.x, point.y]);
+    points[id] = point;
+    return id;
+  };
+  for (const path of paths) {
+    let from = visit(path[path.length - 1]);
+    for (const point of path) {
+      const to = visit(point);
+      const back = next[to]?.indexOf(from) ?? -1;
+      if (back >= 0) next[to].splice(back, 1);
+      else if (to !== from) (next[from] ??= []).push(to);
+      from = to;
+    }
+  }
+  // As many edges reach a point as leave it, so following them comes back round.
+  const rings: Paths64 = [];
+  next.forEach((ends, start) => {
+    while (ends.length) {
+      const ring: Path64 = [];
+      let at = start;
+      do {
+        ring.push(points[at]);
+        at = next[at].pop()!;
+      } while (at !== start);
+      rings.push(ring);
+    }
+  });
+  return rings;
+}
+
 export function polygonUnion(regions: readonly RegionInput[]): Region | null {
   const paths: Paths64 = [];
   for (const region of regions) {
     for (const rings of polygonsOf(region)) ringsToPaths(rings, false, paths);
   }
+  return run(ClipType.Union, paths, null);
+}
+
+/** polygonUnion for many neighbours that fit together, such as the cells of a Voronoi diagram. */
+export function mergeNeighbors(regions: readonly RegionInput[]): Region | null {
+  const paths = withoutSharedEdges(regions.flatMap((region) => toPaths(region)));
   return run(ClipType.Union, paths, null);
 }
 

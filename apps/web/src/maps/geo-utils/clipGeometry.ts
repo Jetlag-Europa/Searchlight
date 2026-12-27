@@ -1,13 +1,15 @@
 import * as turf from "@turf/turf";
-import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import type { BBox, Feature, FeatureCollection, MultiPolygon, Point, Polygon } from "geojson";
 
 import {
   clipDrawnZones,
+  mergeNeighbors,
   polygonDifference,
   polygonIntersect,
   polygonIntersectAndMask,
   polygonUnion,
 } from "./polygonOps";
+import { geoSpatialVoronoiSafe } from "./voronoi";
 
 type Region = Feature<Polygon | MultiPolygon>;
 
@@ -22,6 +24,8 @@ export interface ClipRequest {
 export interface UnionRequest {
   kind: "union";
   regions: Region[];
+  /** They fit together, as a layer's regions do: see mergeNeighbors. */
+  neighbors?: boolean;
 }
 
 export interface IntersectMaskRequest {
@@ -35,6 +39,24 @@ export interface BoundaryTargetRequest {
   regions: Region[];
   candidates: number[];
   buffers: Region[];
+}
+
+export interface VoronoiRequest {
+  kind: "voronoi";
+  sites: Feature<Point>[];
+  domain: BBox;
+  /** Keeps only each cell's part of this region. */
+  within?: Region;
+}
+
+/** geoSpatialVoronoiSafe's cells, each with its site as `properties.site`. */
+export function calculateVoronoi({ sites, domain, within }: VoronoiRequest): Region[] {
+  const cells = geoSpatialVoronoiSafe(turf.featureCollection(sites), domain).features;
+  if (!within) return cells;
+  return cells.flatMap((cell) => {
+    const part = polygonIntersect([cell, within]);
+    return part ? [{ ...part, properties: cell.properties }] : [];
+  });
 }
 
 export function calculateBoundaryTarget({
@@ -62,9 +84,9 @@ export function calculateBoundaryTarget({
   });
 }
 
-export function calculateUnion({ regions }: UnionRequest): Region | null {
+export function calculateUnion({ regions, neighbors }: UnionRequest): Region | null {
   if (regions.length <= 1) return regions[0] ?? null;
-  return polygonUnion(regions);
+  return neighbors ? mergeNeighbors(regions) : polygonUnion(regions);
 }
 
 export function calculateIntersectMask({ blank, regions }: IntersectMaskRequest): {
