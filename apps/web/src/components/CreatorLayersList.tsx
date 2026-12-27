@@ -39,12 +39,13 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RawInput } from "@/components/ui/input";
+import { useGradually } from "@/hooks/useGradually";
 import { type CreatorGeometryLayer, layerSlugOf } from "@/lib/creator/assemble";
 import {
   countGeometryVertices,
@@ -106,6 +107,57 @@ interface Props {
   onSimplifyPreviewChange?: (preview: SimplifyPreviewState | null) => void;
   onOpenImportTab: () => void;
   onOpenOsmTab: () => void;
+}
+
+interface FeatureRowProps {
+  layerId: string;
+  item: CreatorGeoFeatureItem;
+  setLayers: Props["setLayers"];
+}
+
+// Memoized, and laid out only when scrolled near: there can be thousands.
+const FeatureRow = memo(function FeatureRow({ layerId, item, setLayers }: FeatureRowProps) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs [contain-intrinsic-height:auto_24px] [content-visibility:auto]">
+      <Checkbox
+        checked={item.enabled}
+        onCheckedChange={(v) =>
+          setLayers((prev) =>
+            prev.map((l) => {
+              if (l.id !== layerId) {
+                return l;
+              }
+              const reenabled = v === true && !item.enabled;
+              return {
+                ...l,
+                noOverlaps: reenabled ? false : l.noOverlaps,
+                items: l.items.map((x) =>
+                  x.uid === item.uid
+                    ? {
+                        ...x,
+                        enabled: v === true,
+                      }
+                    : x,
+                ),
+              };
+            }),
+          )
+        }
+      />
+      <span className={cn("truncate", !item.enabled && "text-muted-foreground line-through")}>
+        {item.name}
+      </span>
+    </label>
+  );
+});
+
+function FeatureRows({
+  items,
+  ...props
+}: Omit<FeatureRowProps, "item"> & { items: CreatorGeoFeatureItem[] }) {
+  return useGradually(items, 50, 500).map((item) => (
+    <FeatureRow key={item.uid} item={item} {...props} />
+  ));
 }
 
 export function CreatorLayersList({
@@ -920,46 +972,7 @@ export function CreatorLayersList({
 
             {expanded && (
               <div className="mt-2 max-h-40 divide-y divide-border overflow-y-auto rounded border border-border bg-card">
-                {layer.items.map((item) => (
-                  <label
-                    key={item.uid}
-                    className="flex cursor-pointer items-center gap-2 px-2 py-1 text-xs"
-                  >
-                    <Checkbox
-                      checked={item.enabled}
-                      onCheckedChange={(v) =>
-                        setLayers((prev) =>
-                          prev.map((l) => {
-                            if (l.id !== layer.id) {
-                              return l;
-                            }
-                            const reenabled = v === true && !item.enabled;
-                            return {
-                              ...l,
-                              noOverlaps: reenabled ? false : l.noOverlaps,
-                              items: l.items.map((x) =>
-                                x.uid === item.uid
-                                  ? {
-                                      ...x,
-                                      enabled: v === true,
-                                    }
-                                  : x,
-                              ),
-                            };
-                          }),
-                        )
-                      }
-                    />
-                    <span
-                      className={cn(
-                        "truncate",
-                        !item.enabled && "text-muted-foreground line-through",
-                      )}
-                    >
-                      {item.name}
-                    </span>
-                  </label>
-                ))}
+                <FeatureRows layerId={layer.id} items={layer.items} setLayers={setLayers} />
               </div>
             )}
           </div>

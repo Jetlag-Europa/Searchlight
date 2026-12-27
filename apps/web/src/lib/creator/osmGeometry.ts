@@ -10,7 +10,10 @@ import type {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
-import { playAreaBounds, runOverpassQuery } from "@/lib/creator/overpass";
+import { playAreaBounds, rememberMask, runOverpassQuery } from "@/lib/creator/overpass";
+import { positionIds } from "@/lib/positionIds";
+import { polygonIntersect, polygonUnion } from "@/maps/geo-utils/polygonOps";
+import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -85,16 +88,31 @@ export function countGeometryVertices(geom: GeoJsonGeometry): number {
   }
 }
 
-function perpDistanceMeters(pt: Position, start: Position, end: Position): number {
-  const cosLat = Math.cos(((start[1] + end[1]) / 2) * (Math.PI / 180));
-  const px = (pt[0] - start[0]) * cosLat * METERS_PER_DEGREE;
-  const py = (pt[1] - start[1]) * METERS_PER_DEGREE;
-  const dx = (end[0] - start[0]) * cosLat * METERS_PER_DEGREE;
+/** The first of the points between two others that is furthest from the line between them. */
+function furthestBetween(
+  coords: readonly Position[],
+  first: number,
+  last: number,
+): { index: number; meters: number } {
+  const start = coords[first];
+  const end = coords[last];
+  const perLng = Math.cos(((start[1] + end[1]) / 2) * (Math.PI / 180)) * METERS_PER_DEGREE;
+  const dx = (end[0] - start[0]) * perLng;
   const dy = (end[1] - start[1]) * METERS_PER_DEGREE;
   const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return Math.hypot(px, py);
-  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
-  return Math.hypot(px - t * dx, py - t * dy);
+  let index = -1;
+  let furthestSq = -1;
+  for (let i = first + 1; i < last; i++) {
+    const px = (coords[i][0] - start[0]) * perLng;
+    const py = (coords[i][1] - start[1]) * METERS_PER_DEGREE;
+    const t = lenSq && Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+    const distanceSq = (px - t * dx) ** 2 + (py - t * dy) ** 2;
+    if (distanceSq > furthestSq) {
+      furthestSq = distanceSq;
+      index = i;
+    }
+  }
+  return { index, meters: Math.sqrt(furthestSq) };
 }
 
 function simplifyOpenPathMeters(coords: readonly Position[], toleranceMeters: number): Position[] {
@@ -109,18 +127,10 @@ function simplifyOpenPathMeters(coords: readonly Position[], toleranceMeters: nu
 
   while (stack.length > 0) {
     const [start, end] = stack.pop()!;
-    let maxDist = -1;
-    let maxIdx = -1;
-    for (let i = start + 1; i < end; i++) {
-      const d = perpDistanceMeters(coords[i], coords[start], coords[end]);
-      if (d > maxDist) {
-        maxDist = d;
-        maxIdx = i;
-      }
-    }
-    if (maxDist > toleranceMeters && maxIdx !== -1) {
-      keep[maxIdx] = 1;
-      stack.push([start, maxIdx], [maxIdx, end]);
+    const { index, meters } = furthestBetween(coords, start, end);
+    if (index !== -1 && meters > toleranceMeters) {
+      keep[index] = 1;
+      stack.push([start, index], [index, end]);
     }
   }
 
@@ -153,15 +163,7 @@ export function simplifyPathMeters(
 
   const isClosed = rounded.length >= 4 && posEqual(rounded[0], rounded[rounded.length - 1]);
   if (isClosed) {
-    let splitIdx = -1;
-    let maxDist = -1;
-    for (let i = 1; i < rounded.length - 1; i++) {
-      const d = perpDistanceMeters(rounded[i], rounded[0], rounded[0]);
-      if (d > maxDist) {
-        maxDist = d;
-        splitIdx = i;
-      }
-    }
+    const { index: splitIdx } = furthestBetween(rounded, 0, rounded.length - 1);
     if (splitIdx <= 0) return rounded;
     const firstHalf = simplifyOpenPathMeters(rounded.slice(0, splitIdx + 1), toleranceMeters);
     const secondHalf = simplifyOpenPathMeters(rounded.slice(splitIdx), toleranceMeters);
@@ -180,10 +182,6 @@ function posEqual(a: Position, b: Position): boolean {
   return a[0] === b[0] && a[1] === b[1];
 }
 
-function posKey(p: Position): string {
-  return `${p[0]},${p[1]}`;
-}
-
 /**
  * Splits a self-touching (figure-8) closed ring into simple closed sub-rings
  * whenever an interior vertex is visited more than once.
@@ -191,14 +189,15 @@ function posKey(p: Position): string {
 function splitSelfTouchingRing(ring: Position[]): Position[][] {
   const simple: Position[][] = [];
   const queue: Position[][] = [ring];
+  const idOf = positionIds();
   while (queue.length > 0) {
     const cur = queue.shift()!;
     if (cur.length < 4 || !posEqual(cur[0], cur[cur.length - 1])) continue;
-    const seen = new Map<string, number>();
+    const seen = new Map<number, number>();
     let splitAt: [number, number] | null = null;
     // Check indices 0 .. cur.length - 2 (the last vertex intentionally repeats index 0)
     for (let i = 0; i < cur.length - 1; i++) {
-      const key = posKey(cur[i]);
+      const key = idOf(cur[i]);
       const prev = seen.get(key);
       if (prev !== undefined) {
         splitAt = [prev, i];
@@ -225,54 +224,47 @@ function splitSelfTouchingRing(ring: Position[]): Position[][] {
  * figure-8 rings touching at a shared corner.
  */
 export function stitchWaysToRings(ways: readonly Position[][]): Position[][] {
-  const remaining: Position[][] = [];
+  const open: Position[][] = [];
   const rings: Position[][] = [];
+  const isClosed = (path: Position[]) =>
+    path.length >= 4 && posEqual(path[0], path[path.length - 1]);
+  // The open ways that end at each position, in order.
+  const idOf = positionIds();
+  const waysAt: number[][] = [];
 
-  for (const raw of ways) {
-    if (raw.length < 2) continue;
-    if (raw.length >= 4 && posEqual(raw[0], raw[raw.length - 1])) {
-      rings.push(...splitSelfTouchingRing(raw));
-    } else {
-      remaining.push([...raw]);
+  for (const way of ways) {
+    if (way.length < 2) continue;
+    if (isClosed(way)) {
+      rings.push(...splitSelfTouchingRing(way));
+      continue;
     }
+    for (const id of new Set([idOf(way[0]), idOf(way[way.length - 1])])) {
+      (waysAt[id] ??= []).push(open.length);
+    }
+    open.push(way);
   }
 
-  while (remaining.length > 0) {
-    const current = remaining.shift()!;
-    let progress = true;
-    while (
-      progress &&
-      !(current.length >= 4 && posEqual(current[0], current[current.length - 1]))
-    ) {
-      progress = false;
-      const headKey = posKey(current[0]);
-      const tailKey = posKey(current[current.length - 1]);
-
-      for (let i = 0; i < remaining.length; i++) {
-        const seg = remaining[i];
-        const segStart = posKey(seg[0]);
-        const segEnd = posKey(seg[seg.length - 1]);
-
-        if (segStart === tailKey) {
-          current.push(...seg.slice(1));
-        } else if (segEnd === tailKey) {
-          current.push(...seg.slice(0, -1).reverse());
-        } else if (segEnd === headKey) {
-          current.unshift(...seg.slice(0, -1));
-        } else if (segStart === headKey) {
-          current.unshift(...seg.slice(1).reverse());
-        } else {
-          continue;
-        }
-        remaining.splice(i, 1);
-        progress = true;
-        break;
-      }
+  const used = new Set<number>();
+  const firstUnusedAt = (position: Position): number =>
+    waysAt[idOf(position)].find((way) => !used.has(way)) ?? Infinity;
+  for (let first = 0; first < open.length; first++) {
+    if (used.has(first)) continue;
+    used.add(first);
+    let current = open[first];
+    while (!isClosed(current)) {
+      const head = current[0];
+      const tail = current[current.length - 1];
+      const next = Math.min(firstUnusedAt(tail), firstUnusedAt(head));
+      if (next === Infinity) break;
+      used.add(next);
+      const way = open[next];
+      if (posEqual(way[0], tail)) current = [...current, ...way.slice(1)];
+      else if (posEqual(way[way.length - 1], tail)) {
+        current = [...current, ...way.slice(0, -1).reverse()];
+      } else if (posEqual(way[way.length - 1], head)) current = [...way.slice(0, -1), ...current];
+      else current = [...way.slice(1).reverse(), ...current];
     }
-
-    if (current.length >= 4 && posEqual(current[0], current[current.length - 1])) {
-      rings.push(...splitSelfTouchingRing(current));
-    }
+    if (isClosed(current)) rings.push(...splitSelfTouchingRing(current));
   }
 
   return rings;
@@ -324,18 +316,8 @@ function unionMaskFeatures(
 ): PlayAreaFeatureCollection["features"] {
   if (features.length <= 1) return features;
   try {
-    const fc = turf.featureCollection(
-      features.map((f) => ({
-        type: "Feature" as const,
-        properties: {},
-        geometry: f.geometry,
-      })),
-    );
-    const merged = turf.union(fc);
-    if (
-      merged?.geometry &&
-      (merged.geometry.type === "Polygon" || merged.geometry.type === "MultiPolygon")
-    ) {
+    const merged = polygonUnion(features.map((f) => f.geometry));
+    if (merged) {
       const rounded = roundPolygonGeom(merged.geometry as PolygonGeometry | MultiPolygonGeometry);
       if (rounded) {
         return [
@@ -359,10 +341,10 @@ function unionMaskFeatures(
  * overlapping buffered polygons never produce overlapping outputs or
  * double-counted areas.
  */
-export function buildPlayAreaMask(
-  playArea: PlayAreaFeatureCollection,
-  bufferKm = 0,
-): PlayAreaFeatureCollection {
+export const buildPlayAreaMask = (playArea: PlayAreaFeatureCollection, bufferKm = 0) =>
+  playAreaMask(playArea, bufferKm);
+
+const playAreaMask = rememberMask((playArea, bufferKm) => {
   if (playArea.features.length === 0) return playArea;
   if (bufferKm <= 0) {
     if (playArea.features.length <= 1) return playArea;
@@ -401,7 +383,7 @@ export function buildPlayAreaMask(
   return bufferedFeatures.length > 0
     ? { type: "FeatureCollection", features: unionMaskFeatures(bufferedFeatures) }
     : playArea;
-}
+});
 
 /**
  * Returns a query bounding box derived directly from `mask` (rounded slightly
@@ -641,15 +623,7 @@ export function pointInPlayAreaMask(
   if (lng < idx.bbox[0] || lng > idx.bbox[2] || lat < idx.bbox[1] || lat > idx.bbox[3]) {
     return false;
   }
-  const pt = turf.point([lng, lat]);
-  return idx.features.some(({ feature, bbox }) => {
-    if (lng < bbox[0] || lng > bbox[2] || lat < bbox[1] || lat > bbox[3]) return false;
-    try {
-      return turf.booleanPointInPolygon(pt, feature.geometry);
-    } catch {
-      return false;
-    }
-  });
+  return idx.features.some(({ feature }) => pointInArea([lng, lat], feature.geometry));
 }
 
 function dedupeRoundedPath(coords: readonly Position[]): Position[] {
@@ -672,7 +646,7 @@ function firstPolygonPoint(geom: PolygonGeometry | MultiPolygonGeometry): Positi
 /**
  * Clips a polygon / multipolygon region against the allowed play-area mask.
  * - Uses the mask edge grid for an O(1) interior/exterior fast-path so country-
- *   scale municipal layers never stall calling `turf.intersect` on interior rings.
+ *   scale municipal layers never stall intersecting interior rings.
  * - Drops border-touching neighbors and hairline slivers (< 100 m² or < 0.5%
  *   of the smaller of region/mask area), while keeping small fully-contained
  *   regions intact.
@@ -715,17 +689,15 @@ export function cropRegionToPlayAreaMask(
   for (const { feature: maskFeat, bbox: maskBbox } of idx.features) {
     if (!bboxesOverlap(geomBbox, maskBbox)) continue;
     try {
-      const inter = turf.intersect(turf.featureCollection([regionFeat, maskFeat]));
-      if (!inter?.geometry) continue;
-      if (inter.geometry.type === "Polygon" || inter.geometry.type === "MultiPolygon") {
-        clippedFeats.push({
-          type: "Feature",
-          properties: {},
-          geometry: inter.geometry as PolygonGeometry | MultiPolygonGeometry,
-        });
-      }
+      const inter = polygonIntersect([geom, maskFeat.geometry]);
+      if (!inter) continue;
+      clippedFeats.push({
+        type: "Feature",
+        properties: {},
+        geometry: inter.geometry as PolygonGeometry | MultiPolygonGeometry,
+      });
     } catch {
-      // Fallback: if Turf intersection fails on an invalid ring, keep only if an
+      // Fallback: if the intersection fails on an invalid ring, keep only if an
       // interior point of the region falls inside the mask.
       try {
         const pt = turf.pointOnFeature(regionFeat);
@@ -1325,10 +1297,6 @@ function canonicalArcDirection(arc: Position[]): {
   return { canonical: arc, reversed: false };
 }
 
-function arcSignature(arc: readonly Position[]): string {
-  return arc.map((p) => `${p[0]},${p[1]}`).join(";");
-}
-
 function cleanUniqueRingVertices(ring: readonly Position[]): Position[] {
   const out: Position[] = [];
   for (const raw of ring) {
@@ -1344,22 +1312,18 @@ function cleanUniqueRingVertices(ring: readonly Position[]): Position[] {
   return out;
 }
 
-function addUndirectedEdge(neighbors: Map<string, Set<string>>, a: Position, b: Position): void {
-  const ka = posKey(a);
-  const kb = posKey(b);
-  if (ka === kb) return;
-  let sa = neighbors.get(ka);
-  if (!sa) {
-    sa = new Set();
-    neighbors.set(ka, sa);
-  }
-  sa.add(kb);
-  let sb = neighbors.get(kb);
-  if (!sb) {
-    sb = new Set();
-    neighbors.set(kb, sb);
-  }
-  sb.add(ka);
+/** A layer's vertices by number, and where its borders or lines meet. */
+function vertexGraph() {
+  const idOf = positionIds();
+  const neighbors: Set<number>[] = [];
+  const connect = (a: number, b: number) => {
+    if (a === b) return;
+    (neighbors[a] ??= new Set()).add(b);
+    (neighbors[b] ??= new Set()).add(a);
+  };
+  /** Whether it has two neighbours, as every vertex along a border or a line has. */
+  const isPassedThrough = (id: number) => neighbors[id]?.size === 2;
+  return { idOf, connect, isPassedThrough };
 }
 
 /**
@@ -1382,10 +1346,11 @@ export function simplifyPolygonLayerTopology(
   }
 
   // 1. Collect cleaned cyclic rings and build global vertex adjacency graph.
-  const neighbors = new Map<string, Set<string>>();
-  const selfRepeatedKeys = new Set<string>();
+  const { idOf, connect, isPassedThrough } = vertexGraph();
+  const selfRepeated = new Set<number>();
 
   const allRings: Position[][] = [];
+  const allRingIds: number[][] = [];
   const rawRings: Position[][] = [];
   type ItemRef =
     | { kind: "other"; item: CreatorGeoFeatureItem }
@@ -1401,16 +1366,14 @@ export function simplifyPolygonLayerTopology(
     const idx = allRings.length;
     allRings.push(unique);
     rawRings.push(rawRing.map((p) => [p[0], p[1]] as Position));
-    const seenInRing = new Set<string>();
-    const m = unique.length;
-    for (let i = 0; i < m; i++) {
-      const k = posKey(unique[i]);
-      if (seenInRing.has(k)) selfRepeatedKeys.add(k);
-      seenInRing.add(k);
-      if (m >= 2) {
-        addUndirectedEdge(neighbors, unique[i], unique[(i + 1) % m]);
-      }
-    }
+    const seenInRing = new Set<number>();
+    const ids = unique.map(idOf);
+    allRingIds.push(ids);
+    ids.forEach((id, i) => {
+      if (seenInRing.has(id)) selfRepeated.add(id);
+      seenInRing.add(id);
+      connect(id, ids[(i + 1) % ids.length]);
+    });
     return idx;
   };
 
@@ -1438,7 +1401,7 @@ export function simplifyPolygonLayerTopology(
 
   const registerArc = (arc: Position[]): { sig: string; reversed: boolean } => {
     const { canonical, reversed } = canonicalArcDirection(arc);
-    const sig = arcSignature(canonical);
+    const sig = canonical.map(idOf).join();
     if (!originalArcs.has(sig)) {
       originalArcs.set(sig, canonical);
       simplifiedArcs.set(sig, simplifyPathMeters(canonical, toleranceMeters));
@@ -1459,13 +1422,9 @@ export function simplifyPolygonLayerTopology(
     }
 
     const junctions: number[] = [];
-    for (let i = 0; i < m; i++) {
-      const k = posKey(unique[i]);
-      const deg = neighbors.get(k)?.size ?? 0;
-      if (deg !== 2 || selfRepeatedKeys.has(k)) {
-        junctions.push(i);
-      }
-    }
+    allRingIds[ringIdx].forEach((id, i) => {
+      if (!isPassedThrough(id) || selfRepeated.has(id)) junctions.push(i);
+    });
 
     // Isolated ring with no degree != 2 junctions (e.g. island / enclave):
     // rotate to canonical start & winding so identical outer/hole rings match.
@@ -1479,7 +1438,7 @@ export function simplifyPolygonLayerTopology(
       const canonical = reversed
         ? [rotated[0], ...rotated.slice(1).reverse(), rotated[0]]
         : [...rotated, rotated[0]];
-      const sig = arcSignature(canonical);
+      const sig = canonical.map(idOf).join();
       if (!originalArcs.has(sig)) {
         originalArcs.set(sig, canonical);
         simplifiedArcs.set(sig, simplifyPathMeters(canonical, toleranceMeters));
@@ -1663,8 +1622,8 @@ export function simplifyLineLayerTopology(
     };
   }
 
-  const neighbors = new Map<string, Set<string>>();
-  const forcedJunctions = new Set<string>();
+  const { idOf, connect, isPassedThrough } = vertexGraph();
+  const forcedJunctions = new Set<number>();
   const allLines: Position[][] = [];
 
   const registerLine = (raw: readonly Position[]): number => {
@@ -1677,15 +1636,15 @@ export function simplifyLineLayerTopology(
     const idx = allLines.length;
     allLines.push(cleaned);
     if (cleaned.length >= 2) {
-      forcedJunctions.add(posKey(cleaned[0]));
-      forcedJunctions.add(posKey(cleaned[cleaned.length - 1]));
-      const seen = new Set<string>();
-      for (let i = 0; i < cleaned.length; i++) {
-        const k = posKey(cleaned[i]);
-        if (seen.has(k)) forcedJunctions.add(k);
-        seen.add(k);
-        if (i > 0) addUndirectedEdge(neighbors, cleaned[i - 1], cleaned[i]);
-      }
+      const ids = cleaned.map(idOf);
+      forcedJunctions.add(ids[0]);
+      forcedJunctions.add(ids[ids.length - 1]);
+      const seen = new Set<number>();
+      ids.forEach((id, i) => {
+        if (seen.has(id)) forcedJunctions.add(id);
+        seen.add(id);
+        if (i > 0) connect(ids[i - 1], id);
+      });
     }
     return idx;
   };
@@ -1722,8 +1681,8 @@ export function simplifyLineLayerTopology(
     if (coords.length <= 2) return coords;
     const junctions: number[] = [0];
     for (let i = 1; i < coords.length - 1; i++) {
-      const k = posKey(coords[i]);
-      if (forcedJunctions.has(k) || (neighbors.get(k)?.size ?? 0) !== 2) {
+      const id = idOf(coords[i]);
+      if (forcedJunctions.has(id) || !isPassedThrough(id)) {
         junctions.push(i);
       }
     }
@@ -1733,7 +1692,7 @@ export function simplifyLineLayerTopology(
     for (let t = 0; t < junctions.length - 1; t++) {
       const seg = coords.slice(junctions[t], junctions[t + 1] + 1);
       const { canonical, reversed } = canonicalArcDirection(seg);
-      const sig = arcSignature(canonical);
+      const sig = canonical.map(idOf).join();
       let simp = simplifiedArcs.get(sig);
       if (!simp) {
         simp = simplifyPathMeters(canonical, toleranceMeters);
