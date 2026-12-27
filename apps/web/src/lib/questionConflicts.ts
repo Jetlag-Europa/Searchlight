@@ -478,6 +478,11 @@ function changedKeys(before: readonly Question[], after: readonly Question[]): n
   return keys;
 }
 
+/** Whether any question of the session is held for the player to decide. */
+export function hasHeldConflicts(sessionId: string): boolean {
+  return readHeld(conflictsKey(sessionId)).length > 0;
+}
+
 /**
  * Follow the board. `edited`: the player changed it (a set that schedules a
  * save, not one from the server or a load). Any held question whose

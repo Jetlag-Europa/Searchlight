@@ -33,6 +33,7 @@ import {
   SidebarMenu,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import { useBoard } from "@/hooks/useBoard";
 import { sessionReadOnly } from "@/lib/activeSession";
 import { isLoading, questions } from "@/lib/context";
 import { deleteQuestionsWithUndo } from "@/lib/deleteQuestionsWithUndo";
@@ -68,14 +69,15 @@ export const QuestionCard = ({
   setCollapsed?: (collapsed: boolean) => void;
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(collapsed ?? false);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
   const $readOnly = useStore(sessionReadOnly);
   const copyButtonRef = useRef<HTMLButtonElement>(null);
 
   const deleteTarget = name ? `"${name}"` : "the question";
-  const question = $questions.find((q) => q.key === questionKey);
-  const waiting = !!question && isUnanswered(question);
+  const waiting = useBoard((questions) => {
+    const question = questions.find((q) => q.key === questionKey);
+    return !!question && isUnanswered(question);
+  });
 
   const toggleCollapse = () => {
     if (setCollapsed) {
@@ -169,7 +171,7 @@ export const QuestionCard = ({
                       navigator.clipboard
                         .writeText(
                           JSON.stringify(
-                            $questions.find((q) => q.key === questionKey),
+                            questions.get().find((q) => q.key === questionKey),
                             null,
                             4,
                           ),

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  keepSameQuestions,
   mergeQuestionLists as merge,
   mergeQuestionListsWithConflicts as withConflicts,
   placeQuestion,
@@ -277,4 +278,13 @@ test("placing a question replaces it, or puts it after its neighbour, first, or 
   expect(sameQuestionSubstance(r(1, { collapsed: true }), r(1))).toBe(true);
   expect(sameQuestionSubstance(r(1), null)).toBe(false);
   expect(sameQuestionSubstance(null, null)).toBe(true);
+});
+
+test("a new list keeps the objects of the questions it doesn't change", () => {
+  const board = [q(1), q(2), keyless(3)];
+  const next = [q(2), q(1, "b"), q(4), keyless(3)];
+  const kept = keepSameQuestions<unknown>(board, next);
+  expect(kept).toEqual(next);
+  expect(kept[0]).toBe(board[1]);
+  expect(kept[1]).toBe(next[1]);
 });

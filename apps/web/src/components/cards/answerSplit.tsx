@@ -1,6 +1,7 @@
 import { useStore } from "@nanostores/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { CompiledGame } from "@/game-definition/compile";
 import { compiledGameAtom } from "@/game-definition/store";
 import { resultsPending } from "@/lib/calculating";
 import {
@@ -33,9 +34,24 @@ export const AnswerSplitPreview = ({
 }) => {
   const $planningMode = useStore(planningModeEnabled);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const compiled = useStore(compiledGameAtom);
   const ready = useStore(gameDefinitionReady);
+  const shown =
+    $planningMode && $hiderMode === false && !!data.drag && data.enabled !== false && ready;
+  // Counting follows every change to the map, so only a card that shows it does.
+  return shown && compiled?.hidingZones.stations?.length ? (
+    <AnswerSplitCount questionKey={questionKey} compiled={compiled} />
+  ) : null;
+};
+
+const AnswerSplitCount = ({
+  questionKey,
+  compiled,
+}: {
+  questionKey: number;
+  compiled: CompiledGame;
+}) => {
+  const $questions = useStore(questions);
   const $resultsPending = useStore(resultsPending);
   const $perQuestionMapData = useStore(perQuestionMapData);
   const $ruledOut = useStore(ruledOutZones);
@@ -52,15 +68,7 @@ export const AnswerSplitPreview = ({
 
   const position = $questions.findIndex(({ key }) => key === questionKey);
   const question = $questions[position];
-  const shown =
-    $planningMode &&
-    $hiderMode === false &&
-    !!data.drag &&
-    data.enabled !== false &&
-    ready &&
-    !!compiled?.hidingZones.stations?.length &&
-    !!boundary &&
-    !!question;
+  const shown = !!boundary && !!question;
 
   // Each map refresh publishes a new list, mostly of the same regions.
   // Only a changed region calls for a new count. This question's own

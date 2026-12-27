@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select";
 import { MENU_ITEM_CLASSNAME, SidebarMenuItem } from "@/components/ui/sidebar";
 import { UnitSelect } from "@/components/UnitSelect";
 import { compiledGameAtom } from "@/game-definition/store";
+import { useBoard } from "@/hooks/useBoard";
 import { askedHints } from "@/lib/askedQuestions";
 import {
   autoLockQuestions,
@@ -18,10 +19,8 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
   resetScopedLoading,
   setScopedLoading,
-  triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { cn } from "@/lib/utils";
@@ -40,9 +39,6 @@ export const TentacleQuestionComponent = ({
   questionKey: number;
   sub?: string;
 }) => {
-  // Hider mode and Auto save off answer in place: show it (and the lock).
-  useStore(triggerLocalRefresh);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const compiled = useStore(compiledGameAtom);
@@ -68,7 +64,8 @@ export const TentacleQuestionComponent = ({
     };
   }, [prefillScope]);
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useBoard((questions) => defaultQuestionLabel(questions, questionKey));
+  const asked = useBoard((questions) => askedHints(questions, "tentacles", questionKey));
   return (
     <QuestionCard
       questionKey={questionKey}
@@ -111,7 +108,7 @@ export const TentacleQuestionComponent = ({
           trigger="Location Type"
           value={data.locationType}
           options={Object.fromEntries(compiledTentacles.map((q) => [q.id, q.label]))}
-          hints={askedHints($questions, "tentacles", questionKey)}
+          hints={asked}
           groups={{
             Custom: {
               disabled: false,
@@ -239,7 +236,6 @@ const TentacleLocationSelector = ({
   promise: Promise<{ features: Feature[] }>;
   disabled: boolean;
 }) => {
-  useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
   const compiled = useStore(compiledGameAtom);
   const locations = use(promise);

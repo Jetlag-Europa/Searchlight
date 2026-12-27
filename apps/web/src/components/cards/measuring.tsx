@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 import { MENU_ITEM_CLASSNAME, SidebarMenuItem } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { compiledGameAtom } from "@/game-definition/store";
+import { useBoard } from "@/hooks/useBoard";
 import { askedHints } from "@/lib/askedQuestions";
 import {
   autoLockQuestions,
@@ -17,8 +18,6 @@ import {
   hiderMode,
   isLoading,
   questionModified,
-  questions,
-  triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { cn, formatDistance } from "@/lib/utils";
@@ -95,16 +94,15 @@ export const MeasuringQuestionComponent = ({
   questionKey: number;
   sub?: string;
 }) => {
-  useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $drawingQuestionKey = useStore(drawingQuestionKey);
   const $isLoading = useStore(isLoading);
   const compiled = useStore(compiledGameAtom);
   const compiledMeasuring = compiled?.questions.filter((q) => q.family === "measuring") ?? [];
   const distances = useMeasuredDistances(data);
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useBoard((questions) => defaultQuestionLabel(questions, questionKey));
+  const asked = useBoard((questions) => askedHints(questions, "measuring", questionKey));
 
   let questionSpecific = <></>;
 
@@ -158,7 +156,7 @@ export const MeasuringQuestionComponent = ({
         <Select
           trigger="Measuring Type"
           options={Object.fromEntries(compiledMeasuring.map((q) => [q.id, q.label]))}
-          hints={askedHints($questions, "measuring", questionKey)}
+          hints={asked}
           groups={{
             Custom: {
               disabled: false,
