@@ -106,19 +106,26 @@ function getDiscordRoleGate(visibility: unknown): { guildId: string; roleId: str
   return null;
 }
 
-// Access checks only need each definition's `visibility`. Definitions embed
-// multi-MB GeoJSON, so read just that field instead of the whole document.
-async function revisionVisibilities(
+const visibilities = new Map<string, unknown>();
+
+/**
+ * Each revision's `visibility`. Reading that makes Postgres decompress the
+ * whole multi-MB definition, and a revision never changes, so it is kept.
+ */
+export async function revisionVisibilities(
   revisionIds: (string | null | undefined)[],
-): Promise<unknown[]> {
+): Promise<Map<string, unknown>> {
   const ids = [...new Set(revisionIds.filter((id): id is string => Boolean(id)))];
-  if (ids.length === 0) return [];
-  const rows = await prisma.$queryRaw<{ visibility: unknown }[]>`
-    SELECT definition->'visibility' AS visibility
-    FROM "GameRevision"
-    WHERE id IN (${Prisma.join(ids)})
-  `;
-  return rows.map((row) => row.visibility);
+  const unread = ids.filter((id) => !visibilities.has(id));
+  if (unread.length > 0) {
+    const rows = await prisma.$queryRaw<{ id: string; visibility: unknown }[]>`
+      SELECT id, definition->'visibility' AS visibility
+      FROM "GameRevision"
+      WHERE id IN (${Prisma.join(unread)})
+    `;
+    for (const { id, visibility } of rows) visibilities.set(id, visibility);
+  }
+  return new Map(ids.map((id) => [id, visibilities.get(id)]));
 }
 
 /**
@@ -149,7 +156,7 @@ export async function assertGameAccess(
   }
 
   if (isOwnCasualGame(userId, game)) return;
-  for (const visibility of await revisionVisibilities(revisionIds)) {
+  for (const visibility of (await revisionVisibilities(revisionIds)).values()) {
     const gate = getDiscordRoleGate(visibility);
     if (gate) {
       const passes = await userPassesDiscordRoleGate(userId, gate.guildId, gate.roleId, logger);

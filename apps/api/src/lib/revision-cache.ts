@@ -5,12 +5,19 @@ import prisma from "./prisma.js";
 
 const brotli = promisify(zlib.brotliCompress);
 
+/**
+ * Definitions compressed for download. That takes seconds for a large one, so
+ * it is done once: `save` keeps the result for after a restart.
+ */
 export class RevisionCache {
   private readonly bodies = new Map<string, Buffer>();
   private bytes = 0;
   pending: Promise<void> | null = null;
 
-  constructor(private readonly maxBytes: number) {}
+  constructor(
+    private readonly maxBytes: number,
+    private readonly save: (revisionId: string, body: Buffer) => Promise<unknown> = async () => {},
+  ) {}
 
   get(req: FastifyRequest, revisionId: string): Buffer | undefined {
     const body = this.bodies.get(revisionId);
@@ -27,15 +34,18 @@ export class RevisionCache {
       [zlib.constants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(json),
     };
     this.pending = brotli(json, { params })
-      .then((body) => this.store(revisionId, body))
+      .then(async (body) => {
+        this.store(revisionId, body);
+        await this.save(revisionId, body);
+      })
       .catch(() => {})
       .finally(() => {
         this.pending = null;
       });
   }
 
-  private store(revisionId: string, body: Buffer): void {
-    if (body.length > this.maxBytes) return;
+  store(revisionId: string, body: Buffer): void {
+    if (body.length > this.maxBytes || this.bodies.has(revisionId)) return;
     this.bodies.set(revisionId, body);
     this.bytes += body.length;
     for (const [oldId, old] of this.bodies) {
@@ -46,7 +56,10 @@ export class RevisionCache {
   }
 }
 
-export const revisionCache = new RevisionCache(64 * 1024 * 1024);
+export const revisionCache = new RevisionCache(64 * 1024 * 1024, (id, compressed) =>
+  // Not `update`, which fails if the revision was deleted meanwhile.
+  prisma.gameRevision.updateMany({ where: { id }, data: { compressed } }),
+);
 
 function acceptsBrotli(req: FastifyRequest): boolean {
   if (req.headers["x-no-compression"] !== undefined) return false;
@@ -66,17 +79,38 @@ export function matchesETag(ifNoneMatch: string | undefined, etag: string): bool
   return ifNoneMatch.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
 }
 
-async function loadDefinition(revisionId: string): Promise<unknown> {
-  const rev = await prisma.gameRevision.findUnique({
-    where: { id: revisionId },
-    select: { definition: true },
-  });
-  return rev?.definition;
+/** A revision's definition as JSON, or compressed if the client takes that and it has been. */
+async function loadBody(
+  req: FastifyRequest,
+  revisionId: string,
+): Promise<Buffer | string | undefined> {
+  const cached = revisionCache.get(req, revisionId);
+  if (cached) return cached;
+  const brotliClient = acceptsBrotli(req);
+  if (brotliClient) {
+    const rev = await prisma.gameRevision.findUnique({
+      where: { id: revisionId },
+      select: { compressed: true },
+    });
+    if (rev?.compressed) {
+      const body = Buffer.from(rev.compressed);
+      revisionCache.store(revisionId, body);
+      return body;
+    }
+  }
+  // As text: Prisma takes several times as long over a multi-MB Json value.
+  const [rev] = await prisma.$queryRaw<{ definition: string }[]>`
+    SELECT definition::text AS definition FROM "GameRevision" WHERE id = ${revisionId}
+  `;
+  if (!rev) return undefined;
+  const json = JSON.stringify(JSON.parse(rev.definition));
+  if (brotliClient) revisionCache.add(revisionId, json);
+  return json;
 }
 
 /**
- * Serves a game revision JSON response using the shared Brotli-11
- * `revisionCache` and strong ETag revalidation (handling proxy-weakened ETags).
+ * Serves a game revision JSON response, Brotli-11 compressed once it has been
+ * (see `revisionCache`), with strong ETag revalidation (handling proxy-weakened ETags).
  */
 export async function sendRevisionResponse(
   req: FastifyRequest,
@@ -93,17 +127,13 @@ export async function sendRevisionResponse(
     return reply.headers(headers).header("ETag", etag).status(304).send();
   }
 
-  let body: Buffer | string | undefined = revisionCache.get(req, rev.id);
-  if (body) {
+  const body = await loadBody(req, rev.id);
+  if (!body) return reply.status(404).send({ error: notFoundError });
+  if (typeof body !== "string") {
     const vary = reply.getHeader("Vary");
     void reply
       .header("Content-Encoding", "br")
       .header("Vary", vary ? `${String(vary)}, accept-encoding` : "accept-encoding");
-  } else {
-    const definition = await loadDefinition(rev.id);
-    if (!definition) return reply.status(404).send({ error: notFoundError });
-    body = JSON.stringify(definition);
-    revisionCache.add(rev.id, body);
   }
 
   return reply
