@@ -104,8 +104,6 @@ export const layer = (
   family: items[0]?.[1].type === "Point" ? "points" : "polygons",
   enabledFor: ["matching"],
   color: "#e11d48",
-  selected: true,
-  sourceLabel: "OSM POI",
   vertexCount: items.length,
   items: items.map(([itemName, geometry, enabled = true], i) => ({
     uid: `${name}-${i}`,

@@ -1,0 +1,299 @@
+import type {
+  DistanceUnit,
+  HidingZoneFeature,
+  PlayAreaFeatureCollection,
+} from "@searchlight/shared";
+
+import type { CreatorGeometryLayer, PreservedGameMetadata } from "@/lib/creator/assemble";
+import { layerSlugOf } from "@/lib/creator/assemble";
+import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
+import { sumFeatureVertices } from "@/lib/creator/importFile";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
+import { type CreatorPointItem, normalizeMatchName } from "@/lib/creator/overpass";
+import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
+import {
+  curatePlaces,
+  curateStations,
+  mergeDownload,
+  type StationRules,
+} from "@/lib/creator/state/curate";
+
+export type Station = CreatorPointItem;
+export type Place = CreatorGeoFeatureItem;
+export type Layer = CreatorGeometryLayer;
+
+/** Everything the map being made consists of. All of it can be undone. */
+export interface CreatorDoc {
+  /** Tells maps apart in the list of recent maps. */
+  mapId: string;
+  name: string;
+  /** The game's ID when chosen by hand, else derived from the name. */
+  customId: string;
+  size: GameScale;
+  unit: DistanceUnit;
+  radius: number;
+  /** Zone sizes other than `radius`, by name. */
+  tiers: Record<string, number>;
+  /** Radar sizes; `true` offers any size, `false` no radar. */
+  radars: number[] | boolean;
+  thermometer: boolean;
+  stationNameLength: boolean;
+  playArea: PlayAreaFeatureCollection | null;
+  stations: Station[];
+  stationRules: StationRules;
+  /** Zones that are shapes rather than a circle around a station. */
+  extraZones: HidingZoneFeature[];
+  layers: Layer[];
+  /** English names where the map data has them. */
+  englishNames: boolean;
+  /** An Overpass server to use instead of the public ones. */
+  customEndpoint: string;
+  kml: { maxLayers: number; playArea: boolean; circles: boolean };
+  /** Kept from a loaded game. */
+  preserved: PreservedGameMetadata | null;
+  /** The hosted game this map updates. */
+  replaces: CreatorReplaceTarget | null;
+}
+
+/** Settings that are just replaced. */
+type Settings = Pick<
+  CreatorDoc,
+  | "name"
+  | "customId"
+  | "size"
+  | "radius"
+  | "tiers"
+  | "radars"
+  | "thermometer"
+  | "stationNameLength"
+  | "englishNames"
+  | "customEndpoint"
+  | "kml"
+  | "preserved"
+  | "replaces"
+  | "extraZones"
+>;
+
+/** What can be changed on a station or place by hand. */
+export interface ItemPatch {
+  name?: string;
+  at?: [lng: number, lat: number];
+  tier?: string | null;
+}
+
+export type CreatorAction =
+  | { type: "load"; doc: CreatorDoc }
+  | { type: "set"; patch: Partial<Settings> }
+  | { type: "unit"; unit: DistanceUnit }
+  | { type: "area"; playArea: PlayAreaFeatureCollection | null }
+  | { type: "stations/fetched"; stations: Station[] }
+  | { type: "stations/add"; stations: Station[]; replace?: boolean }
+  | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
+  | { type: "stations/on"; uids: readonly string[]; on: boolean }
+  | { type: "stations/rules"; patch: Partial<StationRules> }
+  /** Adds the layer, or refreshes the one from the same source and keeps its edits. */
+  | { type: "layer/fetched"; layer: Layer }
+  | { type: "layer/add"; layer: Layer }
+  | { type: "layer/edit"; id: string; patch: Partial<Omit<Layer, "id" | "items">> }
+  | { type: "layer/remove"; id: string }
+  /** Swaps the shapes, for example for simpler ones. */
+  | { type: "layer/shapes"; id: string; items: Place[]; noOverlaps?: boolean }
+  | { type: "places/add"; id: string; places: Place[] }
+  | { type: "places/edit"; id: string; uids: readonly string[]; patch: Omit<ItemPatch, "tier"> }
+  | { type: "places/on"; id: string; uids: readonly string[]; on: boolean }
+  | { type: "places/move"; from: string; to: string; uids: readonly string[] }
+  /** Several changes as one step. */
+  | { type: "all"; actions: CreatorAction[] };
+
+/** Stations as close as this with the same name are the same one. */
+const TWIN_DEGREES = 0.004;
+const close = (a: [number, number], b: [number, number]) =>
+  Math.abs(a[0] - b[0]) < TWIN_DEGREES * 1.5 && Math.abs(a[1] - b[1]) < TWIN_DEGREES;
+const sameName = (a: { name: string }, b: { name: string }) =>
+  normalizeMatchName(a.name) === normalizeMatchName(b.name);
+
+const editItems = <T extends { uid: string }>(
+  items: T[],
+  uids: readonly string[],
+  edit: (item: T) => T,
+): T[] => {
+  const chosen = new Set(uids);
+  return items.map((item) => (chosen.has(item.uid) ? edit(item) : item));
+};
+
+const switched = <T extends { enabled: boolean }>(item: T, on: boolean): T =>
+  on
+    ? { ...item, enabled: true, off: undefined, pinned: true }
+    : { ...item, enabled: false, off: "user", pinned: undefined };
+
+const curatedStations = (doc: CreatorDoc, stations = doc.stations): CreatorDoc => {
+  const next = curateStations(stations, doc.stationRules, doc.playArea);
+  return next === doc.stations ? doc : { ...doc, stations: next };
+};
+
+const withItems = (layer: Layer, items: Place[], doc: CreatorDoc): Layer => {
+  const curated =
+    layer.family === "points" ? curatePlaces(items, layer.limit, doc.playArea) : items;
+  return curated === layer.items
+    ? layer
+    : { ...layer, items: curated, vertexCount: sumFeatureVertices(curated) };
+};
+
+const editLayer = (doc: CreatorDoc, id: string, edit: (layer: Layer) => Layer): CreatorDoc => {
+  const layers = doc.layers.map((l) => (l.id === id ? edit(l) : l));
+  return { ...doc, layers };
+};
+
+/** `name`, or `name 2`, `name 3`… when another layer already uses it. */
+export function freeLayerName(layers: readonly Layer[], name: string, exceptId?: string): string {
+  const used = new Set(layers.filter((l) => l.id !== exceptId).map((l) => layerSlugOf(l.name)));
+  let free = name;
+  for (let n = 2; used.has(layerSlugOf(free)); n++) free = `${name} ${n}`;
+  return free;
+}
+
+function mergeLayer(doc: CreatorDoc, incoming: Layer): CreatorDoc {
+  const known = doc.layers.find((l) => l.source && l.source.key === incoming.source?.key);
+  if (!known) {
+    const layer = { ...incoming, name: freeLayerName(doc.layers, incoming.name) };
+    return { ...doc, layers: [...doc.layers, withItems(layer, layer.items, doc)] };
+  }
+  const items = mergeDownload(known.items, incoming.items, {
+    refOf: (p) => p.ref,
+    isOwn: (p) => !p.ref,
+    isTwin: (own, p) =>
+      p.geometry.type === "Point" &&
+      own.geometry.type === "Point" &&
+      sameName(own, p) &&
+      close(own.geometry.coordinates, p.geometry.coordinates),
+    position: (p) => ({ geometry: p.geometry }),
+  });
+  return editLayer(doc, known.id, (l) =>
+    withItems({ ...l, source: incoming.source, noOverlaps: incoming.noOverlaps }, items, doc),
+  );
+}
+
+export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
+  switch (action.type) {
+    case "load":
+      return action.doc;
+    case "set":
+      return { ...doc, ...action.patch };
+    case "unit": {
+      const convert = (value: number) => convertDistanceUnit(value, doc.unit, action.unit);
+      return {
+        ...doc,
+        unit: action.unit,
+        radius: convert(doc.radius),
+        radars: Array.isArray(doc.radars) ? doc.radars.map(convert) : doc.radars,
+        tiers: Object.fromEntries(Object.entries(doc.tiers).map(([k, v]) => [k, convert(v)])),
+      };
+    }
+    case "area": {
+      const next: CreatorDoc = {
+        ...doc,
+        playArea: action.playArea,
+        // The view a loaded game opened on was made for its own area.
+        preserved: doc.preserved && { ...doc.preserved, bounds: undefined, center: undefined },
+      };
+      return {
+        ...curatedStations(next),
+        layers: next.layers.map((l) => withItems(l, l.items, next)),
+      };
+    }
+    case "stations/fetched":
+      return curatedStations(
+        doc,
+        mergeDownload(doc.stations, action.stations, {
+          refOf: (s) => s.osmId,
+          isOwn: (s) => Boolean(s.custom),
+          isTwin: (own, s) => sameName(own, s) && close([own.lng, own.lat], [s.lng, s.lat]),
+          position: ({ lng, lat }) => ({ lng, lat }),
+        }),
+      );
+    case "stations/add":
+      return curatedStations(
+        action.replace ? { ...doc, extraZones: [] } : doc,
+        action.replace ? action.stations : [...doc.stations, ...action.stations],
+      );
+    case "stations/edit": {
+      const { name, at, tier } = action.patch;
+      const stations = editItems(doc.stations, action.uids, (s) => ({
+        ...s,
+        ...(name !== undefined && { name, nameEdited: true }),
+        ...(at && { lng: at[0], lat: at[1], moved: true }),
+        ...(tier !== undefined && { tier: tier ?? undefined }),
+      }));
+      return at ? curatedStations(doc, stations) : { ...doc, stations };
+    }
+    case "stations/on":
+      return curatedStations(
+        doc,
+        editItems(doc.stations, action.uids, (s) => switched(s, action.on)),
+      );
+    case "stations/rules":
+      return curatedStations({ ...doc, stationRules: { ...doc.stationRules, ...action.patch } });
+    case "layer/fetched":
+      return mergeLayer(doc, action.layer);
+    case "layer/add": {
+      const layer = { ...action.layer, name: freeLayerName(doc.layers, action.layer.name) };
+      return { ...doc, layers: [...doc.layers, withItems(layer, layer.items, doc)] };
+    }
+    case "layer/edit":
+      return editLayer(doc, action.id, (l) => {
+        const next = { ...l, ...action.patch };
+        return "limit" in action.patch ? withItems(next, next.items, doc) : next;
+      });
+    case "layer/remove":
+      return { ...doc, layers: doc.layers.filter((l) => l.id !== action.id) };
+    case "layer/shapes":
+      return editLayer(doc, action.id, (l) => ({
+        ...l,
+        items: action.items,
+        vertexCount: sumFeatureVertices(action.items),
+        noOverlaps: action.noOverlaps,
+      }));
+    case "places/add":
+      return editLayer(doc, action.id, (l) => withItems(l, [...action.places, ...l.items], doc));
+    case "places/edit": {
+      const { name, at } = action.patch;
+      return editLayer(doc, action.id, (l) =>
+        withItems(
+          l,
+          editItems(l.items, action.uids, (p) => ({
+            ...p,
+            ...(name !== undefined && { name, nameEdited: true }),
+            ...(at && { geometry: { type: "Point", coordinates: at }, moved: true }),
+          })),
+          doc,
+        ),
+      );
+    }
+    case "places/on":
+      return editLayer(doc, action.id, (l) =>
+        withItems(
+          l,
+          editItems(l.items, action.uids, (p) => switched(p, action.on)),
+          doc,
+        ),
+      );
+    case "places/move": {
+      const chosen = new Set(action.uids);
+      const moving = doc.layers
+        .find((l) => l.id === action.from)
+        ?.items.filter((p) => chosen.has(p.uid))
+        .map((p) => switched(p, true));
+      if (!moving) return doc;
+      const without = editLayer(doc, action.from, (l) =>
+        withItems(
+          l,
+          l.items.filter((p) => !chosen.has(p.uid)),
+          doc,
+        ),
+      );
+      return editLayer(without, action.to, (l) => withItems(l, [...moving, ...l.items], doc));
+    }
+    case "all":
+      return action.actions.reduce(reduce, doc);
+  }
+}

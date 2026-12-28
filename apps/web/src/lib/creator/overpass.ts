@@ -3,6 +3,8 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 import { orient2d } from "robust-predicates";
 
+import type { StationTypeId } from "@/lib/creator/presets";
+import type { Curated } from "@/lib/creator/state/curate";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 export const DEFAULT_OVERPASS_ENDPOINTS = [
@@ -33,12 +35,11 @@ export interface OverpassElement {
   tags?: Record<string, string>;
 }
 
-export interface CreatorPointItem {
+export interface CreatorPointItem extends Curated {
   uid: string;
   name: string;
   lng: number;
   lat: number;
-  enabled: boolean;
   tier?: string;
   osmId?: string;
   custom?: boolean;
@@ -46,8 +47,12 @@ export interface CreatorPointItem {
   modePriority?: number;
   /** Source importance score (e.g. Transitous GTFS importance) used as tie-breaker when thinning. */
   importance?: number;
-  /** True when the user explicitly edited the name so OSM refetches preserve it. */
-  nameEdited?: boolean;
+  /** Every kind of transport that stops here, the most important first. */
+  modes?: StationTypeId[];
+  /** Lines that stop here, such as "S3" or "Tram 4". */
+  lines?: string[];
+  /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
+  unserved?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */
   originalId?: string | number;
   originalProperties?: Record<string, unknown>;

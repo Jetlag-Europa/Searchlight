@@ -46,7 +46,7 @@ it("assembles a valid, compilable, check-game-clean GameDefinition", async () =>
             poi("Science Hall", 8.555, 47.38),
             poi("Excluded Museum", 8.53, 47.36, false),
           ],
-          { enabledFor: ["matching", "measuring", "tentacle"], osmFilter: '["tourism"="museum"]' },
+          { enabledFor: ["matching", "measuring", "tentacle"] },
         ),
       ],
     }),
@@ -64,12 +64,12 @@ it("assembles a valid, compilable, check-game-clean GameDefinition", async () =>
 
 it("validateCreatorLayers flags empty-slug and colliding question ids, but not distinct question kinds", () => {
   const l = (name: string, extra = {}) =>
-    ({ name, selected: true, enabledFor: ["matching"], ...extra }) as CreatorGeometryLayer;
+    ({ name, enabledFor: ["matching"], ...extra }) as CreatorGeometryLayer;
   const errors = validateCreatorLayers([
     l("博物館"),
     l("Cafe"),
     l("Café"),
-    l("博物館", { selected: false }),
+    l("博物館", { enabledFor: [] }),
   ]);
   expect(errors).toEqual([expect.stringContaining("ASCII"), expect.stringContaining("collides")]);
   expect(validateCreatorLayers([l("Café"), l("Cafe", { enabledFor: ["measuring"] })])).toEqual([]);

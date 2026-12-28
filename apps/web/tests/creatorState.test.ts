@@ -1,0 +1,121 @@
+import { expect, it } from "vitest";
+
+import { assembleGame } from "@/lib/creator/derive";
+import { emptyDoc } from "@/lib/creator/state/defaults";
+import { type CreatorAction, type CreatorDoc, reduce } from "@/lib/creator/state/doc";
+import { docFromGame } from "@/lib/creator/state/fromGame";
+import * as history from "@/lib/creator/state/history";
+
+import { layer, poi, station, zurich } from "./helpers/creatorFixtures";
+
+const doc = (extra: Partial<CreatorDoc> = {}): CreatorDoc => ({
+  ...emptyDoc(),
+  name: "Zurich",
+  playArea: zurich(),
+  stationRules: { modes: ["rail", "tram"], spacing: 0, keepRail: true },
+  stations: [
+    station("a", "Central", 8.54, 47.37, { osmId: "node/1", modes: ["rail"], modePriority: 6 }),
+    station("b", "Tram stop", 8.541, 47.37, { osmId: "node/2", modes: ["tram"], modePriority: 3 }),
+    station("c", "Harbour", 8.55, 47.38, { osmId: "node/3", modes: ["tram"], modePriority: 3 }),
+  ],
+  layers: [
+    {
+      ...layer("Museum", [poi("Art", 8.54, 47.37), poi("Science", 8.55, 47.38)]),
+      source: { key: "museum" },
+    },
+  ],
+  ...extra,
+});
+const run = (d: CreatorDoc, ...actions: CreatorAction[]) => actions.reduce(reduce, d);
+const offs = (d: CreatorDoc) => d.stations.map((s) => s.off ?? "on");
+
+it("applies the station rules, but never to what was decided by hand", () => {
+  const off = run(doc(), { type: "stations/on", uids: ["a"], on: false });
+  expect(offs(off)).toEqual(["user", "on", "on"]);
+  const spaced = run(doc(), { type: "stations/rules", patch: { spacing: 300 } });
+  expect(offs(spaced)).toEqual(["on", "spacing", "on"]);
+  // The one switched on by hand stays, whatever the rules.
+  const pinned = run(
+    spaced,
+    { type: "stations/on", uids: ["b"], on: true },
+    { type: "stations/rules", patch: { spacing: 500, modes: ["rail"] } },
+  );
+  expect(offs(pinned)).toEqual(["on", "on", "mode"]);
+  // Loosening the rules brings back only what they had left out.
+  expect(offs(run(off, { type: "stations/rules", patch: { spacing: 0 } }))).toEqual(offs(off));
+});
+
+it("keeps edits when stations or places are downloaded again", () => {
+  const edited = run(
+    doc(),
+    { type: "stations/edit", uids: ["a"], patch: { name: "HB", tier: "Big" } },
+    { type: "stations/on", uids: ["c"], on: false },
+    { type: "stations/fetched", stations: doc().stations.map((s) => ({ ...s, uid: `${s.uid}2` })) },
+  );
+  expect(edited.stations[0]).toMatchObject({ uid: "a2", name: "HB", tier: "Big" });
+  expect(offs(edited)).toEqual(["on", "on", "user"]);
+});
+
+it("doesn't add a downloaded station or place twice to a loaded game", () => {
+  const built = assembleGame(doc());
+  if (!built.ok) throw new Error(built.errors.join());
+  const loaded = docFromGame(built.definition);
+  const again = run(loaded, { type: "stations/fetched", stations: doc().stations });
+  expect(again.stations.map((s) => s.name)).toEqual(["Central", "Tram stop", "Harbour"]);
+});
+
+it("limits places to the best ones and leaves out those outside the play area", () => {
+  const places = ["1", "2", "3"].map((n, i) => ({
+    uid: n,
+    ref: `node/${n}`,
+    name: n,
+    enabled: true,
+    geometry: {
+      type: "Point" as const,
+      coordinates: [i === 0 ? 9.5 : 8.55, 47.38] as [number, number],
+    },
+  }));
+  const d = run(doc({ layers: [] }), {
+    type: "layer/fetched",
+    layer: {
+      ...layer("Park", []),
+      family: "points",
+      source: { key: "park" },
+      limit: 1,
+      items: places,
+    },
+  });
+  expect(d.layers[0].items.map((p) => p.off ?? "on")).toEqual(["area", "on", "limit"]);
+});
+
+it("keeps untouched items the same objects, as the map redraws only what changed", () => {
+  const d = doc();
+  const next = run(d, { type: "stations/edit", uids: ["b"], patch: { name: "x" } });
+  expect(next.stations[0]).toBe(d.stations[0]);
+  expect(next.layers).toBe(d.layers);
+  const ruled = run(d, { type: "stations/rules", patch: { spacing: 1 } });
+  expect(ruled.stations).toBe(d.stations);
+});
+
+it("converts every distance with the unit", () => {
+  const d = run(doc({ tiers: { Outer: 800 }, radars: [400] }), { type: "unit", unit: "miles" });
+  expect([d.radius, d.tiers.Outer, d.radars]).toEqual([0.25, 0.5, [0.25]]);
+});
+
+it("undoes steps, joins those of a group, and keeps what arrived meanwhile", () => {
+  let h = history.newHistory(doc());
+  h = history.apply(h, { type: "set", patch: { name: "A" } }, { group: "name" });
+  h = history.apply(h, { type: "set", patch: { name: "AB" } }, { group: "name" });
+  h = history.apply(
+    h,
+    {
+      type: "layer/fetched",
+      layer: { ...layer("Zoo", [poi("Zoo", 8.55, 47.38)]), source: { key: "zoo" } },
+    },
+    { silent: true },
+  );
+  expect(h.past).toHaveLength(1);
+  h = history.undo(h);
+  expect([h.doc.name, h.doc.layers.map((l) => l.name)]).toEqual(["Zurich", ["Museum", "Zoo"]]);
+  expect(history.redo(h).doc.name).toBe("AB");
+});

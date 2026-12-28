@@ -11,6 +11,7 @@ import type {
 import * as turf from "@turf/turf";
 
 import { playAreaBounds, rememberMask, runOverpassQuery } from "@/lib/creator/overpass";
+import type { Curated } from "@/lib/creator/state/curate";
 import { positionIds } from "@/lib/positionIds";
 import { polygonIntersect, polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -46,11 +47,14 @@ export interface OverpassGeomElement {
   members?: OverpassRelationMember[];
 }
 
-export interface CreatorGeoFeatureItem {
+export interface CreatorGeoFeatureItem extends Curated {
   uid: string;
   name: string;
   geometry: GeoJsonGeometry;
-  enabled: boolean;
+  /** Where it came from, such as "node/123". Edits survive a new download by it. */
+  ref?: string;
+  /** Doesn't look like the real thing (a clinic among hospitals): listed, but off unless switched on. */
+  extra?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */
   originalId?: string | number;
   originalProperties?: Record<string, unknown>;

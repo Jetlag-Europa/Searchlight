@@ -18,25 +18,36 @@ import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import { type CreatorPointItem, expandBoundsKm, tryPlayAreaBounds } from "@/lib/creator/overpass";
 import type { GameScale } from "@/lib/creator/presets";
 
+/** Where a question's places or shapes come from. */
+export interface LayerSource {
+  /**
+   * What was downloaded; a map has at most one question per key. A category's
+   * id ("museum"), "regions:<level>", "osm:<tag filter>" or "file:<name>".
+   */
+  key: string;
+  /** How far the shapes may stray from the original, in meters. */
+  toleranceMeters?: number;
+  /** Also takes places this far outside the play area. */
+  marginKm?: number;
+}
+
+/** What a set of questions is about: museums, districts, a coastline. */
 export interface CreatorGeometryLayer {
   id: string;
   name: string;
   family: GeometryFamily;
+  /** The kinds of question asked about it. None: it stays on the map being made, but out of the game. */
   enabledFor: FeatureEnabledFor[];
   color: string;
-  /** Optional semantic POI icon stored in .game.json and mapped to My Maps icons on KML export. */
+  /** Stored in .game.json and mapped to a My Maps icon on KML export. */
   icon?: FeatureIcon;
-  selected: boolean;
   noOverlaps?: boolean;
-  sourceLabel: string;
-  /** Optional OSM POI filter metadata (enables single-layer OSM refresh). */
-  osmFilter?: string;
-  notableOnly?: boolean;
-  /** Engine that last successfully fetched this OSM layer (preserved on refresh). */
-  osmEngine?: "qlever" | "overpass";
-  /** Optional thematic group hint for Google My Maps KML auto-packing. */
+  source?: LayerSource;
+  /** Uses this many places at most, the best known first. */
+  limit?: number;
+  /** Which of a KML file's folders it shares when there are more questions than folders. */
   kmlGroup?: string;
-  /** Explicit KML folder name persisted in `.game.json` (e.g. "Public Amenities", "Provinces"). */
+  /** KML folder chosen by hand, kept in `.game.json`. */
   kmlFolder?: string;
   items: CreatorGeoFeatureItem[];
   vertexCount: number;
@@ -91,13 +102,13 @@ export function layerSlugOf(name: string): string {
  * and unique `(kind, slug)` question IDs across layers.
  */
 export function validateCreatorLayers(
-  layers: readonly Pick<CreatorGeometryLayer, "name" | "selected" | "enabledFor">[],
+  layers: readonly Pick<CreatorGeometryLayer, "name" | "enabledFor">[],
 ): string[] {
   const errors: string[] = [];
   const seenNames = new Set<string>();
   const seenQuestionIds = new Map<string, string>();
   for (const layer of layers) {
-    if (!layer.selected) continue;
+    if (layer.enabledFor.length === 0) continue;
     const trimmed = layer.name.trim();
     if (!trimmed) {
       errors.push('Layer "(unnamed)" must include at least one ASCII letter or digit (a–z, 0–9).');
@@ -113,9 +124,7 @@ export function validateCreatorLayers(
       errors.push(`Layer "${trimmed}" must include at least one ASCII letter or digit (a–z, 0–9).`);
       continue;
     }
-    const kinds: FeatureEnabledFor[] =
-      layer.enabledFor.length > 0 ? layer.enabledFor : ["matching"];
-    for (const kind of kinds) {
+    for (const kind of layer.enabledFor) {
       const qId = deriveFeatureQuestionId(kind, trimmed);
       const existing = seenQuestionIds.get(qId);
       if (existing && existing !== trimmed) {
@@ -244,7 +253,6 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
   const seenQuestionIds = new Set<string>();
 
   for (const geoLayer of draft.layers) {
-    if (!geoLayer.selected) continue;
     // Tentacles are only allowed on point layers.
     const allowedKinds =
       geoLayer.family === "points"

@@ -7,13 +7,9 @@ import {
 } from "@searchlight/shared";
 
 import type { CreatorGeometryLayer, PreservedGameMetadata } from "@/lib/creator/assemble";
+import { idbStore } from "@/lib/creator/idb";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
-import type {
-  GameScale,
-  StationPresetId,
-  StationSource,
-  StationTypeId,
-} from "@/lib/creator/presets";
+import type { GameScale, StationTypeId } from "@/lib/creator/presets";
 
 const DB_NAME = "searchlight-creator-handoff-v1";
 const STORE_NAME = "draft";
@@ -42,10 +38,16 @@ export interface CreatorReplaceTarget {
   gameName: string;
 }
 
-export interface CreatorWorkspaceDraft {
+type LegacyLayer = Omit<CreatorGeometryLayer, "source" | "limit"> & {
+  selected: boolean;
+  sourceLabel: string;
+  osmFilter?: string;
+};
+
+/** The one map that versions before December 2026 saved. */
+export interface LegacyDraft {
   version: 1;
   updatedAt: string;
-  step: "area" | "stations" | "features" | "export";
   gameName: string;
   customId: string;
   scale: GameScale;
@@ -58,105 +60,27 @@ export interface CreatorWorkspaceDraft {
   playArea: PlayAreaFeatureCollection | null;
   preservedMetadata: PreservedGameMetadata | null;
   replaceTarget?: CreatorReplaceTarget | null;
-  stationSource?: StationSource;
   stationTypes?: StationTypeId[];
-  stationPreset?: StationPresetId;
-  customStationFilter: string;
-  dedupeMeters: number;
   minStationSpacingMeters?: number;
   thinBusOnly?: boolean;
   preferEnglishName: boolean;
   stations: CreatorPointItem[];
   extraHidingZones: HidingZoneFeature[];
   tierOverrides: Record<string, number>;
-  layers: CreatorGeometryLayer[];
-  visibleLayerIds: string[];
-  poiBufferKm: number;
+  layers: LegacyLayer[];
   customEndpoint: string;
   maxKmlLayers: number;
   includePlayAreaKml: boolean;
   includeCirclesKml: boolean;
 }
 
-let cachedDb: IDBDatabase | null = null;
-let openPromise: Promise<IDBDatabase | null> | null = null;
-let workspaceQueue: Promise<unknown> = Promise.resolve();
-let workspaceWriteGen = 0;
+const { run: runStoreTx } = idbStore(DB_NAME, STORE_NAME);
 
 function makeDraftId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
   return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function openHandoffDb(): Promise<IDBDatabase | null> {
-  if (cachedDb) return Promise.resolve(cachedDb);
-  if (openPromise) return openPromise;
-  openPromise = new Promise((resolve) => {
-    if (typeof indexedDB === "undefined") {
-      openPromise = null;
-      resolve(null);
-      return;
-    }
-    try {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(STORE_NAME)) {
-          req.result.createObjectStore(STORE_NAME);
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        const clear = () => {
-          if (cachedDb === db) cachedDb = null;
-        };
-        db.onversionchange = () => {
-          db.close();
-          clear();
-        };
-        db.onclose = clear;
-        cachedDb = db;
-        openPromise = null;
-        resolve(db);
-      };
-      req.onerror = req.onblocked = () => {
-        openPromise = null;
-        resolve(null);
-      };
-    } catch {
-      openPromise = null;
-      resolve(null);
-    }
-  });
-  return openPromise;
-}
-
-async function runStoreTx<T>(
-  mode: IDBTransactionMode,
-  fn: (store: IDBObjectStore) => IDBRequest<T> | void,
-): Promise<{ ok: true; value: T | undefined } | { ok: false }> {
-  const db = await openHandoffDb();
-  if (!db) return { ok: false };
-  try {
-    const value = await new Promise<T | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, mode);
-      let result: T | undefined;
-      const req = fn(tx.objectStore(STORE_NAME));
-      if (req) {
-        req.onsuccess = () => {
-          result = req.result;
-        };
-        req.onerror = () => reject(req.error);
-      }
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error ?? new Error("Aborted"));
-    });
-    return { ok: true, value };
-  } catch {
-    return { ok: false };
-  }
 }
 
 function handoffStorageKey(draftId?: string | null): string | null {
@@ -314,56 +238,9 @@ export async function clearCreatorImportHandoff(draftId?: string | null): Promis
   });
 }
 
-function enqueueWorkspaceOp<T>(op: () => Promise<T>, staleFallback: T): Promise<T> {
-  const gen = ++workspaceWriteGen;
-  const next = workspaceQueue.then(
-    () => (gen === workspaceWriteGen ? op() : staleFallback),
-    () => (gen === workspaceWriteGen ? op() : staleFallback),
-  );
-  workspaceQueue = next.catch(() => {});
-  return next;
-}
-
-/** Persists the active `/create` workspace draft in IndexedDB so reloads never lose progress. */
-export function saveCreatorWorkspaceDraft(draft: CreatorWorkspaceDraft): Promise<boolean> {
-  return enqueueWorkspaceOp(async () => {
-    const res = await runStoreTx<void>("readwrite", (store) => {
-      store.put(draft, WORKSPACE_DRAFT_KEY);
-    });
-    return res.ok;
-  }, true);
-}
-
-/** Synchronously kicks off a workspace save/clear on pagehide using the cached DB handle. */
-export function flushCreatorWorkspaceDraftSync(draft: CreatorWorkspaceDraft | null): void {
-  workspaceWriteGen++;
-  if (!cachedDb) {
-    if (draft) void saveCreatorWorkspaceDraft(draft);
-    else void clearCreatorWorkspaceDraft();
-    return;
-  }
-  try {
-    const tx = cachedDb.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-    if (draft) store.put(draft, WORKSPACE_DRAFT_KEY);
-    else store.delete(WORKSPACE_DRAFT_KEY);
-  } catch {
-    // ignore pagehide storage error
-  }
-}
-
-/** Reads the autosaved `/create` workspace draft, or null if none exists. */
-export async function readCreatorWorkspaceDraft(): Promise<CreatorWorkspaceDraft | null> {
+/** Reads the map that versions before December 2026 saved, or null. It is never written or deleted. */
+export async function readLegacyDraft(): Promise<LegacyDraft | null> {
   const res = await runStoreTx<unknown>("readonly", (store) => store.get(WORKSPACE_DRAFT_KEY));
-  const val = res.ok ? (res.value as CreatorWorkspaceDraft | undefined) : null;
+  const val = res.ok ? (res.value as LegacyDraft | undefined) : null;
   return val && val.version === 1 ? val : null;
-}
-
-/** Clears the autosaved `/create` workspace draft (e.g. on Reset / New map). */
-export function clearCreatorWorkspaceDraft(): Promise<void> {
-  return enqueueWorkspaceOp(async () => {
-    await runStoreTx<void>("readwrite", (store) => {
-      store.delete(WORKSPACE_DRAFT_KEY);
-    });
-  }, undefined);
 }
