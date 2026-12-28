@@ -508,7 +508,7 @@ describe("Rotterdam", () => {
       // The measuring operator returns polygonal GeoJSON even when its shared input type is broad.
       const region =
         mask && mask.type === "FeatureCollection"
-          ? GeoUtils.safeUnion(mask as FeatureCollection<Polygon | MultiPolygon>)
+          ? turf.union(mask as FeatureCollection<Polygon | MultiPolygon>)
           : (mask ?? null);
       const result = gridAgreement(region, points, (point) => {
         const distance = nearestDistance(point);

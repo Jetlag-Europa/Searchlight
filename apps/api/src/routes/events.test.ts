@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { randomBytes } from "node:crypto";
 import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { brotliDecompressSync } from "node:zlib";
@@ -110,6 +111,26 @@ describe("event routes", () => {
     expect(await page("?after=999")).toEqual({ events: [], nextAfter: null });
     // Too large for the sequence column.
     expect((await send(USER1, `GET /sessions/${S1}/events?after=2147483648`)).statusCode).toBe(400);
+  });
+
+  test("a page gets longer than 50 events only while they are small", async () => {
+    const add = (from: number, blob: () => string) =>
+      prisma.event.createMany({
+        data: Array.from({ length: 60 }, (_, i) =>
+          stored(from + i, "stroke.create", { blob: blob() }, t2),
+        ),
+      });
+    await add(2001, () => "");
+    await add(3001, () => randomBytes(20_000).toString("base64"));
+    const page = async (after: number, limit: number) => {
+      const res = await send(USER1, `GET /sessions/${S1}/events?after=${after}&limit=${limit}`);
+      return [res.json().events.length, res.json().nextAfter];
+    };
+    expect(await page(2000, 60)).toEqual([60, 2060]);
+    expect(await page(2000, 55)).toEqual([55, 2055]);
+    expect(await page(3000, 250)).toEqual([50, 3050]);
+    expect(await page(3050, 250)).toEqual([10, null]);
+    await prisma.event.deleteMany({ where: { sessionId: S1, sequence: { gt: 2000 } } });
   });
 
   test("the cursor is the latest event sequence, 0 without events", async () => {

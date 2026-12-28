@@ -1,81 +1,35 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon, Position } from "geojson";
 
+import { pointInRings, ringBbox, type RingRuns, ringRuns } from "./ringRuns";
+
 export type FilterZoneRequest = {
   kind: "filterZone";
   circles: Feature<Polygon | MultiPolygon>[];
   regions: FeatureCollection<Polygon | MultiPolygon>[];
 };
 
-interface PreparedRing {
-  ring: Position[];
-  bbox: BBox;
-}
-
-interface PreparedPolygon {
-  outer: PreparedRing;
-  holes: PreparedRing[];
-}
-
 interface PreparedFeature {
   feature: Feature<Polygon | MultiPolygon>;
   bbox: BBox;
-  polygons: PreparedPolygon[];
+  /** Each polygon's rings, the outer one first. */
+  polygons: RingRuns[][];
 }
 
 const polygonsOf = (geometry: Polygon | MultiPolygon): Position[][][] =>
   geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
 
-function ringBbox(ring: Position[]): BBox {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < ring.length; i++) {
-    const x = ring[i][0];
-    const y = ring[i][1];
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  return [minX, minY, maxX, maxY];
-}
-
 function boxesDisjoint(a: BBox, b: BBox): boolean {
   return a[0] > b[2] || a[2] < b[0] || a[1] > b[3] || a[3] < b[1];
 }
 
-function pointInBox([x, y]: Position, box: BBox): boolean {
-  return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
-}
-
-function pointInRing([x, y]: Position, ring: Position[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function pointInsidePrepared(point: Position, polygons: PreparedPolygon[]): boolean {
-  for (const { outer, holes } of polygons) {
-    if (!pointInBox(point, outer.bbox) || !pointInRing(point, outer.ring)) continue;
-    let inHole = false;
-    for (const hole of holes) {
-      if (pointInBox(point, hole.bbox) && pointInRing(point, hole.ring)) {
-        inHole = true;
-        break;
-      }
-    }
-    if (!inHole) return true;
-  }
-  return false;
-}
+/** Whether an edge may reach into the box: without one, the box is all inside or all outside. */
+const hasEdgeNear = (polygons: RingRuns[][], box: BBox): boolean =>
+  polygons.some((rings) =>
+    rings.some(
+      ({ bbox, runs }) => !boxesDisjoint(bbox, box) && runs.some((run) => !boxesDisjoint(run, box)),
+    ),
+  );
 
 function clipRingToBox(ring: Position[], box: BBox): Position[] | undefined {
   return turf.bboxClip({ type: "Polygon", coordinates: [ring] }, box).geometry.coordinates[0] as
@@ -83,9 +37,9 @@ function clipRingToBox(ring: Position[], box: BBox): Position[] | undefined {
     | undefined;
 }
 
-function partInBox(polygons: PreparedPolygon[], box: BBox): Position[][][] {
+function partInBox(polygons: RingRuns[][], box: BBox): Position[][][] {
   const part: Position[][][] = [];
-  for (const { outer, holes } of polygons) {
+  for (const [outer, ...holes] of polygons) {
     if (boxesDisjoint(outer.bbox, box)) continue;
     const cutOuter = clipRingToBox(outer.ring, box);
     if (!cutOuter) continue;
@@ -129,19 +83,16 @@ function prepareFeature(feature: Feature<Polygon | MultiPolygon>): PreparedFeatu
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  const polygons: PreparedPolygon[] = [];
+  const polygons: RingRuns[][] = [];
   for (const [outerRing, ...holeRings] of polygonsOf(feature.geometry)) {
     if (!outerRing?.length) continue;
-    const oBox = ringBbox(outerRing);
+    const outer = ringRuns(outerRing);
+    const oBox = outer.bbox;
     if (oBox[0] < minX) minX = oBox[0];
     if (oBox[1] < minY) minY = oBox[1];
     if (oBox[2] > maxX) maxX = oBox[2];
     if (oBox[3] > maxY) maxY = oBox[3];
-    const holes: PreparedRing[] = [];
-    for (const holeRing of holeRings) {
-      if (holeRing?.length) holes.push({ ring: holeRing, bbox: ringBbox(holeRing) });
-    }
-    polygons.push({ outer: { ring: outerRing, bbox: oBox }, holes });
+    polygons.push([outer, ...holeRings.filter((ring) => ring?.length).map(ringRuns)]);
   }
   return { feature, bbox: [minX, minY, maxX, maxY], polygons };
 }
@@ -217,10 +168,11 @@ export function calculateFilterZoneIndexes(
       let intersectsAnyFeature = false;
       for (const { feature, bbox: fBbox, polygons } of reg.features) {
         if (boxesDisjoint(cBbox, fBbox)) continue;
-        if (onCircle && pointInsidePrepared(onCircle, polygons)) {
+        if (onCircle && polygons.some((rings) => pointInRings(onCircle, rings))) {
           intersectsAnyFeature = true;
           break;
         }
+        if (!hasEdgeNear(polygons, around)) continue;
         const nearby = partInBox(polygons, around);
         if (!nearby.length) continue;
         // Clipping can shift an edge by rounding error; fall back to full feature when touching.

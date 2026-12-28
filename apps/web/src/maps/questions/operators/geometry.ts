@@ -11,6 +11,9 @@ import type {
   Position,
 } from "geojson";
 
+import { positionIds } from "@/lib/positionIds";
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
+
 export type Region = Feature<Polygon | MultiPolygon>;
 
 export interface GeometrySource {
@@ -202,19 +205,16 @@ export function regionLines(region: Region): FeatureCollection<LineString> {
  * border two neighbours share is buffered once instead of twice.
  */
 export function borderNetwork(regions: Region[]): Feature<MultiLineString> {
-  const key = (a: Position, b: Position) => {
-    const p = `${a[0]},${a[1]}`;
-    const q = `${b[0]},${b[1]}`;
-    return p < q ? `${p} ${q}` : `${q} ${p}`;
-  };
-  const seen = new Set<string>();
+  const idOf = positionIds();
+  const seen = new Set<number>();
   const paths: Position[][] = [];
   for (const region of regions) {
     for (const line of regionLines(region).features) {
       const ring = line.geometry.coordinates;
+      const ids = ring.map(idOf);
       let path: Position[] = [];
       for (let i = 0; i + 1 < ring.length; i++) {
-        const edge = key(ring[i], ring[i + 1]);
+        const edge = Math.min(ids[i], ids[i + 1]) * 2 ** 26 + Math.max(ids[i], ids[i + 1]);
         if (seen.has(edge)) {
           if (path.length > 1) paths.push(path);
           path = [];
@@ -241,9 +241,11 @@ export function nearestLine(
   let nearest: Feature | undefined;
   let distance = Infinity;
   for (const { source, line } of lines) {
-    const candidate = turf.pointToLineDistance(point, line, {
-      units: "kilometers",
-    });
+    const candidate = lineDistanceKm(
+      point.geometry.coordinates,
+      line.geometry.coordinates,
+      distance,
+    );
     if (candidate < distance) {
       nearest = source;
       distance = candidate;

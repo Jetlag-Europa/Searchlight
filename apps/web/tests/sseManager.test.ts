@@ -408,6 +408,29 @@ describe("gap fill", () => {
     expect(strokeIds()).toEqual(["gap", "live"]);
   });
 
+  test("shows only each page's last question list", async () => {
+    const list = (questions: unknown[], sequence: number) =>
+      ev("questions.replace", { questions: wire(questions as never) }, { sequence });
+    const pages: Record<string, unknown> = {
+      "after=0&limit=250": {
+        events: [list([ours], 1), drawn("s", 2), list([ours, theirs], 3)],
+        nextAfter: 3,
+      },
+      "after=3&limit=250": { events: [list([ours], 4), list([theirs], 5)], nextAfter: null },
+    };
+    mockFetch.mockImplementation(async (url: string) => Response.json(pages[url.split("?")[1]]));
+    keep();
+    const shown: unknown[] = [];
+    const stop = questions.listen((list) => shown.push(list.map(({ key }) => key)));
+    startSSE(SID);
+    es().open();
+    await vi.waitFor(() => expect(getCachedSession(SID)?.lastSequence).toBe(5));
+    stop();
+    expect(shown).toEqual([[1, 2], [2]]);
+    expect(strokeIds()).toEqual(["s"]);
+    expect(getCachedSession(SID)?.questions).toEqual([theirs]);
+  });
+
   test("a gap fill for A ending after a switch to B doesn't touch B", async () => {
     for (const sid of ["session-a", "session-b"]) setCachedSession(snapshot(sid));
     const late = Promise.withResolvers<void>();

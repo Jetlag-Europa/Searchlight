@@ -1,3 +1,4 @@
+import { TypeCompiler } from "@sinclair/typebox/compiler";
 import {
   Value,
   type ValueError,
@@ -231,12 +232,20 @@ function validateClosedRings(
   }
 }
 
+let schemaCheck: ReturnType<typeof TypeCompiler.Compile<typeof GameDefinitionSchema>> | undefined;
+
+/** Compiled on first use: many times faster than `Value.Errors`, which says what is wrong. */
+function matchesSchema(raw: unknown): boolean {
+  schemaCheck ??= TypeCompiler.Compile(GameDefinitionSchema);
+  return schemaCheck.Check(raw);
+}
+
 export function validateGameDefinition(raw: unknown): ValidationResult {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
 
   // 1. Structural schema validation via TypeBox
-  const schemaErrors = [...Value.Errors(GameDefinitionSchema, raw)];
+  const schemaErrors = matchesSchema(raw) ? [] : [...Value.Errors(GameDefinitionSchema, raw)];
   if (schemaErrors.length > 0) {
     const seenMissingFeatureData = new Set<string>();
     for (const err of schemaErrors) {

@@ -4,13 +4,13 @@ import { distance, point } from "@turf/turf";
 import { LatitudeLongitude } from "@/components/LatLngPicker";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { autoLockQuestions, defaultUnit } from "@/lib/context";
+import { useBoard } from "@/hooks/useBoard";
 import {
+  autoLockQuestions,
+  defaultUnit,
   hiderMode,
   isLoading,
   questionModified,
-  questions,
-  triggerLocalRefresh,
 } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
 import { cn } from "@/lib/utils";
@@ -28,15 +28,13 @@ export const ThermometerQuestionComponent = ({
   questionKey: number;
   sub?: string;
 }) => {
-  useStore(triggerLocalRefresh);
   const $hiderMode = useStore(hiderMode);
-  const $questions = useStore(questions);
   const $isLoading = useStore(isLoading);
 
   const $defaultUnit = useStore(defaultUnit);
   const DISTANCE_UNIT = $defaultUnit ?? "kilometers";
 
-  const label = defaultQuestionLabel($questions, questionKey);
+  const label = useBoard((questions) => defaultQuestionLabel(questions, questionKey));
 
   const hasCoords =
     data.latA !== null && data.lngA !== null && data.latB !== null && data.lngB !== null;

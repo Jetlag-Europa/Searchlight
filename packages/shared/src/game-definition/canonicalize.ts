@@ -182,6 +182,10 @@ export function normalizeValue(val: unknown): unknown {
   throw new Error(`Unsupported value type encountered during canonicalization: ${typeof val}`);
 }
 
+/** Whether an array holds only finite numbers, however deeply nested, as coordinates do. */
+const isNumbers = (values: unknown[]): boolean =>
+  values.every((value) => (Array.isArray(value) ? isNumbers(value) : Number.isFinite(value)));
+
 /**
  * Serializes a value directly to canonical sorted-key JSON without allocating
  * an intermediate cloned object tree (matches `JSON.stringify(normalizeValue(v))`).
@@ -208,21 +212,13 @@ function serializeCanonical(val: unknown, parts: string[]): void {
     return;
   }
   if (Array.isArray(val)) {
-    const len = val.length;
-    // Fast path for coordinate tuples `[lng, lat]` (most of a GameDefinition).
-    if (len === 2 && typeof val[0] === "number" && typeof val[1] === "number") {
-      const a = val[0];
-      const b = val[1];
-      if (!Number.isFinite(a) || !Number.isFinite(b)) {
-        throw new Error(
-          `Non-finite number encountered during canonicalization: ${!Number.isFinite(a) ? a : b}`,
-        );
-      }
-      parts.push(`[${a === 0 ? 0 : a},${b === 0 ? 0 : b}]`);
+    // Coordinates, nearly all of a GameDefinition, have nothing to sort.
+    if (isNumbers(val)) {
+      parts.push(JSON.stringify(val));
       return;
     }
     parts.push("[");
-    for (let i = 0; i < len; i++) {
+    for (let i = 0; i < val.length; i++) {
       if (i > 0) parts.push(",");
       serializeCanonical(val[i], parts);
     }

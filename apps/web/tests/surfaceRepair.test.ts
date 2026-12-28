@@ -81,10 +81,10 @@ describe("filterZoneIndexes", () => {
 });
 
 describe("empty areas", () => {
-  it("fully shade a map with no remaining area", () => {
-    const mask = holedMask(areas());
+  it("fully shade a map with no remaining area", async () => {
+    const mask = await holedMask(areas());
     expect(turf.booleanPointInPolygon([4.5, 51.9], mask!)).toBe(true);
-    expect(holedMask(mask!)).toBeNull();
+    expect(await holedMask(mask!)).toBeNull();
   });
 
   it("stay empty, and tell including an empty constraint from excluding it", async () => {

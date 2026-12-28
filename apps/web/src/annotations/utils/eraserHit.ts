@@ -34,27 +34,21 @@ export function strokeIntersectsErasePoint(
   const coords = stroke.geometry.coordinates;
   if (coords.length === 0) return false;
 
-  const pts: Point2D[] = coords.map(([lng, lat]) => map.latLngToContainerPoint([lat, lng]));
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of pts) {
-    if (p.x < minX) minX = p.x;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-  }
+  // Most strokes are nowhere near, which shows without working out their
+  // pixels. Those are rounded, hence the wider reach.
+  const reach = radiusPx + 2;
+  const northWest = map.containerPointToLatLng([pointerPx.x - reach, pointerPx.y - reach]);
+  const southEast = map.containerPointToLatLng([pointerPx.x + reach, pointerPx.y + reach]);
   if (
-    pointerPx.x < minX - radiusPx ||
-    pointerPx.x > maxX + radiusPx ||
-    pointerPx.y < minY - radiusPx ||
-    pointerPx.y > maxY + radiusPx
+    coords.every(([lng]) => lng < northWest.lng) ||
+    coords.every(([lng]) => lng > southEast.lng) ||
+    coords.every(([, lat]) => lat < southEast.lat) ||
+    coords.every(([, lat]) => lat > northWest.lat)
   ) {
     return false;
   }
 
+  const pts: Point2D[] = coords.map(([lng, lat]) => map.latLngToContainerPoint([lat, lng]));
   const radiusSq = radiusPx * radiusPx;
   if (pts.length === 1) {
     const dx = pointerPx.x - pts[0].x;

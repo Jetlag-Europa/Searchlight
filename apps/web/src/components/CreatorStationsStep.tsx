@@ -5,6 +5,7 @@ import type {
   PlayAreaFeatureCollection,
 } from "@searchlight/shared";
 import { Code2, MapPin, RefreshCw, Trash2, X } from "lucide-react";
+import { memo } from "react";
 
 import { StationFileImporter } from "@/components/StationFileImporter";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input, RawInput } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { useGradually } from "@/hooks/useGradually";
 import type { ImportedStations } from "@/lib/creator/importFile";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
 import { STATION_TYPES, type StationSource, type StationTypeId } from "@/lib/creator/presets";
@@ -76,6 +78,112 @@ interface Props {
   stationSearch: string;
   setStationSearch: (val: string) => void;
   onNext: () => void;
+}
+
+interface StationRowProps {
+  station: CreatorPointItem;
+  tierNames: string[];
+  setStations: Props["setStations"];
+}
+
+// Memoized, and laid out only when scrolled near: there can be thousands.
+const StationRow = memo(function StationRow({
+  station: s,
+  tierNames,
+  setStations,
+}: StationRowProps) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 px-2.5 py-1.5 text-xs [content-visibility:auto]",
+        tierNames.length > 0
+          ? "[contain-intrinsic-height:auto_36px]"
+          : "[contain-intrinsic-height:auto_28px]",
+      )}
+    >
+      <Checkbox
+        checked={s.enabled}
+        onCheckedChange={(v) =>
+          setStations((prev) =>
+            prev.map((x) =>
+              x.uid === s.uid
+                ? {
+                    ...x,
+                    enabled: v === true,
+                  }
+                : x,
+            ),
+          )
+        }
+      />
+      <input
+        type="text"
+        value={s.name}
+        aria-label={`Station name ${s.name}`}
+        onChange={(e) =>
+          setStations((prev) =>
+            prev.map((x) =>
+              x.uid === s.uid
+                ? {
+                    ...x,
+                    name: e.target.value,
+                    nameEdited: true,
+                  }
+                : x,
+            ),
+          )
+        }
+        className={cn(
+          "min-w-0 flex-1 bg-transparent outline-none focus:underline",
+          !s.enabled && "text-muted-foreground line-through",
+        )}
+      />
+      {tierNames.length > 0 && (
+        <select
+          value={s.tier ?? ""}
+          aria-label={`Tier for ${s.name}`}
+          onChange={(e) =>
+            setStations((prev) =>
+              prev.map((x) =>
+                x.uid === s.uid
+                  ? {
+                      ...x,
+                      tier: e.target.value || undefined,
+                    }
+                  : x,
+              ),
+            )
+          }
+          className="h-6 rounded border border-border bg-background px-1 text-[11px]"
+        >
+          <option value="">Base</option>
+          {tierNames.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      )}
+      {s.custom && (
+        <button
+          type="button"
+          aria-label={`Delete ${s.name}`}
+          onClick={() => setStations((prev) => prev.filter((x) => x.uid !== s.uid))}
+        >
+          <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
+        </button>
+      )}
+    </div>
+  );
+});
+
+function StationRows({
+  stations,
+  ...props
+}: Omit<StationRowProps, "station"> & { stations: CreatorPointItem[] }) {
+  return useGradually(stations, 50, 500).map((s) => (
+    <StationRow key={s.uid} station={s} {...props} />
+  ));
 }
 
 export function CreatorStationsStep({
@@ -630,82 +738,11 @@ export function CreatorStationsStep({
             />
 
             <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-background/40">
-              {filteredStations.map((s) => (
-                <div key={s.uid} className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-                  <Checkbox
-                    checked={s.enabled}
-                    onCheckedChange={(v) =>
-                      setStations((prev) =>
-                        prev.map((x) =>
-                          x.uid === s.uid
-                            ? {
-                                ...x,
-                                enabled: v === true,
-                              }
-                            : x,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    type="text"
-                    value={s.name}
-                    aria-label={`Station name ${s.name}`}
-                    onChange={(e) =>
-                      setStations((prev) =>
-                        prev.map((x) =>
-                          x.uid === s.uid
-                            ? {
-                                ...x,
-                                name: e.target.value,
-                                nameEdited: true,
-                              }
-                            : x,
-                        ),
-                      )
-                    }
-                    className={cn(
-                      "min-w-0 flex-1 bg-transparent outline-none focus:underline",
-                      !s.enabled && "text-muted-foreground line-through",
-                    )}
-                  />
-                  {tierNames.length > 0 && (
-                    <select
-                      value={s.tier ?? ""}
-                      aria-label={`Tier for ${s.name}`}
-                      onChange={(e) =>
-                        setStations((prev) =>
-                          prev.map((x) =>
-                            x.uid === s.uid
-                              ? {
-                                  ...x,
-                                  tier: e.target.value || undefined,
-                                }
-                              : x,
-                          ),
-                        )
-                      }
-                      className="h-6 rounded border border-border bg-background px-1 text-[11px]"
-                    >
-                      <option value="">Base</option>
-                      {tierNames.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {s.custom && (
-                    <button
-                      type="button"
-                      aria-label={`Delete ${s.name}`}
-                      onClick={() => setStations((prev) => prev.filter((x) => x.uid !== s.uid))}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
-                    </button>
-                  )}
-                </div>
-              ))}
+              <StationRows
+                stations={filteredStations}
+                tierNames={tierNames}
+                setStations={setStations}
+              />
             </div>
           </div>
         )}

@@ -6,9 +6,11 @@ import {
   calculateClip,
   calculateIntersectMask,
   calculateUnion,
+  calculateVoronoi,
   type ClipRequest,
   type IntersectMaskRequest,
   type UnionRequest,
+  type VoronoiRequest,
 } from "./clipGeometry";
 import { calculateLineVoronoi, type LineVoronoiRequest } from "./lineVoronoi";
 import {
@@ -29,7 +31,8 @@ export type GeometryRequest =
   | LineVoronoiRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
-  | UnionRequest;
+  | UnionRequest
+  | VoronoiRequest;
 
 export function calculateGeometry(
   request: GeometryRequest,
@@ -54,6 +57,8 @@ export function calculateGeometry(
       return removeRegionOverlaps(request);
     case "union":
       return calculateUnion(request);
+    case "voronoi":
+      return calculateVoronoi(request);
     default:
       return buffers.calculateBuffer(request);
   }

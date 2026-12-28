@@ -3,7 +3,13 @@ import type { BBox, Feature, FeatureCollection, Point } from "geojson";
 
 import { compiledGameAtom } from "@/game-definition/store";
 import { hiderMode } from "@/lib/context";
-import { arcBuffer, cellOfSite, geoSpatialVoronoiSafe, safeUnion } from "@/maps/geo-utils";
+import {
+  arcBuffer,
+  cellOfSite,
+  geoSpatialVoronoiSafe,
+  modifyMapData,
+  requestGeometry,
+} from "@/maps/geo-utils";
 import type { TentacleQuestion } from "@/maps/schema";
 
 import {
@@ -93,46 +99,40 @@ const placesWithinRadius = (question: TentacleQuestion) => {
   );
 };
 
+/** The part of the question's circle nearest each place. */
+async function cellsInCircle(question: TentacleQuestion, places: FeatureCollection<Point>) {
+  const circle = await arcBuffer(
+    turf.featureCollection([turf.point([question.lng, question.lat])]),
+    question.radius,
+    question.unit,
+  );
+  return requestGeometry({
+    kind: "voronoi",
+    sites: places.features,
+    domain: turf.bbox(circle),
+    within: circle,
+  });
+}
+
 export const adjustPerTentacle = async (question: TentacleQuestion, mapData: any) => {
   if (mapData === null) return;
   if (question.location === false) {
     throw new Error("Must have a location");
   }
 
-  const points = placesWithinRadius(question);
-
-  if (points.features.length === 1) {
-    if (!featuresMatch(points.features[0], question.location)) {
-      return mapData;
-    }
-    const circle = await arcBuffer(
-      turf.featureCollection([turf.point([question.lng, question.lat])]),
-      question.radius,
-      question.unit,
-    );
-    return turf.intersect(turf.featureCollection([safeUnion(mapData), circle]));
-  }
-
-  const voronoi = geoSpatialVoronoiSafe(points, tentacleVoronoiBbox(points, question));
-
-  const location = getFeatureCoordinates(question.location);
-  const correctPolygon =
-    voronoi.features.find((feature) => {
-      if (!question.location) return false;
-      const site = (feature.properties as { site?: Feature<Point> } | undefined)?.site ?? feature;
-      return featuresMatch(site, question.location);
-    }) ?? (location ? cellOfSite(voronoi.features, location) : undefined);
-  if (!correctPolygon) {
+  const places = placesWithinRadius(question);
+  if (!places.features.length) return mapData;
+  // A single place has the whole circle, but only for its own answer.
+  if (places.features.length === 1 && !featuresMatch(places.features[0], question.location)) {
     return mapData;
   }
 
-  const circle = await arcBuffer(
-    turf.featureCollection([turf.point([question.lng, question.lat])]),
-    question.radius,
-    question.unit,
-  );
-
-  return turf.intersect(turf.featureCollection([safeUnion(mapData), correctPolygon, circle]));
+  const cells = await cellsInCircle(question, places);
+  const location = getFeatureCoordinates(question.location);
+  const cell =
+    cells.find(({ properties }) => featuresMatch(properties!.site, question.location)) ??
+    (location ? cellOfSite(cells, location) : undefined);
+  return cell ? modifyMapData(mapData, cell, true) : mapData;
 };
 
 export const hiderifyTentacles = async (question: TentacleQuestion) => {
@@ -177,23 +177,12 @@ export const hiderifyTentacles = async (question: TentacleQuestion) => {
 };
 
 export const tentaclesPlanningPolygon = async (question: TentacleQuestion) => {
-  const points = placesWithinRadius(question);
-
-  const voronoi = geoSpatialVoronoiSafe(points, tentacleVoronoiBbox(points, question));
-  const circle = await arcBuffer(
-    turf.featureCollection([turf.point([question.lng, question.lat])]),
-    question.radius,
-    question.unit,
-  );
-
-  const interiorVoronoi = voronoi.features
-    .map((feature) => turf.intersect(turf.featureCollection([feature, circle])))
-    .filter((feature) => feature !== null);
+  const cells = await cellsInCircle(question, placesWithinRadius(question));
 
   return turf.combine(
     turf.featureCollection(
-      interiorVoronoi
-        .map((x: any) => turf.polygonToLine(x))
+      cells
+        .map((cell) => turf.polygonToLine(cell))
         .flatMap((line) => (line.type === "FeatureCollection" ? line.features : [line])),
     ),
   );

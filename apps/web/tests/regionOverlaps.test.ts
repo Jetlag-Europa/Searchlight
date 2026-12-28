@@ -97,6 +97,12 @@ describe("findRegionOverlaps", () => {
       box(0.5, 0.50014, "inner", 50.5, 50.50009),
       false,
     ],
+    [
+      "a region that Clipper rounds",
+      box(0, 2, "outer"),
+      box(0.5, 1.000000004, "inner", 50, 50.1),
+      false,
+    ],
     ["identical rectangles", box(0, 1, "a"), box(0, 1, "b"), true],
     [
       "identical concave polygons",
