@@ -114,6 +114,8 @@ function compiles(definition: GameDefinition): boolean {
   }
 }
 
+export const KEEP_REVISION_AFTER_MS = 2_000;
+
 // Sessions load pinned revisions, which never change, so they can be cached.
 const revisionDefinitionCache = new Map<string, GameDefinition>();
 const pendingDefinitions = new Map<string, Promise<GameDefinition>>();
@@ -130,6 +132,12 @@ function rememberDefinition(
   cache.delete(key);
   cache.set(key, definition);
   if (cache.size > limit) cache.delete(cache.keys().next().value!);
+}
+
+const definitionRevisions = new WeakMap<GameDefinition, string>();
+
+export function revisionOf(definition: GameDefinition | null | undefined): string | undefined {
+  return definition ? definitionRevisions.get(definition) : undefined;
 }
 
 export function getRevisionCacheKey(
@@ -195,10 +203,16 @@ export function loadGameDefinition(
       if (stored && compiles(stored)) return stored;
       if (stored) await dropStoredRevision(gameId, revisionId);
       const { definition, json } = await fetchGameRevisionJSON(gameId, revisionId, sessionId);
-      void storeRevision(gameId, revisionId, json, owner);
+      const keep = () => void storeRevision(gameId, revisionId, json, owner);
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(keep, { timeout: KEEP_REVISION_AFTER_MS });
+      } else {
+        setTimeout(keep, KEEP_REVISION_AFTER_MS);
+      }
       return definition;
     })
     .then((definition) => {
+      definitionRevisions.set(definition, JSON.stringify([gameId, revisionId]));
       // A cache clear also invalidates requests that started before it.
       if (pendingDefinitions.get(key) === request) {
         cacheRevisionDefinition(gameId, revisionId, definition, sessionId);

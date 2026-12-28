@@ -1,65 +1,43 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { FastifyInstance } from "fastify";
-import Fastify from "fastify";
-import fastifyCookie from "@fastify/cookie";
 import type { UsageResponse } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
 import { env } from "../lib/env.js";
+import { buildApp, cleanup, signIn } from "../test/helpers.js";
 import { usageRoutes } from "./usage.js";
 
 const ADMIN_ID = "test-usage-admin";
 const USER_ID = "test-usage-user";
 const USERS = [ADMIN_ID, USER_ID];
-const DAY = 86_400_000;
 // The test's own day, so the counts already in the database stay.
 const OLD_DAY = new Date("2000-01-01");
 
-async function cleanup() {
-  await prisma.usageCount.deleteMany({ where: { day: OLD_DAY } });
-  await prisma.authSession.deleteMany({ where: { userId: { in: USERS } } });
-  await prisma.user.deleteMany({ where: { discordId: { in: USERS } } });
-}
-
 describe("/usage", () => {
   let app: FastifyInstance;
-  const cookies: Record<string, string> = {};
+  let as: (userId: string) => { cookie: string };
   const previousAdmins = env.ADMIN_DISCORD_IDS;
+  const clean = async () => {
+    await prisma.usageCount.deleteMany({ where: { day: OLD_DAY } });
+    await cleanup({ users: USERS });
+  };
 
   beforeAll(async () => {
-    await cleanup();
+    await clean();
     env.ADMIN_DISCORD_IDS = ADMIN_ID;
-    app = Fastify({ logger: false });
-    await app.register(fastifyCookie, { secret: process.env["SESSION_COOKIE_SECRET"]! });
-    await app.register(usageRoutes, { prefix: "/usage" });
-    await app.ready();
-
-    for (const discordId of USERS) {
-      await prisma.user.create({
-        data: {
-          discordId,
-          username: discordId,
-          displayName: discordId,
-          avatarUrl: "https://example.com/a.png",
-          discordAccessToken: "tok",
-          discordRefreshToken: "ref",
-          discordTokenExpiresAt: new Date(Date.now() + DAY),
-          sessions: { create: { id: `${discordId}-auth`, expiresAt: new Date(Date.now() + DAY) } },
-        },
-      });
-      cookies[discordId] = `session=${app.signCookie(`${discordId}-auth`)}`;
-    }
+    app = await buildApp({ "/usage": usageRoutes });
+    as = await signIn(app, USERS);
   });
 
   afterAll(async () => {
     env.ADMIN_DISCORD_IDS = previousAdmins;
-    await app.close();
-    await cleanup();
+    await app?.close();
+    await clean();
   });
 
   const count = (event: string) =>
     app.inject({ method: "POST", url: "/usage", payload: { event } });
   const read = async () => {
-    const res = await app.inject({ url: "/usage", headers: { cookie: cookies[ADMIN_ID] } });
+    const res = await app.inject({ url: "/usage", headers: as(ADMIN_ID) });
     expect(res.statusCode).toBe(200);
     const { counts } = res.json() as UsageResponse;
     return counts.find((c) => c.event === "creator:opened") ?? { last7d: 0, last30d: 0, total: 0 };
@@ -85,8 +63,7 @@ describe("/usage", () => {
   });
 
   test("only global admins read the counts", async () => {
-    const res = await app.inject({ url: "/usage", headers: { cookie: cookies[USER_ID] } });
-    expect(res.statusCode).toBe(403);
+    expect((await app.inject({ url: "/usage", headers: as(USER_ID) })).statusCode).toBe(403);
     expect((await app.inject({ url: "/usage" })).statusCode).toBe(401);
   });
 });

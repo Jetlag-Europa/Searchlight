@@ -1,3 +1,7 @@
+import { useStore } from "@nanostores/react";
+import { memo } from "react";
+
+import { triggerLocalRefresh } from "@/lib/context";
 import type { Question } from "@/maps/schema";
 
 import { MatchingQuestionComponent } from "./cards/matching";
@@ -7,8 +11,20 @@ import { TentacleQuestionComponent } from "./cards/tentacles";
 import { ThermometerQuestionComponent } from "./cards/thermometer";
 import { ZoneSizeComponent } from "./cards/zoneSize";
 
+interface CardProps {
+  question: Question;
+  sub?: string;
+}
+
 /** A question's card, for its type: in the sidebar, and a marker's dialog. */
-export const CardForQuestion = ({ question, sub }: { question: Question; sub?: string }) => {
+export const CardForQuestion = (props: CardProps) => {
+  // Hider mode and Auto save off answer in place: show it.
+  useStore(triggerLocalRefresh);
+  // Questions are edited in place, so whether one changed is told by value.
+  return <Card {...props} content={JSON.stringify(props.question)} />;
+};
+
+const Card = memo(({ question, sub }: CardProps & { content: string }) => {
   const questionKey = question.key;
   switch (question.id) {
     case "radius":
@@ -30,4 +46,5 @@ export const CardForQuestion = ({ question, sub }: { question: Question; sub?: s
     default:
       return null;
   }
-};
+});
+Card.displayName = "Card";

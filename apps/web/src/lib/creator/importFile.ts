@@ -7,8 +7,10 @@ import {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { extractKmlFromKmz, isZipBytes } from "@/lib/creator/kmz";
 import { countGeometryVertices, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import type { CreatorPointItem } from "@/lib/creator/overpass";
+import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 
 export type GeometryFamily = "points" | "lines" | "polygons";
 
@@ -719,6 +721,29 @@ export function parseImportedFileText(fileName: string, text: string): ParsedImp
 }
 
 /**
+ * Reads and parses an uploaded `.kmz`, `.kml`, `.csv`, `.tsv`, `.geojson`, or
+ * `.json` file. Handles `.kmz` ZIP decompression before delegating to KML.
+ */
+export async function parseImportedFile(file: File): Promise<ParsedImportFile> {
+  const lower = file.name.toLowerCase();
+  const isKmzName = lower.endsWith(".kmz");
+  if (isKmzName || file.type === "application/vnd.google-earth.kmz") {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const kml = isZipBytes(bytes)
+        ? await extractKmlFromKmz(bytes)
+        : new TextDecoder("utf-8").decode(bytes);
+      return parseKmlText(kml);
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : "Could not read KMZ";
+      return { ok: false, error: message };
+    }
+  }
+  const text = await file.text();
+  return parseImportedFileText(file.name, text);
+}
+
+/**
  * Merges line or polygon features sharing the same name into a single
  * MultiLineString / MultiPolygon feature each (matching game-tools.mjs).
  */
@@ -816,18 +841,8 @@ function unionValidatedPlayAreaPolygons(
 
   if (valid.length >= 2) {
     try {
-      const fc = turf.featureCollection(
-        valid.map((g) => ({
-          type: "Feature" as const,
-          geometry: g,
-          properties: {},
-        })),
-      );
-      const merged = turf.union(fc);
-      if (
-        merged &&
-        (merged.geometry.type === "Polygon" || merged.geometry.type === "MultiPolygon")
-      ) {
+      const merged = polygonUnion(valid);
+      if (merged) {
         const truncated = turf.truncate(merged, { precision: 6 });
         return {
           type: "FeatureCollection",
@@ -1038,7 +1053,7 @@ export function importedFeaturesToStations(
     const radius = radiusMetersOf(f) ?? circleRadii.get(f.name);
     const tier = f.tier ?? (radius ? `${radius} m` : undefined);
     if (!f.tier && tier) radiusTierCounts.set(tier, (radiusTierCounts.get(tier) ?? 0) + 1);
-    if (tier && radius && !Object.prototype.hasOwnProperty.call(tierRadiiMeters, tier)) {
+    if (tier && radius && !Object.hasOwn(tierRadiiMeters, tier)) {
       tierRadiiMeters[tier] = radius;
     }
     stations.push({

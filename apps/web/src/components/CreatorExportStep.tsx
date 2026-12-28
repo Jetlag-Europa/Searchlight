@@ -19,8 +19,8 @@ interface Props {
     definition: GameDefinition | null;
     compiled: CompiledGame | null;
     validationErrors: string[];
-    jsonSize: number;
   };
+  jsonSize: number;
   activeStationCount: number;
   extraHidingZones: readonly HidingZoneFeature[];
   activeLayerCount: number;
@@ -41,6 +41,7 @@ interface Props {
   handleTestLocally: () => Promise<void>;
   handleDownloadJson: () => void;
   handleDownloadKml: () => void;
+  handleDownloadKmz: () => Promise<void>;
   handleDownloadSingleKmlFolder: (folderName: string) => void;
   handleImportToSearchlight: () => Promise<void>;
   maxKmlLayers: number;
@@ -62,6 +63,7 @@ interface Props {
 
 export function CreatorExportStep({
   assembled,
+  jsonSize,
   activeStationCount,
   extraHidingZones,
   activeLayerCount,
@@ -82,6 +84,7 @@ export function CreatorExportStep({
   handleTestLocally,
   handleDownloadJson,
   handleDownloadKml,
+  handleDownloadKmz,
   handleDownloadSingleKmlFolder,
   handleImportToSearchlight,
   maxKmlLayers,
@@ -141,9 +144,7 @@ export function CreatorExportStep({
           <>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-sm font-semibold">{def.name}</span>
-              <span className="font-mono text-muted-foreground">
-                {formatFileSize(assembled.jsonSize)}
-              </span>
+              <span className="font-mono text-muted-foreground">{formatFileSize(jsonSize)}</span>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
               <span>{activeStationCount + extraHidingZones.length} hiding zones</span>
@@ -329,7 +330,7 @@ export function CreatorExportStep({
               {launchingAction === "local" ? "Opening Local Play…" : "Test locally in Searchlight"}
             </Button>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -343,10 +344,21 @@ export function CreatorExportStep({
                 type="button"
                 variant="outline"
                 disabled={assemblyPending}
-                onClick={handleDownloadKml}
+                onClick={() => void handleDownloadKmz()}
+                title="Compressed KML for Google My Maps (typically 75–85% smaller than .kml)"
               >
                 <Download className="mr-1.5 h-4 w-4" />
-                .kml (My Maps)
+                .kmz
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={assemblyPending}
+                onClick={handleDownloadKml}
+                title="Uncompressed KML for Google My Maps"
+              >
+                <Download className="mr-1.5 h-4 w-4" />
+                .kml
               </Button>
             </div>
 

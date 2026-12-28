@@ -7,25 +7,20 @@
 // queued. From the 2026-11-03 release audit (SYNC-01, SYNC-03).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import {
+  FakeEventSource,
+  memoryStorage,
+  quietConsole,
+  stubPage,
+  tick,
+} from "./helpers/browserFakes";
+import { q, snapshot } from "./helpers/sessionFixtures";
+
 // Each tab imports its modules again, under a document with no DOM.
 vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), dismiss: vi.fn() } }));
 
 const SID = "s1";
 const store = new Map<string, string>();
-const storage = {
-  getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => {
-    store.set(k, String(v));
-  },
-  removeItem: (k: string) => {
-    store.delete(k);
-  },
-  clear: () => store.clear(),
-  get length() {
-    return store.size;
-  },
-  key: (i: number) => [...store.keys()][i] ?? null,
-};
 
 // Web Locks as the tabs of one browser share them: a request that steals
 // takes the lock from its holder, whose request then rejects (with
@@ -37,11 +32,7 @@ class FakeLocks {
   deliver() {
     for (const notify of this.undelivered.splice(0)) notify();
   }
-  request(
-    name: string,
-    options: { steal?: boolean },
-    callback: () => Promise<unknown> | undefined,
-  ): Promise<unknown> {
+  request(name: string, options: { steal?: boolean }, callback: () => unknown) {
     return new Promise((resolve, reject) => {
       const holder = this.held.get(name);
       if (holder && !options.steal) throw new Error("only steal is faked");
@@ -57,122 +48,72 @@ class FakeLocks {
   }
 }
 
-let creatingTab = "?";
-class MockEventSource {
-  static CLOSED = 2;
-  static all: MockEventSource[] = [];
-  tab = creatingTab;
-  onopen: any;
-  onmessage: any;
-  onerror: any;
-  readyState = 1;
-  paused = false;
-  held: string[] = [];
-  constructor(public url: string) {
-    MockEventSource.all.push(this);
-  }
-  close() {
-    this.readyState = 2;
-  }
-  push(data: string) {
-    if (this.readyState === 2) return;
-    if (this.paused) {
-      this.held.push(data);
-      return;
-    }
-    this.onmessage?.({ data });
-  }
-}
-const tick = async () => {
-  for (let n = 0; n < 100; n++) await Promise.resolve();
+const json = (value: unknown, status = 200) => Response.json(value, { status });
+// What the fake server holds and has sent.
+type Ev = { type: string; sequence: number; clientUuid: string; [field: string]: unknown };
+type Put = { replacementId: string; baseSequence: number; questions: unknown[] };
+let server: {
+  seq: number;
+  questions: unknown[];
+  events: Ev[];
+  online: boolean;
+  mode: string;
+  outbox: Array<[FakeEventSource, string]>;
 };
-const q = (key: number) => ({ id: "radius", key, data: { radius: key, lat: 0, lng: 0 } });
-const json = (value: unknown, status = 200) =>
-  new Response(JSON.stringify(value), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-
-type Mode = "sse-first" | "ack-first";
-const server = {
-  seq: 0,
-  questions: [] as any[],
-  events: [] as any[],
-  online: true,
-  mode: "sse-first" as Mode,
-  outbox: [] as Array<[MockEventSource, string]>,
-  puts: [] as any[],
-};
-function broadcast(ev: any) {
+function broadcast(ev: Ev) {
   server.events.push(ev);
-  const data = JSON.stringify(ev);
   // Streams in connection order, like the API's set of connections.
-  for (const es of MockEventSource.all) if (es.readyState !== 2) server.outbox.push([es, data]);
+  for (const es of FakeEventSource.all)
+    if (es.readyState !== 2) server.outbox.push([es, JSON.stringify(ev)]);
 }
 function deliver() {
   for (const [es, data] of server.outbox.splice(0)) es.push(data);
 }
-
+function putQuestions(body: Put) {
+  const dup = server.events.find((e) => e.clientUuid === `questions-replace-${body.replacementId}`);
+  if (dup) return json({ sequence: dup.sequence, duplicate: true });
+  if (
+    body.baseSequence > server.seq ||
+    server.events.some((e) => e.type === "questions.replace" && e.sequence > body.baseSequence)
+  )
+    return json({ error: "Conflict", message: "changed", code: "QUESTIONS_CHANGED" }, 409);
+  server.questions = body.questions;
+  server.seq++;
+  broadcast({
+    id: `e${server.seq}`,
+    sessionId: SID,
+    userId: "me",
+    sequence: server.seq,
+    type: "questions.replace",
+    payloadJson: { replacementId: body.replacementId, questions: body.questions },
+    clientUuid: `questions-replace-${body.replacementId}`,
+    clientCreatedAt: new Date().toISOString(),
+    serverReceivedAt: new Date().toISOString(),
+  });
+  if (server.mode === "sse-first") deliver();
+  return json({ sequence: server.seq });
+}
 async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
   if (!server.online) throw new TypeError("Failed to fetch");
   const u = new URL(url);
-  const method = init?.method ?? "GET";
-  const p = u.pathname;
-  if (p === `/sessions/${SID}/questions` && method === "PUT") {
-    const body = JSON.parse(init!.body as string);
-    server.puts.push({
-      baseSequence: body.baseSequence,
-      keys: body.questions.map((x: any) => x.payloadJson.key),
-    });
-    const dup = server.events.find(
-      (e) => e.clientUuid === `questions-replace-${body.replacementId}`,
-    );
-    if (dup) return json({ sequence: dup.sequence, duplicate: true });
-    if (
-      body.baseSequence > server.seq ||
-      server.events.some((e) => e.type === "questions.replace" && e.sequence > body.baseSequence)
-    ) {
-      return json({ error: "Conflict", message: "changed", code: "QUESTIONS_CHANGED" }, 409);
+  const route = `${init?.method ?? "GET"} ${u.pathname.replace(`/sessions/${SID}`, "")}`;
+  switch (route) {
+    case "PUT /questions":
+      return putQuestions(JSON.parse(init!.body as string));
+    case "GET /questions":
+      return json({ questions: server.questions, sequence: server.seq });
+    case "GET /strokes":
+      return json({ strokes: [] });
+    case "GET /events": {
+      const after = Number(u.searchParams.get("after") ?? 0);
+      return json({ events: server.events.filter((e) => e.sequence > after), nextAfter: null });
     }
-    server.questions = body.questions;
-    server.seq++;
-    broadcast({
-      id: `e${server.seq}`,
-      sessionId: SID,
-      userId: "me",
-      sequence: server.seq,
-      type: "questions.replace",
-      payloadJson: { replacementId: body.replacementId, questions: body.questions },
-      clientUuid: `questions-replace-${body.replacementId}`,
-      clientCreatedAt: new Date().toISOString(),
-      serverReceivedAt: new Date().toISOString(),
-    });
-    if (server.mode === "sse-first") deliver();
-    return json({ sequence: server.seq });
+    case "GET /events/cursor":
+      return json({ sequence: server.seq });
+    case "GET ":
+      return json({ id: SID, name: "Session", gameId: "g", gameRevisionId: "r", role: "member" });
   }
-  if (p === `/sessions/${SID}/questions`)
-    return json({ questions: server.questions, sequence: server.seq });
-  if (p === `/sessions/${SID}/strokes`) return json({ strokes: [] });
-  if (p === `/sessions/${SID}/events`) {
-    const after = Number(u.searchParams.get("after") ?? 0);
-    return json({
-      events: server.events.filter((e) => e.sequence > after),
-      nextAfter: null,
-    });
-  }
-  if (p === `/sessions/${SID}/events/cursor`) return json({ sequence: server.seq });
-  if (p === `/sessions/${SID}`)
-    return json({
-      id: SID,
-      gameId: "g",
-      gameRevisionId: "r",
-      name: "Session",
-      role: "member",
-      hiderLat: null,
-      hiderLng: null,
-      planningModeEnabled: false,
-    });
-  return json({ error: `not handled ${method} ${p}` }, 500);
+  return json({ error: `not handled ${route}` }, 500);
 }
 
 const tabs: any[] = [];
@@ -182,67 +123,76 @@ const tabs: any[] = [];
 // offline, it shows the kept copy right away, and doesn't stream.
 async function openTab(name: string, { offlineStart = false } = {}) {
   vi.resetModules();
-  const active = await import("@/lib/activeSession");
-  const queue = await import("@/lib/eventQueue");
-  const state = await import("@/lib/sessionState");
-  const sync = await import("@/lib/syncManager");
-  const sse = await import("@/lib/sseManager");
-  const ctx = await import("@/lib/context");
-  const tabLock = await import("@/lib/tabLock");
+  const [active, queue, state, sync, sse, ctx, tabLock] = await Promise.all([
+    import("@/lib/activeSession"),
+    import("@/lib/eventQueue"),
+    import("@/lib/sessionState"),
+    import("@/lib/syncManager"),
+    import("@/lib/sseManager"),
+    import("@/lib/context"),
+    import("@/lib/tabLock"),
+  ]);
   active.verifiedUserId.set("me");
   active.activeSessionId.set(SID);
   const t: any = {
-    name,
-    active,
-    queue,
-    state,
-    sync,
-    sse,
-    ctx,
-    takenOver: false,
-    board: () => (ctx.questions.get() as any[]).map((x) => x.key),
+    ...{ name, active, queue, state, sync, sse, ctx, takenOver: false },
+    board: () => ctx.questions.get().map((x) => x.key),
     // Shows that another tab edits the session, and saves nothing.
     readOnly: () => active.editingInOtherTab.get() && active.isSessionReadOnly(SID),
   };
-  tabLock.editSessionHere(SID, () => {
-    t.takenOver = true;
-  });
-  if (offlineStart) {
-    ctx.questions.set(queue.applyUnsyncedEvents(SID, queue.getCachedSession(SID)!).questions);
+  tabs.push(t);
+  tabLock.editSessionHere(SID, () => (t.takenOver = true));
+  const paintKept = () => {
     queue.boardPaintedFromSnapshot(SID);
-    tabs.push(t);
+    return queue.applyUnsyncedEvents(SID, queue.getCachedSession(SID)!).questions;
+  };
+  if (offlineStart) {
+    ctx.questions.set(paintKept());
     return t;
   }
   sync.startSyncManager();
   await sync.flushPendingEvents(SID).catch(() => {});
-  let board: any[];
   try {
-    const loaded = await state.loadSessionContent(SID, "me");
-    board = queue.applyUnsyncedEvents(SID, loaded).questions;
+    ctx.questions.set(
+      queue.applyUnsyncedEvents(SID, await state.loadSessionContent(SID, "me")).questions,
+    );
   } catch {
-    board = queue.applyUnsyncedEvents(SID, queue.getCachedSession(SID)!).questions;
-    queue.boardPaintedFromSnapshot(SID);
+    ctx.questions.set(paintKept());
   }
-  ctx.questions.set(board);
-  creatingTab = name;
+  FakeEventSource.tab = name;
   sse.startSSE(SID);
-  t.es = MockEventSource.all[MockEventSource.all.length - 1];
-  t.es.onopen();
-  await tick();
-  tabs.push(t);
+  t.es = FakeEventSource.last;
+  t.es.open();
+  await tick(100);
   return t;
 }
-// The player changes the questions on this tab's board.
-async function edit(t: any, list: any[]) {
+// The player adds a question on this tab's board.
+async function add(t: any, key: number) {
+  const list = [...t.ctx.questions.get(), q(key, { radius: key, lat: 0, lng: 0 })];
   t.ctx.questions.set(list);
   await t.state.saveQuestionsToServer(SID, list).catch(() => {});
-  await tick();
+  await tick(100);
+}
+// The player adds a question, its save still waiting in the debounce.
+function debounced(t: any, key: number) {
+  t.ctx.questions.set([...t.ctx.questions.get(), q(key, { radius: key, lat: 0, lng: 0 })]);
+  t.state.saveQuestionsDebounced(SID, t.ctx.questions.get());
+}
+async function settle() {
+  await vi.advanceTimersByTimeAsync(60_000);
+  deliver();
+  await tick(100);
 }
 const serverKeys = () => server.questions.map((x: any) => x.payloadJson.key);
 const queuedKeys = (t: any) =>
   t.queue
     .getPendingEvents(SID)
     .map((e: any) => e.payloadJson.questions.map((x: any) => x.payloadJson.key));
+async function online() {
+  server.online = true;
+  window.dispatchEvent(new Event("online"));
+  await settle();
+}
 
 // Both edits on the server, or the tab that made one shows it can't save
 // and queued none of it.
@@ -252,46 +202,25 @@ function expectNothingLost(a: any, b: any) {
   const lost = keys.includes(1) ? b : a;
   expect(lost.readOnly(), `${lost.name} saved nothing but isn't read-only`).toBe(true);
   expect(lost.takenOver).toBe(true);
-  const mine = lost.name === "A" ? 1 : 2;
-  expect(queuedKeys(lost).flat()).not.toContain(mine);
+  expect(queuedKeys(lost).flat()).not.toContain(lost.name === "A" ? 1 : 2);
 }
 
 beforeEach(() => {
   store.clear();
-  Object.assign(server, {
-    seq: 0,
-    questions: [],
-    events: [],
-    online: true,
-    mode: "sse-first",
-    outbox: [],
-    puts: [],
-  });
-  MockEventSource.all = [];
+  server = { seq: 0, questions: [], events: [], online: true, mode: "sse-first", outbox: [] };
+  FakeEventSource.all = [];
   vi.useFakeTimers();
-  vi.stubGlobal("localStorage", storage);
-  vi.stubGlobal("sessionStorage", { ...storage, getItem: () => null, setItem() {} });
-  vi.stubGlobal(
-    "window",
-    Object.assign(new EventTarget(), { location: { href: "http://localhost/" } }),
-  );
-  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
-  vi.stubGlobal("navigator", { onLine: true, locks: new FakeLocks() });
-  vi.stubGlobal("EventSource", MockEventSource);
+  vi.stubGlobal("localStorage", memoryStorage(store));
+  vi.stubGlobal("sessionStorage", { ...memoryStorage(), getItem: () => null, setItem() {} });
+  stubPage({ locks: new FakeLocks() });
+  vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
-  for (const m of ["info", "warn", "error", "log", "debug"] as const)
-    vi.spyOn(console, m).mockImplementation(() => {});
+  quietConsole();
   store.set(
     `taibled-cache-${SID}`,
-    JSON.stringify({
-      sessionId: SID,
-      userId: "me",
-      strokes: [],
-      questions: [],
-      serverQuestions: { sequence: 0, questions: [] },
-      lastSyncedAt: 0,
-      lastSequence: 0,
-    }),
+    JSON.stringify(
+      snapshot(SID, { userId: "me", serverQuestions: { sequence: 0, questions: [] } }),
+    ),
   );
 });
 afterEach(() => {
@@ -307,177 +236,141 @@ afterEach(() => {
 
 // The audit's scenarios, unchanged: both tabs open, then A adds Q1 and B adds
 // Q2 on what its board shows.
-for (const mode of ["sse-first", "ack-first"] as Mode[]) {
-  for (const firstOpened of ["A", "B"]) {
-    test(`online, ${mode}, ${firstOpened} opened first: A adds Q1, then B adds Q2`, async () => {
-      server.mode = mode;
-      const first = await openTab(firstOpened);
-      const second = await openTab(firstOpened === "A" ? "B" : "A");
-      const a = first.name === "A" ? first : second;
-      const b = first.name === "B" ? first : second;
-      await edit(a, [...a.ctx.questions.get(), q(1)]);
-      if (mode === "ack-first") {
-        deliver();
-        await tick();
-      }
-      await edit(b, [...b.ctx.questions.get(), q(2)]);
-      if (mode === "ack-first") {
-        deliver();
-        await tick();
-      }
-      await vi.advanceTimersByTimeAsync(60_000);
+test.each(
+  ["sse-first", "ack-first"].flatMap((mode) => [
+    [mode, "A"],
+    [mode, "B"],
+  ]),
+)("online, %s, %s opened first: A adds Q1, then B adds Q2", async (mode, firstOpened) => {
+  server.mode = mode;
+  const first = await openTab(firstOpened);
+  const second = await openTab(firstOpened === "A" ? "B" : "A");
+  const [a, b] = first.name === "A" ? [first, second] : [second, first];
+  for (const [t, key] of [
+    [a, 1],
+    [b, 2],
+  ]) {
+    await add(t, key);
+    if (mode === "ack-first") {
       deliver();
-      await tick();
-      expectNothingLost(a, b);
-      // Only the tab opened last edits.
-      expect(first.readOnly()).toBe(true);
-      expect(second.readOnly()).toBe(false);
-    });
+      await tick(100);
+    }
   }
-}
+  await settle();
+  expectNothingLost(a, b);
+  // Only the tab opened last edits.
+  expect([first.readOnly(), second.readOnly()]).toEqual([true, false]);
+});
 
 test("offline, both tabs open: A adds Q1, B adds Q2, then they reconnect", async () => {
-  const a = await openTab("A");
-  const b = await openTab("B");
+  const [a, b] = [await openTab("A"), await openTab("B")];
   server.online = false;
-  await edit(a, [...a.ctx.questions.get(), q(1)]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
-  server.online = true;
-  window.dispatchEvent(new Event("online"));
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
+  await add(a, 1);
+  await add(b, 2);
+  await online();
   expectNothingLost(a, b);
 });
 
 test("B's stream paused (backgrounded): A adds Q1, B edits before its stream delivers", async () => {
-  const a = await openTab("A");
-  const b = await openTab("B");
+  const [a, b] = [await openTab("A"), await openTab("B")];
   b.es.paused = true;
-  await edit(a, [...a.ctx.questions.get(), q(1)]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
+  await add(a, 1);
+  await add(b, 2);
   b.es.paused = false;
   for (const d of b.es.held.splice(0)) b.es.push(d);
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
+  await settle();
   expectNothingLost(a, b);
 });
 
 test("B's stream dropped (backgrounded): A adds Q1, B reconnects, replays, then edits", async () => {
-  const a = await openTab("A");
-  const b = await openTab("B");
+  const [a, b] = [await openTab("A"), await openTab("B")];
   b.es.readyState = 2;
-  await edit(a, [...a.ctx.questions.get(), q(1)]);
-  creatingTab = "B";
-  b.es.onerror?.({});
+  await add(a, 1);
+  FakeEventSource.tab = "B";
+  b.es.fail();
   await vi.advanceTimersByTimeAsync(31_000);
-  await tick();
-  const reopened = MockEventSource.all.filter((es) => es.tab === "B").at(-1)!;
-  reopened.onopen?.();
-  await tick();
+  await tick(100);
+  FakeEventSource.all.findLast((es) => es.tab === "B")!.open();
+  await tick(100);
   await vi.advanceTimersByTimeAsync(1000);
-  await tick();
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
+  await tick(100);
+  await add(b, 2);
+  await settle();
   expectNothingLost(a, b);
 });
 
 // What players do: edit in one tab, then open the session in another.
 
-test("A adds Q1, then B opens the session and adds Q2", async () => {
-  const a = await openTab("A");
-  await edit(a, [...a.ctx.questions.get(), q(1)]);
-  const b = await openTab("B");
-  expect(b.board()).toEqual([1]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
-  expect(serverKeys()).toEqual([1, 2]);
-  expect(a.readOnly()).toBe(true);
-});
+test.each([false, true])(
+  "A adds Q1 (offline: %s), then B opens the session, from the kept copy offline, and adds Q2",
+  async (offline) => {
+    const a = await openTab("A");
+    server.online = !offline;
+    await add(a, 1);
+    const b = await openTab("B");
+    expect(b.board()).toEqual([1]);
+    await add(b, 2);
+    if (offline) {
+      expect(queuedKeys(b)).toEqual([[1, 2]]);
+      await online();
+    } else await settle();
+    expect(serverKeys()).toEqual([1, 2]);
+    expect(a.readOnly()).toBe(true);
+  },
+);
 
 test("A's edit still in its debounce when B opens is queued, and B's board has it", async () => {
   const a = await openTab("A");
-  a.ctx.questions.set([q(1)]);
-  a.state.saveQuestionsDebounced(SID, [q(1)]);
+  debounced(a, 1);
   const b = await openTab("B");
   await vi.advanceTimersByTimeAsync(1000);
   deliver();
-  await tick();
+  await tick(100);
   // A sent it on being taken over; B shows it once it lands.
   expect(serverKeys()).toEqual([1]);
   expect(b.board()).toEqual([1]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
-  expect(serverKeys()).toEqual([1, 2]);
-});
-
-test("offline: A queues Q1, then B opens the session from the kept copy and adds Q2", async () => {
-  const a = await openTab("A");
-  server.online = false;
-  await edit(a, [...a.ctx.questions.get(), q(1)]);
-  const b = await openTab("B");
-  expect(b.board()).toEqual([1]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
-  expect(queuedKeys(b)).toEqual([[1, 2]]);
-  server.online = true;
-  window.dispatchEvent(new Event("online"));
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
+  await add(b, 2);
+  await settle();
   expect(serverKeys()).toEqual([1, 2]);
 });
 
 test("offline: A's edit still in its debounce is queued as A's window loses focus, before B opens", async () => {
-  const locks = navigator.locks as unknown as FakeLocks;
   const a = await openTab("A");
   const stopFlushing = a.state.flushSavesOnPageExit();
   server.online = false;
-  locks.deferred = true;
-  a.ctx.questions.set([q(1)]);
-  a.state.saveQuestionsDebounced(SID, [q(1)]);
+  (navigator.locks as unknown as FakeLocks).deferred = true;
+  debounced(a, 1);
   // The player goes to another window and opens the session there; A
   // hears of it only after B shows its board.
   window.dispatchEvent(new Event("blur"));
   const b = await openTab("B", { offlineStart: true });
-  locks.deliver();
-  await tick();
+  (navigator.locks as unknown as FakeLocks).deliver();
+  await tick(100);
   expect(a.readOnly()).toBe(true);
   expect(b.board()).toEqual([1]);
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
+  await add(b, 2);
   expect(queuedKeys(b)).toEqual([[1, 2]]);
   stopFlushing();
 });
 
 test("Use here: a read-only tab opened again takes the session back", async () => {
-  const a = await openTab("A");
-  const b = await openTab("B");
-  await edit(b, [...b.ctx.questions.get(), q(2)]);
+  const [a, b] = [await openTab("A"), await openTab("B")];
+  await add(b, 2);
   expect(a.readOnly()).toBe(true);
   // Use here reloads the page: a new module graph for A.
   a.sse.stopSSE();
   const again = await openTab("A");
   expect(again.board()).toEqual([2]);
   expect(b.readOnly()).toBe(true);
-  await edit(again, [...again.ctx.questions.get(), q(1)]);
-  await edit(b, [...b.ctx.questions.get(), q(3)]);
-  await vi.advanceTimersByTimeAsync(60_000);
-  deliver();
-  await tick();
+  await add(again, 1);
+  await add(b, 3);
+  await settle();
   expect(serverKeys()).toEqual([2, 1]);
   expect(queuedKeys(b)).toEqual([]);
 });
 
 test("without Web Locks (Safari before 15.4) both tabs stay editable, as before", async () => {
   vi.stubGlobal("navigator", { onLine: true });
-  const a = await openTab("A");
-  const b = await openTab("B");
-  expect(a.readOnly()).toBe(false);
-  expect(b.readOnly()).toBe(false);
+  const [a, b] = [await openTab("A"), await openTab("B")];
+  expect([a.readOnly(), b.readOnly()]).toEqual([false, false]);
 });

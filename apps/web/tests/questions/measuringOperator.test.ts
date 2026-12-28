@@ -1,183 +1,109 @@
-import * as turf from "@turf/turf";
 import type { Evaluator } from "@searchlight/shared";
-import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
+import * as turf from "@turf/turf";
+import type { FeatureCollection } from "geojson";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
 import type * as GeoUtils from "@/maps/geo-utils";
 
 const mockArcBufferToPoint = vi.fn();
-
-vi.mock("@/maps/geo-utils", async (importActual) => {
-  const actual = await importActual<typeof GeoUtils>();
-  return {
-    ...actual,
-    arcBufferToPoint: (...args: unknown[]) => mockArcBufferToPoint(...args),
-  };
-});
+vi.mock("@/maps/geo-utils", async (importActual) => ({
+  ...(await importActual<typeof GeoUtils>()),
+  arcBufferToPoint: (...args: unknown[]) => mockArcBufferToPoint(...args),
+}));
 
 import {
   determineMeasuringGeometry,
   evaluateMeasuringOperator,
 } from "@/maps/questions/operators/measuring";
 
-describe("evaluateMeasuringOperator regression tests", () => {
+describe("evaluateMeasuringOperator", () => {
   const mapGeoData = turf.featureCollection([turf.bboxPolygon([0, 0, 10, 10])]);
-  const bufferPolygon = turf.bboxPolygon([2, 2, 6, 6]);
-  const insidePoint = turf.point([4, 4]);
-  const outsidePoint = turf.point([8, 8]);
-
+  const buffer = turf.bboxPolygon([2, 2, 6, 6]);
   const evaluator: Evaluator = {
     operator: "nearest-feature-distance",
-    source: {
-      kind: "dataset",
-      datasetId: "pois",
-    },
+    source: { kind: "dataset", datasetId: "pois" },
   };
-
+  const probes = [turf.point([4, 4]), turf.point([8, 8])];
+  const sides = (result: unknown) =>
+    probes.map((pt) => turf.booleanPointInPolygon(pt, result as never));
   let datasets: { pois: { kind: string; features: FeatureCollection } };
+  let params: Omit<Parameters<typeof evaluateMeasuringOperator>[0], "mapGeoData">;
+  const answer = (hiderCloser?: boolean, map = mapGeoData) =>
+    evaluateMeasuringOperator({
+      ...params,
+      data: { lat: 4, lng: 4, hiderCloser },
+      mapGeoData: map,
+    });
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    mockArcBufferToPoint.mockReset();
     datasets = { pois: { kind: "inline", features: turf.featureCollection([turf.point([4, 4])]) } };
+    params = { evaluator, datasets, data: { lat: 4, lng: 4 } };
   });
 
-  it("awaits async buffer and retains closer points when hiderCloser is true", async () => {
-    mockArcBufferToPoint.mockImplementation(async () => {
-      await Promise.resolve();
-      return bufferPolygon;
-    });
+  it.each([true, false])(
+    "awaits the buffer and keeps the closer side if hiderCloser=%s",
+    async (closer) => {
+      mockArcBufferToPoint.mockImplementation(async () => {
+        await Promise.resolve();
+        return buffer;
+      });
+      expect(sides(await answer(closer))).toEqual([closer, !closer]);
+      expect(mockArcBufferToPoint).toHaveBeenCalledTimes(1);
+    },
+  );
 
-    const result = (await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4, hiderCloser: true },
-      mapGeoData,
-    })) as Feature<Polygon | MultiPolygon> | null;
-
-    expect(mockArcBufferToPoint).toHaveBeenCalledTimes(1);
-    expect(result).not.toBeNull();
-    expect(turf.booleanPointInPolygon(insidePoint, result!)).toBe(true);
-    expect(turf.booleanPointInPolygon(outsidePoint, result!)).toBe(false);
-  });
-
-  it("awaits async buffer and retains farther points when hiderCloser is false", async () => {
-    mockArcBufferToPoint.mockImplementation(async () => {
-      await Promise.resolve();
-      return bufferPolygon;
-    });
-
-    const result = (await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4, hiderCloser: false },
-      mapGeoData,
-    })) as Feature<Polygon | MultiPolygon> | null;
-
-    expect(mockArcBufferToPoint).toHaveBeenCalledTimes(1);
-    expect(result).not.toBeNull();
-    expect(turf.booleanPointInPolygon(insidePoint, result!)).toBe(false);
-    expect(turf.booleanPointInPolygon(outsidePoint, result!)).toBe(true);
-  });
-
-  it("propagates rejected buffers and permits the same question to retry", async () => {
+  it("propagates a rejected buffer and lets the same question retry", async () => {
     mockArcBufferToPoint.mockRejectedValue(new Error("Buffer calculation failed"));
-
-    await expect(
-      evaluateMeasuringOperator({
-        evaluator,
-        datasets,
-        data: { lat: 4, lng: 4, hiderCloser: true },
-        mapGeoData,
-      }),
-    ).rejects.toThrow("Buffer calculation failed");
-    mockArcBufferToPoint.mockResolvedValue(bufferPolygon);
-    const recovered = await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4, hiderCloser: true },
-      mapGeoData,
-    });
-    expect(
-      turf.booleanPointInPolygon(insidePoint, recovered as Feature<Polygon | MultiPolygon>),
-    ).toBe(true);
+    await expect(answer(true)).rejects.toThrow("Buffer calculation failed");
+    mockArcBufferToPoint.mockResolvedValue(buffer);
+    expect(sides(await answer(true))[0]).toBe(true);
     expect(mockArcBufferToPoint).toHaveBeenCalledTimes(2);
   });
 
-  it("shares in-flight and completed geometry across planning, opposite answers, and narrowed maps", async () => {
+  it("shares in-flight and finished geometry across planning, both answers and narrower maps", async () => {
     mockArcBufferToPoint.mockImplementation(async () => {
       await Promise.resolve();
-      return bufferPolygon;
+      return buffer;
     });
-    const params = { evaluator, datasets, data: { lat: 4, lng: 4 } };
     const [preview, closer, farther] = await Promise.all([
       determineMeasuringGeometry(params),
-      evaluateMeasuringOperator({ ...params, mapGeoData }),
-      evaluateMeasuringOperator({
-        ...params,
-        data: { ...params.data, hiderCloser: false },
-        mapGeoData: turf.featureCollection([turf.bboxPolygon([1, 1, 9, 9])]),
-      }),
+      answer(),
+      answer(false, turf.featureCollection([turf.bboxPolygon([1, 1, 9, 9])])),
     ]);
-    expect(turf.booleanPointInPolygon(insidePoint, preview!)).toBe(true);
-    expect(turf.booleanPointInPolygon(insidePoint, closer as Feature<Polygon | MultiPolygon>)).toBe(
-      true,
-    );
-    expect(
-      turf.booleanPointInPolygon(insidePoint, farther as Feature<Polygon | MultiPolygon>),
-    ).toBe(false);
-    expect(
-      turf.booleanPointInPolygon(outsidePoint, farther as Feature<Polygon | MultiPolygon>),
-    ).toBe(true);
-    await evaluateMeasuringOperator({ ...params, mapGeoData });
+    expect(sides(preview)[0]).toBe(true);
+    expect(sides(closer)[0]).toBe(true);
+    expect(sides(farther)).toEqual([false, true]);
+    await answer();
     expect(mockArcBufferToPoint).toHaveBeenCalledTimes(1);
   });
 
-  it("asks the worker for a buffer exact over the map's rounded-out bbox, superseded by the question's next position", async () => {
-    mockArcBufferToPoint.mockResolvedValue(bufferPolygon);
-    const map = turf.featureCollection([turf.bboxPolygon([4.31, 50.82, 4.47, 50.91])]);
+  it("asks for a buffer exact over the map's rounded-out bbox, superseded by the question's next position", async () => {
+    mockArcBufferToPoint.mockResolvedValue(buffer);
     await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4 },
-      mapGeoData: map,
+      ...params,
+      mapGeoData: turf.featureCollection([turf.bboxPolygon([4.31, 50.82, 4.47, 50.91])]),
       requestKey: "question:3",
     });
-    const [, lat, lng, options] = mockArcBufferToPoint.mock.calls[0];
-    expect([lat, lng]).toEqual([4, 4]);
-    expect(options.supersede).toBe("question:3");
-    const [west, south, east, north] = options.within;
-    expect(west).toBeCloseTo(4.3, 9);
-    expect(south).toBeCloseTo(50.8, 9);
-    expect(east).toBeCloseTo(4.5, 9);
-    expect(north).toBeCloseTo(50.95, 9);
-    expect(west).toBeLessThanOrEqual(4.31);
-    expect(north).toBeGreaterThanOrEqual(50.91);
-    // A wider map needs a buffer exact over more of it.
-    await evaluateMeasuringOperator({ evaluator, datasets, data: { lat: 4, lng: 4 }, mapGeoData });
+    const [, lat, lng, { supersede, within }] = mockArcBufferToPoint.mock.calls[0];
+    expect([lat, lng, supersede]).toEqual([4, 4, "question:3"]);
+    for (const [i, value] of [4.3, 50.8, 4.5, 50.95].entries())
+      expect(within[i]).toBeCloseTo(value, 9);
+    expect(within[0]).toBeLessThanOrEqual(4.31);
+    expect(within[3]).toBeGreaterThanOrEqual(50.91);
+    await evaluateMeasuringOperator({ ...params, mapGeoData });
     expect(mockArcBufferToPoint).toHaveBeenCalledTimes(2);
     expect(mockArcBufferToPoint.mock.calls[1][3].within).toEqual([0, 0, 10, 10]);
   });
 
-  it("treats an empty buffer as no feature within the seeker's distance of the map", async () => {
+  it("takes an empty buffer as no feature within the seeker's distance of the map", async () => {
     mockArcBufferToPoint.mockResolvedValue(turf.multiPolygon([]));
-    const closer = await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4, hiderCloser: true },
-      mapGeoData,
-    });
-    expect(closer).toEqual(turf.featureCollection([]));
-    const farther = await evaluateMeasuringOperator({
-      evaluator,
-      datasets,
-      data: { lat: 4, lng: 4, hiderCloser: false },
-      mapGeoData,
-    });
-    expect(farther).toBe(mapGeoData);
+    expect(await answer(true)).toEqual(turf.featureCollection([]));
+    expect(await answer(false)).toBe(mapGeoData);
   });
 
-  it("invalidates when position, dataset data, or compiled revision identity changes", async () => {
-    mockArcBufferToPoint.mockResolvedValue(bufferPolygon);
-    const params = { evaluator, datasets, data: { lat: 4, lng: 4 } };
+  it("starts again when the position, the dataset's data or its identity changes", async () => {
+    mockArcBufferToPoint.mockResolvedValue(buffer);
     await determineMeasuringGeometry(params);
     await determineMeasuringGeometry({ ...params, data: { lat: 4.1, lng: 4 } });
     datasets.pois.features = turf.featureCollection([turf.point([5, 5])]);
@@ -186,12 +112,10 @@ describe("evaluateMeasuringOperator regression tests", () => {
     expect(mockArcBufferToPoint).toHaveBeenCalledTimes(4);
   });
 
-  it("bounds retained drag positions while retaining the most recent result", async () => {
-    mockArcBufferToPoint.mockResolvedValue(bufferPolygon);
-    const params = { evaluator, datasets, data: { lat: 4, lng: 4 } };
-    for (let position = 0; position < 100; position++) {
+  it("bounds the drag positions it keeps, keeping the most recent", async () => {
+    mockArcBufferToPoint.mockResolvedValue(buffer);
+    for (let position = 0; position < 100; position++)
       await determineMeasuringGeometry({ ...params, data: { lat: 4 + position / 1000, lng: 4 } });
-    }
     await determineMeasuringGeometry({ ...params, data: { lat: 4.099, lng: 4 } });
     expect(mockArcBufferToPoint).toHaveBeenCalledTimes(100);
     await determineMeasuringGeometry(params);

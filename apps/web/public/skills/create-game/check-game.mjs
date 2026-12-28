@@ -38,35 +38,71 @@ export const STRICT_CODES = new Set([
 const HAIRLINE = 0.5;
 const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 
-/** Whether a point is inside a polygon's rings (holes taken out). */
-function inRings(pt, polygon) {
-  let inside = false;
-  for (const ring of polygon) {
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i],
-        [xj, yj] = ring[j];
-      if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi)
-        inside = !inside;
+const RUN = 16;
+const runsByRing = new WeakMap();
+
+/**
+ * The lowest and highest y of every RUN edges of a ring (edge i ends at
+ * position i, edge 0 comes from the last). Zones and corners are tested one by
+ * one against regions of thousands of edges, most of them nowhere near.
+ */
+function runsOf(ring) {
+  let runs = runsByRing.get(ring);
+  if (!runs) {
+    runs = [];
+    for (let start = 0; start < ring.length; start += RUN) {
+      const ys = ring.slice(Math.max(0, start - 1), start + RUN).map(([, y]) => y);
+      if (start === 0) ys.push(ring[ring.length - 1][1]);
+      runs.push([Math.min(...ys), Math.max(...ys)]);
+    }
+    runsByRing.set(ring, runs);
+  }
+  return runs;
+}
+
+/** Whether `test` holds for the ends of an edge that may reach a y from `south` to `north`. */
+function someEdge(ring, south, north, test) {
+  const runs = runsOf(ring);
+  for (let run = 0; run < runs.length; run++) {
+    if (runs[run][0] > north || runs[run][1] < south) continue;
+    const end = Math.min((run + 1) * RUN, ring.length);
+    for (let i = run * RUN; i < end; i++) {
+      if (test(ring[i ? i - 1 : ring.length - 1], ring[i])) return true;
     }
   }
+  return false;
+}
+
+function inRing(pt, ring) {
+  const x = pt[0],
+    y = pt[1];
+  let inside = false;
+  someEdge(ring, y, y, (a, b) => {
+    if (a[1] > y !== b[1] > y && x < ((a[0] - b[0]) * (y - b[1])) / (a[1] - b[1]) + b[0])
+      inside = !inside;
+  });
   return inside;
 }
+
+/** Whether a point is inside a polygon's rings (holes taken out). */
+const inRings = (pt, polygon) => polygon.filter((ring) => inRing(pt, ring)).length % 2 === 1;
 
 /** Whether a point lies within `limit` meters of an edge of the rings. */
 function nearEdge(pt, rings, limit) {
   const k = Math.cos((pt[1] * Math.PI) / 180);
   const toXY = ([x, y]) => [(x - pt[0]) * k * METERS_PER_DEGREE, (y - pt[1]) * METERS_PER_DEGREE];
-  for (const ring of rings) {
-    for (let i = 1; i < ring.length; i++) {
-      const [ax, ay] = toXY(ring[i - 1]),
-        [bx, by] = toXY(ring[i]);
+  // Slightly more than `limit`, so rounding never leaves an edge out.
+  const reach = (limit * 1.01) / METERS_PER_DEGREE;
+  return rings.some((ring) =>
+    someEdge(ring, pt[1] - reach, pt[1] + reach, (from, to) => {
+      const [ax, ay] = toXY(from),
+        [bx, by] = toXY(to);
       const dx = bx - ax,
         dy = by - ay;
       const t = dx || dy ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy))) : 0;
-      if (Math.hypot(ax + t * dx, ay + t * dy) <= limit) return true;
-    }
-  }
-  return false;
+      return Math.hypot(ax + t * dx, ay + t * dy) <= limit;
+    }),
+  );
 }
 
 /** A point strictly inside a polygon (accounting for holes), or null. */
@@ -119,37 +155,27 @@ function cornersInsideOthers(feats) {
       box[2] = Math.max(box[2], x);
       box[3] = Math.max(box[3], y);
     }
-    const corners = new Set(rings.flat().map(([x, y]) => `${x},${y}`));
-    return { name: f.properties?.name ?? "(unnamed)", polygons, rings, box, corners };
+    // Each corner's text once: making it again for every comparison is slow.
+    const keys = rings.map((ring) => ring.map(([x, y]) => `${x},${y}`));
+    const corners = new Set(keys.flat());
+    return { name: f.properties?.name ?? "(unnamed)", polygons, rings, keys, box, corners };
   });
   let count = 0,
     example = null;
-  regions.forEach((region, r) => {
-    // Each point with the corners it lies on or between, plus an interior point.
-    const points = [
-      ...region.rings.flatMap((ring) =>
-        ring.flatMap((pt, i) =>
-          i
-            ? [
-                {
-                  pt: [(ring[i - 1][0] + pt[0]) / 2, (ring[i - 1][1] + pt[1]) / 2],
-                  ends: [ring[i - 1], pt],
-                },
-                { pt, ends: [pt] },
-              ]
-            : [{ pt, ends: [pt] }],
-        ),
-      ),
-      ...region.polygons.flatMap((polygon) => {
-        const pt = interiorPoint(polygon);
-        return pt ? [{ pt, ends: [] }] : [];
-      }),
-    ];
-    for (const { pt, ends } of points) {
-      for (let o = 0; o < regions.length; o++) {
-        const other = regions[o];
+  regions.forEach((region) => {
+    const others = regions.filter(
+      (other) =>
+        other !== region &&
+        region.box[0] <= other.box[2] &&
+        region.box[2] >= other.box[0] &&
+        region.box[1] <= other.box[3] &&
+        region.box[3] >= other.box[1],
+    );
+    if (!others.length) return;
+    // `ends` are the corners a point lies on or between; none for an interior point.
+    const visit = (pt, ends) => {
+      for (const other of others) {
         if (
-          o === r ||
           pt[0] < other.box[0] ||
           pt[0] > other.box[2] ||
           pt[1] < other.box[1] ||
@@ -157,13 +183,27 @@ function cornersInsideOthers(feats) {
         )
           continue;
         // A corner, or an edge, the two regions share is on its border.
-        if (ends.length && ends.every(([x, y]) => other.corners.has(`${x},${y}`))) continue;
+        if (ends.length && ends.every((key) => other.corners.has(key))) continue;
         if (!other.polygons.some((polygon) => inRings(pt, polygon))) continue;
         if (nearEdge(pt, other.rings, HAIRLINE)) continue;
         count++;
         example ??= [region.name, other.name];
         break;
       }
+    };
+    region.rings.forEach((ring, k) => {
+      const keys = region.keys[k];
+      ring.forEach((pt, i) => {
+        if (i) {
+          const [x, y] = ring[i - 1];
+          visit([(x + pt[0]) / 2, (y + pt[1]) / 2], [keys[i - 1], keys[i]]);
+        }
+        visit(pt, [keys[i]]);
+      });
+    });
+    for (const polygon of region.polygons) {
+      const pt = interiorPoint(polygon);
+      if (pt) visit(pt, []);
     }
   });
   return { count, example };
@@ -601,16 +641,6 @@ export function checkGame(def, { fileSize } = {}) {
 
   // ── Quality (imports fine, plays badly) ────────────────────────────────────
 
-  function inRing(pt, ring) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i],
-        [xj, yj] = ring[j];
-      if (yi > pt[1] !== yj > pt[1] && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi)
-        inside = !inside;
-    }
-    return inside;
-  }
   const inPolygon = (pt, rings) =>
     inRing(pt, rings[0]) && !rings.slice(1).some((h) => inRing(pt, h));
   function contains(geom, pt) {
@@ -642,7 +672,7 @@ export function checkGame(def, { fileSize } = {}) {
   const swap = (c) => (typeof c?.[0] === "number" ? [c[1], c[0]] : c.map(swap));
   const tooPrecise = (c) =>
     typeof c?.[0] === "number"
-      ? c.some((n) => String(n).split(".")[1]?.length > 6)
+      ? c.some((n) => Math.round(n * 1e6) / 1e6 !== n && String(n).split(".")[1]?.length > 6)
       : Array.isArray(c) && c.some(tooPrecise);
   const pointOf = (f) => (f.geometry.type === "Point" ? f.geometry.coordinates : null);
   const escapedNames = (feats) =>

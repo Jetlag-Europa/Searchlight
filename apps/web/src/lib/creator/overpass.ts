@@ -3,6 +3,8 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 import { orient2d } from "robust-predicates";
 
+import { pointInArea } from "@/maps/geo-utils/ringRuns";
+
 export const DEFAULT_OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.private.coffee/api/interpreter",
@@ -18,8 +20,6 @@ export interface PlaceSearchResult {
   name: string;
   displayName: string;
   type: string;
-  /** OSM relation ID when the place came from an OSM boundary relation (used to fast-scope QLever queries). */
-  osmRelationId?: number;
   bounds: Bounds;
   playArea: PlayAreaFeatureCollection;
 }
@@ -339,11 +339,6 @@ export async function searchPlaces(
       name,
       displayName,
       type: item.type ?? "place",
-      ...(item.osm_type === "relation" &&
-        item.type === "administrative" &&
-        typeof item.osm_id === "number" &&
-        Number.isInteger(item.osm_id) &&
-        geometry && { osmRelationId: item.osm_id }),
       bounds,
       playArea,
     });
@@ -631,42 +626,37 @@ export function dedupePointItems(
   }: { sameNameMeters?: number; nearCoordMeters?: number } = {},
 ): { items: CreatorPointItem[]; mergedCount: number } {
   const kept: CreatorPointItem[] = [];
-  const keptNormNames: string[] = [];
   let mergedCount = 0;
 
   const maxDistKm = Math.max(sameNameMeters, nearCoordMeters) / 1000;
   const latDelta = maxDistKm / 110.57 + 0.001;
+  // The kept points by band of latitude, to only compare with those near an item.
+  const bands = new Map<number, { point: CreatorPointItem; norm: string }[]>();
 
   for (const item of items) {
     const norm = normalizeMatchName(item.name);
-    const pt = turf.point([item.lng, item.lat]);
     const cosLat = Math.max(0.05, Math.cos((item.lat * Math.PI) / 180));
     const lngDelta = maxDistKm / (111.32 * cosLat) + 0.001;
-    let duplicate = false;
-
-    for (let i = 0; i < kept.length; i++) {
-      const other = kept[i];
-      if (Math.abs(item.lat - other.lat) > latDelta || Math.abs(item.lng - other.lng) > lngDelta) {
-        continue;
-      }
-      const distMeters =
-        turf.distance(pt, turf.point([other.lng, other.lat]), {
-          units: "kilometers",
-        }) * 1000;
-      if (
-        distMeters <= nearCoordMeters ||
-        (norm !== "" && norm === keptNormNames[i] && distMeters <= sameNameMeters)
-      ) {
-        duplicate = true;
-        break;
-      }
-    }
+    const band = Math.floor(item.lat / latDelta);
+    const duplicate = [band - 1, band, band + 1].some((near) =>
+      bands.get(near)?.some(({ point, norm: otherNorm }) => {
+        if (Math.abs(item.lng - point.lng) > lngDelta) return false;
+        const distMeters =
+          turf.distance([item.lng, item.lat], [point.lng, point.lat], { units: "kilometers" }) *
+          1000;
+        return (
+          distMeters <= nearCoordMeters ||
+          (norm !== "" && norm === otherNorm && distMeters <= sameNameMeters)
+        );
+      }),
+    );
 
     if (duplicate) {
       mergedCount++;
     } else {
       kept.push(item);
-      keptNormNames.push(norm);
+      if (!bands.has(band)) bands.set(band, []);
+      bands.get(band)!.push({ point: item, norm });
     }
   }
 
@@ -674,8 +664,7 @@ export function dedupePointItems(
 }
 
 function pointInPlayArea(lng: number, lat: number, playArea: PlayAreaFeatureCollection): boolean {
-  const pt = turf.point([lng, lat]);
-  return playArea.features.some((f) => turf.booleanPointInPolygon(pt, f.geometry));
+  return playArea.features.some((f) => pointInArea([lng, lat], f.geometry));
 }
 
 export function buildStationOverpassQuery(filters: readonly string[], bounds: Bounds): string {
@@ -1114,10 +1103,24 @@ export function buildBatchedPoiOverpassQuery(
   return `[out:json][timeout:120];\n(\n${clauses.join("\n")}\n);\nout center tags;`;
 }
 
-function buildBufferedMask(
+type BuildMask = (
   playArea: PlayAreaFeatureCollection,
   bufferKm: number,
-): PlayAreaFeatureCollection {
+) => PlayAreaFeatureCollection;
+
+/** Remembers each play area's last mask, as every layer fetched asks for the same one. */
+export function rememberMask(build: BuildMask): BuildMask {
+  const last = new WeakMap<object, { bufferKm: number; mask: PlayAreaFeatureCollection }>();
+  return (playArea, bufferKm) => {
+    const known = last.get(playArea);
+    if (known?.bufferKm === bufferKm) return known.mask;
+    const mask = build(playArea, bufferKm);
+    last.set(playArea, { bufferKm, mask });
+    return mask;
+  };
+}
+
+const buildBufferedMask = rememberMask((playArea, bufferKm) => {
   if (bufferKm <= 0) return playArea;
   return {
     type: "FeatureCollection",
@@ -1136,7 +1139,7 @@ function buildBufferedMask(
       return [f];
     }),
   };
-}
+});
 
 function boundsFromMask(mask: PlayAreaFeatureCollection): Bounds {
   const [w, s, e, n] = playAreaBounds(mask);

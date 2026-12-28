@@ -1,0 +1,17 @@
+name: Set up workspace
+description: Installs pnpm, Node 22 and the workspace dependencies.
+
+runs:
+  using: composite
+  steps:
+    # Uses the pnpm version from package.json#packageManager.
+    - uses: pnpm/action-setup@v6
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: pnpm
+
+    - name: Install
+      shell: bash
+      run: pnpm install --frozen-lockfile

@@ -1,9 +1,10 @@
 name: Tests
 
-# Builds the workspace, type-checks and lints the web app, and runs every test
-# suite from docs/TESTING.md except the Playwright e2e tests, which need the full
-# Docker stack. Runs on every pull request and on pushes to main. The API tests
-# use the Postgres service below.
+# Builds the workspace, type-checks and lints it, and runs every test suite from
+# docs/TESTING.md except the Playwright e2e tests, which need the full Docker
+# stack. Runs on every pull request and on pushes to main. The jobs run in
+# parallel; the web tests are split into shards. The API tests use the Postgres
+# service in their job.
 
 on:
   pull_request:
@@ -20,10 +21,68 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Build and test
+  build:
+    name: Build and typecheck
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+
+      # Type-checks the API (tsc) and builds shared, which the other
+      # packages import from its dist.
+      - name: Build
+        run: pnpm build
+
+      # astro build doesn't type-check, so run tsc over the web app
+      # (after astro sync generates its .astro types).
+      - name: Typecheck web
+        run: pnpm --filter @searchlight/web typecheck
+
+      # The production seed has its own tsconfig, which the build skips.
+      - name: Typecheck API seed
+        run: pnpm --filter @searchlight/api exec tsc -p tsconfig.seed.json --noEmit
+
+      - name: Game JSON schema
+        run: pnpm check:game-schema
+
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+
+      - name: Lint web
+        run: pnpm --filter @searchlight/web lint:check
+
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: pnpm format:check
+
+  web-tests:
+    name: Web tests (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+
+      - name: Build shared
+        run: pnpm --filter @searchlight/shared build
+
+      - name: Web tests
+        run: pnpm --filter @searchlight/web exec vitest run --shard=${{ matrix.shard }}/2
+
+  api-tests:
+    name: API and shared tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -42,37 +101,10 @@ jobs:
       DATABASE_URL: postgresql://searchlight:ci@localhost:5432/searchlight
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
 
-      # Uses the pnpm version from package.json#packageManager.
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      # Type-checks the API (tsc) and builds shared, which the other
-      # packages import from its dist.
-      - name: Build
-        run: pnpm build
-
-      # astro build doesn't type-check, so run tsc over the web app
-      # (after astro sync generates its .astro types).
-      - name: Typecheck web
-        run: pnpm --filter @searchlight/web typecheck
-
-      - name: Lint web
-        run: pnpm --filter @searchlight/web lint:check
-
-      - name: Format check
-        run: pnpm format:check
-
-      # The production seed has its own tsconfig, which the build skips.
-      - name: Typecheck API seed
-        run: pnpm --filter @searchlight/api exec tsc -p tsconfig.seed.json --noEmit
+      - name: Build shared
+        run: pnpm --filter @searchlight/shared build
 
       - name: Migrate the test database
         id: migrate
@@ -82,20 +114,15 @@ jobs:
       - name: Shared tests
         run: pnpm --filter @searchlight/shared test
 
-      - name: Web tests
-        run: pnpm --filter @searchlight/web exec vitest run
-
       - name: API tests
+        if: ${{ !cancelled() && steps.migrate.outcome == 'success' }}
         run: pnpm --filter @searchlight/api test
-
-      - name: Game JSON schema
-        run: pnpm check:game-schema
 
       # schema.prisma must describe exactly what the migrations build, or
       # the difference lands in whichever migration `prisma migrate dev`
       # generates next. On failure this prints the SQL that would make the
-      # database match the schema. Runs last, even after a failed test, so
-      # one CI run reports both.
+      # database match the schema. Runs even after a failed test, so one CI
+      # run reports both.
       - name: Schema matches the migrations
         if: ${{ !cancelled() && steps.migrate.outcome == 'success' }}
         working-directory: apps/api

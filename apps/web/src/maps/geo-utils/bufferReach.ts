@@ -1,7 +1,7 @@
 import * as turf from "@turf/turf";
 import type { BBox, Feature } from "geojson";
 
-// Kept apart from bufferGeometry.ts, which needs ArcGIS's browser WASM.
+// Kept apart from bufferGeometry.ts, which only the geometry worker loads.
 
 /**
  * How far a buffer of `distance` may stray from the true curve: 3 ft, or

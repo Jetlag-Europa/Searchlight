@@ -284,9 +284,7 @@ export type GoogleMapType = keyof typeof GOOGLE_MAP_TYPES;
 
 /** A stored map type, or Roadmap for one this version doesn't know. */
 export function googleMapTypeOf(value: unknown): GoogleMapType {
-  // Not Object.hasOwn: Safari 14 and Chrome 87, which the build targets,
-  // don't have it.
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(GOOGLE_MAP_TYPES, value)
+  return typeof value === "string" && Object.hasOwn(GOOGLE_MAP_TYPES, value)
     ? (value as GoogleMapType)
     : "roadmap";
 }

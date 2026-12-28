@@ -5,6 +5,7 @@ import type { BBox, FeatureCollection, Geometry, MultiPolygon, Polygon } from "g
 import { arcBuffer, arcBufferToPoint, arcDistanceToPoint } from "@/maps/geo-utils";
 import { bufferDeviation, featuresReaching } from "@/maps/geo-utils/bufferReach";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+import { lineDistanceKm } from "@/maps/geo-utils/lineDistance";
 
 import {
   borderNetwork,
@@ -154,7 +155,7 @@ export async function measureToTargets(
     if (geometry.type === "Point") {
       distance = turf.distance(point, geometry);
     } else if (geometry.type === "LineString") {
-      distance = turf.pointToLineDistance(point, geometry);
+      distance = lineDistanceKm([lng, lat], geometry.coordinates, nearest);
     } else if (geometry.type === "Polygon") {
       // A drawn custom measure can hold areas, measured from their
       // edge and 0 inside, as the map's buffers measure them.
@@ -245,8 +246,8 @@ async function getContainingRegionTargetGeometry(
 ): Promise<Region | null> {
   const seekerLines = await boundaryLinesAt(source, data.lat, data.lng);
   if (!seekerLines) return null;
-  // Use the same ArcGIS geodetic metric that constructs the boundary
-  // buffers; Turf's spherical distance can differ by over 100 m here.
+  // Use the same geodesic metric that constructs the boundary buffers;
+  // Turf's spherical distance can differ by over 100 m here.
   const threshold = await cachedGeometry(
     source,
     `measuring:region-distance:${data.lat}:${data.lng}`,

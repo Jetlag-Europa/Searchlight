@@ -2,6 +2,7 @@ import { clearStoredRevisions } from "@/game-definition/revisionCache";
 import { offlineUserId, STORED_USER_KEY, verifiedUserId } from "@/lib/activeSession";
 import { offlinePlayer } from "@/lib/authCheck";
 import { readStorage, removeStorage, writeStorage } from "@/lib/safeStorage";
+import { clearStoredResults } from "@/maps/resultStore";
 
 // Offline play is for the account stored under STORED_USER_KEY. When its
 // login ends (a 401) it no longer may, but the next account to log in must
@@ -81,7 +82,7 @@ export function playOfflineWhileUnreachable(now = Date.now()): string | null {
 /**
  * The stored account's login is gone (/me said 401), or was last verified
  * too long ago: nothing it kept opens offline any more, until it logs in
- * again.
+ * again. The map results it kept go too.
  */
 export async function endOfflineAccess(): Promise<void> {
   const stored = readStorage("localStorage", STORED_USER_KEY);
@@ -89,10 +90,10 @@ export async function endOfflineAccess(): Promise<void> {
   removeStorage("localStorage", STORED_USER_KEY);
   removeStorage("localStorage", VERIFIED_AT_KEY);
   offlineUserId.set(null);
-  await clearStoredRevisions();
+  await Promise.all([clearStoredRevisions(), clearStoredResults()]);
 }
 
-/** Logging out: forget the account and the games it kept here. */
+/** Logging out: forget the account, and the games and map results it kept here. */
 export async function forgetAccount(): Promise<void> {
   verifiedUserId.set(null);
   offlineUserId.set(null);
@@ -100,5 +101,5 @@ export async function forgetAccount(): Promise<void> {
   removeStorage("localStorage", VERIFIED_AT_KEY);
   removeStorage("localStorage", PREVIOUS_USER_KEY);
   removeStorage("localStorage", LOGIN_STARTED_KEY);
-  await clearStoredRevisions();
+  await Promise.all([clearStoredRevisions(), clearStoredResults()]);
 }

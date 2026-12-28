@@ -1,6 +1,6 @@
-import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
+import type { Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   assembleAdminRelations,
@@ -16,652 +16,211 @@ import {
   stitchWaysToRings,
 } from "@/lib/creator/osmGeometry";
 
-const PLAY_AREA: PlayAreaFeatureCollection = {
-  type: "FeatureCollection",
-  features: [
-    {
-      type: "Feature",
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [8.48, 47.35],
-            [8.6, 47.35],
-            [8.6, 47.42],
-            [8.48, 47.42],
-            [8.48, 47.35],
-          ],
-        ],
-      },
-      properties: { name: "Zurich Test" },
-    },
-  ],
+import { areaOf, box, pts } from "./helpers/creatorFixtures";
+
+type Geometry = CreatorGeoFeatureItem["geometry"];
+const item = (uid: string, type: "Polygon" | "LineString", coordinates: unknown) =>
+  ({ uid, name: uid, enabled: true, geometry: { type, coordinates } }) as CreatorGeoFeatureItem;
+const ring = (g: Geometry | null | undefined, i = 0) =>
+  g?.type === "Polygon" ? g.coordinates[i] : g?.type === "MultiPolygon" ? g.coordinates[0][i] : [];
+const lineCoords = (g: Geometry | null) =>
+  !g ? [] : g.type === "LineString" ? g.coordinates : (g.coordinates as Position[][]).flat();
+const lngs = (coords: Position[]) => coords.map((p) => p[0]);
+const closed = (r: Position[]) => {
+  expect(r.length).toBeGreaterThanOrEqual(4);
+  expect(r[0]).toEqual(r.at(-1));
 };
+const nodes = (text: string) => pts(text).map(([lon, lat]) => ({ lat, lon }));
 
-describe("simplifyPathMeters", () => {
-  it("pins endpoints and drops collinear/near-collinear intermediate vertices", () => {
-    const line: Position[] = [
-      [8.5, 47.37],
-      [8.505, 47.37251], // ~1m off segment from start to bend
-      [8.51, 47.375], // big bend (~550m)
-      [8.515, 47.37251], // ~1m off segment from bend to end
-      [8.52, 47.37],
-    ];
-    const simplified = simplifyPathMeters(line, 25);
-    expect(simplified).toEqual([
-      [8.5, 47.37],
-      [8.51, 47.375],
-      [8.52, 47.37],
-    ]);
+it("simplifyPathMeters pins endpoints, drops near-collinear vertices and leaves tolerance 0 alone", () => {
+  // ~1 m wiggles either side of a ~550 m bend.
+  const line = pts("8.5,47.37 8.505,47.37251 8.51,47.375 8.515,47.37251 8.52,47.37");
+  expect(simplifyPathMeters(line, 25)).toEqual([line[0], line[2], line[4]]);
+  expect(simplifyPathMeters(line, 0)).toEqual(line);
+});
+
+it("simplifyPathMeters never collapses a small valid closed ring", () => {
+  closed(simplifyPathMeters(pts("0,0 0.00005,0 0,0.00005 0,0"), 15));
+});
+
+it("stitchWaysToRings splits a figure-8 into two simple closed rings", () => {
+  const rings = stitchWaysToRings(
+    ["0,0 1,0 1,1", "1,1 2,1 2,2", "2,2 1,2 1,1", "1,1 0,1 0,0"].map(pts),
+  );
+  expect(rings).toHaveLength(2);
+  rings.forEach(closed);
+});
+
+it("stitchWaysToRings stitches ways in either direction, keeps closed rings and drops dangling ways", () => {
+  // The second way runs against the others.
+  const rings = stitchWaysToRings(["0,0 1,0", "1,1 1,0", "1,1 0,1", "0,1 0,0"].map(pts));
+  expect(rings).toHaveLength(1);
+  expect(rings[0]).toHaveLength(5);
+  closed(rings[0]);
+  const triangle = pts("0,0 1,0 1,1 0,0");
+  expect(stitchWaysToRings([triangle, pts("5,5 6,6")])).toEqual([triangle]);
+});
+
+it("assembleAdminRelations simplifies shared borders identically, assigns holes and skips far regions", () => {
+  // Way 100 runs north-south at lng 8.54 with two ~1 m wiggles and a ~370 m bend.
+  const shared = "8.54,47.36 8.54251,47.37 8.545,47.38 8.54251,47.39 8.54,47.4";
+  const way = (ref: number, coords: string, role = "outer") => ({
+    type: "way",
+    ref,
+    role,
+    geometry: nodes(coords),
   });
-
-  it("returns rounded coordinates unchanged when tolerance is 0", () => {
-    const line: Position[] = [
-      [8.5, 47.37],
-      [8.501, 47.37],
-      [8.502, 47.37],
-    ];
-    expect(simplifyPathMeters(line, 0)).toEqual(line);
+  const relation = (id: number, name: string, ...members: ReturnType<typeof way>[]) => ({
+    type: "relation",
+    id,
+    tags: { name },
+    members,
   });
+  const boxed = (w: number, s: number, e: number, n: number) => box(w, s, e, n).join(" ");
+  const elements = [
+    relation(
+      1,
+      "West District",
+      way(100, shared),
+      way(101, "8.54,47.4 8.5,47.4 8.5,47.36 8.54,47.36"),
+      way(102, boxed(8.51, 47.375, 8.52, 47.385), "inner"),
+    ),
+    relation(
+      2,
+      "East District",
+      way(100, shared.split(" ").reverse().join(" ")),
+      way(201, "8.54,47.36 8.58,47.36 8.58,47.4 8.54,47.4"),
+    ),
+    relation(3, "Far Away", way(301, boxed(7, 46, 7.1, 46.1))),
+  ] as OverpassGeomElement[];
 
-  it("never collapses a small valid closed ring under tolerance", () => {
-    const tinyRing: Position[] = [
-      [0, 0],
-      [0.00005, 0],
-      [0, 0.00005],
-      [0, 0],
-    ];
-    const simplified = simplifyPathMeters(tinyRing, 15);
-    expect(simplified.length).toBeGreaterThanOrEqual(4);
-    expect(simplified[0]).toEqual(simplified[simplified.length - 1]);
+  const result = assembleAdminRelations(elements, {
+    playArea: areaOf(box(8.48, 47.35, 8.6, 47.42)),
+    toleranceMeters: 25,
+  });
+  expect(result.skippedOutside).toBe(1);
+  expect(result.items.map((i) => [i.name, i.geometry.type])).toEqual([
+    ["East District", "Polygon"],
+    ["West District", "Polygon"],
+  ]);
+  const [east, west] = result.items.map((i) => i.geometry);
+  expect(west.coordinates).toHaveLength(2); // outer ring + hole
+  for (const outer of [ring(east), ring(west)]) {
+    expect(outer).toContainEqual([8.545, 47.38]);
+    expect(outer).not.toContainEqual([8.54251, 47.37]);
+  }
+});
+
+it("assembleLineWays groups named ways and gathers unnamed ones under the layer name", () => {
+  const way = (id: number, tags: Record<string, string>, coords: string) => ({
+    type: "way" as const,
+    id,
+    tags,
+    geometry: nodes(coords),
+  });
+  const elements = [
+    way(1, { name: "Limmat" }, "8.54,47.37 8.53,47.38"),
+    way(2, { name: "Limmat" }, "8.53,47.38 8.52,47.39"),
+    way(3, {}, "8.55,47.36 8.55,47.37"),
+  ];
+  const assemble = (groupByName: boolean) =>
+    assembleLineWays(elements, { layerName: "River", toleranceMeters: 0, groupByName });
+  const grouped = assemble(true);
+  expect(grouped.items.map((i) => [i.name, i.geometry.type])).toEqual([
+    ["Limmat", "MultiLineString"],
+    ["River", "LineString"],
+  ]);
+  expect(grouped.vertexCount).toBe(6);
+  expect(assemble(false).items).toHaveLength(3);
+});
+
+it("buildAdminRegionsQuery selects by bbox and by the enclosing area", () => {
+  const q = buildAdminRegionsQuery(6, [8.5, 47.35, 8.6, 47.41]);
+  const admin6 = '["boundary"="administrative"]["admin_level"="6"]["name"]';
+  expect(q).toContain("is_in(47.38,8.55)->.containing;");
+  expect(q).toContain(`relation(pivot.containing)${admin6};`);
+  expect(q).toContain(`relation${admin6}(47.35,8.5,47.41,8.6);`);
+});
+
+it("topology simplification treats a border shared by two polygons identically, leaving no gap", () => {
+  // ~2 m wiggles either side of a ~680 m bend at [4.91, 52.35].
+  const border = "4.9,52.3 4.90403,52.32 4.91,52.35 4.90403,52.38 4.9,52.4";
+  const reversed = border.split(" ").reverse().join(" ");
+  const { items, vertexCount } = simplifyPolygonLayerTopology(
+    [
+      item("west", "Polygon", [pts(`4.8,52.3 ${border} 4.8,52.4 4.8,52.3`)]),
+      item("east", "Polygon", [pts(`4.9,52.3 5.0,52.3 5.0,52.4 ${reversed}`)]),
+    ],
+    25,
+  );
+  expect(vertexCount).toBe(12);
+  const [junction1, wiggle, bend, , junction2] = pts(border);
+  for (const r of items.map((i) => ring(i.geometry))) {
+    expect(r).toEqual(expect.arrayContaining([junction1, bend, junction2]));
+    expect(r).not.toContainEqual(wiggle);
+  }
+});
+
+it("topology simplification pins a junction where a branch meets a line", () => {
+  // ~2 m off the straight line either side of the junction at 4.9.
+  const { items } = simplifyLineLayerTopology(
+    [
+      item("main", "LineString", pts("4.8,52.3 4.85,52.30002 4.9,52.3 4.95,52.30002 5.0,52.3")),
+      item("branch", "LineString", pts("4.9,52.3 4.9,52.35")),
+    ],
+    25,
+  );
+  expect(items[0].geometry).toEqual({
+    type: "LineString",
+    coordinates: pts("4.8,52.3 4.9,52.3 5.0,52.3"),
   });
 });
 
-describe("stitchWaysToRings", () => {
-  it("splits a figure-8 self-touching ring into two simple closed rings", () => {
-    const ways: Position[][] = [
-      [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-      ],
-      [
-        [1, 1],
-        [2, 1],
-        [2, 2],
-      ],
-      [
-        [2, 2],
-        [1, 2],
-        [1, 1],
-      ],
-      [
-        [1, 1],
-        [0, 1],
-        [0, 0],
-      ],
-    ];
-    const rings = stitchWaysToRings(ways);
-    expect(rings).toHaveLength(2);
-    for (const ring of rings) {
-      expect(ring.length).toBeGreaterThanOrEqual(4);
-      expect(ring[0]).toEqual(ring[ring.length - 1]);
-    }
-  });
-  it("stitches multi-segment open ways regardless of segment direction", () => {
-    const ways: Position[][] = [
-      [
-        [0, 0],
-        [1, 0],
-      ],
-      // Reversed relative to traversal
-      [
-        [1, 1],
-        [1, 0],
-      ],
-      [
-        [1, 1],
-        [0, 1],
-      ],
-      [
-        [0, 1],
-        [0, 0],
-      ],
-    ];
-    const rings = stitchWaysToRings(ways);
-    expect(rings).toHaveLength(1);
-    expect(rings[0][0]).toEqual(rings[0][rings[0].length - 1]);
-    expect(rings[0]).toHaveLength(5);
-  });
-
-  it("keeps already-closed rings and ignores unclosed dangling ways", () => {
-    const closed: Position[] = [
-      [0, 0],
-      [1, 0],
-      [1, 1],
-      [0, 0],
-    ];
-    const dangling: Position[] = [
-      [5, 5],
-      [6, 6],
-    ];
-    const rings = stitchWaysToRings([closed, dangling]);
-    expect(rings).toEqual([closed]);
-  });
+it("topology simplification restores outer arcs instead of moving a hole outside its shell", () => {
+  // A ~110 m northern protrusion holding a small hole.
+  const outer = pts(
+    "4.9,52.3 4.92,52.3 4.92,52.31 4.912,52.31 4.912,52.311 4.908,52.311 4.908,52.31 4.9,52.31 4.9,52.3",
+  );
+  const hole = box(4.909, 52.3102, 4.911, 52.3108);
+  const g = simplifyPolygonLayerTopology([item("holed", "Polygon", [outer, hole])], 150).items[0]
+    .geometry;
+  expect(g.type).toBe("Polygon");
+  expect(turf.booleanWithin(turf.polygon([ring(g, 1)]), turf.polygon([ring(g)]))).toBe(true);
 });
 
-describe("assembleAdminRelations", () => {
-  it("simplifies shared borders identically across neighbouring relations and assigns holes", () => {
-    // Shared border way 100 runs north-south at lng=8.54 with a small jog and a bigger bend.
-    // West region lists it south->north; East region lists it north->south.
-    const sharedBorder = [
-      { lat: 47.36, lon: 8.54 },
-      { lat: 47.37, lon: 8.54251 }, // ~1m off segment from start to bend
-      { lat: 47.38, lon: 8.545 }, // prominent bend (~370m)
-      { lat: 47.39, lon: 8.54251 }, // ~1m off segment from bend to end
-      { lat: 47.4, lon: 8.54 },
-    ];
+const crop = (line: string, mask = areaOf(box(0, 0, 1, 1))) =>
+  lineCoords(cropLineToPlayAreaMask({ type: "LineString", coordinates: pts(line) }, mask));
 
-    const elements: OverpassGeomElement[] = [
-      {
-        type: "relation",
-        id: 1,
-        tags: { name: "West District" },
-        members: [
-          { type: "way", ref: 100, role: "outer", geometry: sharedBorder },
-          {
-            type: "way",
-            ref: 101,
-            role: "outer",
-            geometry: [
-              { lat: 47.4, lon: 8.54 },
-              { lat: 47.4, lon: 8.5 },
-              { lat: 47.36, lon: 8.5 },
-              { lat: 47.36, lon: 8.54 },
-            ],
-          },
-          // Inner hole inside West District
-          {
-            type: "way",
-            ref: 102,
-            role: "inner",
-            geometry: [
-              { lat: 47.375, lon: 8.51 },
-              { lat: 47.375, lon: 8.52 },
-              { lat: 47.385, lon: 8.52 },
-              { lat: 47.385, lon: 8.51 },
-              { lat: 47.375, lon: 8.51 },
-            ],
-          },
-        ],
-      },
-      {
-        type: "relation",
-        id: 2,
-        tags: { name: "East District" },
-        members: [
-          {
-            type: "way",
-            ref: 100,
-            role: "outer",
-            geometry: [...sharedBorder].reverse(),
-          },
-          {
-            type: "way",
-            ref: 201,
-            role: "outer",
-            geometry: [
-              { lat: 47.36, lon: 8.54 },
-              { lat: 47.36, lon: 8.58 },
-              { lat: 47.4, lon: 8.58 },
-              { lat: 47.4, lon: 8.54 },
-            ],
-          },
-        ],
-      },
-      // Region completely outside the play area — must be skipped.
-      {
-        type: "relation",
-        id: 3,
-        tags: { name: "Far Away" },
-        members: [
-          {
-            type: "way",
-            ref: 301,
-            role: "outer",
-            geometry: [
-              { lat: 46.0, lon: 7.0 },
-              { lat: 46.0, lon: 7.1 },
-              { lat: 46.1, lon: 7.1 },
-              { lat: 46.1, lon: 7.0 },
-              { lat: 46.0, lon: 7.0 },
-            ],
-          },
-        ],
-      },
-    ];
-
-    const result = assembleAdminRelations(elements, {
-      playArea: PLAY_AREA,
-      toleranceMeters: 25,
-    });
-
-    expect(result.skippedOutside).toBe(1);
-    expect(result.items.map((i) => i.name)).toEqual(["East District", "West District"]);
-
-    const east = result.items[0].geometry;
-    const west = result.items[1].geometry;
-    expect(east.type).toBe("Polygon");
-    expect(west.type).toBe("Polygon");
-    if (east.type === "Polygon" && west.type === "Polygon") {
-      // West should have 1 outer ring + 1 inner hole
-      expect(west.coordinates).toHaveLength(2);
-      // Both rings must contain the exact same simplified bend vertex [8.545, 47.38]
-      // and neither should contain the dropped 1m wiggle [8.54251, 47.37].
-      expect(east.coordinates[0]).toContainEqual([8.545, 47.38]);
-      expect(west.coordinates[0]).toContainEqual([8.545, 47.38]);
-      expect(east.coordinates[0]).not.toContainEqual([8.54251, 47.37]);
-      expect(west.coordinates[0]).not.toContainEqual([8.54251, 47.37]);
-    }
-  });
+it("line cropping drops a tail that follows the border out, and handles repeated crossings", () => {
+  const tail = crop("0.5,0.5 1,0.2 1,0.5 1,0.8 1.5,0.5");
+  expect(tail).not.toEqual([]);
+  expect(Math.max(...lngs(tail))).toBeLessThanOrEqual(1);
+  // Crossing at the same border point again and again.
+  const repeated = crop("-0.5,0.5 0.5,0.5 -0.5,0.5 0.5,0.5");
+  expect(repeated).not.toEqual([]);
+  expect(Math.min(...lngs(repeated))).toBeGreaterThanOrEqual(0);
 });
 
-describe("assembleLineWays", () => {
-  it("merges named ways into MultiLineString and unnamed ways into fallback feature when groupByName=true", () => {
-    const elements: OverpassGeomElement[] = [
-      {
-        type: "way",
-        id: 1,
-        tags: { name: "Limmat" },
-        geometry: [
-          { lat: 47.37, lon: 8.54 },
-          { lat: 47.38, lon: 8.53 },
-        ],
-      },
-      {
-        type: "way",
-        id: 2,
-        tags: { name: "Limmat" },
-        geometry: [
-          { lat: 47.38, lon: 8.53 },
-          { lat: 47.39, lon: 8.52 },
-        ],
-      },
-      {
-        type: "way",
-        id: 3,
-        tags: {},
-        geometry: [
-          { lat: 47.36, lon: 8.55 },
-          { lat: 47.37, lon: 8.55 },
-        ],
-      },
-    ];
-
-    const grouped = assembleLineWays(elements, {
-      layerName: "River",
-      toleranceMeters: 0,
-      groupByName: true,
-    });
-    expect(grouped.items).toHaveLength(2);
-    expect(grouped.items[0].name).toBe("Limmat");
-    expect(grouped.items[0].geometry.type).toBe("MultiLineString");
-    expect(grouped.items[1].name).toBe("River");
-    expect(grouped.items[1].geometry.type).toBe("LineString");
-    expect(grouped.vertexCount).toBe(6);
-
-    const ungrouped = assembleLineWays(elements, {
-      layerName: "River",
-      toleranceMeters: 0,
-      groupByName: false,
-    });
-    expect(ungrouped.items).toHaveLength(3);
-  });
+it("line cropping keeps 1-ULP crossings of slanted edges that turf.lineSplit dropped", () => {
+  const tri = areaOf(pts("0,0 1,0 0.3,1 0,0"));
+  const g = cropLineToPlayAreaMask(
+    { type: "LineString", coordinates: pts("-0.1,0.3 1.1,0.3") },
+    tri,
+  );
+  expect(g?.type).toBe("LineString");
+  const coords = lineCoords(g);
+  expect(coords[0][0]).toBeCloseTo(0.09, 5);
+  expect(coords.at(-1)![0]).toBeCloseTo(0.79, 5);
 });
 
-describe("buildAdminRegionsQuery", () => {
-  it("includes both bbox and enclosing is_in/pivot selectors", () => {
-    const q = buildAdminRegionsQuery(6, [8.5, 47.35, 8.6, 47.41]);
-    expect(q).toContain("is_in(47.38,8.55)->.containing;");
-    expect(q).toContain(
-      'relation(pivot.containing)["boundary"="administrative"]["admin_level"="6"]["name"];',
-    );
-    expect(q).toContain(
-      'relation["boundary"="administrative"]["admin_level"="6"]["name"](47.35,8.5,47.41,8.6);',
-    );
-  });
-});
-
-describe("topology-preserving layer simplification", () => {
-  it("simplifies shared borders identically across neighbouring imported polygons without gaps", () => {
-    const items: CreatorGeoFeatureItem[] = [
-      {
-        uid: "west",
-        name: "West Municipality",
-        enabled: true,
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [4.8, 52.3],
-              [4.9, 52.3], // junction bottom
-              [4.90403, 52.32], // ~2m off segment from [4.9, 52.3] to [4.91, 52.35]
-              [4.91, 52.35], // ~680m prominent bend
-              [4.90403, 52.38], // ~2m off segment from [4.91, 52.35] to [4.9, 52.4]
-              [4.9, 52.4], // junction top
-              [4.8, 52.4],
-              [4.8, 52.3],
-            ],
-          ],
-        },
-      },
-      {
-        uid: "east",
-        name: "East Municipality",
-        enabled: true,
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [4.9, 52.3], // junction bottom
-              [5.0, 52.3],
-              [5.0, 52.4],
-              [4.9, 52.4], // junction top
-              [4.90403, 52.38], // reversed shared border
-              [4.91, 52.35],
-              [4.90403, 52.32],
-              [4.9, 52.3],
-            ],
-          ],
-        },
-      },
-    ];
-
-    const { items: simplified, vertexCount } = simplifyPolygonLayerTopology(items, 25);
-    expect(vertexCount).toBe(12);
-
-    const westRing =
-      simplified[0].geometry.type === "Polygon" ? simplified[0].geometry.coordinates[0] : [];
-    const eastRing =
-      simplified[1].geometry.type === "Polygon" ? simplified[1].geometry.coordinates[0] : [];
-
-    // Both neighbours must drop the 2m wiggles and keep the exact same bend & junctions
-    expect(westRing).toContainEqual([4.91, 52.35]);
-    expect(eastRing).toContainEqual([4.91, 52.35]);
-    expect(westRing).not.toContainEqual([4.90403, 52.32]);
-    expect(eastRing).not.toContainEqual([4.90403, 52.32]);
-    expect(westRing).toContainEqual([4.9, 52.3]);
-    expect(eastRing).toContainEqual([4.9, 52.3]);
-    expect(westRing).toContainEqual([4.9, 52.4]);
-    expect(eastRing).toContainEqual([4.9, 52.4]);
-  });
-
-  it("simplifies line networks while pinning shared branch junctions", () => {
-    const items: CreatorGeoFeatureItem[] = [
-      {
-        uid: "line-1",
-        name: "Main",
-        enabled: true,
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [4.8, 52.3],
-            [4.85, 52.30002], // ~2m off straight line
-            [4.9, 52.3], // shared branch junction!
-            [4.95, 52.30002],
-            [5.0, 52.3],
-          ],
-        },
-      },
-      {
-        uid: "line-2",
-        name: "Branch",
-        enabled: true,
-        geometry: {
-          type: "LineString",
-          coordinates: [
-            [4.9, 52.3], // meets Main here
-            [4.9, 52.35],
-          ],
-        },
-      },
-    ];
-
-    const { items: simplified } = simplifyLineLayerTopology(items, 25);
-    expect(simplified[0].geometry).toEqual({
-      type: "LineString",
-      coordinates: [
-        [4.8, 52.3],
-        [4.9, 52.3],
-        [5.0, 52.3],
-      ],
-    });
-  });
-
-  it("restores outer arcs instead of moving a hole outside its shell", () => {
-    // Outer ring with a ~110 m northern protrusion containing a small hole.
-    const outer: Position[] = [
-      [4.9, 52.3],
-      [4.92, 52.3],
-      [4.92, 52.31],
-      [4.912, 52.31],
-      [4.912, 52.311],
-      [4.908, 52.311],
-      [4.908, 52.31],
-      [4.9, 52.31],
-      [4.9, 52.3],
-    ];
-    const hole: Position[] = [
-      [4.909, 52.3102],
-      [4.911, 52.3102],
-      [4.911, 52.3108],
-      [4.909, 52.3108],
-      [4.909, 52.3102],
-    ];
-    const items: CreatorGeoFeatureItem[] = [
-      {
-        uid: "holed",
-        name: "Protrusion With Hole",
-        enabled: true,
-        geometry: { type: "Polygon", coordinates: [outer, hole] },
-      },
-    ];
-
-    const { items: simplified } = simplifyPolygonLayerTopology(items, 150);
-    const poly = simplified[0].geometry;
-    expect(poly.type).toBe("Polygon");
-    if (poly.type === "Polygon") {
-      expect(
-        turf.booleanWithin(
-          turf.polygon([poly.coordinates[1]]),
-          turf.polygon([poly.coordinates[0]]),
-        ),
-      ).toBe(true);
-    }
-  });
-});
-
-describe("play-area polygon & line cropping edge cases", () => {
-  it("clips collinear border-following tails, repeated crossings, and 1-ULP triangle crossings cleanly", () => {
-    const unitSquare: PlayAreaFeatureCollection = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: {},
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [0, 0],
-                [1, 0],
-                [1, 1],
-                [0, 1],
-                [0, 0],
-              ],
-            ],
-          },
-        },
-      ],
-    };
-
-    // Collinear along x=1 then exiting to [1.5, 0.5] — tail outside x=1 must be dropped.
-    const borderExit = cropLineToPlayAreaMask(
-      {
-        type: "LineString",
-        coordinates: [
-          [0.5, 0.5],
-          [1, 0.2],
-          [1, 0.5],
-          [1, 0.8],
-          [1.5, 0.5],
-        ],
-      },
-      unitSquare,
-    );
-    expect(borderExit).not.toBeNull();
-    if (borderExit) {
-      const coords =
-        borderExit.type === "LineString" ? borderExit.coordinates : borderExit.coordinates.flat();
-      expect(Math.max(...coords.map((p) => p[0]))).toBeLessThanOrEqual(1);
-    }
-
-    // Repeated crossings at the exact same boundary coordinate [0, 0.5]
-    const repeated = cropLineToPlayAreaMask(
-      {
-        type: "LineString",
-        coordinates: [
-          [-0.5, 0.5],
-          [0.5, 0.5],
-          [-0.5, 0.5],
-          [0.5, 0.5],
-        ],
-      },
-      unitSquare,
-    );
-    expect(repeated).not.toBeNull();
-    if (repeated) {
-      const coords =
-        repeated.type === "LineString" ? repeated.coordinates : repeated.coordinates.flat();
-      expect(Math.min(...coords.map((p) => p[0]))).toBeGreaterThanOrEqual(0);
-    }
-
-    // Triangle with non-axis-aligned edges where turf.lineSplit previously dropped 1-ULP crossings
-    const triangle: PlayAreaFeatureCollection = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: {},
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [0, 0],
-                [1, 0],
-                [0.3, 1],
-                [0, 0],
-              ],
-            ],
-          },
-        },
-      ],
-    };
-    const triLine = cropLineToPlayAreaMask(
-      {
-        type: "LineString",
-        coordinates: [
-          [-0.1, 0.3],
-          [1.1, 0.3],
-        ],
-      },
-      triangle,
-    );
-    expect(triLine?.type).toBe("LineString");
-    if (triLine?.type === "LineString") {
-      expect(triLine.coordinates[0][0]).toBeCloseTo(0.09, 5);
-      expect(triLine.coordinates[triLine.coordinates.length - 1][0]).toBeCloseTo(0.79, 5);
-    }
-  });
-
-  it("keeps small fully-contained polygons, crops small overhangs, and handles overlapping multi-feature masks", () => {
-    const overlappingMask: PlayAreaFeatureCollection = {
-      type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: {},
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [8.5, 47.35],
-                [8.56, 47.35],
-                [8.56, 47.42],
-                [8.5, 47.42],
-                [8.5, 47.35],
-              ],
-            ],
-          },
-        },
-        {
-          type: "Feature",
-          properties: {},
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [8.54, 47.35],
-                [8.6, 47.35],
-                [8.6, 47.42],
-                [8.54, 47.42],
-                [8.54, 47.35],
-              ],
-            ],
-          },
-        },
-      ],
-    };
-
-    // Tiny ~30 m² polygon completely inside must be kept
-    const tiny = cropRegionToPlayAreaMask(
-      {
-        type: "Polygon",
-        coordinates: [
-          [
-            [8.55, 47.38],
-            [8.55008, 47.38],
-            [8.55008, 47.38005],
-            [8.55, 47.38005],
-            [8.55, 47.38],
-          ],
-        ],
-      },
-      overlappingMask,
-    );
-    expect(tiny).not.toBeNull();
-
-    // Polygon with a ~1.5% overhang past x=8.6 must be cropped to x<=8.6 (not returned unclipped)
-    const slightOverhang = cropRegionToPlayAreaMask(
-      {
-        type: "Polygon",
-        coordinates: [
-          [
-            [8.5, 47.36],
-            [8.6015, 47.36],
-            [8.6015, 47.41],
-            [8.5, 47.41],
-            [8.5, 47.36],
-          ],
-        ],
-      },
-      overlappingMask,
-    );
-    expect(slightOverhang?.type).toBe("Polygon");
-    if (slightOverhang?.type === "Polygon") {
-      expect(Math.max(...slightOverhang.coordinates[0].map((p) => p[0]))).toBeLessThanOrEqual(
-        8.600001,
-      );
-    }
-  });
+it("region cropping keeps tiny regions inside, crops slight overhangs, with overlapping mask features", () => {
+  const mask = areaOf(box(8.5, 47.35, 8.56, 47.42), box(8.54, 47.35, 8.6, 47.42));
+  const region = (r: Position[]) =>
+    cropRegionToPlayAreaMask({ type: "Polygon", coordinates: [r] }, mask);
+  // ~30 m², fully inside.
+  expect(region(box(8.55, 47.38, 8.55008, 47.38005))).not.toBeNull();
+  // A ~1.5% overhang past 8.6 is cropped, not returned unclipped.
+  const overhang = region(box(8.5, 47.36, 8.6015, 47.41));
+  expect(overhang?.type).toBe("Polygon");
+  expect(Math.max(...lngs(ring(overhang)))).toBeLessThanOrEqual(8.600001);
 });

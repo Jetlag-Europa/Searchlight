@@ -18,6 +18,10 @@ import { eventForRole, resolveSessionAccess } from "../lib/session-access.js";
 // dropping it. An object so tests can shorten it.
 export const stallTimeout = { ms: 30_000 };
 
+const PAGE_EVENTS = 50;
+/** As stored, so compressed. */
+const PAGE_BYTES = 1_000_000;
+
 export async function eventRoutes(app: FastifyInstance) {
   // GET /sessions/:sessionId/events/cursor — returns { sequence: number }
   app.get(
@@ -78,7 +82,23 @@ export async function eventRoutes(app: FastifyInstance) {
 
       const query = req.query as { after?: number; limit?: number };
       const after = query.after ?? 0;
-      const limit = query.limit ?? 50;
+      let limit = query.limit ?? PAGE_EVENTS;
+      if (limit > PAGE_EVENTS) {
+        // An event with a drawn zone can take a megabyte, so a page only gets
+        // longer than usual with as many events as are small together.
+        const [{ small }] = await prisma.$queryRaw<{ small: number }[]>`
+          SELECT count(*)::int AS small
+          FROM (
+            SELECT sum(pg_column_size("payloadJson")) OVER (ORDER BY sequence) AS bytes
+            FROM "Event"
+            WHERE "sessionId" = ${sessionId} AND sequence > ${after}
+            ORDER BY sequence
+            LIMIT ${limit}
+          ) page
+          WHERE bytes <= ${PAGE_BYTES}
+        `;
+        limit = Math.max(PAGE_EVENTS, small);
+      }
 
       const rows = await prisma.event.findMany({
         where: {

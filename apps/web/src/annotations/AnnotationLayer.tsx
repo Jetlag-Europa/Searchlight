@@ -24,7 +24,7 @@ import {
   WIDTH_PIXELS,
 } from "@/annotations/types";
 import { strokeIntersectsErasePoint } from "@/annotations/utils/eraserHit";
-import { pixelsToMeters } from "@/annotations/utils/geoMath";
+import { pixelsToMeters, simplifyStrokeCoordinates } from "@/annotations/utils/geoMath";
 import { isPenBarrel, isPenErasing, isSecondaryMouseButton } from "@/annotations/utils/penButtons";
 import { sessionReadOnly } from "@/lib/activeSession";
 import { randomUUID } from "@/lib/utils";
@@ -55,6 +55,7 @@ function ensureStyleTag() {
 .annot-drawing-active, .annot-drawing-active * { touch-action: none !important; }
 .annot-pen-mode .leaflet-marker-pane,
 .annot-pen-mode .leaflet-overlay-pane,
+.annot-pen-mode .leaflet-hidingZones-pane,
 .annot-pen-mode .leaflet-marker-icon,
 .annot-pen-mode .leaflet-marker-shadow,
 .annot-pen-mode .leaflet-clickable,
@@ -216,16 +217,19 @@ export function AnnotationLayer({ map }: { map: L.Map | null }) {
     if (!cur) return;
     if (cur.points.length < 1) return;
 
+    const rawCoords: [number, number][] = cur.points.map((ll) => [ll.lng, ll.lat]);
+    const coordinates = simplifyStrokeCoordinates(rawCoords, Math.max(0.2 * cur.widthMeters, 0.2));
+
     const feature: StrokeFeature = {
       type: "Feature",
       geometry: {
         type: "LineString",
-        coordinates: cur.points.map((ll) => [ll.lng, ll.lat]),
+        coordinates,
       },
       properties: {
         tool: cur.tool,
         color: cur.color,
-        widthMeters: cur.widthMeters,
+        widthMeters: Math.round(cur.widthMeters * 100) / 100,
         createdAt: cur.createdAt,
         clientUuid: randomUUID(),
       },

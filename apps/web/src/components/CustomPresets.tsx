@@ -19,8 +19,7 @@ type Props = {
   presetTypeHint: string;
 };
 
-const safeClone = (v: any) =>
-  typeof structuredClone !== "undefined" ? structuredClone(v) : JSON.parse(JSON.stringify(v));
+const safeClone = <T,>(v: T): T => structuredClone(v);
 
 const CustomPresets: React.FC<Props> = ({ data, presetTypeHint }) => {
   const $presets = useStore(customPresets);

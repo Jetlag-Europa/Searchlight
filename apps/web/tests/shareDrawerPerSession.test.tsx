@@ -1,47 +1,17 @@
 // "Share a copy" is per session: switching session drops the old session's
 // links, and a link the old session creates late isn't copied.
-import type { GameSessionSummary } from "@searchlight/shared";
-import { act, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { act, render, unmountAll } from "./helpers/fakeDom";
+
+import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
-// There is no DOM library here: react-dom renders into inert stand-ins, and
-// the drawer's buttons are read from the Button mock instead.
+import { json } from "./helpers/browserFakes";
+import { session } from "./helpers/sessionFixtures";
+
 const ui = vi.hoisted(() => {
-  const node = (): Record<string, unknown> => ({
-    style: {},
-    appendChild: (c: unknown) => c,
-    insertBefore: (c: unknown) => c,
-    removeChild: (c: unknown) => c,
-    setAttribute() {},
-    removeAttribute() {},
-    addEventListener() {},
-    removeEventListener() {},
-  });
-  const document = {
-    ...node(),
-    nodeType: 9,
-    createElement: node,
-    createTextNode: node,
-  };
   const writeText = vi.fn(async (_url: string) => {});
-  Object.assign(globalThis, {
-    document,
-    window: {
-      document,
-      location: { origin: "http://localhost" },
-      HTMLIFrameElement: class {},
-    },
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-  Object.defineProperty(navigator, "clipboard", { value: { writeText } });
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   return {
-    container: {
-      ...node(),
-      nodeType: 1,
-      tagName: "DIV",
-      ownerDocument: document,
-    },
     writeText,
     buttons: [] as { children: ReactNode; onClick?: () => unknown }[],
     openChange: (_open: boolean) => {},
@@ -79,12 +49,13 @@ vi.mock("@/components/ui/button", () => ({
 import { ShareDrawer } from "@/components/ShareDrawer";
 import { activeSessionData } from "@/lib/activeSession";
 
-const session = (id: string) => ({ id, name: id, role: "creator" }) as GameSessionSummary;
 const buttons = (label: string) => ui.buttons.filter((b) => b.children === label);
-const json = (body: unknown) => new Response(JSON.stringify(body));
 
-const root = createRoot(ui.container as unknown as Element);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(async () => {
+  await unmountAll();
+  vi.unstubAllGlobals();
+  ui.writeText.mockClear();
+});
 
 test("switching session drops the old session's links", async () => {
   vi.stubGlobal("fetch", async () =>
@@ -100,7 +71,7 @@ test("switching session drops the old session's links", async () => {
     }),
   );
   activeSessionData.set(session("a"));
-  await act(async () => root.render(<ShareDrawer />));
+  await render(<ShareDrawer />);
   await act(async () => ui.openChange(true));
   expect(buttons("Copy")).toHaveLength(1);
 
@@ -112,7 +83,7 @@ test("a link the old session creates after a switch isn't copied", async () => {
   let respond!: (res: Response) => void;
   vi.stubGlobal("fetch", () => new Promise((resolve) => (respond = resolve)));
   activeSessionData.set(session("a"));
-  await act(async () => root.render(<ShareDrawer />));
+  await render(<ShareDrawer />);
   let created: unknown;
   await act(async () => {
     created = buttons("Create share link")[0]!.onClick!();

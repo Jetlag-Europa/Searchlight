@@ -54,11 +54,12 @@ function countZonesTouched(
   zones: Feature<Polygon | MultiPolygon>[],
 ): number {
   const zoneBoxes = zones.map((zone) => turf.bbox(zone));
+  const pieceBoxes = pieces.map((piece) => turf.bbox(piece.geometry));
   let touched = 0;
   zones.forEach((zone, z) => {
     const [w, s, e, n] = zoneBoxes[z];
-    const hit = pieces.some((piece) => {
-      const [pw, ps, pe, pn] = turf.bbox(piece.geometry);
+    const hit = pieces.some((piece, p) => {
+      const [pw, ps, pe, pn] = pieceBoxes[p];
       if (pw > e || pe < w || ps > n || pn < s) return false;
       return turf.booleanIntersects(zone, piece.geometry);
     });

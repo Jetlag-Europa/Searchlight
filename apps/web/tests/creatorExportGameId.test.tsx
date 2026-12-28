@@ -27,6 +27,7 @@ const renderExport = (assembled: ComponentProps<typeof CreatorExportStep>["assem
   const noop = () => {};
   const props = {
     assembled,
+    jsonSize: 0,
     activeStationCount: 1,
     extraHidingZones: [],
     activeLayerCount: 0,
@@ -47,6 +48,7 @@ const renderExport = (assembled: ComponentProps<typeof CreatorExportStep>["assem
     handleTestLocally: async () => {},
     handleDownloadJson: noop,
     handleDownloadKml: noop,
+    handleDownloadKmz: async () => {},
     handleDownloadSingleKmlFolder: noop,
     handleImportToSearchlight: async () => {},
     maxKmlLayers: 10,
@@ -84,7 +86,6 @@ describe("Map Creator export Game ID", () => {
       definition: draft("L"),
       compiled: null,
       validationErrors: ["/id: Game id (or slug derived from name) must be at least 2 characters"],
-      jsonSize: 0,
     });
     expect(html).toContain("Finish these before exporting");
     expect(html.split('id="creator-custom-id"')).toHaveLength(2);
@@ -95,7 +96,6 @@ describe("Map Creator export Game ID", () => {
       definition: null,
       compiled: null,
       validationErrors: ['Duplicate layer name "Museum"; every layer needs its own name.'],
-      jsonSize: 0,
     });
     expect(html.split('id="creator-custom-id"')).toHaveLength(2);
   });
@@ -106,7 +106,6 @@ describe("Map Creator export Game ID", () => {
       definition,
       compiled: compileGameDefinition(definition),
       validationErrors: [],
-      jsonSize: 1,
     });
     expect(html).not.toContain("Finish these before exporting");
     expect(html.split('id="creator-custom-id"')).toHaveLength(2);

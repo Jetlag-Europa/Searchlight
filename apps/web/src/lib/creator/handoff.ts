@@ -56,7 +56,6 @@ export interface CreatorWorkspaceDraft {
   thermometer: boolean;
   stationNameLength?: boolean;
   playArea: PlayAreaFeatureCollection | null;
-  playAreaOsmRelationId?: number | null;
   preservedMetadata: PreservedGameMetadata | null;
   replaceTarget?: CreatorReplaceTarget | null;
   stationSource?: StationSource;

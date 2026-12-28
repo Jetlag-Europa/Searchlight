@@ -4,6 +4,27 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Faster Map Creator, question list, map and downloads (2026-12-27)
+
+- **Map Creator** keeps up with games of thousands of stations: opening **Stops**, switching a station on or off and renaming one take a few hundredths of a second instead of up to several seconds, and the **Export** step no longer freezes the page for seconds. Fetching regions from QLever or Overpass, simplifying layers and finding overlaps is 2 to 20 times faster.
+- The question list opens faster on phones: with 60 questions the first cards show in about 0.4 s instead of 2.5 s and the rest follow a few at a time. Changing one question, or getting a teammate's change, no longer draws every card again.
+- Moving a question updates the map about twice as fast, and opening a session works out its questions 1.2 to 1.7 times faster. Viewing a hiding zone no longer freezes the map for a moment.
+- A device that missed many changes catches up about 4 times faster, and shows the latest board rather than each step in between.
+- Pages show without waiting for the fonts, and the login and link pages load almost no script.
+- **Upgrading:** a migration adds an empty column to the game revisions. The API compresses a revision after a browser first downloads it and keeps the result there, so later downloads are quick after a restart too: about 0.05 s instead of 0.5 s for a 5 MB game.
+
+## Faster map (2026-12-18)
+
+- The map works out answered questions about 4 times faster when a session first opens, and about 30 times faster when you come back to it on the same device, because the results are kept in the browser. Moving a question redraws about 2.5 times faster. On a fast computer a Randstad session now opens in about 1.2 s instead of 4–5 s, and a Belgium one in 1.7 s instead of 6.4 s.
+- The app downloads about 3.4 MB instead of 8 MB, so the first visit and app updates are quicker on mobile data.
+- Distance buffers are now drawn more accurately (circles at most 0.007% of the distance inside the line instead of about 0.03%). In rare cases a hiding zone a few metres from a question's line is now ruled in or out correctly where it wasn't before.
+- Kept map results are deleted when you log out or another account logs in on the device.
+- **Upgrading:** the API now keeps brotli-compressed copies of game revisions in memory (up to 64 MB) and serves them to browsers that accept brotli. Nothing to configure.
+
+## Map Creator finds OSM places with QLever again (2026-12-13)
+
+- Fetching places and lines with **QLever** in the Map Creator found nothing after QLever updated its OpenStreetMap data on 2026-12-07. It works again. The first fetch of a common category over a whole country can take a minute or more; if it times out, use **Retry with Overpass** or a smaller play area.
+
 ## Anyone can upload Casual games, delete games, and a tidier /games (2026-11-25)
 
 - Everyone in one of the JetLag Discord servers that use Searchlight can now upload Casual games, on `/games` or from Map Creator, without a role. The **Create Casual games** role on `/admin` is gone. Casual games stay unlisted: only their creator and the Searchlight admins see them on `/games`, and others play them through game links. If you leave all of those servers, you keep your Casual games: you can still export them, manage their links and delete them, but not change them.

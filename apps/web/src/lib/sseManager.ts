@@ -32,8 +32,8 @@ import {
   resetPlanningModeSaveSuppression,
   suppressPlanningModeSave,
 } from "@/lib/planningModeSaveSuppress";
-import { reconcileQuestionConflicts } from "@/lib/questionConflicts";
-import { sameQuestionList } from "@/lib/questionMerge";
+import { hasHeldConflicts, reconcileQuestionConflicts } from "@/lib/questionConflicts";
+import { keepSameQuestions, sameQuestionList } from "@/lib/questionMerge";
 import { suppressQuestionSave } from "@/lib/questionSaveSuppress";
 import {
   applyDisabledZonesEvent,
@@ -140,7 +140,8 @@ function showServerQuestions(sessionId: string, serverList: Questions, sequence:
   // Questions held for a decision may be settled by it, or changed again.
   reconcileQuestionConflicts(sessionId, serverList, sequence);
   console.info("[searchlight:sse] applying questions.replace", newQs.length, "question(s)");
-  questions.set(suppressQuestionSave(newQs));
+  // Cards whose question stayed the same don't render again.
+  questions.set(suppressQuestionSave(keepSameQuestions(questions.get(), newQs)));
   return true;
 }
 
@@ -222,6 +223,21 @@ onQuestionsSaved(({ sessionId, sequence }) => {
   catchUp = { sessionId, generation: currentGeneration, delay: RETRY_MIN_MS };
   void runCatchUp();
 });
+
+/**
+ * Events to catch up on, without the question lists that a later one of them
+ * replaces: those only matter to an edit of ours still to be saved, or to a
+ * question held for a decision.
+ */
+function withoutReplacedLists(sessionId: string, events: EventRecord[]): EventRecord[] {
+  const needsAll =
+    hasScheduledQuestionSave(sessionId) ||
+    hasHeldConflicts(sessionId) ||
+    getPendingEvents(sessionId).some((event) => event.type === "questions.replace");
+  if (needsAll) return events;
+  const last = events.findLastIndex((event) => event.type === "questions.replace");
+  return events.filter((event, i) => i >= last || event.type !== "questions.replace");
+}
 
 function handleServerEvent(event: EventRecord, targetSessionId: string, persist = true): void {
   if (!currentSessionId || currentSessionId !== targetSessionId) {
@@ -486,7 +502,7 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
   try {
     let after = lastAppliedSequence;
     while (isCurrent()) {
-      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=50`;
+      const url = `${API_BASE}/sessions/${sessionId}/events?after=${after}&limit=250`;
       const { res, data } = await withTimeout(async (signal) => {
         const res = await fetch(url, { credentials: "include", signal });
         const data = res.ok
@@ -508,7 +524,7 @@ async function gapFill(sessionId: string, generation: number, attempt: number): 
         throw new Error(`Gap fill failed: ${res.status}`);
       }
       if (!Array.isArray(data.events)) throw new Error("Invalid event page");
-      for (const event of data.events) {
+      for (const event of withoutReplacedLists(sessionId, data.events)) {
         handleServerEvent(event, sessionId, false);
       }
       // Persist once per page, not once per stroke in a long replay.

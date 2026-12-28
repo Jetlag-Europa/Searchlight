@@ -1,5 +1,6 @@
 import type { GameSessionSummary } from "@searchlight/shared";
 
+import { takeBootFetch } from "@/lib/bootFetch";
 import { isSessionSummary } from "@/lib/eventQueue";
 import { sessionUnavailableStatus } from "@/lib/sessionUnavailable";
 
@@ -28,10 +29,8 @@ export async function fetchSessionDetails(
 ): Promise<SessionDetails> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}/sessions/${sessionId}`, {
-      credentials: "include",
-      signal,
-    });
+    const url = `${API_BASE}/sessions/${sessionId}`;
+    res = await (takeBootFetch(url, signal) ?? fetch(url, { credentials: "include", signal }));
   } catch {
     return RETRY;
   }

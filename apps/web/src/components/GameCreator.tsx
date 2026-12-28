@@ -10,7 +10,6 @@ import {
   resolveGameDefinitionId,
   validateGameDefinition,
 } from "@searchlight/shared";
-import * as turf from "@turf/turf";
 import * as L from "leaflet";
 import { FolderOpen, Sparkles } from "lucide-react";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -54,7 +53,13 @@ import {
   suggestSingularLayerName,
   sumFeatureVertices,
 } from "@/lib/creator/importFile";
-import { buildGameKml, MY_MAPS_MOBILE_MAX_LAYERS, planKmlFolders } from "@/lib/creator/kml";
+import {
+  buildGameKml,
+  MY_MAPS_MAX_BYTES,
+  MY_MAPS_MOBILE_MAX_LAYERS,
+  planKmlFolders,
+} from "@/lib/creator/kml";
+import { buildKmzFromKml } from "@/lib/creator/kmz";
 import { simplifyLineLayerTopology, simplifyPolygonLayerTopology } from "@/lib/creator/osmGeometry";
 import {
   buildStationOverpassQuery,
@@ -90,7 +95,6 @@ import {
 } from "@/lib/localStore";
 import { countUsage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
-import { hidingZoneCircles } from "@/maps/geo-utils/hidingZones";
 
 type CreatorStep = "area" | "stations" | "features" | "export";
 type FeatureSubTab = "layers" | "import" | "osm";
@@ -98,8 +102,8 @@ type MapInteractionMode = "browse" | "draw-area" | "add-station";
 
 const DEFAULT_SCALE: GameScale = "medium";
 
-function downloadBlob(fileName: string, content: string, mimeType: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+function downloadBlob(fileName: string, content: string | Uint8Array, mimeType: string) {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mimeType }));
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName;
@@ -141,7 +145,6 @@ export function GameCreator() {
   const [extraHidingZones, setExtraHidingZones] = useState<HidingZoneFeature[]>([]);
 
   const [playArea, setPlayArea] = useState<PlayAreaFeatureCollection | null>(null);
-  const [playAreaOsmRelationId, setPlayAreaOsmRelationId] = useState<number | null>(null);
   const [playAreaVersion, setPlayAreaVersion] = useState(0);
   const [fitTarget, setFitTarget] = useState<{
     bounds: Bounds;
@@ -217,6 +220,7 @@ export function GameCreator() {
   const deferredGameName = useDeferredValue(gameName);
   const deferredCustomId = useDeferredValue(customId);
   const deferredRadarsText = useDeferredValue(radarsText);
+  const deferredStationSearch = useDeferredValue(stationSearch);
   // Zone settings redraw every station's circle, so typing a radius renders first.
   // Unit and tiers are deferred too: a unit change converts all three at once.
   const deferredUnit = useDeferredValue(unit);
@@ -250,7 +254,6 @@ export function GameCreator() {
       definition: GameDefinition | null;
       compiled: CompiledGame | null;
       validationErrors: string[];
-      jsonSize: number;
       coreRevision: number;
     };
   } | null>(null);
@@ -301,13 +304,9 @@ export function GameCreator() {
   };
 
   const setPlayAreaAndFit = useCallback(
-    (
-      next: PlayAreaFeatureCollection,
-      options?: { preserveData?: boolean; osmRelationId?: number | null },
-    ) => {
+    (next: PlayAreaFeatureCollection, options?: { preserveData?: boolean }) => {
       invalidateFetchedAreaData(options?.preserveData);
       setPlayArea(next);
-      setPlayAreaOsmRelationId(options?.osmRelationId ?? null);
       setPlayAreaVersion((v) => v + 1);
       const bounds = tryPlayAreaBounds(next);
       if (bounds) {
@@ -323,7 +322,6 @@ export function GameCreator() {
   const clearPlayArea = useCallback(() => {
     invalidateFetchedAreaData();
     setPlayArea(null);
-    setPlayAreaOsmRelationId(null);
   }, [invalidateFetchedAreaData]);
 
   // ── Place search ─────────────────────────────────────────────────────────
@@ -350,7 +348,7 @@ export function GameCreator() {
   };
 
   const handlePickPlace = (place: PlaceSearchResult) => {
-    setPlayAreaAndFit(place.playArea, { osmRelationId: place.osmRelationId ?? null });
+    setPlayAreaAndFit(place.playArea);
     if (!gameName.trim()) {
       setGameName(place.name);
     }
@@ -797,7 +795,6 @@ export function GameCreator() {
       });
 
       setPlayArea(def.map.playArea);
-      setPlayAreaOsmRelationId(null);
       setPlayAreaVersion((v) => v + 1);
       const fitBounds =
         tryPlayAreaBounds(def.map.playArea) ??
@@ -978,7 +975,6 @@ export function GameCreator() {
     definition: GameDefinition | null;
     compiled: CompiledGame | null;
     validationErrors: string[];
-    jsonSize: number;
     coreRevision: number;
   }>(() => {
     const cached = coreAssemblyCacheRef.current;
@@ -1059,7 +1055,6 @@ export function GameCreator() {
       definition: GameDefinition | null;
       compiled: CompiledGame | null;
       validationErrors: string[];
-      jsonSize: number;
       coreRevision: number;
     }) => {
       coreAssemblyCacheRef.current = {
@@ -1098,7 +1093,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: ["Set a play area in Step 1."],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1108,7 +1102,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: ["Add or fetch at least one enabled station in Step 2."],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1119,7 +1112,6 @@ export function GameCreator() {
         definition: null,
         compiled: null,
         validationErrors: layerNameErrors,
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1156,19 +1148,16 @@ export function GameCreator() {
         validationErrors: validation.errors.map(
           (e) => `${e.path && e.path !== "/" ? `${e.path}: ` : ""}${e.message}`,
         ),
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
 
     try {
       const compiled = compileGameDefinition(definition);
-      const compactSize = new TextEncoder().encode(JSON.stringify(definition)).byteLength;
       return saveCache({
         definition,
         compiled,
         validationErrors: [],
-        jsonSize: compactSize,
         coreRevision: nextCoreRev,
       });
     } catch (err) {
@@ -1178,7 +1167,6 @@ export function GameCreator() {
         validationErrors: [
           err instanceof Error ? err.message : "Failed to compile game definition",
         ],
-        jsonSize: 0,
         coreRevision: nextCoreRev,
       });
     }
@@ -1233,11 +1221,20 @@ export function GameCreator() {
     };
   }, [step, assembled.coreRevision, assembled.compiled]);
 
-  // Preview hiding zone circles when enabled on map.
-  const previewCircles = useMemo(() => {
-    if (!showZoneCircles || !assembled.compiled) return null;
-    return turf.featureCollection(hidingZoneCircles(assembled.compiled));
-  }, [showZoneCircles, assembled.compiled]);
+  // Preview hiding zones when enabled on map. Deferred like the settings they
+  // depend on, so a loaded game's are drawn once, with its own radius.
+  const previewZones = useDeferredValue(
+    (showZoneCircles && assembled.compiled?.hidingZones.stations) || null,
+  );
+
+  // Writing out the game takes a while, and only the Export step shows its size.
+  const jsonSize = useMemo(
+    () =>
+      step === "export" && assembled.compiled
+        ? new TextEncoder().encode(JSON.stringify(assembled.definition)).byteLength
+        : 0,
+    [step, assembled],
+  );
 
   const layerColorsMap = useMemo(() => {
     const map = Object.create(null) as Record<string, string>;
@@ -1323,9 +1320,30 @@ export function GameCreator() {
     countUsage("creator:export-kml");
     const sizeWarn = result.myMapsWarnings.find((w) => w.includes("5 MB"));
     if (sizeWarn) {
-      toast.warn(`Downloaded ${fileStem}.kml (${sizeWarn})`);
+      toast.warn(`Downloaded ${fileStem}.kml (${sizeWarn} Try .kmz for smaller files.)`);
     } else {
       toast.success(`Downloaded ${fileStem}.kml (${formatFileSize(result.byteLength)})`);
+    }
+  };
+
+  const handleDownloadKmz = async () => {
+    if (!assembled.definition || assemblyPending) return;
+    const result = buildGameKml(assembled.definition, {
+      maxLayers: maxKmlLayers,
+      includePlayArea: includePlayAreaKml,
+      includeHidingZoneCircles: includeCirclesKml,
+      layerColors: layerColorsMap,
+      layerGroups: layerGroupsMap,
+    });
+    const kmz = await buildKmzFromKml(result.kml);
+    downloadBlob(`${fileStem}.kmz`, kmz, "application/vnd.google-earth.kmz");
+    countUsage("creator:export-kml");
+    if (kmz.byteLength > MY_MAPS_MAX_BYTES) {
+      toast.warn(
+        `Downloaded ${fileStem}.kmz (${formatFileSize(kmz.byteLength)} — exceeds Google My Maps' 5 MB limit)`,
+      );
+    } else {
+      toast.success(`Downloaded ${fileStem}.kmz (${formatFileSize(kmz.byteLength)})`);
     }
   };
 
@@ -1495,7 +1513,6 @@ export function GameCreator() {
       thermometer,
       stationNameLength,
       playArea,
-      playAreaOsmRelationId,
       preservedMetadata,
       replaceTarget,
       stationSource,
@@ -1529,7 +1546,6 @@ export function GameCreator() {
     thermometer,
     stationNameLength,
     playArea,
-    playAreaOsmRelationId,
     preservedMetadata,
     replaceTarget,
     stationSource,
@@ -1591,7 +1607,6 @@ export function GameCreator() {
             setThermometer(saved.thermometer);
             setStationNameLength(saved.stationNameLength ?? false);
             setPlayArea(saved.playArea);
-            setPlayAreaOsmRelationId(saved.playAreaOsmRelationId ?? null);
             setPlayAreaVersion((v) => v + 1);
             setPreservedMetadata(saved.preservedMetadata);
             setReplaceTarget(saved.replaceTarget ?? null);
@@ -1739,7 +1754,6 @@ export function GameCreator() {
     setPendingOpenHandoff(null);
     setExtraHidingZones([]);
     setPlayArea(null);
-    setPlayAreaOsmRelationId(null);
     setPlayAreaVersion((v) => v + 1);
     setDrawPoints([]);
     setPlaceQuery("");
@@ -1780,12 +1794,12 @@ export function GameCreator() {
   ).length;
 
   const filteredStations = useMemo(() => {
-    const q = stationSearch.trim().toLowerCase();
+    const q = deferredStationSearch.trim().toLowerCase();
     if (!q) return stations;
     return stations.filter((s) => s.name.toLowerCase().includes(q));
-  }, [stations, stationSearch]);
+  }, [stations, deferredStationSearch]);
 
-  const tierNames = Object.keys(tierOverrides);
+  const tierNames = useMemo(() => Object.keys(tierOverrides), [tierOverrides]);
 
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground md:h-dvh md:flex-row">
@@ -2074,7 +2088,6 @@ export function GameCreator() {
                   visibleLayerIds={visibleLayerIds}
                   setVisibleLayerIds={setVisibleLayerIds}
                   playArea={playArea}
-                  playAreaOsmRelationId={playAreaOsmRelationId}
                   playAreaGenRef={playAreaGenRef}
                   osmEngine={osmEngine}
                   poiBufferKm={poiBufferKm}
@@ -2106,7 +2119,6 @@ export function GameCreator() {
               <div className={featureSubTab === "osm" ? "" : "hidden"}>
                 <CreatorOsmFetchPanel
                   playArea={playArea}
-                  playAreaOsmRelationId={playAreaOsmRelationId}
                   playAreaGenRef={playAreaGenRef}
                   osmEngine={osmEngine}
                   setOsmEngine={setOsmEngine}
@@ -2131,6 +2143,7 @@ export function GameCreator() {
           {step === "export" && (
             <CreatorExportStep
               assembled={assembled}
+              jsonSize={jsonSize}
               activeStationCount={activeStationCount}
               extraHidingZones={extraHidingZones}
               activeLayerCount={activeLayerCount}
@@ -2151,6 +2164,7 @@ export function GameCreator() {
               handleTestLocally={handleTestLocally}
               handleDownloadJson={handleDownloadJson}
               handleDownloadKml={handleDownloadKml}
+              handleDownloadKmz={handleDownloadKmz}
               handleDownloadSingleKmlFolder={handleDownloadSingleKmlFolder}
               handleImportToSearchlight={handleImportToSearchlight}
               maxKmlLayers={maxKmlLayers}
@@ -2185,11 +2199,7 @@ export function GameCreator() {
         handleMapClick={handleMapClick}
         playArea={playArea}
         playAreaVersion={playAreaVersion}
-        previewCircles={previewCircles}
-        hidingRadius={deferredHidingRadius}
-        unit={deferredUnit}
-        extraHidingZones={extraHidingZones}
-        tierOverrides={deferredTierOverrides}
+        previewZones={previewZones}
         stations={stations}
         setStations={setStations}
         hideDisabledStations={hideDisabledStations}

@@ -2,68 +2,43 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { expect, test } from "vitest";
 
 const apiRoot = resolve(import.meta.dirname, "..");
-const tsxBin = resolve(apiRoot, "node_modules/.bin/tsx");
-const scriptPath = resolve(apiRoot, "scripts/validate-game.ts");
 
-function runValidateGame(files: string[]) {
-  const res = spawnSync(tsxBin, [scriptPath, ...files], {
-    cwd: apiRoot,
-    encoding: "utf8",
-  });
-  return {
-    status: res.status ?? 1,
-    stdout: res.stdout ?? "",
-    stderr: res.stderr ?? "",
+test("validate-game reports each file's errors without crashing on a missing name or non-object JSON", () => {
+  const dir = mkdtempSync(join(tmpdir(), "searchlight-validate-game-"));
+  const files = {
+    "missing-name": JSON.stringify({ serverId: "12345" }),
+    "non-object": JSON.stringify(["not", "an", "object"]),
+    null: "null",
+    valid: JSON.stringify({
+      name: "Paris 2026",
+      serverId: "12345",
+      map: { center: [2.35, 48.85], playArea: { type: "FeatureCollection", features: [] } },
+      hidingZones: { features: { type: "FeatureCollection", features: [] } },
+    }),
   };
-}
-
-function validDefinition() {
-  return {
-    name: "Paris 2026",
-    serverId: "12345",
-    map: {
-      center: [2.35, 48.85],
-      playArea: { type: "FeatureCollection", features: [] },
-    },
-    hidingZones: {
-      features: { type: "FeatureCollection", features: [] },
-    },
-  };
-}
-
-describe("validate-game script", () => {
-  let dir: string;
-
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "searchlight-validate-game-"));
-  });
-
-  afterAll(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  test("reports validation errors without crashing on missing name or non-object JSON in a batch", () => {
-    const missingName = join(dir, "missing-name.game.json");
-    const nonObject = join(dir, "non-object.game.json");
-    const nullJson = join(dir, "null.game.json");
-    const valid = join(dir, "valid.game.json");
-
-    writeFileSync(missingName, JSON.stringify({ serverId: "12345" }));
-    writeFileSync(nonObject, JSON.stringify(["not", "an", "object"]));
-    writeFileSync(nullJson, "null");
-    writeFileSync(valid, JSON.stringify(validDefinition()));
-
-    const res = runValidateGame([missingName, nonObject, nullJson, valid]);
+  try {
+    const paths = Object.entries(files).map(([name, json]) => {
+      const path = join(dir, `${name}.game.json`);
+      writeFileSync(path, json);
+      return path;
+    });
+    const res = spawnSync(
+      resolve(apiRoot, "node_modules/.bin/tsx"),
+      [resolve(apiRoot, "scripts/validate-game.ts"), ...paths],
+      { cwd: apiRoot, encoding: "utf8" },
+    );
     expect(res.status).toBe(1);
     expect(res.stderr).not.toContain("TypeError");
-    expect(res.stderr).toContain("✗ missing-name.game.json");
-    expect(res.stderr).toContain("✗ non-object.game.json");
-    expect(res.stderr).toContain("✗ null.game.json");
+    for (const name of ["missing-name", "non-object", "null"]) {
+      expect(res.stderr).toContain(`✗ ${name}.game.json`);
+    }
     expect(res.stderr).toContain("[SCHEMA_VALIDATION_ERROR] /: Expected object");
     expect(res.stdout).toContain("✓ paris-2026 (Paris 2026)");
     expect(res.stderr).toContain("3 game(s) failed validation.");
-  });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,15 +1,18 @@
 ---
 import { FONT_STYLESHEET_URL } from "@/lib/fonts";
 import "@/styles/globals.css";
-import { ToastContainer } from "react-toastify";
+import { Toasts } from "@/components/Toasts";
+import UpdateNotice from "@/components/UpdateNotice.astro";
 // @ts-ignore
 import { pwaInfo } from "virtual:pwa-info";
 
 export interface Props {
     className?: string;
+    /** False on a page without islands, which then loads no React. */
+    toasts?: boolean;
 }
 
-const { className } = Astro.props;
+const { className, toasts = true } = Astro.props;
 ---
 
 <!doctype html>
@@ -32,6 +35,8 @@ const { className } = Astro.props;
                 location.replace(location.href.replace('http:', 'https:'));
             }
         </script>
+        <!-- A page's scripts that must start before anything loads -->
+        <slot name="head" />
         <link
             rel="icon"
             type="image/x-icon"
@@ -72,10 +77,13 @@ const { className } = Astro.props;
         <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <!-- With CORS, so the service worker can keep it (src/sw.ts, which
-             fetches the same URL as it installs) -->
+             fetches the same URL as it installs). As if for print until it
+             has loaded, so that the page shows without waiting for it. -->
         <link
             href={FONT_STYLESHEET_URL}
             rel="stylesheet"
+            media="print"
+            onload="this.media='all'"
             crossorigin
         />
         <meta name="generator" content={Astro.generator} />
@@ -109,7 +117,7 @@ const { className } = Astro.props;
     </head>
     <body class:list={[className, "dark"]}>
         <slot />
-        <ToastContainer client:only />
+        {toasts ? <Toasts client:only="react" /> : <UpdateNotice />}
     </body>
 </html>
 

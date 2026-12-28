@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import type { EventRecord } from "@searchlight/shared";
 import {
   broadcast,
   subscribe,
@@ -7,157 +8,87 @@ import {
   closeSessionStreams,
   closeAllStreams,
 } from "./broadcaster.js";
-import type { EventRecord } from "@searchlight/shared";
 
-function makeEvent(overrides: Partial<EventRecord> = {}): EventRecord {
-  return {
-    id: "ev-1",
-    sessionId: "sess-1",
-    userId: "user-1",
-    sequence: 1,
-    type: "stroke.create",
-    payloadJson: {},
-    clientUuid: "uuid-1",
-    clientCreatedAt: "2025-01-01T00:00:00.000Z",
-    serverReceivedAt: "2025-01-01T00:00:00.000Z",
-    ...overrides,
-  };
-}
+const event: EventRecord = {
+  id: "ev-1",
+  sessionId: "s-a",
+  userId: "user-1",
+  sequence: 1,
+  type: "stroke.create",
+  payloadJson: {},
+  clientUuid: "uuid-1",
+  clientCreatedAt: "2025-01-01T00:00:00.000Z",
+  serverReceivedAt: "2025-01-01T00:00:00.000Z",
+};
 
-describe("broadcast", () => {
-  test("delivers event to a subscribed listener", () => {
-    const listener = vi.fn();
-    const ev = makeEvent({ sessionId: "s-deliver" });
-    const unsub = subscribe("s-deliver", listener);
-    broadcast("s-deliver", ev);
-    expect(listener).toHaveBeenCalledOnce();
-    expect(listener).toHaveBeenCalledWith(ev);
-    unsub();
-  });
+test("broadcast reaches each listener of the session, until it unsubscribes", () => {
+  const [first, second, other] = [vi.fn(), vi.fn(), vi.fn()];
+  const offFirst = subscribe("s-a", first);
+  const offSecond = subscribe("s-a", second);
+  const offOther = subscribe("s-b", other);
+  broadcast("s-a", event);
+  expect(first).toHaveBeenCalledOnce();
+  expect(first).toHaveBeenCalledWith(event);
+  expect(second).toHaveBeenCalledOnce();
+  expect(other).not.toHaveBeenCalled();
 
-  test("delivers to all listeners for the same session", () => {
-    const l1 = vi.fn();
-    const l2 = vi.fn();
-    const ev = makeEvent({ sessionId: "s-multi" });
-    const u1 = subscribe("s-multi", l1);
-    const u2 = subscribe("s-multi", l2);
-    broadcast("s-multi", ev);
-    expect(l1).toHaveBeenCalledOnce();
-    expect(l2).toHaveBeenCalledOnce();
-    u1();
-    u2();
-  });
+  offFirst();
+  broadcast("s-a", event);
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).toHaveBeenCalledTimes(2);
 
-  test("does not deliver to listeners on a different session", () => {
-    const listener = vi.fn();
-    const unsub = subscribe("s-isolation-a", listener);
-    broadcast("s-isolation-b", makeEvent({ sessionId: "s-isolation-b" }));
-    expect(listener).not.toHaveBeenCalled();
-    unsub();
-  });
-
-  test("is a no-op when no listeners are subscribed", () => {
-    expect(() => broadcast("s-empty", makeEvent())).not.toThrow();
-  });
+  // Subscribing again after the last listener left.
+  offSecond();
+  const again = vi.fn();
+  const offAgain = subscribe("s-a", again);
+  broadcast("s-a", event);
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(again).toHaveBeenCalledOnce();
+  offAgain();
+  offOther();
+  expect(() => broadcast("s-a", event)).not.toThrow();
 });
 
-describe("subscribe / unsubscribe", () => {
-  test("unsubscribing stops delivery", () => {
-    const listener = vi.fn();
-    const unsub = subscribe("s-unsub", listener);
-    unsub();
-    broadcast("s-unsub", makeEvent({ sessionId: "s-unsub" }));
-    expect(listener).not.toHaveBeenCalled();
-  });
-
-  test("unsubscribing one listener does not affect others on the same session", () => {
-    const l1 = vi.fn();
-    const l2 = vi.fn();
-    const ev = makeEvent({ sessionId: "s-partial-unsub" });
-    const u1 = subscribe("s-partial-unsub", l1);
-    const u2 = subscribe("s-partial-unsub", l2);
-    u1();
-    broadcast("s-partial-unsub", ev);
-    expect(l1).not.toHaveBeenCalled();
-    expect(l2).toHaveBeenCalledOnce();
-    u2();
-  });
-
-  test("re-subscribing after full unsubscribe works correctly", () => {
-    const l1 = vi.fn();
-    const l2 = vi.fn();
-    const sess = "s-resubscribe";
-    const u1 = subscribe(sess, l1);
-    u1(); // fully removes session entry
-    const u2 = subscribe(sess, l2);
-    broadcast(sess, makeEvent({ sessionId: sess }));
-    expect(l1).not.toHaveBeenCalled();
-    expect(l2).toHaveBeenCalledOnce();
-    u2();
-  });
-});
-
-describe("registerUserStream / closeUserStreams / closeSessionStreams", () => {
-  test("closeUserStreams calls close callback for matching session and user", () => {
-    const closeFn1 = vi.fn();
-    const closeFn2 = vi.fn();
-    const closeFnOtherUser = vi.fn();
-
-    registerUserStream("sess-1", "user-1", closeFn1);
-    registerUserStream("sess-1", "user-1", closeFn2);
-    registerUserStream("sess-1", "user-2", closeFnOtherUser);
-
+describe("user streams", () => {
+  test("closeUserStreams closes that user's streams in the session, unless unregistered", () => {
+    const [mine1, mine2, theirs, gone] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    registerUserStream("sess-1", "user-1", mine1);
+    registerUserStream("sess-1", "user-1", mine2);
+    registerUserStream("sess-1", "user-2", theirs);
     closeUserStreams("sess-1", "user-1");
+    expect(mine1).toHaveBeenCalledOnce();
+    expect(mine2).toHaveBeenCalledOnce();
+    expect(theirs).not.toHaveBeenCalled();
 
-    expect(closeFn1).toHaveBeenCalledOnce();
-    expect(closeFn2).toHaveBeenCalledOnce();
-    expect(closeFnOtherUser).not.toHaveBeenCalled();
-  });
-
-  test("unregistered stream callback is not called on closeUserStreams", () => {
-    const closeFn = vi.fn();
-    const unregister = registerUserStream("sess-unreg", "user-1", closeFn);
-    unregister();
-
+    registerUserStream("sess-unreg", "user-1", gone)();
     closeUserStreams("sess-unreg", "user-1");
-    expect(closeFn).not.toHaveBeenCalled();
+    expect(gone).not.toHaveBeenCalled();
   });
 
   test("closeSessionStreams closes all streams for that session", () => {
-    const closeFn1 = vi.fn();
-    const closeFn2 = vi.fn();
-    registerUserStream("sess-all", "user-1", closeFn1);
-    registerUserStream("sess-all", "user-2", closeFn2);
-
+    const [first, second] = [vi.fn(), vi.fn()];
+    registerUserStream("sess-all", "user-1", first);
+    registerUserStream("sess-all", "user-2", second);
     closeSessionStreams("sess-all");
-    expect(closeFn1).toHaveBeenCalledOnce();
-    expect(closeFn2).toHaveBeenCalledOnce();
-  });
-});
-
-// Last in the file: closeAllStreams marks the process as shutting down for good.
-describe("closeAllStreams", () => {
-  test("closes every stream of every session, once", () => {
-    const closeFn1 = vi.fn();
-    const closeFn2 = vi.fn();
-    const closeFn3 = vi.fn();
-    registerUserStream("sess-shutdown-a", "user-1", closeFn1);
-    registerUserStream("sess-shutdown-a", "user-2", closeFn2);
-    registerUserStream("sess-shutdown-b", "user-1", closeFn3);
-
-    closeAllStreams();
-    closeAllStreams();
-    expect(closeFn1).toHaveBeenCalledOnce();
-    expect(closeFn2).toHaveBeenCalledOnce();
-    expect(closeFn3).toHaveBeenCalledOnce();
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).toHaveBeenCalledOnce();
   });
 
-  test("closes a stream registered after it ran right away", () => {
-    const closeFn = vi.fn();
-    const unregister = registerUserStream("sess-shutdown-late", "user-1", closeFn);
-    expect(closeFn).toHaveBeenCalledOnce();
+  // Last in the file: closeAllStreams marks the process as shutting down for good.
+  test("closeAllStreams closes every stream once, and later ones right away", () => {
+    const streams = [vi.fn(), vi.fn(), vi.fn()];
+    registerUserStream("sess-shutdown-a", "user-1", streams[0]!);
+    registerUserStream("sess-shutdown-a", "user-2", streams[1]!);
+    registerUserStream("sess-shutdown-b", "user-1", streams[2]!);
+    closeAllStreams();
+    closeAllStreams();
+    for (const close of streams) expect(close).toHaveBeenCalledOnce();
+
+    const late = vi.fn();
+    const unregister = registerUserStream("sess-shutdown-late", "user-1", late);
+    expect(late).toHaveBeenCalledOnce();
     expect(() => unregister()).not.toThrow();
     closeUserStreams("sess-shutdown-late", "user-1");
-    expect(closeFn).toHaveBeenCalledOnce();
+    expect(late).toHaveBeenCalledOnce();
   });
 });
