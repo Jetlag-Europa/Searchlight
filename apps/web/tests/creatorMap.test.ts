@@ -1,0 +1,222 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  addSelected,
+  countText,
+  itemsWhere,
+  keepOnlyAction,
+  onlySelected,
+  removal,
+  toggleSelected,
+} from "@/components/creator/map/items";
+import { Arrivals } from "@/components/creator/map/motion";
+import { latOf, lngOf, worldPerMeter, worldX, worldY } from "@/components/creator/map/world";
+import {
+  type Area,
+  areaFromCorners,
+  areaKm2,
+  combineAreas,
+  isTownIn,
+  neighborsOf,
+  reachesBeyond,
+  simplifyArea,
+} from "@/lib/creator/areaOps";
+import { emptyDoc } from "@/lib/creator/state/defaults";
+import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
+
+import { areaOf, box } from "./helpers/creatorFixtures";
+
+const square = (w: number, s: number, e: number, n: number): Area => ({
+  type: "Polygon",
+  coordinates: [box(w, s, e, n)],
+});
+const holes = (area: Area | null) => (area?.type === "Polygon" ? area.coordinates.length - 1 : -1);
+
+describe("changing the play area", () => {
+  const city = square(8.5, 47.3, 8.6, 47.4);
+  const east = { outline: square(8.6, 47.3, 8.7, 47.4) };
+  const far = { outline: square(8.8, 47.3, 8.9, 47.4) };
+
+  it("adds, cuts out and replaces", () => {
+    const both = combineAreas(city, east.outline, "add");
+    expect(areaKm2(both!)).toBeCloseTo(2 * areaKm2(city), 1);
+    expect(areaKm2(combineAreas(both, east.outline, "cut")!)).toBeCloseTo(areaKm2(city), 1);
+    expect(areaKm2(combineAreas(city, far.outline, "only")!)).toBeCloseTo(areaKm2(city), 1);
+    expect(combineAreas(city, city, "cut")).toBeNull();
+    expect(combineAreas(null, city, "cut")).toBeNull();
+  });
+
+  it("closes the gaps where outlines don't quite meet, but keeps real holes", () => {
+    // About 15 m apart, inside a frame that joins them at both ends.
+    const almost = square(8.6002, 47.31, 8.7, 47.39);
+    const frame = combineAreas(
+      square(8.5, 47.39, 8.7, 47.4),
+      square(8.5, 47.3, 8.7, 47.31),
+      "add",
+    )!;
+    const joined = combineAreas(combineAreas(city, almost, "add"), frame, "add");
+    expect(holes(joined)).toBe(0);
+    expect(holes(combineAreas(city, square(8.54, 47.34, 8.55, 47.35), "cut"))).toBe(1);
+  });
+
+  it("makes something of any corners drawn", () => {
+    expect(
+      areaFromCorners([
+        [8, 47],
+        [8.1, 47],
+      ]),
+    ).toBeNull();
+    expect(
+      areaFromCorners([
+        [8, 47],
+        [8.1, 47],
+        [8.2, 47],
+      ]),
+    ).toBeNull();
+    const crossed = areaFromCorners([
+      [8, 47],
+      [8.1, 47.1],
+      [8.1, 47],
+      [8, 47.1],
+    ]);
+    expect(crossed?.type).toBe("MultiPolygon");
+  });
+
+  it("knows which towns are in it, and which touch it", () => {
+    expect(isTownIn(city, square(8.44, 47.3, 8.54, 47.4))).toBe(false);
+    expect(isTownIn(city, square(8.48, 47.3, 8.58, 47.4))).toBe(true);
+    expect(neighborsOf(city, [{ outline: city }, east, far])).toEqual([east]);
+  });
+
+  it("knows when it reaches beyond what is downloaded", () => {
+    expect(reachesBeyond(city, city)).toBe(false);
+    expect(reachesBeyond(combineAreas(city, east.outline, "add")!, city)).toBe(true);
+  });
+
+  it("drops needless detail", () => {
+    const [ring] = square(8.5, 47.3, 8.6, 47.4).coordinates as [number, number][][];
+    const detailed = ring.flatMap(([x, y], i) => [[x, y], ...(i === 0 ? [[x + 0.05, y]] : [])]);
+    expect(simplifyArea({ type: "Polygon", coordinates: [detailed] })).toEqual(city);
+  });
+});
+
+const station = (uid: string, lng: number, more = {}) => ({
+  uid,
+  name: uid,
+  lng,
+  lat: 47.35,
+  enabled: true,
+  osmId: uid,
+  modePriority: 3,
+  modes: ["tram" as const],
+  ...more,
+});
+const museums: Layer = {
+  id: "museums",
+  name: "Museum",
+  family: "points",
+  enabledFor: ["matching"],
+  color: "#0288D1",
+  vertexCount: 2,
+  items: [8.52, 8.58].map((lng, i) => ({
+    uid: `m${i}`,
+    name: `m${i}`,
+    ref: `node/${i}`,
+    enabled: true,
+    geometry: { type: "Point", coordinates: [lng, 47.35] },
+  })),
+};
+const doc: CreatorDoc = {
+  ...emptyDoc(),
+  playArea: areaOf(box(8.5, 47.3, 8.6, 47.4)),
+  stationRules: { modes: ["tram"], spacing: 0, keepRail: false },
+  stations: [station("a", 8.51), station("b", 8.53), station("c", 8.57)],
+  layers: [museums],
+};
+const home = { panel: { id: "home" }, highlight: null, showRemoved: false } as const;
+const on = (d: CreatorDoc) => d.stations.filter((s) => s.enabled).map((s) => s.uid);
+
+describe("selecting on the map", () => {
+  const west = itemsWhere(doc, home, (lng) => lng < 8.55);
+
+  it("finds stations and the places of the questions shown", () => {
+    expect(west).toEqual({ stations: ["a", "b"], places: { museums: ["m0"] } });
+    const inQuestion = { ...home, panel: { id: "question", layerId: "other" } } as const;
+    expect(itemsWhere(doc, inQuestion, () => true).places).toEqual({});
+  });
+
+  it("adds, toggles and counts", () => {
+    const less = toggleSelected(west, { uid: "a" });
+    expect(less.stations).toEqual(["b"]);
+    expect(onlySelected(less)).toBeNull();
+    const place = toggleSelected(less, { uid: "b" });
+    expect(onlySelected(place)).toEqual({ uid: "m0", layerId: "museums" });
+    expect(addSelected(place, west)).toEqual(west);
+    expect(countText(west)).toBe("3 items");
+    expect(countText(place)).toBe("1 place");
+  });
+
+  it("removes the selected ones or all others, of the selected kinds only", () => {
+    const { action, label } = removal(doc, { stations: ["a"], places: {} });
+    expect(label).toBe("a removed");
+    expect(on(reduce(doc, action))).toEqual(["b", "c"]);
+    const kept = reduce(doc, keepOnlyAction(doc, { stations: ["a"], places: {} }));
+    expect(on(kept)).toEqual(["a"]);
+    expect(kept.layers[0].items.every((p) => p.enabled)).toBe(true);
+  });
+});
+
+describe("what editing by hand keeps", () => {
+  it("doesn't fill the place of a removed station with the next best", () => {
+    const rules = { modes: ["tram" as const], spacing: 600, keepRail: false };
+    const near = {
+      ...doc,
+      stations: [station("big", 8.51, { importance: 9 }), station("x", 8.512)],
+    };
+    const spaced = reduce(near, { type: "stations/rules", patch: rules });
+    expect(on(spaced)).toEqual(["big"]);
+    expect(on(reduce(spaced, { type: "stations/on", uids: ["big"], on: false }))).toEqual([]);
+  });
+
+  it("brings back the original name after several others", () => {
+    const rename = (d: CreatorDoc, name: string | null) =>
+      reduce(d, { type: "stations/edit", uids: ["a"], patch: { name } }).stations[0];
+    const once = { ...doc, stations: [rename(doc, "One")] };
+    const twice = { ...doc, stations: [rename(once, "Two")] };
+    expect(twice.stations[0]).toMatchObject({ name: "Two", originalName: "a", nameEdited: true });
+    expect(rename(twice, null)).toEqual(doc.stations[0]);
+  });
+
+  it("leaves places made by hand outside the play area in the game", () => {
+    const outside = {
+      uid: "own",
+      name: "Own",
+      enabled: true,
+      pinned: true,
+      geometry: { type: "Point" as const, coordinates: [9, 47.35] as [number, number] },
+    };
+    const next = reduce(doc, { type: "places/add", id: "museums", places: [outside] });
+    expect(next.layers[0].items[0].enabled).toBe(true);
+  });
+});
+
+it("draws where Leaflet would", () => {
+  expect([worldX(0), worldY(0)]).toEqual([128, 128]);
+  expect(lngOf(worldX(8.54))).toBeCloseTo(8.54, 10);
+  expect(latOf(worldY(47.37))).toBeCloseTo(47.37, 10);
+  const meter = 1 / 111_195;
+  expect(worldY(60) - worldY(60 + 1000 * meter)).toBeCloseTo(1000 * worldPerMeter(60), 5);
+});
+
+it("lets new stations arrive from the middle outwards, and known ones stay", () => {
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+  const arrivals = new Arrivals();
+  const at = (uid: string, x: number) => ({ uid, x, y: 0 });
+  arrivals.update([at("old", 0)], 0);
+  arrivals.update([at("old", 0), at("far", 9), at("near", 3)], 5000);
+  expect(arrivals.elapsed("old", 5000)).toBe(Infinity);
+  expect(arrivals.elapsed("near", 5010)).toBeGreaterThan(arrivals.elapsed("far", 5010));
+  expect(arrivals.isMoving(5010)).toBe(true);
+  expect(arrivals.isMoving(9000)).toBe(false);
+  vi.unstubAllGlobals();
+});

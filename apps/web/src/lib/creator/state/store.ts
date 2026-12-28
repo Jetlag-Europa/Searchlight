@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import type { Bounds } from "@searchlight/shared";
+import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 import { atom, computed, map } from "nanostores";
 import { useSyncExternalStore } from "react";
 
@@ -7,12 +7,15 @@ import { emptyDoc } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
 import * as history from "@/lib/creator/state/history";
 import { saveMap, saveMapNow } from "@/lib/creator/state/savedMaps";
+import { readStorage, writeStorage } from "@/lib/safeStorage";
 
 // ── The map being made, with undo ──────────────────────────────────────────
 
 const $history = atom(history.newHistory(emptyDoc()));
 export const $doc = computed($history, (h) => h.doc);
-export const $canUndo = computed($history, (h) => h.past.length > 0);
+/** Changes with every step made, undone or redone. */
+export const $stepCount = computed($history, (h) => h.past.length);
+export const $canUndo = computed($stepCount, (count) => count > 0);
 export const $canRedo = computed($history, (h) => h.future.length > 0);
 
 /** The only way to change the map. */
@@ -61,8 +64,10 @@ export type Tool =
   | { id: "select" }
   | { id: "lasso" }
   | { id: "station" }
-  /** Places go to this question; none yet: a new one. */
-  | { id: "place"; layerId: string | null }
+  /** Places go to this question; none yet: a new one with this name. */
+  | { id: "place"; layerId: string | null; name?: string }
+  /** Puts the selected station or place somewhere else. */
+  | { id: "move" }
   /** Drawing a shape to add to, or cut out of, the play area. */
   | { id: "draw-area"; cut: boolean };
 
@@ -81,6 +86,12 @@ export interface CreatorUi {
   selection: Selection;
   /** Shown more clearly on the map, as while pointing at it in the panel. */
   highlight: { layerId?: string; uids?: readonly string[] } | null;
+  /** An outline shown before it is chosen: the play area on the start screen. */
+  preview: PlayAreaFeatureCollection | null;
+  /** Left out stations shown faintly: what a kind of transport would add. */
+  ghosts: readonly string[];
+  /** Stations taken out by hand stay on the map as hollow rings, to bring back. */
+  showRemoved: boolean;
   /** Where the map moves to; a new object moves it again. */
   fit: { bounds: Bounds } | { at: [lng: number, lat: number] } | null;
   dialog: "finish" | "commands" | "shortcuts" | null;
@@ -93,6 +104,9 @@ const initialUi = (): CreatorUi => ({
   tool: { id: "select" },
   selection: NOTHING_SELECTED,
   highlight: null,
+  preview: null,
+  ghosts: [],
+  showRemoved: false,
   fit: null,
   dialog: null,
   sheet: "half",
@@ -109,6 +123,11 @@ export const select = (selection: Partial<Selection>): void =>
   $ui.setKey("selection", { ...NOTHING_SELECTED, ...selection });
 
 export const usePanel = () => useStore($ui, { keys: ["panel"] }).panel;
+
+const LETTER_KEYS = "creator-letter-keys";
+/** Whether single letters pick a tool. Off for those they get in the way of, as in voice control. */
+export const $letterKeys = atom(readStorage("localStorage", LETTER_KEYS) !== "off");
+$letterKeys.listen((on) => writeStorage("localStorage", LETTER_KEYS, on ? "on" : "off"));
 
 // ── Saving ─────────────────────────────────────────────────────────────────
 

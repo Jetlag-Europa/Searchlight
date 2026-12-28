@@ -1,0 +1,255 @@
+import { screenX, screenY, type View, worldX, worldY } from "@/components/creator/map/world";
+import type { CreatorAction, CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
+import type { CreatorUi, Selection, Tool } from "@/lib/creator/state/store";
+
+/** A station, or with a `layerId` a place of that question. */
+export interface ItemRef {
+  uid: string;
+  layerId?: string;
+}
+
+type Position = [lng: number, lat: number];
+type Shown = Pick<CreatorUi, "panel" | "highlight" | "showRemoved">;
+
+export const placePosition = (place: Pick<Place, "geometry">) =>
+  place.geometry.coordinates as Position;
+
+export function findItem(
+  doc: Pick<CreatorDoc, "stations" | "layers">,
+  { uid, layerId }: ItemRef,
+): { item: Station | Place; at: Position; layer?: Layer } | null {
+  if (!layerId) {
+    const item = doc.stations.find((s) => s.uid === uid);
+    return item ? { item, at: [item.lng, item.lat] } : null;
+  }
+  const layer = doc.layers.find((l) => l.id === layerId);
+  const item = layer?.items.find((p) => p.uid === uid);
+  return item ? { item, at: placePosition(item), layer } : null;
+}
+
+// ── Selection ──────────────────────────────────────────────────────────────
+
+export const selectionOf = ({ uid, layerId }: ItemRef): Selection =>
+  layerId ? { stations: [], places: { [layerId]: [uid] } } : { stations: [uid], places: {} };
+
+/** What is selected of one kind each, the stations first. */
+export const selectedKinds = ({ stations, places }: Selection) => [
+  ...(stations.length ? [{ layerId: undefined, uids: stations }] : []),
+  ...Object.entries(places).flatMap(([layerId, uids]) => (uids.length ? [{ layerId, uids }] : [])),
+];
+
+export const hasSelection = (selection: Selection) => selectedKinds(selection).length > 0;
+
+/** The selected item when it is the only one. */
+export function onlySelected(selection: Selection): ItemRef | null {
+  const [first, ...rest] = selectedKinds(selection);
+  return first?.uids.length === 1 && !rest.length
+    ? { uid: first.uids[0], layerId: first.layerId }
+    : null;
+}
+
+export const isSelected = ({ stations, places }: Selection, { uid, layerId }: ItemRef) =>
+  (layerId ? (places[layerId] ?? []) : stations).includes(uid);
+
+export function addSelected(a: Selection, b: Selection): Selection {
+  const join = (x: string[] = [], y: string[] = []) => [...new Set([...x, ...y])];
+  const layerIds = Object.keys({ ...a.places, ...b.places });
+  return {
+    stations: join(a.stations, b.stations),
+    places: Object.fromEntries(layerIds.map((id) => [id, join(a.places[id], b.places[id])])),
+  };
+}
+
+export function toggleSelected(selection: Selection, ref: ItemRef): Selection {
+  if (!isSelected(selection, ref)) return addSelected(selection, selectionOf(ref));
+  const without = (uids: string[]) => uids.filter((uid) => uid !== ref.uid);
+  return ref.layerId
+    ? {
+        ...selection,
+        places: { ...selection.places, [ref.layerId]: without(selection.places[ref.layerId]) },
+      }
+    : { ...selection, stations: without(selection.stations) };
+}
+
+// ── What is on the map ─────────────────────────────────────────────────────
+
+/** The question being looked at: the open one, else the one pointed at. */
+export const focusedLayer = (
+  doc: Pick<CreatorDoc, "layers">,
+  { panel, highlight }: Shown,
+): Layer | undefined => {
+  const id = panel.id === "question" ? panel.layerId : highlight?.layerId;
+  return id === undefined ? undefined : doc.layers.find((l) => l.id === id);
+};
+
+/** The questions whose places are on the map: only the open one, else all that are asked. */
+export function shownPlaces(doc: Pick<CreatorDoc, "layers">, ui: Shown): Layer[] {
+  const focused = focusedLayer(doc, ui);
+  return doc.layers.filter(
+    (l) =>
+      l.family === "points" &&
+      (l === focused || (ui.panel.id !== "question" && l.enabledFor.length > 0)),
+  );
+}
+
+export const isShownStation = (s: Station, { showRemoved }: Shown) =>
+  s.enabled || (showRemoved && s.off === "user");
+
+/** Everything in the game that is on the map and in the wanted part of it. */
+export function itemsWhere(
+  doc: CreatorDoc,
+  ui: Shown,
+  isWanted: (lng: number, lat: number) => boolean,
+): Selection {
+  const places = shownPlaces(doc, ui).flatMap((l): [string, string[]][] => {
+    const uids = l.items.filter((p) => p.enabled && isWanted(...placePosition(p)));
+    return uids.length ? [[l.id, uids.map((p) => p.uid)]] : [];
+  });
+  return {
+    stations: doc.stations.filter((s) => s.enabled && isWanted(s.lng, s.lat)).map((s) => s.uid),
+    places: Object.fromEntries(places),
+  };
+}
+
+/** The item nearest to a point on the map, within `reach` pixels. */
+export function itemAt(
+  doc: CreatorDoc,
+  ui: Shown,
+  view: View,
+  [x, y]: [number, number],
+  reach: number,
+): ItemRef | null {
+  let nearest: ItemRef | null = null;
+  let least = reach;
+  const consider = (lng: number, lat: number, handicap: number, ref: ItemRef) => {
+    const dx = screenX(view, worldX(lng)) - x;
+    if (Math.abs(dx) > reach) return;
+    const distance = Math.hypot(dx, screenY(view, worldY(lat)) - y) + handicap;
+    if (distance >= least) return;
+    least = distance;
+    nearest = ref;
+  };
+  for (const s of doc.stations) {
+    if (isShownStation(s, ui)) consider(s.lng, s.lat, 0, { uid: s.uid });
+  }
+  const focused = focusedLayer(doc, ui);
+  for (const layer of shownPlaces(doc, ui)) {
+    // Stations are drawn above places, except those of the question looked at.
+    const handicap = layer === focused ? -2 : 2;
+    for (const p of layer.items) {
+      if (p.enabled) consider(...placePosition(p), handicap, { uid: p.uid, layerId: layer.id });
+    }
+  }
+  return nearest;
+}
+
+// ── Changes ────────────────────────────────────────────────────────────────
+
+export const switchAction = (selection: Selection, on: boolean): CreatorAction => ({
+  type: "all",
+  actions: selectedKinds(selection).map(({ layerId, uids }) =>
+    layerId ? { type: "places/on", id: layerId, uids, on } : { type: "stations/on", uids, on },
+  ),
+});
+
+/** Leaves out all others of the kinds that are selected. */
+export function keepOnlyAction(doc: CreatorDoc, selection: Selection): CreatorAction {
+  const others = (items: { uid: string; enabled: boolean }[], kept: string[]) => {
+    const keep = new Set(kept);
+    return items.filter((item) => item.enabled && !keep.has(item.uid)).map((item) => item.uid);
+  };
+  return switchAction(
+    {
+      stations: selection.stations.length ? others(doc.stations, selection.stations) : [],
+      places: Object.fromEntries(
+        doc.layers.flatMap((l) =>
+          selection.places[l.id]?.length ? [[l.id, others(l.items, selection.places[l.id])]] : [],
+        ),
+      ),
+    },
+    false,
+  );
+}
+
+/** Moved by hand counts as chosen by hand, so no rule drops it for being too close to another. */
+export const moveAction = ({ uid, layerId }: ItemRef, at: Position): CreatorAction => {
+  const uids = [uid];
+  return {
+    type: "all",
+    actions: layerId
+      ? [
+          { type: "places/edit", id: layerId, uids, patch: { at } },
+          { type: "places/on", id: layerId, uids, on: true },
+        ]
+      : [
+          { type: "stations/edit", uids, patch: { at } },
+          { type: "stations/on", uids, on: true },
+        ],
+  };
+};
+
+export const renameAction = ({ uid, layerId }: ItemRef, name: string | null): CreatorAction =>
+  layerId
+    ? { type: "places/edit", id: layerId, uids: [uid], patch: { name } }
+    : { type: "stations/edit", uids: [uid], patch: { name } };
+
+/** "10 stations", "4 places" or, when mixed, "14 items". */
+export function countText(selection: Selection): string {
+  const kinds = selectedKinds(selection);
+  const count = kinds.reduce((sum, { uids }) => sum + uids.length, 0);
+  const isStations = kinds.every((k) => !k.layerId);
+  const isPlaces = kinds.every((k) => k.layerId);
+  const noun = isStations ? "station" : isPlaces ? "place" : "item";
+  return `${count.toLocaleString("en")} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Removes what is selected; says "Hardbrücke removed" or "10 stations removed". */
+export function removal(doc: CreatorDoc, selection: Selection) {
+  const only = onlySelected(selection);
+  const what = (only && findItem(doc, only)?.item.name) || countText(selection);
+  return { action: switchAction(selection, false), label: `${what} removed` };
+}
+
+// ── Placing ────────────────────────────────────────────────────────────────
+
+/** A station or place that is left out, but could be in the game. */
+export interface Candidate extends ItemRef {
+  name: string;
+  lng: number;
+  lat: number;
+}
+
+/** What the tool could bring back instead of making a new one. */
+export function candidatesFor(
+  doc: Pick<CreatorDoc, "stations" | "layers">,
+  tool: Tool,
+): Candidate[] {
+  const isCandidate = (item: Station | Place) => !item.enabled && item.off !== "area";
+  if (tool.id === "station") return doc.stations.filter(isCandidate);
+  if (tool.id !== "place") return [];
+  const layer = doc.layers.find((l) => l.id === tool.layerId);
+  return (layer?.items ?? []).filter(isCandidate).map((p) => {
+    const [lng, lat] = placePosition(p);
+    return { uid: p.uid, layerId: layer!.id, name: p.name, lng, lat };
+  });
+}
+
+/** The nearest candidate within `reach` pixels, for a pin about to be dropped there. */
+export function candidateAt(
+  candidates: readonly Candidate[],
+  view: View,
+  { x, y }: { x: number; y: number },
+  reach = 14,
+): Candidate | undefined {
+  let nearest: Candidate | undefined;
+  let least = reach;
+  for (const candidate of candidates) {
+    const dx = screenX(view, worldX(candidate.lng)) - x;
+    if (Math.abs(dx) >= least) continue;
+    const distance = Math.hypot(dx, screenY(view, worldY(candidate.lat)) - y);
+    if (distance >= least) continue;
+    least = distance;
+    nearest = candidate;
+  }
+  return nearest;
+}

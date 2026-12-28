@@ -14,11 +14,11 @@ describe("KMZ builder & reader", () => {
     const def = JSON.parse(
       readFileSync(resolve(FIXTURES_DIR, "belgium-2026.game.json"), "utf8"),
     ) as GameDefinition;
-    const { kml, byteLength } = buildGameKml(def);
+    const { kml } = buildGameKml(def);
     const kmz = await buildKmzFromKml(kml);
 
     expect(isZipBytes(kmz)).toBe(true);
-    expect(kmz.byteLength).toBeLessThan(byteLength * 0.3);
+    expect(kmz.byteLength).toBeLessThan(kml.length * 0.3);
 
     const extracted = await extractKmlFromKmz(kmz);
     expect(extracted).toBe(kml);

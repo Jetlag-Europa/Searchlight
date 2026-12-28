@@ -10,6 +10,8 @@ interface SizeDefaults {
   /** Meters. */
   radius: number;
   radars: number[];
+  /** What the rulebook uses in miles, as converted meters aren't round. */
+  miles: { radius: number; radars: number[] };
   stationRules: StationRules;
 }
 
@@ -19,18 +21,21 @@ export const SIZE_DEFAULTS: Record<GameScale, SizeDefaults> = {
     label: "Small",
     radius: 400,
     radars: [500, 1000, 2000, 5000],
+    miles: { radius: 0.25, radars: [0.25, 0.5, 1, 3] },
     stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 400, keepRail: true },
   },
   medium: {
     label: "Medium",
     radius: 400,
     radars: [500, 1000, 2000, 5000, 10000, 15000],
+    miles: { radius: 0.25, radars: [0.25, 0.5, 1, 3, 5, 10] },
     stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 600, keepRail: true },
   },
   large: {
     label: "Large",
     radius: 500,
     radars: [500, 1000, 2000, 5000, 10000, 15000, 40000, 80000],
+    miles: { radius: 0.5, radars: [0.25, 0.5, 1, 3, 5, 10, 25, 50] },
     stationRules: { modes: ["rail", "suburban", "metro"], spacing: 750, keepRail: false },
   },
 };
@@ -39,17 +44,23 @@ export const newMapId = () => crypto.randomUUID();
 
 /** An empty map with a size's settings. */
 export function emptyDoc(size: GameScale = "medium", unit: DistanceUnit = "meters"): CreatorDoc {
-  const { radius, radars, stationRules } = SIZE_DEFAULTS[size];
-  const convert = (m: number) => convertDistanceUnit(m, "meters", unit);
+  const { stationRules, miles, ...meters } = SIZE_DEFAULTS[size];
+  const { radius, radars } =
+    unit === "miles"
+      ? miles
+      : {
+          radius: convertDistanceUnit(meters.radius, "meters", unit),
+          radars: meters.radars.map((m) => convertDistanceUnit(m, "meters", unit)),
+        };
   return {
     mapId: newMapId(),
     name: "",
     customId: "",
     size,
     unit,
-    radius: convert(radius),
+    radius,
     tiers: {},
-    radars: radars.map(convert),
+    radars: [...radars],
     thermometer: true,
     stationNameLength: true,
     playArea: null,

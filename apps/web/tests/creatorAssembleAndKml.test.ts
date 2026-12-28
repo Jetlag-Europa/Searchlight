@@ -9,10 +9,9 @@ import {
   validateCreatorLayers,
 } from "@/lib/creator/assemble";
 import { sanitizeDefinitionForCreatorCopy } from "@/lib/creator/handoff";
-import { buildGameKml, hexToKmlColor, planKmlFolders } from "@/lib/creator/kml";
+import { buildGameKml, hexToKmlColor, leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kml";
 
 import {
-  areaOf,
   box,
   draft,
   expectText,
@@ -162,7 +161,7 @@ it("hexToKmlColor converts hex colors to KML aabbggrr", () => {
   expect(hexToKmlColor("#112233", "22")).toBe("22332211");
 });
 
-it("the KML escapes XML, combines POIs for My Maps, emits zone circles and warns past 9 layers", () => {
+it("the KML escapes XML, combines POIs for My Maps, emits zone circles and tells what My Maps leaves out", () => {
   const def = assembleGameDefinition(
     draft({
       name: "Zurich & Friends",
@@ -180,17 +179,20 @@ it("the KML escapes XML, combines POIs for My Maps, emits zone circles and warns
     }),
   );
   // Play Area + Stations + Circles = 3, plus 10 POI categories packed into 6 folders.
-  const both = buildGameKml(def, { combinePoisForMyMaps: true, includeHidingZoneCircles: true });
-  expect(both).toMatchObject({ folderCount: 9, myMapsWarnings: [] });
+  const both = buildGameKml(def, { includeHidingZoneCircles: true });
+  expect(both.folderCount).toBe(9);
+  expect(leftOutOfMyMaps(both.plan.folders)).toBeNull();
   expectText(both.kml, [
     "Zurich &amp; Friends",
     "Main &lt;HB&gt;",
     "Art &amp; Craft &lt;1&gt;",
     "<name>Hiding Zone Circles</name>",
   ]);
-  const split = buildGameKml(def, { combinePoisForMyMaps: false, includeHidingZoneCircles: false });
-  expect(split.folderCount).toBe(12); // Play Area + Stations + 10 layers
-  expect(split.myMapsWarnings[0]).toContain("9 layers");
+  // Each in a folder chosen by hand: Play Area + Stations + 10 layers.
+  const own = def.features?.map((f) => ({ ...f, kmlFolder: f.name }));
+  const { folders } = planKmlFolders({ ...def, features: own });
+  expect(folders).toHaveLength(12);
+  expect(leftOutOfMyMaps(folders)).toContain("Category 9 and Category 10");
 });
 
 it("planKmlFolders keeps polygon and line layers in their own folders and honours manual folder overrides", () => {
@@ -224,39 +226,44 @@ it("planKmlFolders keeps polygon and line layers in their own folders and honour
     includePlayArea: false,
     includeHidingZoneCircles: true,
   });
-  expect(plan).toMatchObject({ totalFolders: 9, warnings: [] });
+  expect(plan.folders).toHaveLength(9);
   for (const name of ["Province", "Municipality", "Coastline", "Train Line"])
     expect(plan.layerAssignments[name]).toBe(name);
   const lines = "Lines & Transit";
-  const overridden = planKmlFolders(def, {
-    maxLayers: 8,
-    includePlayArea: false,
-    includeHidingZoneCircles: true,
-    layerFolderOverrides: { Coastline: lines, "Train Line": lines, Airport: lines },
-  });
+  const together = ["Coastline", "Train Line", "Airport"];
+  const overridden = planKmlFolders(
+    {
+      ...def,
+      features: def.features?.map((f) =>
+        together.includes(f.name) ? { ...f, kmlFolder: lines } : f,
+      ),
+    },
+    { maxLayers: 8, includePlayArea: false, includeHidingZoneCircles: true },
+  );
   expect(overridden.layerAssignments).toMatchObject({
     Coastline: lines,
     "Train Line": lines,
     Airport: lines,
   });
-  expect(overridden.totalFolders).toBeLessThanOrEqual(8);
+  expect(overridden.folders.length).toBeLessThanOrEqual(8);
 });
 
 it("the KML handles a __proto__ layer, writes no HTML descriptions, and makes outer rings CCW", () => {
-  const clockwise = areaOf(pts("8.5,47.35 8.5,47.42 8.6,47.42 8.6,47.35 8.5,47.35"));
+  const clockwise = {
+    type: "Polygon" as const,
+    coordinates: [pts("8.5,47.35 8.5,47.42 8.6,47.42 8.6,47.35 8.5,47.35")],
+  };
   const def = assembleGameDefinition(
     draft({
       radars: false,
       thermometer: false,
-      playArea: clockwise,
-      layers: [layer("__proto__", [poi("<b>Spot</b>", 8.55, 47.38)])],
+      layers: [
+        layer("__proto__", [poi("<b>Spot</b>", 8.55, 47.38)]),
+        layer("Ward", [["A", clockwise]]),
+      ],
     }),
   );
-  const { kml } = buildGameKml(def, {
-    maxLayers: 9,
-    layerColors: {},
-    layerFolderOverrides: { __proto__: "POIs" },
-  });
+  const { kml } = buildGameKml(def);
   expectText(kml, ["8.5,47.35 8.6,47.35 8.6,47.42"], ["<description>"]);
 });
 

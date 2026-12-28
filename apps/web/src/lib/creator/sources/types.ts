@@ -5,8 +5,32 @@ import type {
 } from "@searchlight/shared";
 
 import type { GeometryFamily } from "@/lib/creator/importFile";
-import type { GameScale } from "@/lib/creator/presets";
-import type { Place } from "@/lib/creator/state/doc";
+import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { Curated } from "@/lib/creator/state/curate";
+import type { Place, Station } from "@/lib/creator/state/doc";
+
+export interface CreatorPointItem extends Curated {
+  uid: string;
+  name: string;
+  lng: number;
+  lat: number;
+  tier?: string;
+  osmId?: string;
+  custom?: boolean;
+  /** Transit mode priority tier for spatial thinning (6=rail, 5=suburban, 4=metro, 3=tram, 2=ferry/cable, 1=bus). */
+  modePriority?: number;
+  /** Source importance score (e.g. Transitous GTFS importance) used as tie-breaker when thinning. */
+  importance?: number;
+  /** Every kind of transport that stops here, the most important first. */
+  modes?: StationTypeId[];
+  /** Lines that stop here, such as "S3" or "Tram 4". */
+  lines?: string[];
+  /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
+  unserved?: boolean;
+  /** Original feature id and properties preserved when loading an existing .game.json. */
+  originalId?: string | number;
+  originalProperties?: Record<string, unknown>;
+}
 
 export interface FetchContext {
   playArea: PlayAreaFeatureCollection;
@@ -14,6 +38,8 @@ export interface FetchContext {
   /** An Overpass server to use instead of the public ones. */
   customEndpoint?: string;
   signal: AbortSignal;
+  /** The map's stations, once they arrived. */
+  stations: () => Promise<readonly Station[]>;
 }
 
 /** One OpenStreetMap place as every place rule sees it. */
@@ -34,12 +60,19 @@ export interface OsmPlace {
 export interface PlaceRule {
   /** Tag values to ask for, by key. */
   tags: Record<string, readonly string[]>;
+  /** A tag filter such as `["shop"="bakery"]["wheelchair"="yes"]`, instead of `tags`. */
+  filter?: string;
   /** Whether it is the real thing, listed as an extra (off unless switched on), or neither. */
   judge?: (place: OsmPlace) => "yes" | "extra" | "no";
   /** Points on top of how well known it is, for ranking. */
   bonus?: (place: OsmPlace) => number;
   /** Two with the same name within this distance are the same one. */
   sameWithinMeters: number;
+}
+
+/** Downloads lines, shapes or anything else that isn't found by tags alone. */
+export interface ShapeSource {
+  load: (ctx: FetchContext, toleranceMeters?: number) => Promise<Place[]>;
 }
 
 /** Something the map can have questions about. To offer a new one, add it to the catalogue. */
@@ -62,5 +95,5 @@ export interface Category {
   /** Other words to find it by. */
   keywords?: readonly string[];
   kmlGroup: string;
-  source: PlaceRule | { load: (ctx: FetchContext, toleranceMeters?: number) => Promise<Place[]> };
+  source: PlaceRule | ShapeSource;
 }

@@ -8,10 +8,12 @@ import type { CreatorGeometryLayer, PreservedGameMetadata } from "@/lib/creator/
 import { layerSlugOf } from "@/lib/creator/assemble";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { sumFeatureVertices } from "@/lib/creator/importFile";
-import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
-import { type CreatorPointItem, normalizeMatchName } from "@/lib/creator/overpass";
+import { normalizeMatchName } from "@/lib/creator/names";
+import { buildPlayAreaMask, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
+import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
+  type Curated,
   curatePlaces,
   curateStations,
   mergeDownload,
@@ -52,7 +54,12 @@ export interface CreatorDoc {
   /** Kept from a loaded game. */
   preserved: PreservedGameMetadata | null;
   /** The hosted game this map updates. */
-  replaces: CreatorReplaceTarget | null;
+  replaces: ReplacedGame | null;
+}
+
+export interface ReplacedGame extends CreatorReplaceTarget {
+  /** The map as it was opened, to tell what updating the game changes. */
+  before?: CreatorDoc;
 }
 
 /** Settings that are just replaced. */
@@ -76,7 +83,8 @@ type Settings = Pick<
 
 /** What can be changed on a station or place by hand. */
 export interface ItemPatch {
-  name?: string;
+  /** `null` brings back the original one. */
+  name?: string | null;
   at?: [lng: number, lat: number];
   tier?: string | null;
 }
@@ -91,8 +99,11 @@ export type CreatorAction =
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
   | { type: "stations/rules"; patch: Partial<StationRules> }
-  /** Adds the layer, or refreshes the one from the same source and keeps its edits. */
-  | { type: "layer/fetched"; layer: Layer }
+  /**
+   * Adds the layer, or refreshes the one from the same source and keeps its edits.
+   * `order` lists source keys, to put it before the ones that come after it there.
+   */
+  | { type: "layer/fetched"; layer: Layer; order?: readonly string[] }
   | { type: "layer/add"; layer: Layer }
   | { type: "layer/edit"; id: string; patch: Partial<Omit<Layer, "id" | "items">> }
   | { type: "layer/remove"; id: string }
@@ -121,6 +132,13 @@ const editItems = <T extends { uid: string }>(
   return items.map((item) => (chosen.has(item.uid) ? edit(item) : item));
 };
 
+const renamed = <T extends Curated & { name: string }>(item: T, name: string | null): T => {
+  const { originalName = item.name } = item;
+  return name === null || name === originalName
+    ? { ...item, name: originalName, nameEdited: undefined, originalName: undefined }
+    : { ...item, name, nameEdited: true, originalName };
+};
+
 const switched = <T extends { enabled: boolean }>(item: T, on: boolean): T =>
   on
     ? { ...item, enabled: true, off: undefined, pinned: true }
@@ -133,7 +151,13 @@ const curatedStations = (doc: CreatorDoc, stations = doc.stations): CreatorDoc =
 
 const withItems = (layer: Layer, items: Place[], doc: CreatorDoc): Layer => {
   const curated =
-    layer.family === "points" ? curatePlaces(items, layer.limit, doc.playArea) : items;
+    layer.family === "points"
+      ? curatePlaces(
+          items,
+          layer.limit,
+          doc.playArea && buildPlayAreaMask(doc.playArea, layer.source?.marginKm),
+        )
+      : items;
   return curated === layer.items
     ? layer
     : { ...layer, items: curated, vertexCount: sumFeatureVertices(curated) };
@@ -152,11 +176,16 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
-function mergeLayer(doc: CreatorDoc, incoming: Layer): CreatorDoc {
+function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] = []): CreatorDoc {
   const known = doc.layers.find((l) => l.source && l.source.key === incoming.source?.key);
   if (!known) {
     const layer = { ...incoming, name: freeLayerName(doc.layers, incoming.name) };
-    return { ...doc, layers: [...doc.layers, withItems(layer, layer.items, doc)] };
+    const place = order.indexOf(incoming.source?.key ?? "");
+    const next =
+      place < 0 ? -1 : doc.layers.findIndex((l) => order.indexOf(l.source?.key ?? "") > place);
+    const layers = [...doc.layers];
+    layers.splice(next < 0 ? layers.length : next, 0, withItems(layer, layer.items, doc));
+    return { ...doc, layers };
   }
   const items = mergeDownload(known.items, incoming.items, {
     refOf: (p) => p.ref,
@@ -219,8 +248,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "stations/edit": {
       const { name, at, tier } = action.patch;
       const stations = editItems(doc.stations, action.uids, (s) => ({
-        ...s,
-        ...(name !== undefined && { name, nameEdited: true }),
+        ...(name === undefined ? s : renamed(s, name)),
         ...(at && { lng: at[0], lat: at[1], moved: true }),
         ...(tier !== undefined && { tier: tier ?? undefined }),
       }));
@@ -234,7 +262,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "stations/rules":
       return curatedStations({ ...doc, stationRules: { ...doc.stationRules, ...action.patch } });
     case "layer/fetched":
-      return mergeLayer(doc, action.layer);
+      return mergeLayer(doc, action.layer, action.order);
     case "layer/add": {
       const layer = { ...action.layer, name: freeLayerName(doc.layers, action.layer.name) };
       return { ...doc, layers: [...doc.layers, withItems(layer, layer.items, doc)] };
@@ -261,8 +289,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         withItems(
           l,
           editItems(l.items, action.uids, (p) => ({
-            ...p,
-            ...(name !== undefined && { name, nameEdited: true }),
+            ...(name === undefined ? p : renamed(p, name)),
             ...(at && { geometry: { type: "Point", coordinates: at }, moved: true }),
           })),
           doc,

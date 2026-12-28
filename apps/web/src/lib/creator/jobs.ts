@@ -2,7 +2,7 @@ import { map } from "nanostores";
 
 /**
  * What a download is doing, by what it brings: "stations", a category's id or
- * another `LayerSource` key.
+ * another `LayerSource` key. In the order the questions are listed.
  */
 export interface Job {
   name: string;
@@ -13,4 +13,5 @@ export interface Job {
   error?: string;
 }
 
+/** The downloads for the play area on screen. */
 export const $jobs = map<Record<string, Job>>({});

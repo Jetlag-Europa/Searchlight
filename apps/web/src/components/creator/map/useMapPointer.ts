@@ -1,0 +1,263 @@
+import type * as L from "leaflet";
+import { useEffect } from "react";
+
+import { viewOf } from "@/components/creator/map/CanvasLayer";
+import {
+  addSelected,
+  findItem,
+  hasSelection,
+  isSelected,
+  itemAt,
+  type ItemRef,
+  itemsWhere,
+  moveAction,
+  selectionOf,
+  switchAction,
+  toggleSelected,
+} from "@/components/creator/map/items";
+import {
+  $aim,
+  $drag,
+  $hovered,
+  $lasso,
+  $naming,
+  flyTo,
+  freeCenter,
+  isPhone,
+} from "@/components/creator/map/mapState";
+import { dropPin, positionAt } from "@/components/creator/map/placing";
+import { screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
+import { $doc, $ui, dispatch, NOTHING_SELECTED, select } from "@/lib/creator/state/store";
+import { pointInArea } from "@/maps/geo-utils/ringRuns";
+
+type Point = [x: number, y: number];
+
+const MOUSE_REACH = 10;
+const FINGER_REACH = 22;
+/** Moves of the pointer below this are part of a click. */
+const CLICK_SLACK = 4;
+
+const isPlacing = () => ["station", "place", "move"].includes($ui.get().tool.id);
+
+/** Something begun with the pointer down: a lasso, a box or a pin being dragged. */
+interface Gesture {
+  start: Point;
+  move: (at: Point) => void;
+  /** Not called when it was only a click. */
+  end: () => void;
+  cancel: () => void;
+}
+
+function selectInside(corners: readonly Point[], map: L.Map, isAdding: boolean) {
+  const view = viewOf(map);
+  const ring = [...corners, corners[0]];
+  const found = itemsWhere($doc.get(), $ui.get(), (lng, lat) =>
+    pointInArea([screenX(view, worldX(lng)), screenY(view, worldY(lat))], {
+      type: "Polygon",
+      coordinates: [ring],
+    }),
+  );
+  select(isAdding ? addSelected($ui.get().selection, found) : found);
+}
+
+function lassoGesture(map: L.Map, start: Point, isAdding: boolean): Gesture {
+  const points = [start];
+  return {
+    start,
+    move: (at) => $lasso.set([...(points.push(at), points)]),
+    end: () => {
+      $lasso.set(null);
+      if (points.length > 2) selectInside(points, map, isAdding);
+    },
+    cancel: () => $lasso.set(null),
+  };
+}
+
+function boxGesture(map: L.Map, start: Point): Gesture {
+  let corners: Point[] = [start];
+  return {
+    start,
+    move: ([x, y]) => {
+      corners = [start, [x, start[1]], [x, y], [start[0], y]];
+      $lasso.set(corners);
+    },
+    end: () => {
+      $lasso.set(null);
+      selectInside(corners, map, true);
+    },
+    cancel: () => $lasso.set(null),
+  };
+}
+
+function dragGesture(map: L.Map, start: Point, ref: ItemRef): Gesture {
+  const view = viewOf(map);
+  const [lng, lat] = findItem($doc.get(), ref)!.at;
+  return {
+    start,
+    move: ([x, y]) =>
+      $drag.set({
+        uid: ref.uid,
+        x: worldX(lng) + (x - start[0]) / view.scale,
+        y: worldY(lat) + (y - start[1]) / view.scale,
+      }),
+    end: () => {
+      const { x, y } = $drag.get()!;
+      dispatch(moveAction(ref, positionAt(view, screenX(view, x), screenY(view, y))));
+      $drag.set(null);
+    },
+    cancel: () => $drag.set(null),
+  };
+}
+
+/** Selecting, dragging and placing on the map with a mouse, pen or finger. */
+export function useMapPointer(map: L.Map): void {
+  useEffect(() => {
+    const container = map.getContainer();
+    let gesture: (Gesture & { pointerId: number; hasMoved: boolean }) | null = null;
+    let isAfterGesture = false;
+    let isPanning = false;
+    let reach = MOUSE_REACH;
+
+    const pointOf = (e: MouseEvent): Point => {
+      const { left, top } = container.getBoundingClientRect();
+      return [e.clientX - left, e.clientY - top];
+    };
+    const hit = (at: Point) => itemAt($doc.get(), $ui.get(), viewOf(map), at, reach);
+
+    const stop = () => {
+      gesture = null;
+      map.dragging.enable();
+    };
+    const begin = (e: PointerEvent): Gesture | null => {
+      const { tool, selection, panel } = $ui.get();
+      if (e.button !== 0 || panel.id === "area" || isPanning) return null;
+      const at = pointOf(e);
+      if (tool.id === "lasso")
+        return lassoGesture(map, at, e.shiftKey || e.pointerType !== "mouse");
+      if (tool.id !== "select") return null;
+      if (e.shiftKey) return boxGesture(map, at);
+      const ref = hit(at);
+      return ref && isSelected(selection, ref) && findItem($doc.get(), ref)!.item.enabled
+        ? dragGesture(map, at, ref)
+        : null;
+    };
+
+    // Before Leaflet sees it and begins to pan.
+    const onDown = (e: PointerEvent) => {
+      isAfterGesture = false;
+      reach = e.pointerType === "mouse" ? MOUSE_REACH : FINGER_REACH;
+      if (gesture) {
+        // A second finger: it's a pinch after all.
+        if (e.pointerId !== gesture.pointerId) {
+          gesture.cancel();
+          stop();
+        }
+        return;
+      }
+      if ((e.target as Element).closest(".leaflet-control")) return;
+      const begun = begin(e);
+      if (!begun) return;
+      gesture = { ...begun, pointerId: e.pointerId, hasMoved: false };
+      map.dragging.disable();
+    };
+    const onMove = (e: PointerEvent) => {
+      const at = pointOf(e);
+      if (gesture) {
+        if (e.pointerId !== gesture.pointerId) return;
+        gesture.hasMoved ||=
+          Math.hypot(at[0] - gesture.start[0], at[1] - gesture.start[1]) > CLICK_SLACK;
+        if (gesture.hasMoved) gesture.move(at);
+        return;
+      }
+      if (e.pointerType !== "mouse" || !container.contains(e.target as Node)) return;
+      const { panel } = $ui.get();
+      if (panel.id === "area") return;
+      if (isPlacing()) {
+        if (!isPhone()) $aim.set({ x: at[0], y: at[1] });
+        return;
+      }
+      const ref = e.buttons ? null : hit(at);
+      const known = $hovered.get();
+      if (ref?.uid !== known?.uid) $hovered.set(ref);
+      container.style.cursor = ref ? "pointer" : $ui.get().tool.id === "lasso" ? "crosshair" : "";
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!gesture || e.pointerId !== gesture.pointerId) return;
+      const { hasMoved, end, cancel } = gesture;
+      stop();
+      if (e.type === "pointercancel" || !hasMoved) return cancel();
+      isAfterGesture = true;
+      end();
+    };
+    const onLeave = () => {
+      $hovered.set(null);
+      if (!isPhone()) $aim.set(null);
+    };
+
+    const onClick = (e: L.LeafletMouseEvent) => {
+      if (isAfterGesture || isPanning || $ui.get().panel.id === "area") return;
+      const at: Point = [e.containerPoint.x, e.containerPoint.y];
+      if (isPlacing()) {
+        // On phones the map moves under a pin in the middle.
+        if (isPhone()) return flyTo(positionAt(viewOf(map), ...at), map.getZoom());
+        $aim.set({ x: at[0], y: at[1] });
+        dropPin();
+        return;
+      }
+      const { selection, tool } = $ui.get();
+      const ref = hit(at);
+      if (!ref) {
+        if (hasSelection(selection) && !e.originalEvent.shiftKey) select(NOTHING_SELECTED);
+        return;
+      }
+      const isRemoved = !findItem($doc.get(), ref)!.item.enabled;
+      if (isRemoved) dispatch(switchAction(selectionOf(ref), true));
+      if (tool.id === "lasso" || e.originalEvent.shiftKey) {
+        select(toggleSelected(selection, ref));
+      } else {
+        select(selectionOf(ref));
+        $naming.set({});
+      }
+    };
+
+    // Holding space pans, whatever the tool.
+    const onSpace = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || !["BODY", "DIV"].includes((e.target as Element).tagName)) return;
+      if (e.type === "keydown") e.preventDefault();
+      isPanning = e.type === "keydown";
+      container.style.cursor = isPanning ? "grab" : "";
+    };
+
+    container.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    container.addEventListener("pointerleave", onLeave);
+    window.addEventListener("keydown", onSpace);
+    window.addEventListener("keyup", onSpace);
+    map.on("click", onClick);
+
+    // Each tool has its cursor, and quick clicks place pins rather than zoom.
+    const stopTool = $ui.subscribe(({ tool, panel }) => {
+      const isBusy = tool.id !== "select" || panel.id === "area";
+      if (isBusy) map.doubleClickZoom.disable();
+      else map.doubleClickZoom.enable();
+      if (panel.id === "area") return;
+      container.style.cursor = isBusy ? "crosshair" : "";
+      if (!isPlacing()) $aim.set(null);
+      else if (isPhone()) $aim.set(freeCenter());
+    });
+
+    return () => {
+      container.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      container.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("keydown", onSpace);
+      window.removeEventListener("keyup", onSpace);
+      map.off("click", onClick);
+      stopTool();
+    };
+  }, [map]);
+}

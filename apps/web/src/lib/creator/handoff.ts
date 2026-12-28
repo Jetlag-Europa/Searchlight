@@ -8,8 +8,8 @@ import {
 
 import type { CreatorGeometryLayer, PreservedGameMetadata } from "@/lib/creator/assemble";
 import { idbStore } from "@/lib/creator/idb";
-import type { CreatorPointItem } from "@/lib/creator/overpass";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
 const DB_NAME = "searchlight-creator-handoff-v1";
 const STORE_NAME = "draft";

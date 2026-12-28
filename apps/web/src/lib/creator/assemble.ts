@@ -15,8 +15,9 @@ import {
 
 import type { GeometryFamily } from "@/lib/creator/importFile";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
-import { type CreatorPointItem, expandBoundsKm, tryPlayAreaBounds } from "@/lib/creator/overpass";
+import { expandBoundsKm, tryPlayAreaBounds } from "@/lib/creator/playArea";
 import type { GameScale } from "@/lib/creator/presets";
+import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
 /** Where a question's places or shapes come from. */
 export interface LayerSource {

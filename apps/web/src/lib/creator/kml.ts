@@ -1,5 +1,6 @@
 import type { FeatureIcon, GameDefinition, GeoJsonGeometry, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
+import type { MultiPolygon, Polygon } from "geojson";
 
 import { compileGameDefinition } from "@/game-definition/compile";
 import {
@@ -25,27 +26,12 @@ export interface KmlExportOptions {
    * Users can lower this (e.g. 8) to reserve slots for manual My Maps layers.
    */
   maxLayers?: number;
-  /** Include Play Area polygon folder (default true). */
+  /** Include the play area's outline (default true). */
   includePlayArea?: boolean;
-  /**
-   * Legacy boolean: when explicitly `false`, disables automatic POI packing
-   * so every feature layer gets its own KML folder unless overridden.
-   */
-  combinePoisForMyMaps?: boolean;
   /** Include hiding zone circle polygons as a KML folder (default false). */
   includeHidingZoneCircles?: boolean;
-  /** Optional `#rrggbb` color override per Searchlight layer name (falls back to `layer.color`). */
-  layerColors?: Record<string, string>;
-  /** Optional semantic icon override per Searchlight layer name (falls back to `layer.icon`). */
-  layerIcons?: Record<string, FeatureIcon>;
   /** Optional thematic group hint per POI layer name (e.g. "Public Amenities"). */
   layerGroups?: Record<string, string>;
-  /**
-   * Optional manual KML folder assignment per Searchlight layer name.
-   * Works for ANY layer (Points, Lines, or Polygons) so users can override
-   * auto-grouping (e.g. combine two line layers or a line + POI layer).
-   */
-  layerFolderOverrides?: Record<string, string>;
   /**
    * When set, exports ONLY the single planned KML folder with this exact name
    * (useful for Google My Maps "Reimport and merge -> Replace all items").
@@ -65,16 +51,11 @@ export interface KmlFolderPlanResult {
   folders: KmlFolderPlan[];
   /** Resolved KML folder name for each Searchlight feature layer name. */
   layerAssignments: Record<string, string>;
-  totalFolders: number;
-  maxLayers: number;
-  warnings: string[];
 }
 
 export interface KmlExportResult {
   kml: string;
   folderCount: number;
-  byteLength: number;
-  myMapsWarnings: string[];
   plan: KmlFolderPlanResult;
 }
 
@@ -159,6 +140,15 @@ function geometryKml(geometry: GeoJsonGeometry): string {
         .map((poly) => polygonKml(poly))
         .join("")}</MultiGeometry>`;
   }
+}
+
+function outlineOf(area: Polygon | MultiPolygon): GeoJsonGeometry {
+  const rings = (
+    area.type === "Polygon" ? area.coordinates : area.coordinates.flat()
+  ) as Position[][];
+  return rings.length === 1
+    ? { type: "LineString", coordinates: rings[0] }
+    : { type: "MultiLineString", coordinates: rings };
 }
 
 function placemarkXml(
@@ -277,8 +267,7 @@ function inferThematicGroup(layerName: string): string {
  *   `maxLayers` (default 9 for mobile Google Maps): if enough slots exist,
  *   each POI gets its own folder; otherwise POIs pack into thematic groups
  *   (Public Amenities, Places of Interest, Nature & Leisure) or 1 POIs folder.
- * - Any layer (Point, Line, or Polygon) can be overridden via
- *   `options.layerFolderOverrides` to place it in any chosen folder.
+ * - Any layer's `kmlFolder` places it in a chosen folder instead.
  */
 export function planKmlFolders(
   definition: GameDefinition,
@@ -293,7 +282,6 @@ export function planKmlFolders(
   );
   const includePlayArea = options.includePlayArea ?? true;
   const includeCircles = options.includeHidingZoneCircles ?? false;
-  const autoPackPois = options.combinePoisForMyMaps !== false;
 
   const baseFolders: KmlFolderPlan[] = [];
   if (includePlayArea && definition.map.playArea.features.length > 0) {
@@ -330,18 +318,13 @@ export function planKmlFolders(
   const fixedFeatureFolderNames = new Set<string>();
   const autoPois: (typeof activeLayers)[number][] = [];
 
-  // 1. Assign all overridden layers, persisted `layer.kmlFolder` layers,
-  //    and non-POI (polygon/line) layers first.
+  // 1. Assign layers with a folder chosen by hand and non-POI (polygon/line) layers first.
   for (const layer of activeLayers) {
-    const override =
-      ownString(options.layerFolderOverrides, layer.name) ??
-      (typeof layer.kmlFolder === "string" && layer.kmlFolder.trim()
-        ? layer.kmlFolder.trim()
-        : undefined);
+    const override = layer.kmlFolder?.trim();
     if (override) {
       assignments[layer.name] = override;
       fixedFeatureFolderNames.add(override);
-    } else if (!isPoiLayer(layer) || !autoPackPois) {
+    } else if (!isPoiLayer(layer)) {
       assignments[layer.name] = layer.name;
       fixedFeatureFolderNames.add(layer.name);
     } else {
@@ -460,38 +443,25 @@ export function planKmlFolders(
     }
   }
 
-  const folders: KmlFolderPlan[] = [...baseFolders, ...featureFolderMap.values()];
+  return { folders: [...baseFolders, ...featureFolderMap.values()], layerAssignments: assignments };
+}
 
-  const warnings: string[] = [];
-  if (folders.length > maxLayers) {
-    warnings.push(
-      `This KML has ${folders.length} layers (target limit is ${maxLayers}; mobile Google Maps displays at most ${MY_MAPS_MOBILE_MAX_LAYERS} layers). Group some layers together or lower included base layers.`,
-    );
-  } else if (folders.length > MY_MAPS_MOBILE_MAX_LAYERS) {
-    warnings.push(
-      `This KML has ${folders.length} layers (mobile Google Maps only displays ${MY_MAPS_MOBILE_MAX_LAYERS} layers, though desktop My Maps supports ${MY_MAPS_DESKTOP_MAX_LAYERS}).`,
-    );
+/** What Google My Maps would silently leave out of the file, or null. */
+export function leftOutOfMyMaps(folders: readonly KmlFolderPlan[]): string | null {
+  const list = (names: string[]) => new Intl.ListFormat("en").format(names);
+  const extra = folders.slice(MY_MAPS_DESKTOP_MAX_LAYERS).map((f) => f.name);
+  if (extra.length) {
+    return `Google takes ${MY_MAPS_DESKTOP_MAX_LAYERS} layers at most and would leave out ${list(extra)}.`;
   }
-  for (const folder of folders) {
-    if (folder.featureCount > MY_MAPS_MAX_FEATURES_PER_LAYER) {
-      warnings.push(
-        `Layer "${folder.name}" has ${folder.featureCount} features (Google My Maps allows at most ${MY_MAPS_MAX_FEATURES_PER_LAYER} per layer).`,
-      );
-    }
-  }
-
-  return {
-    folders,
-    layerAssignments: assignments,
-    totalFolders: folders.length,
-    maxLayers,
-    warnings,
-  };
+  const full = folders.filter((f) => f.featureCount > MY_MAPS_MAX_FEATURES_PER_LAYER);
+  if (!full.length) return null;
+  const most = MY_MAPS_MAX_FEATURES_PER_LAYER.toLocaleString("en");
+  return `Google takes ${most} items per layer and would leave out the rest of ${list(full.map((f) => f.name))}.`;
 }
 
 /**
  * Generates a Google My Maps-compatible KML 2.2 document for a Searchlight
- * GameDefinition, along with warnings if Google My Maps limits would be exceeded.
+ * GameDefinition.
  */
 export function buildGameKml(
   definition: GameDefinition,
@@ -517,7 +487,8 @@ export function buildGameKml(
 
   // 1. Play area folder (optional)
   if (includePlayArea && wantFolder("Play Area") && definition.map.playArea.features.length > 0) {
-    const playAreaStyleId = ensureStyle(polyStyleXml("#111827", 2.5, "14"));
+    // As a line: a filled shape would catch every tap in Google Maps.
+    const playAreaStyleId = ensureStyle(lineStyleXml("#111827", 2.5));
     folders.push({
       name: "Play Area",
       placemarks: definition.map.playArea.features.map((f, i) =>
@@ -526,7 +497,7 @@ export function buildGameKml(
             ? f.properties.name
             : `${definition.name} Play Area${i > 0 ? ` ${i + 1}` : ""}`,
           playAreaStyleId,
-          f.geometry,
+          outlineOf(f.geometry),
         ),
       ),
     });
@@ -580,25 +551,10 @@ export function buildGameKml(
     const circles = hidingZoneCircles(compiled);
     const circlePlacemarks: string[] = [];
     for (const circle of circles) {
-      const geom = circle.geometry;
-      if (geom.type !== "Polygon" && geom.type !== "MultiPolygon") {
-        continue;
-      }
       const simplified = turf.truncate(circle, { precision: 6 });
       const stationName = circle.properties?.properties?.name;
       const name = typeof stationName === "string" && stationName ? stationName : "Hiding Zone";
-      const rawRings =
-        simplified.geometry.type === "Polygon"
-          ? [simplified.geometry.coordinates[0]]
-          : simplified.geometry.coordinates.map((poly) => poly[0]);
-      const rings: Position[][] = rawRings.map((ring) =>
-        ring.map(([lng, lat]) => [lng, lat] as Position),
-      );
-      const ringGeom: GeoJsonGeometry =
-        rings.length === 1
-          ? { type: "LineString", coordinates: rings[0] }
-          : { type: "MultiLineString", coordinates: rings };
-      circlePlacemarks.push(placemarkXml(name, zoneCircleStyleId, ringGeom));
+      circlePlacemarks.push(placemarkXml(name, zoneCircleStyleId, outlineOf(simplified.geometry)));
     }
     if (circlePlacemarks.length > 0) {
       folders.push({
@@ -621,14 +577,8 @@ export function buildGameKml(
     const folderName = plan.layerAssignments[layer.name] ?? layer.name;
     if (!wantFolder(folderName)) return;
 
-    const explicitColor = ownString(options.layerColors, layer.name) ?? layer.color;
-    const color = explicitColor ?? inferLayerColor(layer.name, idx);
-    const icon: FeatureIcon =
-      (options.layerIcons && Object.hasOwn(options.layerIcons, layer.name)
-        ? options.layerIcons[layer.name]
-        : undefined) ??
-      layer.icon ??
-      inferLayerIcon(layer.name);
+    const color = layer.color ?? inferLayerColor(layer.name, idx);
+    const icon = layer.icon ?? inferLayerIcon(layer.name);
 
     const allPoints = layer.data.features.every((f) => f.geometry.type === "Point");
     const allLines = layer.data.features.every(
@@ -637,7 +587,7 @@ export function buildGameKml(
     // Uncolored small multi-region polygon layers (2-15 regions) get distinct
     // per-region colors automatically; an explicit layer color is always honored.
     const usePerRegionColors =
-      !explicitColor &&
+      !layer.color &&
       !allPoints &&
       !allLines &&
       layer.data.features.length >= 2 &&
@@ -702,26 +652,5 @@ export function buildGameKml(
     "",
   ].join("\n");
 
-  const byteLength = new TextEncoder().encode(kml).byteLength;
-  const myMapsWarnings = onlyFolder
-    ? folders
-        .filter((f) => f.placemarks.length > MY_MAPS_MAX_FEATURES_PER_LAYER)
-        .map(
-          (f) =>
-            `Layer "${f.name}" has ${f.placemarks.length} features (Google My Maps allows at most ${MY_MAPS_MAX_FEATURES_PER_LAYER} per layer).`,
-        )
-    : [...plan.warnings];
-  if (byteLength > MY_MAPS_MAX_BYTES) {
-    myMapsWarnings.push(
-      `KML file is ${(byteLength / (1024 * 1024)).toFixed(1)} MB (Google My Maps limit is 5 MB).`,
-    );
-  }
-
-  return {
-    kml,
-    folderCount: folders.length,
-    byteLength,
-    myMapsWarnings,
-    plan,
-  };
+  return { kml, folderCount: folders.length, plan };
 }

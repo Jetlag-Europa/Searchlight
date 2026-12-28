@@ -1,8 +1,9 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { pointInPlayAreaMask } from "@/lib/creator/osmGeometry";
-import { type CreatorPointItem, thinStationsBySpacing } from "@/lib/creator/overpass";
 import type { StationTypeId } from "@/lib/creator/presets";
+import type { CreatorPointItem } from "@/lib/creator/sources/types";
+import { thinStationsBySpacing } from "@/lib/creator/spacing";
 
 /** Why a station or place is left out of the game. */
 export type OffReason =
@@ -23,6 +24,8 @@ export interface Curated {
   pinned?: boolean;
   /** Renamed or moved by hand: a new download keeps the edit. */
   nameEdited?: boolean;
+  /** The name before it was changed by hand. */
+  originalName?: string;
   moved?: boolean;
 }
 
@@ -67,17 +70,18 @@ export function curateStations(
   const reasons = stations.map(reasonOf);
   if (rules.spacing > 0) {
     const isHeavy = (s: CreatorPointItem) => (s.modePriority ?? 0) >= 4;
-    const index = stations.flatMap((_, i) => (reasons[i] ? [] : [i]));
-    const { stations: thinned } = thinStationsBySpacing(
+    // One taken out by hand keeps its place, or the next best would turn up there.
+    const index = stations.flatMap((_, i) => (reasons[i] && reasons[i] !== "user" ? [] : [i]));
+    const thinned = thinStationsBySpacing(
       index.map((i) => {
         const s = stations[i];
         const keep = s.custom || s.pinned || (rules.keepRail && isHeavy(s));
         return { ...s, enabled: true, custom: keep };
       }),
-      { minSpacingMeters: rules.spacing },
+      rules.spacing,
     );
     thinned.forEach((s, n) => {
-      if (!s.enabled) reasons[index[n]] = "spacing";
+      if (!s.enabled) reasons[index[n]] ??= "spacing";
     });
   }
   return sameItems(
@@ -89,13 +93,14 @@ export function curateStations(
 interface Place extends Curated {
   geometry: { type: string; coordinates: unknown };
   extra?: boolean;
-  /** Placed or loaded by hand, rather than downloaded. */
-  originalId?: string | number;
+  /** Where it was downloaded from; none when made by hand or loaded from a file. */
+  ref?: string;
 }
 
 /**
- * Applies the play area and the "how many" limit to a question's places.
- * They are listed best first, so the limit keeps the best known.
+ * Applies the play area and the "how many" limit to a question's places. Those
+ * made by hand or loaded from a file stay wherever they are. They are listed
+ * best first, so the limit keeps the best known.
  */
 export function curatePlaces<T extends Place>(
   places: T[],
@@ -107,7 +112,8 @@ export function curatePlaces<T extends Place>(
   return sameItems(
     places,
     places.map((p) => {
-      if (p.geometry.type === "Point" && area) {
+      const isOwn = p.pinned && !p.ref;
+      if (p.geometry.type === "Point" && area && !isOwn) {
         const [lng, lat] = p.geometry.coordinates as [number, number];
         if (!pointInPlayAreaMask(lng, lat, area)) return withOff(p, "area");
       }
@@ -128,7 +134,11 @@ export function mergeDownload<T extends Curated & { name: string }>(
   fetched: readonly T[],
   { refOf, isOwn, isTwin, position }: MergeRules<T>,
 ): T[] {
-  const own = before.filter(isOwn);
+  const arrived = new Set(fetched.map(refOf));
+  const isEdited = (item: T) =>
+    decided(item) || item.nameEdited || item.moved || ("tier" in item && Boolean(item.tier));
+  // Edited ones that didn't come again stay too, as when the play area shrinks for a while.
+  const own = before.filter((item) => isOwn(item) || (isEdited(item) && !arrived.has(refOf(item))));
   const edited = new Map<string, T>();
   for (const item of before) {
     const ref = refOf(item);
@@ -141,7 +151,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
       if (!old) return item;
       return {
         ...item,
-        ...(old.nameEdited && { name: old.name, nameEdited: true }),
+        ...(old.nameEdited && { name: old.name, nameEdited: true, originalName: item.name }),
         ...(old.moved && { ...position(old), moved: true }),
         ...("tier" in old && { tier: old.tier }),
         ...(old.pinned && { pinned: true }),

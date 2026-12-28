@@ -10,7 +10,7 @@ import type {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
-import { playAreaBounds, rememberMask, runOverpassQuery } from "@/lib/creator/overpass";
+import { cleanPolygon } from "@/lib/creator/playArea";
 import type { Curated } from "@/lib/creator/state/curate";
 import { positionIds } from "@/lib/positionIds";
 import { polygonIntersect, polygonUnion } from "@/maps/geo-utils/polygonOps";
@@ -18,34 +18,6 @@ import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
-
-/**
- * Minimum line-cropping mask buffer (100 m) applied by OSM/QLever line fetchers
- * even when user margin is 0 km. Nominatim simplifies boundary polygons at
- * 0.0005° (~55 m), so without a small tolerance border rivers and international
- * borders wiggle across the simplified edge and get shredded into fragments.
- */
-export const MIN_LINE_CROP_BUFFER_KM = 0.1;
-
-export interface OverpassGeomNode {
-  lat: number;
-  lon: number;
-}
-
-export interface OverpassRelationMember {
-  type: "node" | "way" | "relation";
-  ref: number;
-  role: string;
-  geometry?: OverpassGeomNode[];
-}
-
-export interface OverpassGeomElement {
-  type: "node" | "way" | "relation";
-  id: number;
-  tags?: Record<string, string>;
-  geometry?: OverpassGeomNode[];
-  members?: OverpassRelationMember[];
-}
 
 export interface CreatorGeoFeatureItem extends Curated {
   uid: string;
@@ -58,19 +30,6 @@ export interface CreatorGeoFeatureItem extends Curated {
   /** Original feature id and properties preserved when loading an existing .game.json. */
   originalId?: string | number;
   originalProperties?: Record<string, unknown>;
-}
-
-export interface RegionFetchResult {
-  items: CreatorGeoFeatureItem[];
-  vertexCount: number;
-  skippedOutside: number;
-  endpoint: string;
-}
-
-export interface LineFetchResult {
-  items: CreatorGeoFeatureItem[];
-  vertexCount: number;
-  endpoint: string;
 }
 
 /** Counts coordinate vertices in a GeoJSON geometry. */
@@ -274,45 +233,31 @@ export function stitchWaysToRings(ways: readonly Position[][]): Position[][] {
   return rings;
 }
 
-function canonicalWayDirection(coords: Position[]): Position[] {
-  if (coords.length < 2) return coords;
-  const first = coords[0];
-  const last = coords[coords.length - 1];
-  // Canonicalize direction so simplifying the same way from different
-  // relations produces bit-identical intermediate vertices.
-  if (first[0] > last[0] || (first[0] === last[0] && first[1] > last[1])) {
-    return [...coords].reverse();
-  }
-  return coords;
-}
-
-function roundPolygonGeom(
-  geom: PolygonGeometry | MultiPolygonGeometry,
+/** The shape whose border is made of these pieces, as OpenStreetMap maps regions; null when it isn't closed. */
+export function shapeFromWays(
+  ways: readonly { role: string; geometry?: { lat: number; lon: number }[] }[],
 ): PolygonGeometry | MultiPolygonGeometry | null {
-  const roundRing = (ring: readonly Position[]): Position[] | null => {
-    const out: Position[] = [];
-    for (const p of ring) {
-      const rp: Position = [round6(p[0]), round6(p[1])];
-      const last = out[out.length - 1];
-      if (!last || last[0] !== rp[0] || last[1] !== rp[1]) out.push(rp);
-    }
-    if (out.length < 3) return null;
-    if (out[0][0] !== out[out.length - 1][0] || out[0][1] !== out[out.length - 1][1]) {
-      out.push([out[0][0], out[0][1]]);
-    }
-    return out.length >= 4 ? out : null;
-  };
-  if (geom.type === "Polygon") {
-    const rings = geom.coordinates.map(roundRing).filter((r): r is Position[] => r !== null);
-    return rings.length > 0 ? { type: "Polygon", coordinates: rings } : null;
+  const ringsOf = (...roles: string[]) =>
+    stitchWaysToRings(
+      ways.flatMap(({ role, geometry }) =>
+        geometry && roles.includes(role)
+          ? [geometry.map(({ lat, lon }): Position => [round6(lon), round6(lat)])]
+          : [],
+      ),
+    );
+  // The smallest first, as an island in a lake can have a lake of its own.
+  const polygons = ringsOf("outer", "")
+    .map((ring) => ({ rings: [ring], area: turf.area(turf.polygon([ring])) }))
+    .sort((a, b) => a.area - b.area);
+  if (polygons.length === 0) return null;
+  for (const hole of ringsOf("inner")) {
+    polygons
+      .find(({ rings }) => pointInArea(hole[0], { type: "Polygon", coordinates: [rings[0]] }))
+      ?.rings.push(hole);
   }
-  const polys = geom.coordinates
-    .map((poly) => poly.map(roundRing).filter((r): r is Position[] => r !== null))
-    .filter((rings) => rings.length > 0);
-  if (polys.length === 0) return null;
-  return polys.length === 1
-    ? { type: "Polygon", coordinates: polys[0] }
-    : { type: "MultiPolygon", coordinates: polys };
+  return polygons.length === 1
+    ? { type: "Polygon", coordinates: polygons[0].rings }
+    : { type: "MultiPolygon", coordinates: polygons.map((p) => p.rings) };
 }
 
 function unionMaskFeatures(
@@ -322,7 +267,7 @@ function unionMaskFeatures(
   try {
     const merged = polygonUnion(features.map((f) => f.geometry));
     if (merged) {
-      const rounded = roundPolygonGeom(merged.geometry as PolygonGeometry | MultiPolygonGeometry);
+      const rounded = cleanPolygon(merged.geometry);
       if (rounded) {
         return [
           {
@@ -337,6 +282,20 @@ function unionMaskFeatures(
     // Fall back to keeping individual features if union fails on invalid rings.
   }
   return features;
+}
+
+/** Remembers each play area's masks: building one takes long, and so does the index of its edges. */
+function rememberMask(
+  build: (playArea: PlayAreaFeatureCollection, bufferKm: number) => PlayAreaFeatureCollection,
+): typeof build {
+  const known = new WeakMap<object, Map<number, PlayAreaFeatureCollection>>();
+  return (playArea, bufferKm) => {
+    let masks = known.get(playArea);
+    if (!masks) known.set(playArea, (masks = new Map()));
+    let mask = masks.get(bufferKm);
+    if (!mask) masks.set(bufferKm, (mask = build(playArea, bufferKm)));
+    return mask;
+  };
 }
 
 /**
@@ -369,9 +328,7 @@ const playAreaMask = rememberMask((playArea, bufferKm) => {
         buffered?.geometry &&
         (buffered.geometry.type === "Polygon" || buffered.geometry.type === "MultiPolygon")
       ) {
-        const rounded = roundPolygonGeom(
-          buffered.geometry as PolygonGeometry | MultiPolygonGeometry,
-        );
+        const rounded = cleanPolygon(buffered.geometry);
         if (rounded) {
           bufferedFeatures.push({
             type: "Feature",
@@ -388,22 +345,6 @@ const playAreaMask = rememberMask((playArea, bufferKm) => {
     ? { type: "FeatureCollection", features: unionMaskFeatures(bufferedFeatures) }
     : playArea;
 });
-
-/**
- * Returns a query bounding box derived directly from `mask` (rounded slightly
- * outward so features right on a buffered boundary are never excluded before
- * polygon clipping).
- */
-export function maskQueryBounds(mask: PlayAreaFeatureCollection): Bounds {
-  const [w, s, e, n] = playAreaBounds(mask);
-  const eps = 1e-5;
-  return [
-    Math.max(-180, round6(w - eps)),
-    Math.max(-89.9, round6(s - eps)),
-    Math.min(180, round6(e + eps)),
-    Math.min(89.9, round6(n + eps)),
-  ];
-}
 
 interface MaskEdge {
   ax: number;
@@ -736,7 +677,7 @@ export function cropRegionToPlayAreaMask(
     }
   }
 
-  const clipped = roundPolygonGeom(mergedGeom);
+  const clipped = cleanPolygon(mergedGeom);
   if (!clipped) return null;
 
   let clippedArea = 0;
@@ -910,373 +851,6 @@ export function cropLineToPlayAreaMask(
     : { type: "MultiLineString", coordinates: kept };
 }
 
-/**
- * Assembles Overpass `out geom;` boundary relations into Polygon / MultiPolygon
- * features while simplifying each shared OSM way once by way ID so neighbouring
- * regions keep exact shared borders without gaps or slivers.
- */
-export function assembleAdminRelations(
-  elements: readonly OverpassGeomElement[],
-  {
-    playArea,
-    toleranceMeters = 15,
-    preferEnglishName = false,
-  }: {
-    playArea?: PlayAreaFeatureCollection;
-    toleranceMeters?: number;
-    preferEnglishName?: boolean;
-  } = {},
-): { items: CreatorGeoFeatureItem[]; vertexCount: number; skippedOutside: number } {
-  // 1. Simplify every unique member way ONCE by OSM way ID.
-  const simplifiedWays = new Map<number, Position[]>();
-  for (const el of elements) {
-    if (el.type !== "relation" || !Array.isArray(el.members)) continue;
-    for (const member of el.members) {
-      if (
-        member.type !== "way" ||
-        !Array.isArray(member.geometry) ||
-        member.geometry.length < 2 ||
-        simplifiedWays.has(member.ref)
-      ) {
-        continue;
-      }
-      const raw: Position[] = member.geometry.map((pt) => [round6(pt.lon), round6(pt.lat)]);
-      const canonical = canonicalWayDirection(raw);
-      simplifiedWays.set(member.ref, simplifyPathMeters(canonical, toleranceMeters));
-    }
-  }
-
-  const items: CreatorGeoFeatureItem[] = [];
-  let skippedOutside = 0;
-
-  for (const el of elements) {
-    if (el.type !== "relation" || !Array.isArray(el.members)) continue;
-    const rawName = preferEnglishName
-      ? (el.tags?.["name:en"] ?? el.tags?.name)
-      : (el.tags?.name ?? el.tags?.["name:en"]);
-    const name = rawName?.trim();
-    if (!name) continue;
-
-    const outerWays: Position[][] = [];
-    const innerWays: Position[][] = [];
-    for (const member of el.members) {
-      if (member.type !== "way") continue;
-      const coords = simplifiedWays.get(member.ref);
-      if (!coords || coords.length < 2) continue;
-      if (member.role === "inner") innerWays.push(coords);
-      else if (member.role === "outer" || member.role === "") {
-        outerWays.push(coords);
-      }
-    }
-
-    const outerRings = stitchWaysToRings(outerWays);
-    if (outerRings.length === 0) continue;
-    const innerRings = stitchWaysToRings(innerWays);
-
-    const polygons: Position[][][] = outerRings.map((ring) => [ring]);
-    const outerAreas = outerRings.map((ring) => {
-      try {
-        return turf.area(turf.polygon([ring]));
-      } catch {
-        return Infinity;
-      }
-    });
-    for (const hole of innerRings) {
-      const sample = turf.point(hole[0]);
-      // Pick the smallest outer shell that contains this hole (handles
-      // islands inside lakes that contain their own inner lakes).
-      let bestIdx = -1;
-      let bestArea = Infinity;
-      for (let pIdx = 0; pIdx < polygons.length; pIdx++) {
-        try {
-          if (
-            turf.booleanPointInPolygon(sample, turf.polygon([polygons[pIdx][0]])) &&
-            outerAreas[pIdx] < bestArea
-          ) {
-            bestIdx = pIdx;
-            bestArea = outerAreas[pIdx];
-          }
-        } catch {
-          // ignore invalid ring
-        }
-      }
-      if (bestIdx !== -1) {
-        polygons[bestIdx].push(hole);
-      }
-    }
-
-    const rawGeometry: PolygonGeometry | MultiPolygonGeometry =
-      polygons.length === 1
-        ? { type: "Polygon", coordinates: polygons[0] }
-        : { type: "MultiPolygon", coordinates: polygons };
-
-    const geometry = playArea ? cropRegionToPlayAreaMask(rawGeometry, playArea) : rawGeometry;
-    if (!geometry) {
-      skippedOutside++;
-      continue;
-    }
-
-    items.push({
-      uid: `rel-${el.id}`,
-      name,
-      geometry,
-      enabled: true,
-    });
-  }
-
-  items.sort((a, b) => a.name.localeCompare(b.name));
-  const vertexCount = items.reduce((sum, item) => sum + countGeometryVertices(item.geometry), 0);
-  return { items, vertexCount, skippedOutside };
-}
-
-export function buildAdminRegionsQuery(adminLevel: number, bounds: Bounds): string {
-  const [w, s, e, n] = bounds;
-  const bbox = `${s},${w},${n},${e}`;
-  const midLat = round6((s + n) / 2);
-  const midLon = round6((w + e) / 2);
-  // Include both bbox-intersecting relations and any larger relation that
-  // fully encloses the play area's center (whose boundary lies outside bbox).
-  return [
-    "[out:json][timeout:120];",
-    `is_in(${midLat},${midLon})->.containing;`,
-    "(",
-    `  relation["boundary"="administrative"]["admin_level"="${adminLevel}"]["name"](${bbox});`,
-    `  relation(pivot.containing)["boundary"="administrative"]["admin_level"="${adminLevel}"]["name"];`,
-    ");",
-    "out geom;",
-  ].join("\n");
-}
-
-/**
- * Fetches OSM administrative boundary relations inside the play area,
- * simplifies shared borders identically, stitches rings, and filters to regions
- * intersecting the play area.
- */
-export async function fetchAdminRegionsFromOsm({
-  adminLevel,
-  playArea,
-  bufferKm = 0,
-  toleranceMeters = 15,
-  preferEnglishName = false,
-  customEndpoint,
-  rawQueryOverride,
-  signal,
-  onStatus,
-}: {
-  adminLevel: number;
-  playArea: PlayAreaFeatureCollection;
-  bufferKm?: number;
-  toleranceMeters?: number;
-  preferEnglishName?: boolean;
-  customEndpoint?: string;
-  rawQueryOverride?: string;
-  signal?: AbortSignal;
-  onStatus?: (message: string) => void;
-}): Promise<RegionFetchResult> {
-  const mask = buildPlayAreaMask(playArea, bufferKm);
-  const bounds = bufferKm > 0 ? maskQueryBounds(mask) : playAreaBounds(playArea);
-  const query = rawQueryOverride?.trim() || buildAdminRegionsQuery(adminLevel, bounds);
-  onStatus?.(`Querying OpenStreetMap for admin_level=${adminLevel} boundaries…`);
-  const { elements, endpoint } = await runOverpassQuery(query, {
-    customEndpoint,
-    signal,
-    onStatus,
-  });
-
-  const assembled = assembleAdminRelations(elements as unknown as OverpassGeomElement[], {
-    playArea: mask,
-    toleranceMeters,
-    preferEnglishName,
-  });
-
-  return {
-    ...assembled,
-    endpoint,
-  };
-}
-
-export function buildLineLayerQuery(osmFilter: string, bounds: Bounds): string {
-  const [w, s, e, n] = bounds;
-  const bbox = `${s},${w},${n},${e}`;
-  return `[out:json][timeout:120];\nway${osmFilter.trim()}(${bbox});\nout geom;`;
-}
-
-/**
- * Assembles Overpass `way ...; out geom;` elements into simplified LineString /
- * MultiLineString features. When `groupByName` is true, segments sharing a name
- * merge into one MultiLineString per line name (suitable for matching); unnamed
- * segments merge into a single fallback feature (suitable for measuring).
- */
-export function assembleLineWays(
-  elements: readonly OverpassGeomElement[],
-  {
-    layerName,
-    playArea,
-    toleranceMeters = 15,
-    groupByName = true,
-    preferEnglishName = false,
-  }: {
-    layerName: string;
-    playArea?: PlayAreaFeatureCollection;
-    toleranceMeters?: number;
-    groupByName?: boolean;
-    preferEnglishName?: boolean;
-  },
-): { items: CreatorGeoFeatureItem[]; vertexCount: number } {
-  const namedGroups = new Map<string, Position[][]>();
-  const unnamedSegments: Position[][] = [];
-  const individual: CreatorGeoFeatureItem[] = [];
-
-  for (const el of elements) {
-    if (el.type !== "way" || !Array.isArray(el.geometry) || el.geometry.length < 2) {
-      continue;
-    }
-    const raw: Position[] = el.geometry.map((pt) => [round6(pt.lon), round6(pt.lat)]);
-    if (raw.length < 2) continue;
-
-    let keptSegments: Position[][];
-    if (playArea) {
-      // Clip raw geometry before simplifying so simplification never deletes a
-      // valid crossing, then re-clip if tolerance > 0 so simplified chords can
-      // never cut outside concave notches or holes.
-      const clippedRaw = cropLineToPlayAreaMask({ type: "LineString", coordinates: raw }, playArea);
-      if (!clippedRaw) continue;
-      const rawPieces =
-        clippedRaw.type === "LineString" ? [clippedRaw.coordinates] : clippedRaw.coordinates;
-      keptSegments = [];
-      for (const piece of rawPieces) {
-        const simplified = simplifyPathMeters(piece, toleranceMeters);
-        if (simplified.length < 2) continue;
-        if (toleranceMeters > 0) {
-          const reclipped = cropLineToPlayAreaMask(
-            { type: "LineString", coordinates: simplified },
-            playArea,
-          );
-          if (!reclipped) continue;
-          if (reclipped.type === "LineString") keptSegments.push(reclipped.coordinates);
-          else keptSegments.push(...reclipped.coordinates);
-        } else {
-          keptSegments.push(simplified);
-        }
-      }
-      if (keptSegments.length === 0) continue;
-    } else {
-      const simplified = simplifyPathMeters(raw, toleranceMeters);
-      if (simplified.length < 2) continue;
-      keptSegments = [simplified];
-    }
-
-    const rawName = preferEnglishName
-      ? (el.tags?.["name:en"] ?? el.tags?.name ?? el.tags?.ref)
-      : (el.tags?.name ?? el.tags?.["name:en"] ?? el.tags?.ref);
-    const name = rawName?.trim() || "";
-
-    if (groupByName) {
-      if (name) {
-        const list = namedGroups.get(name) ?? [];
-        list.push(...keptSegments);
-        namedGroups.set(name, list);
-      } else {
-        unnamedSegments.push(...keptSegments);
-      }
-    } else {
-      individual.push({
-        uid: `way-${el.id}`,
-        name: name || layerName,
-        geometry:
-          keptSegments.length === 1
-            ? { type: "LineString", coordinates: keptSegments[0] }
-            : { type: "MultiLineString", coordinates: keptSegments },
-        enabled: true,
-      });
-    }
-  }
-
-  const items: CreatorGeoFeatureItem[] = groupByName ? [] : individual;
-  if (groupByName) {
-    let idx = 0;
-    for (const [name, segments] of [...namedGroups.entries()].sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    )) {
-      const geometry: LineStringGeometry | MultiLineStringGeometry =
-        segments.length === 1
-          ? { type: "LineString", coordinates: segments[0] }
-          : { type: "MultiLineString", coordinates: segments };
-      items.push({
-        uid: `line-group-${idx++}`,
-        name,
-        geometry,
-        enabled: true,
-      });
-    }
-    if (unnamedSegments.length > 0) {
-      const geometry: LineStringGeometry | MultiLineStringGeometry =
-        unnamedSegments.length === 1
-          ? { type: "LineString", coordinates: unnamedSegments[0] }
-          : { type: "MultiLineString", coordinates: unnamedSegments };
-      items.push({
-        uid: `line-unnamed`,
-        name: layerName,
-        geometry,
-        enabled: true,
-      });
-    }
-  }
-
-  const vertexCount = items.reduce((sum, item) => sum + countGeometryVertices(item.geometry), 0);
-  return { items, vertexCount };
-}
-
-/** Fetches simplified OSM line features (rail lines, rivers, coastlines, borders). */
-export async function fetchLineLayerFromOsm({
-  layerName,
-  osmFilter,
-  playArea,
-  bufferKm = 0,
-  toleranceMeters = 15,
-  groupByName = true,
-  preferEnglishName = false,
-  customEndpoint,
-  rawQueryOverride,
-  signal,
-  onStatus,
-}: {
-  layerName: string;
-  osmFilter: string;
-  playArea: PlayAreaFeatureCollection;
-  bufferKm?: number;
-  toleranceMeters?: number;
-  groupByName?: boolean;
-  preferEnglishName?: boolean;
-  customEndpoint?: string;
-  rawQueryOverride?: string;
-  signal?: AbortSignal;
-  onStatus?: (message: string) => void;
-}): Promise<LineFetchResult> {
-  const mask = buildPlayAreaMask(playArea, Math.max(bufferKm, MIN_LINE_CROP_BUFFER_KM));
-  const bounds = maskQueryBounds(mask);
-  const query = rawQueryOverride?.trim() || buildLineLayerQuery(osmFilter, bounds);
-  onStatus?.(`Querying OpenStreetMap for ${layerName}…`);
-  const { elements, endpoint } = await runOverpassQuery(query, {
-    customEndpoint,
-    signal,
-    onStatus,
-  });
-
-  const assembled = assembleLineWays(elements as unknown as OverpassGeomElement[], {
-    layerName,
-    playArea: mask,
-    toleranceMeters,
-    groupByName,
-    preferEnglishName,
-  });
-
-  return {
-    ...assembled,
-    endpoint,
-  };
-}
-
 function comparePos(a: Position, b: Position): number {
   if (a[0] !== b[0]) return a[0] - b[0];
   return a[1] - b[1];
@@ -1330,6 +904,27 @@ function vertexGraph() {
   return { idOf, connect, isPassedThrough };
 }
 
+/** Drops islands and holes smaller than this, as long as something is left. */
+function withoutCrumbs(item: CreatorGeoFeatureItem, squareMeters: number): CreatorGeoFeatureItem {
+  const { geometry } = item;
+  if (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") return item;
+  const isLarge = (ring: Position[]) =>
+    turf.area({ type: "Polygon", coordinates: [ring] }) >= squareMeters;
+  const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  const large = polygons.filter(([shell]) => isLarge(shell));
+  const kept = (large.length > 0 ? large : polygons).map(([shell, ...holes]) => [
+    shell,
+    ...holes.filter(isLarge),
+  ]);
+  return {
+    ...item,
+    geometry:
+      kept.length === 1
+        ? { type: "Polygon", coordinates: kept[0] }
+        : { type: "MultiPolygon", coordinates: kept },
+  };
+}
+
 /**
  * Topology-preserving simplification for Polygon / MultiPolygon layers.
  * Splits every ring at shared topological junctions (vertices where 3+ borders
@@ -1339,15 +934,17 @@ function vertexGraph() {
  * overlaps introduced.
  */
 export function simplifyPolygonLayerTopology(
-  items: readonly CreatorGeoFeatureItem[],
+  detailed: readonly CreatorGeoFeatureItem[],
   toleranceMeters: number,
 ): { items: CreatorGeoFeatureItem[]; vertexCount: number } {
   if (toleranceMeters <= 0) {
     return {
-      items: [...items],
-      vertexCount: items.reduce((sum, i) => sum + countGeometryVertices(i.geometry), 0),
+      items: [...detailed],
+      vertexCount: detailed.reduce((sum, i) => sum + countGeometryVertices(i.geometry), 0),
     };
   }
+
+  const items = detailed.map((item) => withoutCrumbs(item, (toleranceMeters / 2) ** 2));
 
   // 1. Collect cleaned cyclic rings and build global vertex adjacency graph.
   const { idOf, connect, isPassedThrough } = vertexGraph();
@@ -1402,13 +999,19 @@ export function simplifyPolygonLayerTopology(
   // 2. Decompose every ring into canonical shared arcs and simplify each once.
   const originalArcs = new Map<string, Position[]>();
   const simplifiedArcs = new Map<string, Position[]>();
+  /** The tolerance each arc is simplified by, less where that made a shape invalid. */
+  const tolerances = new Map<string, number>();
+  const simplifyArc = (sig: string, tolerance: number) => {
+    tolerances.set(sig, tolerance);
+    simplifiedArcs.set(sig, simplifyPathMeters(originalArcs.get(sig)!, tolerance));
+  };
 
   const registerArc = (arc: Position[]): { sig: string; reversed: boolean } => {
     const { canonical, reversed } = canonicalArcDirection(arc);
     const sig = canonical.map(idOf).join();
     if (!originalArcs.has(sig)) {
       originalArcs.set(sig, canonical);
-      simplifiedArcs.set(sig, simplifyPathMeters(canonical, toleranceMeters));
+      simplifyArc(sig, toleranceMeters);
     }
     return { sig, reversed };
   };
@@ -1445,7 +1048,7 @@ export function simplifyPolygonLayerTopology(
       const sig = canonical.map(idOf).join();
       if (!originalArcs.has(sig)) {
         originalArcs.set(sig, canonical);
-        simplifiedArcs.set(sig, simplifyPathMeters(canonical, toleranceMeters));
+        simplifyArc(sig, toleranceMeters);
       }
       return { mode: "arcs", arcs: [{ sig, reversed }] };
     }
@@ -1470,8 +1073,8 @@ export function simplifyPolygonLayerTopology(
   });
 
   // 3. Reconstruct rings; if any simplified ring/polygon becomes degenerate,
-  // self-intersecting, or moves/crosses a hole outside its shell, restore its
-  // arcs globally so neighbouring polygons stay aligned too.
+  // self-intersecting, or moves/crosses a hole outside its shell, simplify its
+  // arcs less, everywhere so that neighbouring polygons stay aligned.
   const buildRing = (plan: (typeof ringArcPlans)[number]): Position[] => {
     if (plan.mode === "raw") return plan.coords;
     const out: Position[] = [];
@@ -1571,9 +1174,9 @@ export function simplifyPolygonLayerTopology(
         const plan = ringArcPlans[rIdx];
         if (!plan || plan.mode !== "arcs") continue;
         for (const { sig } of plan.arcs) {
-          const orig = originalArcs.get(sig)!;
-          if (simplifiedArcs.get(sig) !== orig) {
-            simplifiedArcs.set(sig, orig);
+          const tolerance = tolerances.get(sig)!;
+          if (tolerance > 0) {
+            simplifyArc(sig, tolerance > toleranceMeters / 10 ? tolerance / 3 : 0);
             const affected = arcToGroups.get(sig);
             if (affected) {
               for (const aIdx of affected) dirtyGroups.add(aIdx);

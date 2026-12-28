@@ -1,0 +1,136 @@
+import type { Bounds } from "@searchlight/shared";
+import { useEffect } from "react";
+
+import {
+  findItem,
+  hasSelection,
+  itemsWhere,
+  moveAction,
+  onlySelected,
+  removal,
+  selectedKinds,
+} from "@/components/creator/map/items";
+import { fitArea } from "@/components/creator/map/MapControls";
+import { $map, $naming, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import { startPlacing } from "@/components/creator/map/placing";
+import { dispatchWithUndo } from "@/components/creator/notify";
+import {
+  $doc,
+  $letterKeys,
+  $ui,
+  dispatch,
+  NOTHING_SELECTED,
+  openPanel,
+  select,
+} from "@/lib/creator/state/store";
+import { isTypingIn } from "@/lib/openWhenFree";
+
+const METERS_PER_DEGREE = 111_320;
+const ARROWS: Record<string, [east: number, north: number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1],
+};
+
+export function removeSelected(): void {
+  const { selection } = $ui.get();
+  if (!hasSelection(selection)) return;
+  const { action, label } = removal($doc.get(), selection);
+  select(NOTHING_SELECTED);
+  dispatchWithUndo(action, label);
+}
+
+function selectVisible() {
+  const bounds = $map.get()?.getBounds();
+  if (bounds) {
+    select(itemsWhere($doc.get(), $ui.get(), (lng, lat) => bounds.contains([lat, lng])));
+  }
+}
+
+function fitSelected() {
+  const doc = $doc.get();
+  const spots = selectedKinds($ui.get().selection).flatMap(({ layerId, uids }) =>
+    uids.flatMap((uid) => findItem(doc, { uid, layerId })?.at ?? []),
+  );
+  const lngs = spots.filter((_, i) => i % 2 === 0);
+  const lats = spots.filter((_, i) => i % 2 === 1);
+  if (lngs.length === 1) flyTo([lngs[0], lats[0]]);
+  else if (lngs.length > 1) {
+    const min = (values: number[]) => values.reduce((a, b) => Math.min(a, b));
+    const max = (values: number[]) => values.reduce((a, b) => Math.max(a, b));
+    fitBounds([min(lngs), min(lats), max(lngs), max(lats)] satisfies Bounds);
+  }
+}
+
+function nudge([east, north]: [number, number], meters: number) {
+  const ref = onlySelected($ui.get().selection);
+  const found = ref && findItem($doc.get(), ref);
+  if (!found) return;
+  const [lng, lat] = found.at;
+  const step = meters / METERS_PER_DEGREE;
+  const at: [number, number] = [
+    lng + (east * step) / Math.cos((lat * Math.PI) / 180),
+    lat + north * step,
+  ];
+  dispatch(moveAction(ref, at), { group: `nudge:${ref.uid}` });
+}
+
+/** Closes the card, then ends the tool. */
+function back() {
+  const { selection, tool } = $ui.get();
+  if (tool.id === "move") $ui.setKey("tool", { id: "select" });
+  else if (hasSelection(selection)) select(NOTHING_SELECTED);
+  else if (tool.id !== "select") $ui.setKey("tool", { id: "select" });
+  else return false;
+  return true;
+}
+
+const LETTERS: Record<string, () => void> = {
+  v: () => $ui.setKey("tool", { id: "select" }),
+  l: () => $ui.setKey("tool", { id: "lasso" }),
+  s: () => startPlacing("station"),
+  p: () => startPlacing("place"),
+  a: () => openPanel({ id: "area" }),
+  "1": () => fitArea(),
+  "0": fitSelected,
+};
+
+/** What a key does on the map; false when nothing. */
+function press(e: KeyboardEvent): boolean | void {
+  if (e.altKey && e.key in ARROWS) return nudge(ARROWS[e.key], e.shiftKey ? 100 : 10);
+  if (e.ctrlKey || e.metaKey) {
+    return e.key.toLowerCase() === "a" && !e.shiftKey ? selectVisible() : false;
+  }
+  if (e.altKey) return false;
+  switch (e.key) {
+    case "Escape":
+      return back();
+    case "Delete":
+    case "Backspace":
+      return removeSelected();
+    case "Enter":
+      // On a button it presses the button.
+      if ((e.target as Element).closest("button, a, [role]")) return false;
+      return $naming.set({});
+    case "F2":
+      return $naming.set({});
+  }
+  const act = $letterKeys.get() && LETTERS[e.key.toLowerCase()];
+  return act ? act() : false;
+}
+
+/** The keys for the map and its tools. */
+export function useMapKeys(): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const { panel, dialog } = $ui.get();
+      if (e.defaultPrevented || dialog || panel.id === "area" || !$doc.get().playArea) return;
+      if (isTypingIn(document.activeElement)) return;
+      if ((e.target as Element).closest?.("[role=dialog], [role=menu], [role=listbox]")) return;
+      if (press(e) !== false) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}

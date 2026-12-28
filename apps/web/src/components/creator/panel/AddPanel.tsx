@@ -1,0 +1,179 @@
+import { useStore } from "@nanostores/react";
+import { Check, FileUp, LoaderCircle, MapPinPlus, Plus, Search } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+
+import { layerIcon } from "@/components/creator/icons";
+import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
+import { useRegionLevels } from "@/components/creator/panel/RegionLevels";
+import { SearchField } from "@/components/creator/panel/SearchField";
+import { countPlaces, knownCount, loadLayer } from "@/lib/creator/build/build";
+import { CATALOGUE, categoryOf, CUSTOM_PREFIX, searchCategories } from "@/lib/creator/catalogue";
+import { openImport } from "@/lib/creator/importFlow";
+import { $jobs } from "@/lib/creator/jobs";
+import { normalizeMatchName } from "@/lib/creator/names";
+import type { Category } from "@/lib/creator/sources/types";
+import { $ui, openPanel, useDoc } from "@/lib/creator/state/store";
+import { cn } from "@/lib/utils";
+
+const GROUPS: readonly Category["group"][] = ["Places", "Borders", "Nature", "Transport"];
+
+interface Entry extends Pick<Category, "id" | "name" | "group"> {
+  count: number | null;
+}
+
+/** Everything there can be questions about, with how many of each this map has. */
+export function AddPanel() {
+  const [query, setQuery] = useState("");
+  // Counts come in with the downloads; a map opened again has had none yet.
+  useStore($jobs);
+  const [, setCounted] = useState(false);
+  useEffect(() => void countPlaces().finally(() => setCounted(true)), []);
+  const levels = useRegionLevels();
+  const entries: Entry[] = [
+    ...levels
+      .filter((l) => normalizeMatchName(l.name).includes(normalizeMatchName(query)))
+      .map((l) => ({ id: l.key, name: l.name, group: "Borders" as const, count: l.count })),
+    ...(query.trim() ? searchCategories(query) : CATALOGUE).map((c) => ({
+      ...c,
+      count: knownCount(c.id),
+    })),
+  ];
+  const typed = query.trim();
+  const isKnown = entries.some((e) => normalizeMatchName(e.name) === normalizeMatchName(typed));
+
+  return (
+    <SubPanel title="Add a question">
+      <div className="sticky top-0 z-10 bg-background/95 px-3.5 py-3 max-md:px-4">
+        <SearchField
+          label="Museum, castle, bakery"
+          value={query}
+          onChange={setQuery}
+          autoFocus={window.matchMedia("(pointer: fine)").matches}
+        />
+      </div>
+      {!typed && (
+        <Group>
+          <ActionRow
+            icon={<MapPinPlus />}
+            onClick={() => {
+              openPanel({ id: "home" });
+              $ui.setKey("tool", { id: "place", layerId: null });
+            }}
+          >
+            Place your own
+          </ActionRow>
+          <ActionRow icon={<FileUp />} onClick={() => openImport()}>
+            From a file
+          </ActionRow>
+        </Group>
+      )}
+      {GROUPS.map((group) => {
+        const own = entries.filter((e) => e.group === group);
+        return (
+          own.length > 0 && (
+            <Group key={group} name={group}>
+              {own.map((entry) => (
+                <EntryRow key={entry.id} entry={entry} />
+              ))}
+            </Group>
+          )
+        );
+      })}
+      {typed.length > 1 && !isKnown && categoryOf(CUSTOM_PREFIX + typed) && (
+        <Group name="Something else">
+          <EntryRow
+            entry={{
+              id: CUSTOM_PREFIX + typed,
+              name: `Find “${typed}”`,
+              group: "Places",
+              count: null,
+            }}
+            icon={<Search />}
+          />
+        </Group>
+      )}
+    </SubPanel>
+  );
+}
+
+function Group({ name, children }: { name?: string; children: ReactNode }) {
+  return (
+    <section className="pb-2">
+      {name && (
+        <h2 className="px-3.5 pb-1 pt-2 text-xs font-medium text-muted-foreground max-md:px-4">
+          {name}
+        </h2>
+      )}
+      <ul>{children}</ul>
+    </section>
+  );
+}
+
+const ROW =
+  "flex min-h-10 w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:text-muted-foreground max-md:min-h-12 max-md:px-4";
+
+function ActionRow({
+  icon,
+  children,
+  onClick,
+}: {
+  icon: ReactNode;
+  children: string;
+  onClick: () => void;
+}) {
+  return (
+    <li>
+      <button type="button" className={ROW} onClick={onClick}>
+        <IconTile>{icon}</IconTile>
+        {children}
+      </button>
+    </li>
+  );
+}
+
+/** Adds the subject; opens its question once it is on the map. */
+function EntryRow({ entry: { id, name, count }, icon }: { entry: Entry; icon?: ReactNode }) {
+  // Questions of a loaded game don't know their source, only their name.
+  const layer = useDoc((doc) =>
+    doc.layers.find((l) => (l.source ? l.source.key === id : l.name === name)),
+  );
+  const shown = layer ? layer.items.filter((p) => p.enabled).length : count;
+  const state = useStore($jobs)[id]?.state;
+  const busy = state === "loading" || state === "waiting";
+  const isNone = !layer && (count === 0 || state === "none");
+  const category = categoryOf(id)!;
+  const Icon = layerIcon({ ...category, name });
+  return (
+    <li>
+      <button
+        type="button"
+        className={ROW}
+        disabled={isNone || busy}
+        onClick={() =>
+          layer ? openPanel({ id: "question", layerId: layer.id }) : void loadLayer(id)
+        }
+      >
+        {isNone || icon ? (
+          <IconTile className={cn(isNone && "opacity-40")}>{icon ?? <Icon aria-hidden />}</IconTile>
+        ) : (
+          <LayerTile layer={{ ...category, name }} />
+        )}
+        <span className="truncate">{name}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs font-normal text-muted-foreground [&_svg]:size-4">
+          {isNone
+            ? "None here"
+            : state === "failed"
+              ? "Didn't load"
+              : shown !== null && <Count>{shown}</Count>}
+          {layer ? (
+            <Check className="text-emerald-400" aria-label="On the map" />
+          ) : busy ? (
+            <LoaderCircle className="animate-spin" aria-label="Loading" />
+          ) : (
+            !isNone && <Plus aria-hidden />
+          )}
+        </span>
+      </button>
+    </li>
+  );
+}

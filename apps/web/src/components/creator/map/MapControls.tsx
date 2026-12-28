@@ -1,0 +1,94 @@
+import { useStore } from "@nanostores/react";
+import { LoaderCircle, LocateFixed, type LucideIcon, Maximize, Minus, Plus } from "lucide-react";
+import { useState } from "react";
+import { toast } from "react-toastify";
+
+import { $map, $me, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import { FLOATING } from "@/components/creator/ui";
+import { Tooltip } from "@/components/ui/tooltip";
+import { tryPlayAreaBounds } from "@/lib/creator/playArea";
+import { $doc, useDoc } from "@/lib/creator/state/store";
+import { cn } from "@/lib/utils";
+
+export function fitArea(animate = true): void {
+  const { playArea } = $doc.get();
+  const bounds = playArea && tryPlayAreaBounds(playArea);
+  if (bounds) fitBounds(bounds, animate);
+}
+
+/** Zoom, the whole play area, and where the user is. */
+export function MapControls() {
+  const map = useStore($map);
+  const hasArea = useDoc((doc) => doc.playArea !== null);
+  const [isLocating, setLocating] = useState(false);
+
+  const locate = () => {
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords: { longitude: lng, latitude: lat } }) => {
+        setLocating(false);
+        $me.set({ lng, lat });
+        flyTo([lng, lat]);
+      },
+      () => {
+        setLocating(false);
+        toast.info("Your location isn't available.");
+      },
+      { enableHighAccuracy: true, timeout: 15_000 },
+    );
+  };
+
+  return (
+    <div
+      className={cn(
+        FLOATING,
+        "absolute right-3 z-[1000] flex flex-col p-1 max-md:top-[calc(env(safe-area-inset-top)+68px)] max-md:p-0 md:bottom-7",
+      )}
+    >
+      <ControlButton icon={Plus} label="Zoom in" onClick={() => map?.zoomIn()} desktopOnly />
+      <ControlButton icon={Minus} label="Zoom out" onClick={() => map?.zoomOut()} desktopOnly />
+      {hasArea && (
+        <ControlButton icon={Maximize} label="Whole area" keys="1" onClick={() => fitArea()} />
+      )}
+      <ControlButton
+        icon={isLocating ? LoaderCircle : LocateFixed}
+        label="Where I am"
+        onClick={locate}
+        className={isLocating ? "[&_svg]:animate-spin" : undefined}
+      />
+    </div>
+  );
+}
+
+function ControlButton({
+  icon: Icon,
+  label,
+  keys,
+  onClick,
+  desktopOnly,
+  className,
+}: {
+  icon: LucideIcon;
+  label: string;
+  keys?: string;
+  onClick: () => void;
+  desktopOnly?: boolean;
+  className?: string;
+}) {
+  return (
+    <Tooltip label={label} keys={keys} side="left">
+      <button
+        type="button"
+        aria-label={label}
+        onClick={onClick}
+        className={cn(
+          "grid size-9 place-items-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-11 [@media(pointer:coarse)]:size-11",
+          desktopOnly && "max-md:hidden",
+          className,
+        )}
+      >
+        <Icon className="size-[18px]" />
+      </button>
+    </Tooltip>
+  );
+}

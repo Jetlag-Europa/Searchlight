@@ -1,14 +1,19 @@
 // Shared builders for Map Creator tests (Overpass, QLever, OSM geometry, assemble/KML).
-import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
+import type { Bounds, PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import { expect, vi } from "vitest";
 
 import type { CreatorDraftInput, CreatorGeometryLayer } from "@/lib/creator/assemble";
-import type { CreatorPointItem } from "@/lib/creator/overpass";
-import { rectanglePlayArea } from "@/lib/creator/overpass";
+import type { CreatorPointItem, FetchContext } from "@/lib/creator/sources/types";
 
 import { pts } from "./geoFixtures";
 
 export { pts };
+
+/** A play area from `[west, south, east, north]`. */
+export const rectanglePlayArea = ([w, s, e, n]: Bounds, name = "Play Area") => ({
+  ...areaOf(box(w, s, e, n)),
+  features: areaOf(box(w, s, e, n)).features.map((f) => ({ ...f, properties: { name } })),
+});
 
 export const ZURICH_BOUNDS = [8.5, 47.35, 8.6, 47.42] as [number, number, number, number];
 export const zurich = () => rectanglePlayArea(ZURICH_BOUNDS, "Zurich");
@@ -37,7 +42,7 @@ export const triangle = () => areaOf(pts("8.5,47.35 8.6,47.35 8.5,47.42 8.5,47.3
 
 /**
  * Replaces `fetch` with a responder returning `reply` (JSON unless already a Response), or
- * `reply(url)`. Records every call with its body and QLever `query` parameter.
+ * `reply(url, body)`. Records every call with its body and QLever `query` parameter.
  */
 export function stubFetch(reply: unknown) {
   const calls: { url: string; body: string; query: string }[] = [];
@@ -45,13 +50,11 @@ export function stubFetch(reply: unknown) {
     const url = String(input);
     const body = String(init?.body ?? "");
     calls.push({ url, body, query: new URLSearchParams(body).get("query") ?? "" });
-    const r = typeof reply === "function" ? reply(url) : reply;
+    const r = typeof reply === "function" ? reply(url, body) : reply;
     return r instanceof Response ? r : new Response(JSON.stringify(r), { status: 200 });
   });
   return calls;
 }
-
-export const MUSEUM = { id: "museum", name: "Museum", osmFilter: '["tourism"="museum"]' };
 
 export const osmNode = (id: number, lon: number, lat: number, tags = {}) => ({
   type: "node",
@@ -67,19 +70,42 @@ export const osmWay = (id: number, lon: number, lat: number, tags = {}) => ({
   tags,
 });
 
-/** A QLever SPARQL JSON answer; `s` is an OSM path like "way/1", other keys are literals. */
-export const qlever = (...rows: Record<string, string>[]) => ({
-  results: {
-    bindings: rows.map((row) =>
-      Object.fromEntries(
-        Object.entries(row).map(([k, value]) =>
-          k === "s"
-            ? [k, { type: "uri", value: `https://www.openstreetmap.org/${value}` }]
-            : [k, { type: "literal", value }],
-        ),
-      ),
-    ),
-  },
+/** Answers by service: `overpass` and `qlever` are given the query; a missing one fails. */
+export const stubServices = (answers: {
+  overpass?: (query: string) => unknown;
+  qlever?: (query: string) => unknown;
+  other?: (url: string) => unknown;
+}) =>
+  stubFetch((url: string, body: string) => {
+    const form = new URLSearchParams(body);
+    const answer = url.includes("overpass")
+      ? answers.overpass?.(form.get("data") ?? "")
+      : url.includes("qlever")
+        ? answers.qlever?.(form.get("query") ?? "")
+        : answers.other?.(url);
+    return answer ?? new Response("busy", { status: 503 });
+  });
+
+/** A QLever answer; `s` is an OSM path like "way/1", other values are literals. */
+export const qlever = (...rows: Record<string, string>[]) => {
+  const columns = [...new Set(rows.flatMap(Object.keys))];
+  const cell = (row: Record<string, string>, c: string) =>
+    row[c] === undefined
+      ? ""
+      : c === "s"
+        ? `<https://www.openstreetmap.org/${row.s}>`
+        : `"${row[c]}"`;
+  const lines = [columns.map((c) => `?${c}`), ...rows.map((r) => columns.map((c) => cell(r, c)))];
+  return new Response(lines.map((l) => l.join("\t")).join("\n"));
+};
+
+/** What a download needs to know, for the Zurich rectangle. */
+export const fetchContext = (extra: Partial<FetchContext> = {}): FetchContext => ({
+  playArea: zurich(),
+  englishNames: false,
+  signal: new AbortController().signal,
+  stations: async () => [],
+  ...extra,
 });
 
 export const station = (

@@ -2,12 +2,14 @@ import type { GameDefinition, HidingZoneFeature } from "@searchlight/shared";
 
 import type { LegacyDraft } from "@/lib/creator/handoff";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
-import { type GeometryFamily, sumFeatureVertices } from "@/lib/creator/importFile";
-import { inferLayerColor, inferLayerIcon, type StationTypeId } from "@/lib/creator/presets";
+import {
+  decodeImportedText,
+  type GeometryFamily,
+  sumFeatureVertices,
+} from "@/lib/creator/importFile";
+import { inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import { emptyDoc, newMapId } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
-
-const ALL_MODES: StationTypeId[] = ["rail", "suburban", "metro", "tram", "ferry", "cable", "bus"];
 
 function familyOf(geometryType: string | undefined): GeometryFamily {
   if (geometryType === undefined || geometryType.endsWith("Point")) return "points";
@@ -15,7 +17,7 @@ function familyOf(geometryType: string | undefined): GeometryFamily {
 }
 
 const nameOf = (properties: Record<string, unknown> | null | undefined, fallback: string) =>
-  typeof properties?.name === "string" && properties.name ? properties.name : fallback;
+  (typeof properties?.name === "string" && decodeImportedText(properties.name)) || fallback;
 
 /** A game to change further. Its stations and places count as chosen by hand, so no rule drops them. */
 export function docFromGame(
@@ -58,7 +60,7 @@ export function docFromGame(
     );
     return {
       id: `${mapId}-l${i}`,
-      name: feature.name,
+      name: decodeImportedText(feature.name),
       family,
       enabledFor: [...feature.enabledFor],
       color: feature.color ?? inferLayerColor(feature.name, i),
@@ -71,10 +73,10 @@ export function docFromGame(
   });
   const unit = game.unit ?? game.hidingZones.unit ?? "meters";
   const base = emptyDoc(game.size, unit);
-  return {
+  const doc: CreatorDoc = {
     ...base,
     mapId,
-    name: game.name,
+    name: decodeImportedText(game.name),
     customId: game.id ?? "",
     radius: game.hidingZones.radius ?? base.radius,
     tiers: { ...game.hidingZones.tierOverrides },
@@ -83,8 +85,8 @@ export function docFromGame(
     stationNameLength: Boolean(game.stationNameLength),
     playArea: game.map.playArea,
     stations,
-    // Nothing downloads unless asked, and then every kind chosen is wanted.
-    stationRules: { modes: ALL_MODES, spacing: 0, keepRail: true },
+    // The kinds of transport of its stations aren't known; adding one downloads just that.
+    stationRules: { ...base.stationRules, modes: [] },
     extraZones,
     layers,
     preserved: {
@@ -94,8 +96,8 @@ export function docFromGame(
       bounds: game.map.bounds,
       center: game.map.center,
     },
-    replaces,
   };
+  return { ...doc, replaces: replaces && { ...replaces, before: doc } };
 }
 
 /** The map an older version saved. */

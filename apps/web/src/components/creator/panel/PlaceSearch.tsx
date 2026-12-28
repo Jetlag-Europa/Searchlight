@@ -1,0 +1,236 @@
+import type { PlayAreaFeatureCollection } from "@searchlight/shared";
+import { CornerDownLeft, LoaderCircle, Map as MapIcon, MapPin } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+
+import { outlinePath } from "@/components/creator/panel/outlinePath";
+import { Chip } from "@/components/creator/panel/parts";
+import { SearchField } from "@/components/creator/panel/SearchField";
+import { useDebounce } from "@/hooks/useDebounce";
+import {
+  loadOutline,
+  type PlaceSuggestion,
+  startMap,
+  suggestPlaces,
+} from "@/lib/creator/build/build";
+import { areaKm2 } from "@/lib/creator/derive";
+import { showArea } from "@/lib/creator/distance";
+import { $ui } from "@/lib/creator/state/store";
+import { cn } from "@/lib/utils";
+
+const TYPING_MS = 250;
+const PREVIEW_MS = 300;
+const MIN_LETTERS = 2;
+
+type Results =
+  | { state: "idle" | "searching" }
+  | { state: "found"; places: PlaceSuggestion[] }
+  | { state: "failed" };
+
+/** Finds a place while typing and shows its outline on the map; Enter starts there. */
+export function PlaceSearch() {
+  const [text, setText] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [active, setActive] = useState(0);
+  const [starting, setStarting] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const results = useSuggestions(text.trim(), attempt);
+  const places = results.state === "found" ? results.places : [];
+  const outlines = useOutlinePreview(places[active]);
+
+  useEffect(() => setActive(0), [results]);
+
+  const start = async (place: PlaceSuggestion) => {
+    setStarting(place.id);
+    setProblem(null);
+    try {
+      startMap(
+        place.name,
+        outlines[place.id] ?? (await loadOutline(place, new AbortController().signal)),
+      );
+    } catch {
+      setProblem(`Couldn't get the outline of ${place.name}.`);
+    }
+    setStarting(null);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (places.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : places.length - 1;
+      setActive((active + step) % places.length);
+    } else if (e.key === "Enter") {
+      void start(places[active]);
+    }
+  };
+
+  return (
+    <div>
+      <SearchField
+        label="City, region or country"
+        value={text}
+        onChange={(next) => {
+          setText(next);
+          setProblem(null);
+        }}
+        onKeyDown={onKeyDown}
+        autoFocus={window.matchMedia("(pointer: fine)").matches}
+        role="combobox"
+        aria-expanded={places.length > 0}
+        aria-controls="places-found"
+        aria-activedescendant={places[active] && `place-${places[active].id}`}
+        className="h-[52px] gap-3 rounded-xl px-3.5 text-base max-md:h-[52px]"
+      />
+      <div role="status" className="text-[13px]">
+        {problem && <Notice text={problem} />}
+        {results.state === "failed" && (
+          <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
+            <Chip onClick={() => setAttempt(attempt + 1)}>Try again</Chip>
+          </Notice>
+        )}
+        {results.state === "found" && places.length === 0 && (
+          <Notice text={`No place called “${text.trim()}”.`} />
+        )}
+      </div>
+      {places.length > 0 && (
+        <ul id="places-found" role="listbox" aria-label="Places" className="mt-2">
+          {places.map((place, i) => (
+            <PlaceOption
+              key={place.id}
+              place={place}
+              outline={outlines[place.id]}
+              active={i === active}
+              starting={starting === place.id}
+              onPoint={() => setActive(i)}
+              onChoose={() => void start(place)}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Notice({ text, children }: { text: string; children?: React.ReactNode }) {
+  return (
+    <p className="flex min-h-11 items-center gap-3 px-1 pt-2 text-muted-foreground">
+      {text}
+      {children}
+    </p>
+  );
+}
+
+function useSuggestions(text: string, attempt: number): Results {
+  const settled = useDebounce(text, TYPING_MS);
+  const [results, setResults] = useState<Results>({ state: "idle" });
+  useEffect(() => {
+    if (settled.length < MIN_LETTERS) {
+      setResults({ state: "idle" });
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    // The places found so far stay until there are new ones.
+    setResults((r) => (r.state === "found" ? r : { state: "searching" }));
+    suggestPlaces(settled, { signal }).then(
+      (places) => !signal.aborted && setResults({ state: "found", places }),
+      () => !signal.aborted && setResults({ state: "failed" }),
+    );
+    return () => controller.abort();
+  }, [settled, attempt]);
+  return results;
+}
+
+/** Shows the outline of the place pointed at on the map. Returns the ones known by place id. */
+function useOutlinePreview(place: PlaceSuggestion | undefined) {
+  const [outlines, setOutlines] = useState<Record<string, PlayAreaFeatureCollection>>({});
+  const known = place && outlines[place.id];
+
+  useEffect(() => {
+    $ui.setKey("preview", known ?? null);
+  }, [known]);
+
+  useEffect(() => {
+    if (!place || known) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      loadOutline(place, controller.signal).then(
+        (outline) => setOutlines((all) => ({ ...all, [place.id]: outline })),
+        () => {}, // Choosing the place asks again, and says so when that fails.
+      );
+    }, PREVIEW_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [place?.id, known]);
+
+  return outlines;
+}
+
+function PlaceOption({
+  place,
+  outline,
+  active,
+  starting,
+  onPoint,
+  onChoose,
+}: {
+  place: PlaceSuggestion;
+  outline: PlayAreaFeatureCollection | undefined;
+  active: boolean;
+  starting: boolean;
+  onPoint: () => void;
+  onChoose: () => void;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  const FallbackIcon = /country|region|state/i.test(place.kind) ? MapIcon : MapPin;
+  return (
+    <li
+      ref={ref}
+      id={`place-${place.id}`}
+      role="option"
+      aria-selected={active}
+      onPointerMove={() => !active && onPoint()}
+      onClick={onChoose}
+      className={cn(
+        "flex cursor-pointer items-center gap-3 rounded-[10px] px-3 py-[9px]",
+        active && "bg-secondary",
+      )}
+    >
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-background/80 text-muted-foreground">
+        {starting ? (
+          <LoaderCircle className="size-4 animate-spin" aria-label="Loading" />
+        ) : outline ? (
+          <svg viewBox="0 0 28 28" className="size-7" aria-hidden>
+            <path
+              d={outlinePath(outline, 28)}
+              className="fill-blue-500/20 stroke-blue-400"
+              strokeWidth={1.25}
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : (
+          <FallbackIcon className="size-4" aria-hidden />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{place.name}</span>
+        <span className="block truncate text-xs text-muted-foreground">{place.where}</span>
+      </span>
+      <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+        <span className="block">{place.kind}</span>
+        {outline && <span className="block">{showArea(areaKm2(outline))}</span>}
+      </span>
+      {active && (
+        <CornerDownLeft
+          aria-hidden
+          className="size-[18px] rounded border p-0.5 text-muted-foreground max-md:hidden"
+        />
+      )}
+    </li>
+  );
+}

@@ -1,4 +1,9 @@
-import { type GameDefinition, validateGameDefinition } from "@searchlight/shared";
+import {
+  type GameDefinition,
+  type PlayAreaFeatureCollection,
+  validateGameDefinition,
+} from "@searchlight/shared";
+import * as turf from "@turf/turf";
 import { computed } from "nanostores";
 
 import { type CompiledGame, compileGameDefinition } from "@/game-definition/compile";
@@ -54,3 +59,20 @@ export const radiusOf = (doc: Pick<CreatorDoc, "radius" | "tiers">, station: Sta
 
 export const enabledStations = (doc: Pick<CreatorDoc, "stations">) =>
   doc.stations.filter((s) => s.enabled);
+
+/** Every question players can ask, each kind of a subject counted. */
+export const questionCount = (doc: CreatorDoc): number =>
+  doc.layers.reduce((n, l) => n + l.enabledFor.length, 0) +
+  [doc.radars, doc.thermometer, doc.stationNameLength].filter(Boolean).length;
+
+const areas = new WeakMap<PlayAreaFeatureCollection, number>();
+
+/** The play area's size in km². */
+export function areaKm2(area: PlayAreaFeatureCollection): number {
+  let km2 = areas.get(area);
+  if (km2 === undefined) {
+    km2 = turf.area(area as Parameters<typeof turf.area>[0]) / 1e6;
+    areas.set(area, km2);
+  }
+  return km2;
+}

@@ -23,22 +23,27 @@ export interface StepOptions {
   label?: string;
   /** Not the user's doing (a download that arrived), so undo doesn't take it back. */
   silent?: boolean;
+  /** The play area a download was for: it only arrives in steps with that one. */
+  area?: CreatorDoc["playArea"];
 }
 
 export function apply(
   h: History,
   action: CreatorAction,
-  { group, label, silent }: StepOptions = {},
+  { group, label, silent, area = h.doc.playArea }: StepOptions = {},
 ): History {
-  const doc = reduce(h.doc, action);
-  if (doc === h.doc) return h;
   if (silent) {
     // Also in the steps to go back to: undoing a rename must not lose the places
     // that arrived after it. Steps with another play area are another map.
-    const arrive = (step: Step) =>
-      step.doc.playArea === h.doc.playArea ? { ...step, doc: reduce(step.doc, action) } : step;
-    return { ...h, doc, past: h.past.map(arrive), future: h.future.map(arrive) };
+    const arrive = <T extends Step>(step: T): T => {
+      if (step.doc.playArea !== area) return step;
+      const doc = reduce(step.doc, action);
+      return doc === step.doc ? step : { ...step, doc };
+    };
+    return { ...arrive(h), past: h.past.map(arrive), future: h.future.map(arrive) };
   }
+  const doc = reduce(h.doc, action);
+  if (doc === h.doc) return h;
   if (group && group === h.group) return { ...h, doc, future: [] };
   return {
     doc,

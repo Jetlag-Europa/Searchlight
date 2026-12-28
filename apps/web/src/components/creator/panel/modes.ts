@@ -1,0 +1,54 @@
+import type { StationTypeId } from "@/lib/creator/presets";
+import { curateStations } from "@/lib/creator/state/curate";
+import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
+
+export interface ModeGroup {
+  name: string;
+  modes: readonly StationTypeId[];
+}
+
+/** Kinds of transport as players tell them apart. */
+export const MODE_GROUPS: readonly ModeGroup[] = [
+  { name: "Train", modes: ["rail", "suburban"] },
+  { name: "Metro", modes: ["metro"] },
+  { name: "Tram", modes: ["tram"] },
+  { name: "Bus", modes: ["bus"] },
+  { name: "Boat", modes: ["ferry"] },
+  { name: "Cable car", modes: ["cable"] },
+];
+
+const groupOf = (mode: StationTypeId) => MODE_GROUPS.find((g) => g.modes.includes(mode))!;
+
+/** What a station counts as: the most important chosen kind of transport that stops there. */
+function mainGroup({ modes }: Station, chosen: readonly StationTypeId[]): ModeGroup | undefined {
+  const main = modes?.find((m) => chosen.includes(m)) ?? modes?.[0];
+  return main && groupOf(main);
+}
+
+/** Stations in the game by kind of transport. */
+export function stationsByGroup({
+  stations,
+  stationRules,
+}: Pick<CreatorDoc, "stations" | "stationRules">): Map<ModeGroup, Station[]> {
+  const byGroup = new Map<ModeGroup, Station[]>();
+  for (const s of stations) {
+    const group = s.enabled && mainGroup(s, stationRules.modes);
+    if (!group) continue;
+    const list = byGroup.get(group);
+    if (list) list.push(s);
+    else byGroup.set(group, [s]);
+  }
+  return byGroup;
+}
+
+/** The stations another kind of transport would add; null when they aren't downloaded. */
+export function wouldAdd(
+  { stations, stationRules }: Pick<CreatorDoc, "stations" | "stationRules">,
+  { modes }: ModeGroup,
+): string[] | null {
+  const inArea = stations.filter((s) => s.off !== "area");
+  if (!inArea.some((s) => s.modes?.some((m) => modes.includes(m)))) return null;
+  const rules = { ...stationRules, modes: [...stationRules.modes, ...modes] };
+  const after = curateStations(inArea, rules, null);
+  return after.filter((s, i) => s.enabled && !inArea[i].enabled).map((s) => s.uid);
+}

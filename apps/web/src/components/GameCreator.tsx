@@ -44,8 +44,8 @@ export function GameCreator() {
     <TooltipProvider delayDuration={400}>
       <div className="fixed inset-0 overflow-hidden bg-background text-foreground">
         <CreatorMap />
-        {ready && !started && <StartCard />}
-        {started && panel.id === "area" && <AreaEditor />}
+        {panel.id === "area" && <AreaEditor />}
+        {ready && !started && panel.id !== "area" && <StartCard />}
         {started && panel.id !== "area" && (
           <>
             <Panel />
