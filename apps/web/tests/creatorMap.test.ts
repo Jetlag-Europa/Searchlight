@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { whatWentOff } from "@/components/creator/area/finishArea";
 import {
   addSelected,
   countText,
@@ -29,7 +30,13 @@ import {
 import { boundsToShow, withoutFarIslands } from "@/lib/creator/playArea";
 import { mainTownIn } from "@/lib/creator/sources/mainTown";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorDoc, type Layer, railPlaceOf, reduce } from "@/lib/creator/state/doc";
+import {
+  type CreatorDoc,
+  type Layer,
+  railPlaceOf,
+  reduce,
+  type Station,
+} from "@/lib/creator/state/doc";
 
 import { areaOf, box, stubFetch } from "./helpers/creatorFixtures";
 
@@ -306,6 +313,22 @@ describe("changing several at once", () => {
     const playArea = areaOf(box(8.55, 47.3, 8.6, 47.4));
     expect(on(reduce(back, { type: "area", playArea }))).toEqual(["c"]);
     expect(on(reduce(moved, { type: "area", playArea }))).toEqual(["a", "b", "c"]);
+  });
+
+  it("tells stations outside a changed area from those left out for the spacing", () => {
+    const off = (uid: string, reason: Station["off"]) => ({
+      ...doc.stations.find((s) => s.uid === uid)!,
+      ...{ enabled: false, off: reason },
+    });
+    const [a, b, c] = doc.stations;
+    expect(whatWentOff([a, b, c], [a, b, c])).toBe("");
+    expect(whatWentOff([a, b, c], [off("a", "spacing"), b, c])).toBe(
+      "1 station is now left out for the spacing",
+    );
+    expect(whatWentOff([a, b, c], [off("a", "area"), off("b", "area"), off("c", "spacing")])).toBe(
+      "2 stations are now outside\n1 station is now left out for the spacing",
+    );
+    expect(whatWentOff([off("a", "user"), b], [off("a", "area"), b])).toBe("");
   });
 
   it("joins stations into the most important one, when they are near each other", () => {

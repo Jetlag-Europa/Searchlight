@@ -20,6 +20,7 @@ import {
 import { changeArea, startMap, type Town } from "@/lib/creator/build/build";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { mainTownIn } from "@/lib/creator/sources/mainTown";
+import type { Station } from "@/lib/creator/state/doc";
 import { $doc, openPanel } from "@/lib/creator/state/store";
 
 const NEW_MAP = "My map";
@@ -79,6 +80,20 @@ export function townNameOf(area: Area): Promise<string | null> {
   return name;
 }
 
+const counted = (count: number) => `${count} ${count === 1 ? "station is" : "stations are"} now`;
+
+/** Says which stations a changed area took out: those outside, and others as it is spaced anew. */
+export function whatWentOff(before: readonly Station[], now: readonly Station[]): string {
+  const was = new Set(before.flatMap((s) => (s.enabled ? s.uid : [])));
+  const lost = now.filter((s) => was.has(s.uid) && !s.enabled);
+  const outside = lost.filter((s) => s.off === "area").length;
+  const others = lost.length - outside;
+  return [
+    ...(outside ? [`${counted(outside)} outside`] : []),
+    ...(others ? [`${counted(others)} left out for the spacing`] : []),
+  ].join("\n");
+}
+
 /** Gives the map the changed area. */
 export async function finishArea(): Promise<void> {
   const area = $result.get();
@@ -95,7 +110,6 @@ export async function finishArea(): Promise<void> {
   if (!playArea) return startMap(name, playAreaFrom(simplifyArea(area), name));
 
   changeArea(playAreaFrom(simplifyArea(area), nameFor(area, playArea)));
-  const isOn = new Set($doc.get().stations.flatMap((s) => (s.enabled ? s.uid : [])));
-  const lost = stations.filter((s) => s.enabled && !isOn.has(s.uid)).length;
-  if (lost) offerUndo(`${lost} ${lost === 1 ? "station is" : "stations are"} now outside`);
+  const news = whatWentOff(stations, $doc.get().stations);
+  if (news) offerUndo(news);
 }
