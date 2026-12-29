@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { layerIcon } from "@/components/creator/icons";
 import { openImport } from "@/components/creator/import/flow";
+import { startPlacing } from "@/components/creator/map/placing";
 import { NearestPlace } from "@/components/creator/panel/NearestPlace";
 import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
 import { aboutRegions, useRegionLevels } from "@/components/creator/panel/RegionLevels";
@@ -67,7 +68,7 @@ export function AddPanel() {
             icon={<MapPinPlus />}
             onClick={() => {
               openPanel({ id: "home" });
-              $ui.setKey("tool", { id: "place", layerId: null });
+              startPlacing("place", null);
             }}
           >
             Place your own

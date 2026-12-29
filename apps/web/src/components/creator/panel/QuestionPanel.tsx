@@ -2,6 +2,7 @@ import { MapPinPlus } from "lucide-react";
 import { useEffect } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
+import { startPlacing } from "@/components/creator/map/placing";
 import { SwitchRow, TextField } from "@/components/creator/panel/fields";
 import { HowMany } from "@/components/creator/panel/HowMany";
 import { setKind } from "@/components/creator/panel/KindToggle";
@@ -15,7 +16,7 @@ import { SplitBar, useSplit, VERDICTS } from "@/components/creator/panel/SplitBa
 import { StylePicker } from "@/components/creator/panel/StylePicker";
 import { layerSlugOf } from "@/lib/creator/assemble";
 import { freeLayerName, type Layer } from "@/lib/creator/state/doc";
-import { $doc, $ui, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
+import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 
 /** Everything about one subject of questions. The map shows its answers meanwhile. */
 export function QuestionPanel({ layerId }: { layerId: string }) {
@@ -81,7 +82,7 @@ function Question({ layer }: { layer: Layer }) {
       <PlaceList layer={layer} split={splitsZones(layer) ? split : null} />
       {layer.family === "points" && (
         <div className="p-3.5 pt-2 max-md:px-4">
-          <Chip dashed onClick={() => $ui.setKey("tool", { id: "place", layerId: layer.id })}>
+          <Chip dashed onClick={() => startPlacing("place", layer.id)}>
             <MapPinPlus aria-hidden /> Add by hand
           </Chip>
         </div>

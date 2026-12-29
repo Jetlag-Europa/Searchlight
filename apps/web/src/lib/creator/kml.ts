@@ -3,6 +3,7 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
 import { compileGameDefinition } from "@/game-definition/compile";
+import { round6 } from "@/lib/creator/geometry/positions";
 import {
   type KmlExportOptions,
   type KmlFolderPlanResult,
@@ -47,8 +48,6 @@ export function hexToKmlColor(hex: string, alpha = "ff"): string {
   const b = clean.slice(4, 6);
   return `${alpha}${b}${g}${r}`.toLowerCase();
 }
-
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 function coordsText(coords: readonly Position[]): string {
   // KML 2.2 §16.9: altitude is optional and defaults to 0. Rounding to 6

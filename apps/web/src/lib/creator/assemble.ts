@@ -13,6 +13,7 @@ import {
   resolveGameDefinitionId,
 } from "@searchlight/shared";
 
+import { round6 } from "@/lib/creator/geometry/positions";
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import { boundsToShow, expandBoundsKm } from "@/lib/creator/playArea";
 import type { GameScale } from "@/lib/creator/presets";
@@ -81,7 +82,6 @@ export interface CreatorDraftInput {
   layers: readonly CreatorGeometryLayer[];
 }
 
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function slugify(text: string): string {

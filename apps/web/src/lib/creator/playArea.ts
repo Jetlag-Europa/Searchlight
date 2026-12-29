@@ -7,9 +7,8 @@ import type {
 import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
+import { round6 } from "@/lib/creator/geometry/positions";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
-
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Expands `[west, south, east, north]` by `km` in every direction, clamped to

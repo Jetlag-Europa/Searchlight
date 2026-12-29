@@ -1,6 +1,7 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { round6 } from "@/lib/creator/geometry/positions";
 import { normalizeMatchName } from "@/lib/creator/names";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { openStreetMap } from "@/lib/creator/sources/osmPlaces";
@@ -162,8 +163,6 @@ async function distinctNames(places: readonly Ranked[], ctx: FetchContext): Prom
 }
 
 // ── Together ───────────────────────────────────────────────────────────────
-
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 interface Answers {
   found: Map<string, FoundPlace[]>;

@@ -1,5 +1,6 @@
 import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 
+import { round6 } from "@/lib/creator/geometry/positions";
 import { parseSimpleOsmFilter } from "@/lib/creator/overpass";
 import { ask, SourceError } from "@/lib/creator/sources/net";
 
@@ -149,8 +150,6 @@ export function osmFilterToSparqlPatterns(osmFilter: string): string | null {
 }
 
 // ── WKT ─────────────────────────────────────────────────────────────────────
-
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 function parseCoordinateSequence(text: string): Position[] {
   const out: Position[] = [];

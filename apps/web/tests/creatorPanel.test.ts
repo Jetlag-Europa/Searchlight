@@ -60,7 +60,7 @@ describe("distances", () => {
   });
 
   it("turns down what can't be a zone and says what can", () => {
-    for (const text of ["0", "-3", "10 m", "100,000 km"]) {
+    for (const text of ["0", "-3", "49", "10 m", "100,000 km"]) {
       expect(checkDistance(text, "meters")).toEqual({ problem: "Use 50 m to 50 km" });
     }
     expect(checkDistance("50", "miles")).toEqual({ problem: "Use 0.03 mi to 30 mi" });
@@ -256,4 +256,13 @@ it("changes sizes to usual ones in the other unit", () => {
   expect([miles.radius, miles.tiers.Tram]).toEqual([0.25, 0.2]);
   expect(miles.radars).toEqual([0.25, 0.5, 1, 3, 5, 10]);
   expect(reduce(miles, { type: "unit", unit: "meters" }).radars).toEqual(doc.radars);
+});
+
+it("changes the unit there and back without losing a size", () => {
+  const doc = docWith([], { radius: 475, tiers: { Outer: 610 }, radars: [400, 500, 600] });
+  const miles = reduce(doc, { type: "unit", unit: "miles" });
+  expect(miles.radars).toHaveLength(3);
+  expect(reduce(miles, { type: "unit", unit: "meters" })).toEqual(doc);
+  const changed = reduce(miles, { type: "set", patch: { radius: 0.5 } });
+  expect(reduce(changed, { type: "unit", unit: "meters" }).radius).toBe(800);
 });

@@ -6,7 +6,13 @@ import { MODE_ICONS } from "@/components/creator/icons";
 import { Chip, Count } from "@/components/creator/panel/parts";
 import { findStations, setStationMode } from "@/lib/creator/build/build";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
-import { addableModes, knowsModes, type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
+import {
+  addableModes,
+  knowsModes,
+  MODE_GROUPS,
+  type ModeGroup,
+  stationsByGroup,
+} from "@/lib/creator/modes";
 import type { StationRules } from "@/lib/creator/state/curate";
 import type { Station } from "@/lib/creator/state/doc";
 import { $ui, useDoc } from "@/lib/creator/state/store";
@@ -19,7 +25,7 @@ function useWouldAdd(stations: Station[], stationRules: StationRules) {
   return useMemo(() => addableModes(settled), [settled]);
 }
 
-/** Chosen kinds of transport with their stations, then the ones to add with what they would bring. */
+/** The kinds of transport: chosen ones with their stations, others with what they would add. */
 export function ModeChips() {
   const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
@@ -55,34 +61,40 @@ export function ModeChips() {
 
   return (
     <div role="group" aria-label="Kinds of transport" className="flex flex-wrap gap-1.5 pt-2">
-      {[...byGroup].map(([group, own]) => {
-        const Icon = MODE_ICONS[group.modes[0]];
+      {/* Always in the same order, for a second click to undo the first. */}
+      {MODE_GROUPS.map((group) => {
+        const own = byGroup.get(group);
+        if (own) {
+          const Icon = MODE_ICONS[group.modes[0]];
+          return (
+            <Chip key={group.name} on aria-pressed onClick={() => toggle(group, false)}>
+              <Icon aria-hidden />
+              {group.name}
+              <Count>{own.length}</Count>
+            </Chip>
+          );
+        }
+        const other = others.find((o) => o.group === group);
+        if (!other) return null;
+        const show = () => $ui.setKey("ghosts", other.adds ?? []);
+        const hide = () => $ui.setKey("ghosts", []);
         return (
-          <Chip key={group.name} on aria-pressed onClick={() => toggle(group, false)}>
-            <Icon aria-hidden />
-            {group.name}
-            <Count>{own.length}</Count>
-          </Chip>
-        );
-      })}
-      {others
-        .filter(({ group }) => !byGroup.has(group))
-        .map(({ group, adds }) => (
           <Chip
             key={group.name}
             dashed
             aria-pressed={false}
             onClick={() => toggle(group, true)}
-            onPointerEnter={() => $ui.setKey("ghosts", adds ?? [])}
-            onPointerLeave={() => $ui.setKey("ghosts", [])}
-            onFocus={() => $ui.setKey("ghosts", adds ?? [])}
-            onBlur={() => $ui.setKey("ghosts", [])}
+            onPointerEnter={show}
+            onPointerLeave={hide}
+            onFocus={show}
+            onBlur={hide}
           >
             <Plus aria-hidden />
             {group.name}
-            {adds && <Count>{adds.length}</Count>}
+            {other.adds && <Count>{other.adds.length}</Count>}
           </Chip>
-        ))}
+        );
+      })}
     </div>
   );
 }

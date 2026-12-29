@@ -61,7 +61,12 @@ export interface CreatorDoc {
   replaces: ReplacedGame | null;
   /** What is still to come for this play area, or was looked for in vain. */
   downloads?: Download[];
+  /** The sizes before the unit was changed, for changing it back to be without loss. */
+  converted?: { from: Sizes & { unit: DistanceUnit }; to: Sizes };
 }
+
+/** What is measured in the map's unit. */
+type Sizes = Pick<CreatorDoc, "radius" | "tiers" | "radars">;
 
 /**
  * Something to download: "stations", "regions" or what a question is about. Kept
@@ -242,26 +247,36 @@ function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] =
   );
 }
 
+function inUnit(doc: CreatorDoc, unit: DistanceUnit): CreatorDoc {
+  const { radius, tiers, radars, converted } = doc;
+  const now: Sizes = { radius, tiers, radars };
+  const isBack = converted && (converted.from.unit === "miles") === (unit === "miles");
+  if (isBack && JSON.stringify(converted.to) === JSON.stringify(now)) {
+    return { ...doc, ...converted.from, converted: undefined };
+  }
+  const zone = (size: number) => toUsual(size, doc.unit, unit, ZONE_STEPS, 0.1);
+  // The cards in miles and in meters match one another only roughly.
+  const cards = (share: number) =>
+    Array.isArray(radars) ? radars.map((r) => toUsual(r, doc.unit, unit, RADAR_STEPS, share)) : [];
+  const usual = cards(0.25);
+  const isSame = new Set(usual).size === usual.length;
+  const to: Sizes = {
+    radius: zone(radius),
+    tiers: Object.fromEntries(Object.entries(tiers).map(([name, size]) => [name, zone(size)])),
+    // Two sizes never become one card.
+    radars: Array.isArray(radars) ? (isSame ? usual : cards(0)) : radars,
+  };
+  return { ...doc, ...to, unit, converted: { from: { ...now, unit: doc.unit }, to } };
+}
+
 export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
   switch (action.type) {
     case "load":
       return action.doc;
     case "set":
       return { ...doc, ...action.patch };
-    case "unit": {
-      const to = (steps: typeof ZONE_STEPS, share: number) => (value: number) =>
-        toUsual(value, doc.unit, action.unit, steps, share);
-      const zone = to(ZONE_STEPS, 0.1);
-      // The cards in miles and in meters match one another only roughly.
-      const radar = to(RADAR_STEPS, 0.25);
-      return {
-        ...doc,
-        unit: action.unit,
-        radius: zone(doc.radius),
-        radars: Array.isArray(doc.radars) ? [...new Set(doc.radars.map(radar))] : doc.radars,
-        tiers: Object.fromEntries(Object.entries(doc.tiers).map(([k, v]) => [k, zone(v)])),
-      };
-    }
+    case "unit":
+      return inUnit(doc, action.unit);
     case "area": {
       const next: CreatorDoc = {
         ...doc,

@@ -66,39 +66,36 @@ export function SpotFinder({
         else focusMap();
       }}
     >
-      {spots && (
-        <Command.List
-          className={cn(
-            "overflow-y-auto p-1",
-            isInline ? "pt-2" : [FLOATING, "absolute inset-x-0 bottom-[calc(100%+12px)] max-h-64"],
-          )}
-        >
-          {spots === "failed" || !spots.length ? (
-            <div
-              role="status"
-              className="flex items-center gap-3 px-2.5 py-2 text-muted-foreground"
+      {/* The field refers to it, so it is always there. */}
+      <Command.List
+        hidden={!spots}
+        className={cn(
+          "overflow-y-auto p-1",
+          isInline ? "pt-2" : [FLOATING, "absolute inset-x-0 bottom-[calc(100%+12px)] max-h-64"],
+        )}
+      >
+        {!spots ? null : spots === "failed" || !spots.length ? (
+          <div role="status" className="flex items-center gap-3 px-2.5 py-2 text-muted-foreground">
+            {spots === "failed" ? "Search isn't answering." : "Nothing found here."}
+            {canLookFurther && <Chip onClick={() => setEntered(settled)}>Search more</Chip>}
+          </div>
+        ) : (
+          spots.map((spot) => (
+            <Command.Item
+              key={`${spot.lng},${spot.lat}`}
+              value={`${spot.lng},${spot.lat}`}
+              onSelect={() => choose(spot)}
+              className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 data-[selected=true]:bg-accent [@media(pointer:coarse)]:min-h-11"
             >
-              {spots === "failed" ? "Search isn't answering." : "Nothing found here."}
-              {canLookFurther && <Chip onClick={() => setEntered(settled)}>Search more</Chip>}
-            </div>
-          ) : (
-            spots.map((spot) => (
-              <Command.Item
-                key={`${spot.lng},${spot.lat}`}
-                value={`${spot.lng},${spot.lat}`}
-                onSelect={() => choose(spot)}
-                className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 data-[selected=true]:bg-accent [@media(pointer:coarse)]:min-h-11"
-              >
-                <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0">
-                  <span className="block truncate">{spot.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{spot.where}</span>
-                </span>
-              </Command.Item>
-            ))
-          )}
-        </Command.List>
-      )}
+              <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0">
+                <span className="block truncate">{spot.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{spot.where}</span>
+              </span>
+            </Command.Item>
+          ))
+        )}
+      </Command.List>
       <div className="flex h-9 items-center gap-2 rounded-lg border border-input bg-background/60 px-2.5 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 max-md:h-11">
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <Command.Input

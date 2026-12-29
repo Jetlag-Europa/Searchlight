@@ -25,6 +25,7 @@ import {
   isPhone,
 } from "@/components/creator/map/mapState";
 import { latOf, lngOf, type View } from "@/components/creator/map/world";
+import { round6 } from "@/lib/creator/geometry/positions";
 import { CUSTOM_LAYER_COLORS, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer } from "@/lib/creator/state/doc";
@@ -39,11 +40,9 @@ import {
 
 export const NEW_QUESTION = "New question";
 
-const roundDegrees = (value: number) => Math.round(value * 1e6) / 1e6;
-
 export const positionAt = (view: View, x: number, y: number): [lng: number, lat: number] => [
-  roundDegrees(lngOf(view.left + x / view.scale)),
-  roundDegrees(latOf(view.top + y / view.scale)),
+  round6(lngOf(view.left + x / view.scale)),
+  round6(latOf(view.top + y / view.scale)),
 ];
 
 const questionFor = (doc: CreatorDoc, name: string): Layer => ({
@@ -131,8 +130,11 @@ function addPin(
   return { uid, layerId: question.id };
 }
 
-/** Starts placing pins; places go to the open question, else to the last one used. */
-export function startPlacing(id: "station" | "place"): void {
+/**
+ * Starts placing pins. Places go to the question `into`, or with `null` to a new one;
+ * without it to the open question, else to the last one used.
+ */
+export function startPlacing(id: "station" | "place", into?: string | null): void {
   const { panel } = $ui.get();
   const questions = $doc.get().layers.filter((l) => l.family === "points");
   const wanted = panel.id === "question" ? panel.layerId : $workedOn.get();
@@ -140,7 +142,8 @@ export function startPlacing(id: "station" | "place"): void {
   $ui.set({
     ...$ui.get(),
     selection: NOTHING_SELECTED,
-    tool: id === "station" ? { id } : { id, layerId: layer?.id ?? null },
+    tool:
+      id === "station" ? { id } : { id, layerId: into === undefined ? (layer?.id ?? null) : into },
   });
   startAiming(`Adding a ${id}`);
 }

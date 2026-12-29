@@ -13,9 +13,6 @@ const round = (value: number) => Number(value.toPrecision(3)).toLocaleString("en
 
 const TYPED_UNITS: Record<string, DistanceUnit> = { m: "meters", km: "kilometers", mi: "miles" };
 
-/** Without a unit, fewer meters than this are taken for kilometers. */
-const FEWEST_BARE_METERS = 50;
-
 /** Reads "600", "1.5 km", "1,5 km" or "1,500 m" into the map's unit; null when it isn't a distance. */
 export function readDistance(text: string, unit: DistanceUnit): number | null {
   const match = /^\s*(\d*[.,]?\d+)\s*(km|mi|m)?\s*$/i.exec(text);
@@ -23,7 +20,8 @@ export function readDistance(text: string, unit: DistanceUnit): number | null {
   const isThousands = /^[1-9]\d{0,2},\d{3}$/.test(match[1]);
   const value = Number(match[1].replace(",", isThousands ? "" : "."));
   if (match[2]) return convertDistanceUnit(value, TYPED_UNITS[match[2].toLowerCase()], unit);
-  return unit === "meters" && value < FEWEST_BARE_METERS ? value * 1000 : value;
+  // Nobody means one and a half meters.
+  return unit === "meters" && !Number.isInteger(value) ? value * 1000 : value;
 }
 
 type Steps = Record<DistanceUnit, readonly number[]>;
