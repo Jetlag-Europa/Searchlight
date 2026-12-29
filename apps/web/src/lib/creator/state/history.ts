@@ -25,19 +25,21 @@ export interface StepOptions {
   silent?: boolean;
   /** The play area a download was for: it only arrives in steps with that one. */
   area?: CreatorDoc["playArea"];
+  /** Holds for every step, whatever its play area. */
+  everywhere?: boolean;
 }
 
 export function apply(
   h: History,
   action: CreatorAction,
-  { group, label, silent, area = h.doc.playArea }: StepOptions = {},
+  { group, label, silent, area = h.doc.playArea, everywhere }: StepOptions = {},
 ): History {
   if (silent) {
     // Also in the steps to go back to: undoing a rename must not lose the places
     // that arrived after it. Steps with another play area are another map.
     let isNew = false;
     const arrive = <T extends Step>(step: T): T => {
-      if (step.doc.playArea !== area) return step;
+      if (!everywhere && step.doc.playArea !== area) return step;
       const doc = reduce(step.doc, action);
       if (doc === step.doc) return step;
       isNew = true;

@@ -29,14 +29,20 @@ export const canUpdateGame = (game: Game, permissions: string[], userId: string 
     game.createdById === userId &&
     permissions.includes("games.create"));
 
-/** The current version of a game, with its ID. */
-export async function fetchGameDefinition(game: Game): Promise<GameDefinition> {
+/** The current version of a game, with its ID, and which revision that is. */
+export async function fetchGameDefinition(
+  game: Pick<Game, "id" | "gameKey" | "currentRevisionId">,
+): Promise<{ definition: GameDefinition; revisionId?: string }> {
   const res = await fetch(`${API_BASE}/games/${encodeURIComponent(game.id)}/export`, {
     credentials: "include",
   });
   if (!res.ok) throw new Error(`Couldn't load game definition (${res.status})`);
   const raw = (await res.json()) as GameDefinition;
-  return raw.id ? raw : { id: game.gameKey, ...raw };
+  return {
+    definition: raw.id ? raw : { id: game.gameKey, ...raw },
+    // An API from before the header: the game was listed earlier, so at worst this is an older one.
+    revisionId: res.headers.get("X-Revision-Id") ?? game.currentRevisionId ?? undefined,
+  };
 }
 
 export interface EditableGame {

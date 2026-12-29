@@ -47,15 +47,15 @@ export function signIn({ mapId }: CreatorDoc): void {
   window.location.assign(`${API_BASE}/auth/discord/login?returnTo=${encodeURIComponent(back)}`);
 }
 
-type Import = Pick<GameImportResponse, "gameId" | "gameKey" | "revision">;
+type Import = Pick<GameImportResponse, "gameId" | "gameKey" | "revision" | "revisionId">;
 
 /** What happened, or what to ask first. */
 export type AddResult =
   | { kind: "done"; game: Import }
-  /** The maker has a game with this ID there. */
-  | { kind: "taken"; name: string; gameId: string }
-  /** Someone changed the game since it was opened here. */
-  | { kind: "changed"; name: string }
+  /** The maker has a game with this ID there; `isOther`: it looks like one about something else. */
+  | { kind: "taken"; name: string; gameId: string; revisionId?: string; isOther: boolean }
+  /** `revisionId` isn't the one this map goes on from: someone changed the game meanwhile. */
+  | { kind: "changed"; name: string; gameId: string; revisionId?: string }
   /** The game is gone, or no longer the visitor's to change. */
   | { kind: "gone" };
 
@@ -97,7 +97,13 @@ export async function addGame(
       const { existing, gameId } = await importGameDefinitionAPI(candidate, true, true);
       if (existing) {
         if (another) continue;
-        return { kind: "taken", name: existing.name, gameId };
+        return {
+          kind: "taken",
+          name: existing.name,
+          gameId,
+          revisionId: existing.currentRevisionId ?? undefined,
+          isOther: existing.likelyMistake,
+        };
       }
     } catch (error) {
       if (codeOf(error) === "GAME_ID_TAKEN") continue;
@@ -109,26 +115,33 @@ export async function addGame(
   }
 }
 
-/** Replaces a game with this version of it. `openedRevision`: the one it was made from. */
+/**
+ * Replaces a game with this version of it, but only the revision with the id `replaced`,
+ * which this version was made from or whose loss the user agreed to. Otherwise asks.
+ */
 export async function updateGame(
   definition: GameDefinition,
   gameId: string,
-  openedRevision?: number,
+  replaced: string | undefined,
 ): Promise<AddResult> {
   const game = await withMarks(definition);
   const replace = (dryRun: boolean, expected?: string) =>
     importGameDefinitionAPI(game, dryRun, true, false, expected, gameId);
   try {
-    const { existing } = await replace(true);
-    if (existing && openedRevision !== undefined && existing.revision !== openedRevision) {
-      return { kind: "changed", name: existing.name };
+    const { existing, status } = await replace(true);
+    const current = existing?.currentRevisionId ?? undefined;
+    // The same content is there already when the answer to the last try got lost.
+    if (existing && current !== replaced && status !== "unchanged") {
+      return { kind: "changed", name: existing.name, gameId, revisionId: current };
     }
-    const updated = await replace(false, existing?.currentRevisionId ?? undefined);
+    const updated = await replace(false, current);
     countUsage("creator:import");
     return { kind: "done", game: updated };
   } catch (error) {
     const { status } = error as { status?: number };
     if (status === 403 || status === 404) return { kind: "gone" };
+    // Changed in this very moment.
+    if (codeOf(error) === "GAME_CHANGED") return updateGame(definition, gameId, replaced);
     throw error;
   }
 }

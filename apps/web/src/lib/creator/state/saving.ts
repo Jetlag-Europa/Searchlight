@@ -1,9 +1,10 @@
 import { atom } from "nanostores";
 
 import { copyName } from "@/lib/creator/state/defaults";
-import { type History, newHistory } from "@/lib/creator/state/history";
+import type { CreatorAction } from "@/lib/creator/state/doc";
+import { apply, type History, newHistory } from "@/lib/creator/state/history";
 import { type OpenedMap, readMap, saveMap, saveMapNow } from "@/lib/creator/state/savedMaps";
-import { $history, openDoc } from "@/lib/creator/state/store";
+import { $history, dispatch, openDoc } from "@/lib/creator/state/store";
 
 export type SaveState = "saved" | "saving" | "failed";
 export const $saveState = atom<SaveState>("saved");
@@ -71,6 +72,15 @@ export async function openSaved(mapId: string): Promise<boolean> {
   $isElsewhere.set(false);
   openDoc(opened.history.doc, opened.history);
   return true;
+}
+
+/** Changes a map without a step to undo, also when another one is open by now. */
+export async function record(mapId: string, action: CreatorAction): Promise<void> {
+  const isOpen = () => $history.get().doc.mapId === mapId;
+  const options = { silent: true, everywhere: true };
+  const kept = isOpen() ? null : await readMap(mapId);
+  if (isOpen()) dispatch(action, options);
+  else if (kept) await saveMap(apply(kept.history, action, options), undefined, kept.rev);
 }
 
 /** Goes on with what the other tab made of the map. */

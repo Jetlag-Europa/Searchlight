@@ -95,6 +95,9 @@ export const asNewGame = (doc: CreatorDoc) => ({
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** By content where needed: `before` can be a copy, when the upload ended after the map was closed. */
+const isSame = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 /** What updating the game would change for players: "3 stations removed", "Zoo added". */
 export function changesOf(doc: CreatorDoc): string[] {
   const before = doc.replaces?.before;
@@ -118,14 +121,14 @@ export function changesOf(doc: CreatorDoc): string[] {
 
   const sizes = differing((a, b) => radiusOf(before, a) !== radiusOf(doc, b));
   if (doc.radius !== before.radius || sizes) changes.push("Hiding radius changed");
-  if (doc.playArea !== before.playArea) changes.push("Play area changed");
+  if (!isSame(doc.playArea, before.playArea)) changes.push("Play area changed");
 
   const oldLayers = new Map(before.layers.map((l) => [l.id, l]));
   for (const layer of doc.layers) {
     const was = oldLayers.get(layer.id);
     oldLayers.delete(layer.id);
     if (!was) changes.push(`${layer.name} added`);
-    else if (was !== layer) changes.push(`${layer.name} changed`);
+    else if (!isSame(was, layer)) changes.push(`${layer.name} changed`);
   }
   for (const layer of oldLayers.values()) changes.push(`${layer.name} removed`);
   if (String(doc.radars) !== String(before.radars)) changes.push("Radars changed");

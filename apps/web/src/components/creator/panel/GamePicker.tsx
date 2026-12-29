@@ -5,14 +5,8 @@ import { openImport } from "@/components/creator/import/flow";
 import { IconButton } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { Button } from "@/components/ui/button";
-import { docFromGame } from "@/lib/creator/state/fromGame";
-import { openDoc } from "@/lib/creator/state/store";
-import {
-  type EditableGame,
-  fetchGameDefinition,
-  listEditableGames,
-  timeAgo,
-} from "@/lib/manageGames";
+import { openHosted } from "@/lib/creator/state/openFromAddress";
+import { type EditableGame, listEditableGames, timeAgo } from "@/lib/manageGames";
 
 const SEARCH_FROM = 8;
 
@@ -36,8 +30,7 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
   const open = async ({ game }: EditableGame) => {
     setOpening(game.id);
     try {
-      const definition = await fetchGameDefinition(game);
-      openDoc(docFromGame(definition, { gameId: game.id, gameName: game.name }));
+      await openHosted(game);
     } catch {
       setOpening(null);
       setGames("failed");

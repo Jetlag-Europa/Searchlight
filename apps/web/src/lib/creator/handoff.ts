@@ -22,6 +22,8 @@ interface CreatorOpenHandoff {
   definition: GameDefinition;
   /** Set ONLY when mode === "edit" and the user has update permission on /games. */
   replaceGameId?: string;
+  /** The revision `definition` is. */
+  replaceRevisionId?: string;
   sourceGameName?: string;
   createdAt: string;
 }
@@ -29,6 +31,8 @@ interface CreatorOpenHandoff {
 export interface CreatorReplaceTarget {
   gameId: string;
   gameName: string;
+  /** The revision this map goes on from. Older versions didn't keep it. */
+  revisionId?: string;
 }
 
 type LegacyLayer = Omit<CreatorGeometryLayer, "source" | "limit"> & {
@@ -95,7 +99,11 @@ export async function saveCreatorOpenHandoff(
     mode: input.mode,
     definition: input.definition,
     // Guardrail: never persist replaceGameId for copy handoffs.
-    ...(input.mode === "edit" && input.replaceGameId && { replaceGameId: input.replaceGameId }),
+    ...(input.mode === "edit" &&
+      input.replaceGameId && {
+        replaceGameId: input.replaceGameId,
+        replaceRevisionId: input.replaceRevisionId,
+      }),
     ...(input.sourceGameName && { sourceGameName: input.sourceGameName }),
     createdAt: new Date().toISOString(),
   };

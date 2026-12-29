@@ -189,13 +189,14 @@ function GameRow({
     setError(null);
     setOpeningCreator(true);
     try {
-      const definition = await fetchGameDefinition(game);
+      const { definition, revisionId } = await fetchGameDefinition(game);
       const openId = await saveCreatorOpenHandoff(
         canUpdate
           ? {
               mode: "edit",
               definition,
               replaceGameId: game.id,
+              replaceRevisionId: revisionId,
               sourceGameName: game.name,
             }
           : {

@@ -1,3 +1,4 @@
+import { useStore } from "@nanostores/react";
 import { CASUAL_SERVER_ID } from "@searchlight/shared";
 import { Check, CirclePlay, LoaderCircle, LogIn, UploadCloud } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -6,31 +7,26 @@ import { UncopiedLinkField, useCopyLink } from "@/components/CopyLink";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select } from "@/components/ui/select";
-import { assembleGame } from "@/lib/creator/derive";
-import { asNewGame, changesOf, type ReadyGame } from "@/lib/creator/exportActions";
-import {
-  addGame,
-  type AddResult,
-  linkTo,
-  loadTargets,
-  signIn,
-  type Target,
-  updateGame,
-} from "@/lib/creator/publish";
+import { changesOf } from "@/lib/creator/exportActions";
+import { linkTo, loadTargets, signIn, type Target } from "@/lib/creator/publish";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
-import { dispatch, useDoc } from "@/lib/creator/state/store";
+import { openHosted } from "@/lib/creator/state/openFromAddress";
+import { useDoc } from "@/lib/creator/state/store";
+import {
+  $uploads,
+  clearUpload,
+  messageOf,
+  type Question,
+  uploadNew,
+  uploadUpdate,
+} from "@/lib/creator/uploads";
 import { readStorage, writeStorage } from "@/lib/safeStorage";
 
 const SERVER_KEY = "creator-server";
 const MAIN = "h-12 w-full text-[15px] font-semibold";
 
-const messageOf = (error: unknown) =>
-  error instanceof Error && !(error instanceof TypeError)
-    ? error.message
-    : "Couldn't reach Searchlight.";
-
 /** Puts the map on Searchlight, or updates the game it was opened from. */
-export function AddToSearchlight({ game }: { game: ReadyGame }) {
+export function AddToSearchlight() {
   const doc = useDoc((d) => d);
   const [targets, setTargets] = useState<Target[] | null>();
   const [problem, setProblem] = useState<string | null>(null);
@@ -80,7 +76,7 @@ export function AddToSearchlight({ game }: { game: ReadyGame }) {
       </Notice>
     );
   }
-  return <AddForm game={game} targets={targets} />;
+  return <AddForm targets={targets} />;
 }
 
 const Notice = ({ text, children }: { text: string; children?: ReactNode }) => (
@@ -93,9 +89,10 @@ const Notice = ({ text, children }: { text: string; children?: ReactNode }) => (
   </div>
 );
 
-function AddForm({ game, targets }: { game: ReadyGame; targets: Target[] }) {
+function AddForm({ targets }: { targets: Target[] }) {
   const doc = useDoc((d) => d);
-  const { replaces } = doc;
+  const { mapId, replaces } = doc;
+  const { isBusy = false, question, problem } = useStore($uploads)[mapId] ?? {};
   const [serverId, setServerId] = useState(() => {
     const last = readStorage("localStorage", SERVER_KEY);
     // Casual games are only seen by those with a link, so that's where to start.
@@ -103,68 +100,39 @@ function AddForm({ game, targets }: { game: ReadyGame; targets: Target[] }) {
     return (usual[0] ?? targets[0])?.id ?? "";
   });
   const [unlisted, setUnlisted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [question, setQuestion] = useState<Exclude<AddResult, { kind: "done" }> | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [asNew, setAsNew] = useState(!replaces);
+  const [isCopy, setCopy] = useState(false);
+  const asNew = isCopy || !replaces;
   const changes = useMemo(() => changesOf(doc), [doc]);
   const isCasual = serverId === CASUAL_SERVER_ID;
+  // Closing the dialog is how to say no to a question.
+  useEffect(() => () => clearUpload(mapId), [mapId]);
 
-  /** Runs one way of adding it; the map then stands for that game, so the next time updates it. */
-  const run = async (act: () => Promise<AddResult>, patch: Partial<CreatorDoc> = {}) => {
-    setBusy(true);
-    setProblem(null);
-    setQuestion(null);
-    try {
-      const result = await act();
-      if (result.kind !== "done") return setQuestion(result);
-      const { gameId, gameKey, revision } = result.game;
-      const next = { ...doc, ...patch };
-      const preserved = { serverId, ...next.preserved, revision };
-      dispatch(
-        {
-          type: "set",
-          patch: {
-            ...patch,
-            preserved,
-            customId: gameKey,
-            replaces: { gameId, gameName: next.name, before: { ...next, replaces: null } },
-          },
-        },
-        { silent: true },
-      );
-      setAsNew(false);
-    } catch (error) {
-      setProblem(messageOf(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const add = (another = false) => {
+  const add = async (another = false) => {
     writeStorage("localStorage", SERVER_KEY, serverId);
-    // Made from another game: a copy, with a name and an ID of its own.
-    const patch = replaces ? asNewGame(doc) : {};
-    const copy = replaces ? assembleGame({ ...doc, ...patch }) : game;
-    if (!copy.ok) return;
     const options = { unlisted: unlisted && !isCasual, another };
-    void run(() => addGame(copy.definition, serverId, options), patch);
+    if (await uploadNew(doc, serverId, options)) setCopy(false);
   };
-  const update = (gameId: string, openedRevision?: number) =>
-    void run(() => updateGame(game.definition, gameId, openedRevision));
+  const update = async (gameId: string, revisionId?: string) => {
+    if (await uploadUpdate(doc, gameId, revisionId)) setCopy(false);
+  };
 
   if (question) {
     return (
-      <Question {...question} onAnother={() => add(true)} onUpdate={update} replaces={replaces} />
+      <QuestionNotice
+        question={question}
+        replaces={replaces}
+        onAnother={() => void add(true)}
+        onUpdate={(gameId, revisionId) => void update(gameId, revisionId)}
+      />
     );
   }
-  const icon = busy ? <LoaderCircle className="animate-spin" /> : <UploadCloud />;
+  const icon = isBusy ? <LoaderCircle className="animate-spin" /> : <UploadCloud />;
   return (
     <div className="space-y-3">
       {problem && <Notice text={problem} />}
       {asNew ? (
         <>
-          <Button className={MAIN} disabled={busy} onClick={() => add()}>
+          <Button className={MAIN} disabled={isBusy} onClick={() => void add()}>
             {icon}
             {replaces ? "Add as a new game" : "Add to Searchlight"}
           </Button>
@@ -194,18 +162,18 @@ function AddForm({ game, targets }: { game: ReadyGame; targets: Target[] }) {
             )}
           </div>
         </>
-      ) : replaces?.before && !changes.length ? (
+      ) : replaces.before && !changes.length ? (
         <Added {...replaces} />
       ) : (
         <>
           <Changes changes={changes} />
           <Button
             className={MAIN}
-            disabled={busy}
-            onClick={() => update(replaces!.gameId, doc.preserved?.revision)}
+            disabled={isBusy}
+            onClick={() => void update(replaces.gameId, replaces.revisionId)}
           >
             {icon}
-            <span className="truncate">Update {replaces!.gameName}</span>
+            <span className="truncate">Update {replaces.gameName}</span>
           </Button>
         </>
       )}
@@ -213,8 +181,8 @@ function AddForm({ game, targets }: { game: ReadyGame; targets: Target[] }) {
         <Button
           variant="ghost"
           size="sm"
-          disabled={busy}
-          onClick={() => setAsNew(!asNew)}
+          disabled={isBusy}
+          onClick={() => setCopy(!isCopy)}
           className="w-full text-muted-foreground [@media(pointer:coarse)]:h-11"
         >
           {asNew ? `Back to ${replaces.gameName}` : "Add as a new game"}
@@ -238,28 +206,77 @@ function Changes({ changes }: { changes: string[] }) {
 }
 
 /** What has to be decided before the game can be added or updated. */
-function Question({
+function QuestionNotice({
+  question,
   replaces,
   onAnother,
   onUpdate,
-  ...asked
-}: Exclude<AddResult, { kind: "done" }> & {
+}: {
+  question: Question;
   replaces: CreatorDoc["replaces"];
   onAnother: () => void;
-  onUpdate: (gameId: string) => void;
+  onUpdate: (gameId: string, revisionId?: string) => void;
 }) {
-  const gameId = asked.kind === "taken" ? asked.gameId : replaces?.gameId;
-  const text = {
-    taken: `You already have a game called “${asked.kind === "taken" ? asked.name : ""}” on this server.`,
-    changed: `${replaces?.gameName} was updated since you opened it. Updating will overwrite those changes.`,
-    gone: `${replaces?.gameName} was deleted or you no longer have permission to edit it.`,
-  }[asked.kind];
+  const gameKey = useDoc((d) => d.customId);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (question.kind === "gone") {
+    return (
+      <Notice
+        text={`${replaces?.gameName} was deleted or you no longer have permission to edit it.`}
+      >
+        <Button variant="outline" onClick={onAnother}>
+          Add a new one
+        </Button>
+      </Notice>
+    );
+  }
+  const { name, gameId, revisionId } = question;
+  if (question.kind === "taken") {
+    const { isOther } = question;
+    const update = (
+      <Button
+        key="update"
+        variant={isOther ? "outline" : "default"}
+        onClick={() => onUpdate(gameId, revisionId)}
+      >
+        {isOther ? "Replace it" : "Update it"}
+      </Button>
+    );
+    const add = (
+      <Button key="add" variant={isOther ? "default" : "outline"} onClick={onAnother}>
+        Add a new one
+      </Button>
+    );
+    return (
+      <Notice
+        text={`You already have a game called “${name}” on this server.${isOther ? " It looks like a different one." : ""}`}
+      >
+        <span className="flex gap-2">{isOther ? [add, update] : [update, add]}</span>
+      </Notice>
+    );
+  }
+  // Maps from before revisions were kept can't tell.
+  const changed = replaces?.revisionId ? "was updated" : "may have been updated";
+  const openLatest = () => {
+    setProblem(null);
+    openHosted({ id: gameId, gameKey, name, currentRevisionId: revisionId }).catch((error) =>
+      setProblem(messageOf(error)),
+    );
+  };
   return (
-    <Notice text={text}>
-      <span className="flex gap-2">
-        {asked.kind !== "gone" && gameId && (
-          <Button onClick={() => onUpdate(gameId)}>Update it</Button>
-        )}
+    <Notice
+      text={
+        problem ??
+        `${name} ${changed} since you opened it. Updating overwrites those changes. If you open the latest, this map stays in your recent ones.`
+      }
+    >
+      <span className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={openLatest}>
+          Open the latest
+        </Button>
+        <Button variant="outline" onClick={() => onUpdate(gameId, revisionId)}>
+          Update anyway
+        </Button>
         <Button variant="outline" onClick={onAnother}>
           Add a new one
         </Button>

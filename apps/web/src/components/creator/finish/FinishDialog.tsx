@@ -77,7 +77,7 @@ function Finish() {
           />
         )}
         {open > 0 ? <StillBuilding open={open} /> : <StillLoading />}
-        {canFinish && !open && <AddToSearchlight game={game} />}
+        {canFinish && !open && <AddToSearchlight />}
       </div>
       {canFinish
         ? !open && (

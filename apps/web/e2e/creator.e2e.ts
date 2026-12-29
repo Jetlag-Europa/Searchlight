@@ -451,6 +451,84 @@ test.describe("adding it to Searchlight", () => {
     await expect(dialog.getByRole("status").getByText("Zug is on Searchlight")).toBeVisible();
     expect(imports).toEqual(["/games/import", "/games/g1/import"]);
   });
+
+  test("asks before it overwrites what somebody else changed", async ({ page }) => {
+    const api = await mockApi(page);
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    const thermometer = page.getByRole("switch", { name: "Thermometer" });
+    await finish.click();
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Uploaded files have no revision number.
+    delete api.game!.revision;
+
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    await page.getByRole("button", { name: "Edit a game" }).click();
+    await page.getByRole("button", { name: /^Zug Club/ }).click();
+    await expect(thermometer).toBeChecked();
+    api.game = { ...api.game, thermometer: false };
+    api.revision++;
+
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Zug was updated since you opened it");
+    expect(api.imports).toHaveLength(1);
+
+    // Goes on from their version, without being asked again.
+    await dialog.getByRole("button", { name: "Open the latest" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(thermometer).not.toBeChecked();
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+    expect(api.game).toMatchObject({ thermometer: false });
+    expect(api.imports).toHaveLength(2);
+  });
+
+  test("an upload goes on without its dialog, and is that of its own map", async ({ page }) => {
+    const api = await mockApi(page);
+    let arrive = () => {};
+    api.until = new Promise((resolve) => (arrive = resolve));
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    const add = dialog.getByRole("button", { name: "Add to Searchlight" });
+    await finish.click();
+    await add.click();
+    await page.keyboard.press("Escape");
+    await finish.click();
+    await expect(add).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    // Another map, open when the first one arrives.
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+    await expect(finish).toBeEnabled();
+    await page.getByLabel("Name of the map").fill("Other");
+    await page.keyboard.press("Enter");
+    arrive();
+    await expect.poll(() => api.imports).toHaveLength(1);
+    await finish.click();
+    await expect(add).toBeEnabled();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeHidden();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    const recent = page.getByRole("region", { name: "Recent maps" });
+    await recent.getByRole("button", { name: "1 more" }).click();
+    await recent.getByRole("button", { name: /^Zug/ }).click();
+    await finish.click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+  });
 });
 
 test.describe("phone", () => {

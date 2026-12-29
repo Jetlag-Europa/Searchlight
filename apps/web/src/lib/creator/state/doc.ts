@@ -94,7 +94,7 @@ const isRegionSet = ({ source }: Layer) => source?.key.startsWith(`${REGIONS_KEY
 /** `ifHas`: source keys; it is only listed where there is a question from one of them. */
 export type NewDownload = Download & { ifHas?: readonly string[] };
 
-interface ReplacedGame extends CreatorReplaceTarget {
+export interface ReplacedGame extends CreatorReplaceTarget {
   /** The map as it was opened, to tell what updating the game changes. */
   before?: CreatorDoc;
 }
@@ -129,6 +129,15 @@ interface ItemPatch {
 
 export type CreatorAction =
   | { type: "load"; doc: CreatorDoc }
+  /** It is on Searchlight as this game now. `preserved` replaces only what it has. */
+  | {
+      type: "published";
+      game: ReplacedGame;
+      gameKey: string;
+      /** A copy gets a name of its own, unless the user renames it meanwhile. */
+      renamed?: { from: string; to: string };
+      preserved: PreservedGameMetadata;
+    }
   | { type: "set"; patch: Partial<Settings> }
   | { type: "unit"; unit: DistanceUnit }
   /** `outdates`: source keys of the questions that are downloaded again for it. */
@@ -344,6 +353,14 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
   switch (action.type) {
     case "load":
       return action.doc;
+    case "published":
+      return {
+        ...doc,
+        ...(doc.name === action.renamed?.from && { name: action.renamed.to }),
+        customId: action.gameKey,
+        preserved: { ...doc.preserved, ...action.preserved },
+        replaces: action.game,
+      };
     case "set":
       return { ...doc, ...action.patch };
     case "unit":

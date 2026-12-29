@@ -1,3 +1,5 @@
+import { gunzipSync } from "node:zlib";
+
 import type { Page, Route } from "@playwright/test";
 
 /**
@@ -156,31 +158,68 @@ function answer(route: Route) {
 export const mockServices = (page: Page) =>
   page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), answer);
 
-/** Searchlight's own API for someone signed in, with one server to add games to. */
-export async function mockApi(page: Page): Promise<{ imports: string[] }> {
+interface MockedApi {
   /** The paths games were sent to, without the trial runs. */
-  const imports: string[] = [];
-  let revision = 0;
-  const reply = (route: Route, json: object) =>
+  imports: string[];
+  /** The game "g1" there, once it was added; tests change it as somebody else would. */
+  game: Record<string, unknown> | null;
+  /** How often it was changed. */
+  revision: number;
+  /** Uploads wait for it. */
+  until?: Promise<void>;
+}
+
+/** Searchlight's own API for someone signed in, with one server to add games to. */
+export async function mockApi(page: Page): Promise<MockedApi> {
+  const api: MockedApi = { imports: [], game: null, revision: 0 };
+  const reply = (route: Route, json: object, headers = {}) =>
     route.fulfill({
       headers: {
         "access-control-allow-origin": new URL(page.url()).origin,
         "access-control-allow-credentials": "true",
+        "access-control-expose-headers": "X-Revision-Id",
+        ...headers,
       },
       json,
     });
+  const idNow = () => `r${api.revision}`;
+  await page.route(/\/me(\?|$)/, (route) => reply(route, { user: { discordId: "u1" } }));
   await page.route(/\/servers(\?|$)/, (route) =>
-    reply(route, { servers: [{ id: "club", name: "Club", permissions: ["games.create"] }] }),
+    reply(route, {
+      servers: [{ id: "club", name: "Club", permissions: ["games.create", "games.edit"] }],
+    }),
   );
-  await page.route(/\/games\/(\w+\/)?import(\?|$)/, (route) => {
+  await page.route(/\/games\?/, (route) => {
+    const game = { id: "g1", gameKey: "zug", name: "Zug", serverId: "club" };
+    reply(route, { games: api.game ? [{ ...game, currentRevisionId: idNow() }] : [] });
+  });
+  await page.route(/\/games\/g1\/export/, (route) =>
+    reply(route, api.game!, { "X-Revision-Id": idNow() }),
+  );
+  await page.route(/\/games\/(\w+\/)?import(\?|$)/, async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     const isTrial = searchParams.get("dryRun") === "true";
-    const existing = revision > 0 && { name: "Zug", revision, currentRevisionId: `r${revision}` };
+    const existing = api.game && {
+      name: "Zug",
+      revision: api.revision,
+      currentRevisionId: idNow(),
+      likelyMistake: false,
+    };
     if (!isTrial) {
-      imports.push(pathname);
-      revision++;
+      await api.until;
+      api.imports.push(pathname);
+      api.revision++;
+      const body = route.request().postDataBuffer()!;
+      const isZipped = route.request().headers()["content-encoding"] === "gzip";
+      api.game = JSON.parse((isZipped ? gunzipSync(body) : body).toString());
     }
-    return reply(route, { gameId: "g1", gameKey: "zug", revision, ...(existing && { existing }) });
+    return reply(route, {
+      gameId: "g1",
+      gameKey: "zug",
+      revision: api.revision,
+      ...(!isTrial && { revisionId: idNow() }),
+      ...(existing && { existing }),
+    });
   });
-  return { imports };
+  return api;
 }
