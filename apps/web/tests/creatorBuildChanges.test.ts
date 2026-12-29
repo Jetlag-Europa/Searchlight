@@ -317,6 +317,64 @@ it("never changes rules the user chose, whichever step the stations arrive in", 
   expect($doc.get().stationRules).toMatchObject({ modes: ["metro"], spacing: 900 });
 });
 
+it("takes its own thinning back when the area gets smaller again", async () => {
+  const region: Bounds = [8.3, 47.2, 9.1, 47.7];
+  world.stops = grid("tram", 1000, region, 0.012);
+  await start();
+  const { modes, spacing } = $doc.get().stationRules;
+  const before = zones().length;
+  changeArea(area(region));
+  await settled();
+  expect($doc.get().stationRules.spacing).toBeGreaterThan(spacing);
+  expect(zones().length).toBeLessThanOrEqual(500);
+  $rechosen.set(null);
+  reopen();
+  changeArea(area(CITY));
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ modes, spacing });
+  expect(zones()).toHaveLength(before);
+  expect($rechosen.get()).toEqual(["stations at least 600 m apart"]);
+});
+
+it("brings back the buses of a small town that a larger area had left out, unless the user chose", async () => {
+  const town: Bounds = [8.5, 47.35, 8.54, 47.38];
+  const region: Bounds = [8.5, 47.35, 9.1, 47.7];
+  world.stops = [...grid("train", 10, region, 0.05), ...grid("bus", 1000, region, 0.012)];
+  await start(town);
+  const before = zones().length;
+  changeArea(area(region));
+  await settled();
+  $rechosen.set(null);
+  changeArea(area(town));
+  await settled();
+  expect(zones()).toHaveLength(before);
+  expect($rechosen.get()).toContain("bus stops on");
+  undo();
+  dispatch({ type: "stations/rules", patch: { spacing: 800 } });
+  changeArea(area(town));
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ spacing: 800 });
+  expect($doc.get().stationRules.modes).not.toContain("bus");
+});
+
+it("finishes a first draft that was saved before stations were marked as one", async () => {
+  world.stops = [
+    ...grid("train", 10, [8.5, 47.35, 8.52, 47.36]),
+    ...grid("bus", 100, [8.5, 47.35, 8.7, 47.42]),
+  ];
+  const release = holdBack("stations");
+  startMap("Zurich", area(CITY));
+  await pause();
+  const saved = structuredClone($doc.get());
+  openDoc({
+    ...saved,
+    downloads: saved.downloads!.map((d) => (d.key === "stations" ? { ...d, draft: undefined } : d)),
+  });
+  release();
+  await settled();
+  expect(zones().length).toBeGreaterThan(40);
+});
+
 // ── Sources that don't answer ──────────────────────────────────────────────
 
 it("keeps the stations as they are when their main source fails, until it answers again", async () => {
@@ -423,6 +481,55 @@ it("doesn't exchange the bus stops on the map for those of another source", asyn
   changeArea(area(WIDER));
   await untilFailed("stations");
   expect($doc.get().stations.map((s) => s.uid)).toEqual(before);
+});
+
+it("does with the timetables where none of the stations on the map is left", async () => {
+  const far: Bounds = [9.5, 47.35, 9.6, 47.42];
+  world.stops = [...grid("train", 100, CITY), ...grid("train", 3000, far)];
+  await start();
+  world.isMapUp = false;
+  changeArea(area(far));
+  await settled();
+  expect(zones().length).toBeGreaterThan(40);
+  expect(tipTexts()).toContain("Mapped stations didn't load");
+});
+
+it("no longer says what is missing for the buses when switching them on is undone", async () => {
+  await start();
+  world.areBusesMapped = false;
+  world.stops = [...world.stops, ...grid("bus", 2000, WIDER)];
+  setStationModes(["bus"], true);
+  await settled();
+  const lacks = "Mapped stations didn't load";
+  expect(tipTexts()).toContain(lacks);
+  undo();
+  expect(tipTexts()).not.toContain(lacks);
+  reopen();
+  redo();
+  expect(tipTexts()).toContain(lacks);
+  // Trying again in vain says so only there, too.
+  retryJob("stations");
+  await settled();
+  expect(tipTexts()).toContain(lacks);
+  undo();
+  expect(tipTexts()).not.toContain(lacks);
+});
+
+it("downloads the buses for the step that has them, also when that is undone meanwhile", async () => {
+  await start();
+  world.stops = [...world.stops, ...grid("bus", 2000, WIDER)];
+  world.areTimetablesUp = false;
+  world.isMapUp = false;
+  fakeTimers();
+  setStationModes(["bus"], true);
+  await vi.advanceTimersByTimeAsync(500);
+  undo();
+  world.areTimetablesUp = true;
+  world.isMapUp = true;
+  await vi.advanceTimersByTimeAsync(60_000);
+  redo();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect($doc.get().stations.some((s) => s.modes?.includes("bus"))).toBe(true);
 });
 
 // ── Questions removed while they download ──────────────────────────────────

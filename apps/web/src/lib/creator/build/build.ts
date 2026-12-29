@@ -356,9 +356,28 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
   }
 }
 
-/** What to tell `loadStations` about those the map has. */
+/** What to tell `loadStations` about those the map has in its area. */
 const asOnMap = (stations: readonly Station[]): FetchContext["onMap"] =>
-  stations.flatMap(({ custom, osmId, modes }) => (custom ? [] : { ref: osmId, modes }));
+  stations.flatMap(({ custom, osmId, modes, off }) =>
+    custom || off === "area" ? [] : { ref: osmId, modes },
+  );
+
+const hasStations = ({ stations }: CreatorDoc) => stations.some((s) => !s.custom);
+
+/** Whether the app still has to choose which stations are zones. */
+const isFirstChoice = (doc: CreatorDoc) =>
+  Boolean(doc.stationRules.auto) &&
+  // Maps that were saved before downloads said so have no stations yet.
+  (!hasStations(doc) || Boolean(doc.downloads?.some((d) => d.key === STATIONS.key && isDraft(d))));
+
+/** Whether a step that waits for the stations has buses, or gets them back in a smaller area. */
+const needsBuses = ({ area }: Downloads) =>
+  stepsWith(area).some(
+    (doc) =>
+      !isFirstChoice(doc) &&
+      doc.downloads?.some((d) => d.key === STATIONS.key) &&
+      (doc.stationRules.unthinned ?? doc.stationRules).modes.includes("bus"),
+  );
 
 /**
  * Downloads the stations. The first time, the app chooses which of them are zones; after that
@@ -368,14 +387,15 @@ function runStations(downloads: Downloads): Promise<void> {
   const ready = downloads.run(STATIONS.key, async (ctx) => {
     const { area } = downloads;
     const doc = () => downloads.doc ?? $doc.get();
-    const { stationRules: before, stations: old, downloads: listed } = doc();
-    const isFirst = before.auto && listed?.some((d) => d.key === STATIONS.key && isDraft(d));
+    const { stationRules: before, stations: old } = doc();
+    const hadStations = hasStations(doc());
+    const isFirst = isFirstChoice(doc());
     let isPartial = false;
     const lacks = (source: string) => {
       isPartial = true;
       ctx.lacks(source);
     };
-    let buses = !isFirst && before.modes.includes("bus");
+    let buses = needsBuses(downloads);
     for (;;) {
       const stations = await loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
       const { size, unit, ...now } = doc();
@@ -395,7 +415,7 @@ function runStations(downloads: Downloads): Promise<void> {
       }
       const news = isAuto ? rulesChanged(before, choice.rules, after, unit) : [];
       // The first draft is all new.
-      if (news.length > 0 && old.some((s) => !s.custom) && downloads.isCurrent) $rechosen.set(news);
+      if (news.length > 0 && hadStations && downloads.isCurrent) $rechosen.set(news);
       return stations.length > 0 ? "done" : "none";
     }
   });
@@ -531,15 +551,16 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
   const others = stationRules.modes.filter((m) => !modes.includes(m));
   dispatch({ type: "stations/rules", patch: { modes: on ? [...others, ...modes] : others } });
   const isKnown = stations.some((s) => !s.custom && s.modes?.some((m) => modes.includes(m)));
-  if (on && playArea && !isKnown) void findStations();
+  // The steps before it don't need them, nor a tip when they can't be had.
+  if (on && playArea && !isKnown) void findStations({ ifMode: modes });
 }
 
 /** Downloads the stations there are, of which the rules choose: none of a loaded game's area. */
-export async function findStations(): Promise<void> {
+export async function findStations(where: Pick<NewDownload, "ifHas" | "ifMode"> = {}) {
   const doc = $doc.get();
   if (!doc.playArea) return;
   const downloads = downloadsFor(doc.playArea);
-  downloads.announce([stationsFor(doc, doc.playArea)]);
+  downloads.announce([{ ...stationsFor(doc, doc.playArea), ...where }]);
   await runStations(downloads);
 }
 
@@ -597,7 +618,7 @@ export function retryJob(key: string): void {
   const known = listed?.find((d) => d.key === key);
   const isKept = Boolean(known?.lacking);
   if (downloads.jobs[key]) void downloads.retry(key);
-  else if (key === STATIONS.key) void findStations();
+  else if (key === STATIONS.key) void findStations(known && { ifHas: [key] });
   else again(downloads, key, known);
   // Its places are the stations, which may be others now.
   if (key === STATIONS.key && isKept) again(downloads, "rail_station");

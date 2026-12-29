@@ -120,7 +120,7 @@ export const MOST_ZONES = 500;
 /**
  * The rules for a map whose area has changed: as before, unless that would make far too many
  * zones. Then buses go, which are only there as the area was a small one, and the others are
- * further apart. A kind of transport people play with never goes by itself.
+ * further apart, until the area is smaller again. Trams and trains never go by themselves.
  */
 export function rulesForMore(
   rules: StationRules,
@@ -129,11 +129,18 @@ export function rulesForMore(
   area: PlayAreaFeatureCollection,
   unit: DistanceUnit,
 ): StationRules {
-  if (zonesWith(stations, rules, area) <= MOST_ZONES) return rules;
+  const { unthinned = rules } = rules;
+  const { modes, spacing, keepRail } = unthinned;
+  const usual: StationRules = { modes, spacing, keepRail, auto: rules.auto };
+  if (zonesWith(stations, usual, area) <= MOST_ZONES) return usual;
   const { least } = ZONE_TARGETS[size];
-  const next = thinned(rules, stations, area, { least, most: MOST_ZONES }, ["bus"]);
-  const isSpaced = next.spacing !== rules.spacing;
-  return isSpaced && unit === "miles" ? { ...next, spacing: inRoundMiles(next.spacing) } : next;
+  const next = thinned(usual, stations, area, { least, most: MOST_ZONES }, ["bus"]);
+  const isRounded = next.spacing !== spacing && unit === "miles";
+  return {
+    ...next,
+    ...(isRounded && { spacing: inRoundMiles(next.spacing) }),
+    unthinned: { modes, spacing, keepRail },
+  };
 }
 
 /** What is different with other rules, for the user: "bus stops off". */

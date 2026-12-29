@@ -105,7 +105,7 @@ export async function loadWanted(
   };
   const category = categoryOf(key);
   if (!category) throw new Error(`Unknown source ${key}`);
-  const onMap = lastLayerWith(key, downloads)?.items;
+  const onMap = lastLayerWith(key, downloads)?.items.filter((p) => p.off !== "area");
   const found = await itemsFor(downloads, category, { ...ctx, onMap }, source);
   if (found.length === 0) return null;
   const { items, noOverlaps } =

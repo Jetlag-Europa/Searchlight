@@ -468,7 +468,11 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       if (action.ifAuto && !doc.stationRules.auto) return doc;
       const next = {
         ...doc,
-        stationRules: { ...doc.stationRules, auto: undefined, ...action.patch },
+        stationRules: {
+          ...doc.stationRules,
+          ...{ auto: undefined, unthinned: undefined },
+          ...action.patch,
+        },
       };
       return curatedStations(next, next.stations, { respace: true });
     }

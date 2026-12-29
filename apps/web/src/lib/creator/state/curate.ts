@@ -42,6 +42,8 @@ export interface StationRules {
   keepRail: boolean;
   /** Chosen by the app, which may still change them; not once the user did. */
   auto?: boolean;
+  /** What they were before the app left out stations of a larger area, for when it gets smaller. */
+  unthinned?: Pick<StationRules, "modes" | "spacing" | "keepRail">;
 }
 
 /** The item with this state; the same object when nothing changes, so the map redraws only what did. */
