@@ -108,8 +108,15 @@ export function drawIconPin(
 
 export const SELECTED_COLOR = "#3b82f6";
 
+export const SELECTED_RADIUS = 9;
+
 /** What is selected stands out by size, colour and a halo. */
-export function drawSelected(ctx: CanvasRenderingContext2D, x: number, y: number, radius = 9) {
+export function drawSelected(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius = SELECTED_RADIUS,
+) {
   circle(ctx, x, y, radius + 4);
   ctx.fillStyle = "rgba(59,130,246,.35)";
   ctx.fill();

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addSelected,
   countText,
+  itemAt,
   itemsWhere,
   joining,
   keepOnlyAction,
@@ -200,6 +201,25 @@ describe("selecting on the map", () => {
     expect(shown({ selection: { places: { museums: ["m0"] } } })).toEqual(["museums"]);
     expect(shown({ tool: { id: "place", layerId: "museums" } })).toEqual(["museums"]);
     expect(shown({ workedOn: "museums" })).toEqual(["museums"]);
+  });
+
+  it("finds a pin by all that is drawn of it, and small ones from beside too", () => {
+    const zoom = 14;
+    const scale = 2 ** zoom;
+    const view = { scale, zoom, left: worldX(8.5), top: worldY(47.4), width: 9000, height: 9000 };
+    const beside = (lng: number, px: number, reach: number, more: object = {}) => {
+      const ui = { ...home, selection: { stations: [], places: {} }, ...more };
+      const x = (worldX(lng) - view.left) * scale + px;
+      return itemAt(doc, ui, view, [x, (worldY(47.35) - view.top) * scale], reach)?.uid;
+    };
+    // An icon pin in its open question, else a dot.
+    const open = { panel: { id: "question", layerId: "museums" } };
+    expect([12, 14].map((px) => beside(8.52, px, 0, open))).toEqual(["m0", undefined]);
+    expect([6, 8].map((px) => beside(8.52, px, 0))).toEqual(["m0", undefined]);
+    // A selected station is drawn larger.
+    const selection = { stations: ["b"], places: {} };
+    expect([8, 10].map((px) => beside(8.53, px, 0, { selection }))).toEqual(["b", undefined]);
+    expect([8, 11].map((px) => beside(8.53, px, 10))).toEqual(["b", undefined]);
   });
 
   it("adds, toggles and counts", () => {

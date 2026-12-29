@@ -1,3 +1,5 @@
+import { hasIcons } from "@/components/creator/map/pinLooks";
+import { PIN_RADIUS, SELECTED_RADIUS } from "@/components/creator/map/sprites";
 import { screenX, screenY, type View, worldX, worldY } from "@/components/creator/map/world";
 import { playedKinds } from "@/lib/creator/assemble";
 import { metersBetween } from "@/lib/creator/sources/grid";
@@ -126,33 +128,45 @@ export function itemsWhere(
   };
 }
 
-/** The item nearest to a point on the map, within `reach` pixels. */
+/** How far from its middle a dot counts as hit: the small ones are hard to hit otherwise. */
+const DOT_RADIUS = 7;
+
+/** The item at a point on the map: the one drawn there, else the nearest within `reach` pixels. */
 export function itemAt(
   doc: CreatorDoc,
-  ui: Shown,
+  ui: Shown & { selection: Selection },
   view: View,
   [x, y]: [number, number],
   reach: number,
 ): ItemRef | null {
   let nearest: ItemRef | null = null;
-  let least = reach;
-  const consider = (lng: number, lat: number, handicap: number, ref: ItemRef) => {
+  let least = Infinity;
+  const furthest = Math.max(reach, PIN_RADIUS);
+  const consider = (lng: number, lat: number, radius: number, handicap: number, ref: ItemRef) => {
     const dx = screenX(view, worldX(lng)) - x;
-    if (Math.abs(dx) > reach) return;
-    const distance = Math.hypot(dx, screenY(view, worldY(lat)) - y) + handicap;
-    if (distance >= least) return;
-    least = distance;
+    if (Math.abs(dx) > furthest) return;
+    const distance = Math.hypot(dx, screenY(view, worldY(lat)) - y);
+    const isOn = distance <= radius;
+    if (!isOn && distance > reach) return;
+    const rank = distance + handicap + (isOn ? 0 : 2 * furthest);
+    if (rank >= least) return;
+    least = rank;
     nearest = ref;
   };
+  const chosen = new Set(ui.selection.stations);
   for (const s of doc.stations) {
-    if (isShownStation(s, ui)) consider(s.lng, s.lat, 0, { uid: s.uid });
+    const radius = chosen.has(s.uid) ? SELECTED_RADIUS : DOT_RADIUS;
+    if (isShownStation(s, ui)) consider(s.lng, s.lat, radius, 0, { uid: s.uid });
   }
   const focused = focusedLayer(doc, ui);
   for (const layer of shownPlaces(doc, ui)) {
     // Stations are drawn above places, except those of the question looked at.
     const handicap = layer === focused ? -2 : 2;
-    for (const p of layer.items) {
-      if (p.enabled) consider(...placePosition(p), handicap, { uid: p.uid, layerId: layer.id });
+    const places = layer.items.filter((p) => p.enabled);
+    const isPin = hasIcons(view.zoom, layer === focused, places.length);
+    const radius = isPin ? PIN_RADIUS : DOT_RADIUS;
+    for (const p of places) {
+      consider(...placePosition(p), radius, handicap, { uid: p.uid, layerId: layer.id });
     }
   }
   return nearest;

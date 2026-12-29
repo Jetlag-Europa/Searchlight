@@ -48,9 +48,15 @@ export function SelectionBar({ selection }: { selection: Selection }) {
   return (
     <MapBar label="Selection" isAboveTools>
       <div className="flex items-center gap-2 max-md:w-full">
-        <span className="whitespace-nowrap px-2 font-semibold tabular-nums" role="status">
-          {countText(selection)}
-        </span>
+        <div className="whitespace-nowrap px-2">
+          <span className="font-semibold tabular-nums" role="status">
+            {countText(selection)}
+          </span>
+          {/* With a mouse the cursor tells. */}
+          <span className="hidden text-xs text-muted-foreground [@media(pointer:coarse)]:block">
+            Hold one to move
+          </span>
+        </div>
         {/* Mixed: keep one kind selected. */}
         {kinds.length > 1 && (
           <div className="flex min-w-0 gap-1.5 max-md:flex-1 max-md:overflow-x-auto md:flex-wrap">

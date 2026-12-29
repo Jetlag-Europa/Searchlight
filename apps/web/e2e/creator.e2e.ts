@@ -137,12 +137,73 @@ test.describe("desktop", () => {
     await undo.click();
     expect(await savedCasino(page)).toEqual(CASINO);
 
-    await page.getByRole("button", { name: "Lasso select" }).click();
-    await drag(3);
-    await page.getByRole("button", { name: "Select", exact: true }).click();
-    await drag(9);
-    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+    await drag(12);
+    await expect(page.getByRole("button", { name: "Undo", exact: true }).first()).toBeDisabled();
     expect(await savedCasino(page)).toEqual(CASINO);
+  });
+
+  test("moves a lassoed group by its pins only", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    await page.getByRole("button", { name: "Lasso select" }).click();
+    const map = page.locator(".leaflet-container");
+    const draw = async (from: Point, ...path: Point[]) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      for (const to of path) await page.mouse.move(...to, { steps: 5 });
+      await page.mouse.up();
+    };
+    const around: Point[] = [
+      [700, 300],
+      [880, 300],
+      [880, 500],
+      [700, 500],
+    ];
+    const selected = page.getByLabel("Selection", { exact: true });
+    await draw([700, 480], ...around);
+    await expect(selected).toContainText("2 stations");
+
+    // Beside a pin another lasso begins.
+    await page.mouse.move(776, 354);
+    await expect(map).toHaveCSS("cursor", "crosshair");
+    await draw([776, 354], ...around);
+    await expect(selected).toContainText("2 stations");
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+
+    await page.mouse.move(790, 354);
+    await expect(map).toHaveCSS("cursor", "move");
+    await draw([790, 354], [850, 354]);
+    await expect(page.getByText("2 stations moved")).toBeVisible();
+    await expect(selected).toContainText("2 stations");
+  });
+
+  test("grabs a pin with an icon by all of it", async ({ page }) => {
+    await buildZug(page);
+    await page
+      .getByRole("button", { name: /^Museum/ })
+      .first()
+      .click();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Museum Burg");
+    await page.getByRole("option", { name: "Museum Burg Zug" }).click();
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(/Burg/);
+    const map = page.locator(".leaflet-container");
+    const drag = async (dx: number) => {
+      await page.mouse.down();
+      await page.mouse.move(790 + dx, 414, { steps: 5 });
+      // Or the map goes on by itself.
+      await page.waitForTimeout(100);
+      await page.mouse.up();
+    };
+    await page.mouse.move(790 - 17, 354);
+    await expect(map).not.toHaveCSS("cursor", "move");
+    await drag(-17);
+    // The map went along, by 60 pixels.
+    await page.mouse.move(790 - 11, 414);
+    await expect(map).toHaveCSS("cursor", "move");
+    await expect(page.getByText("Museum Burg Zug moved")).toBeHidden();
+    await drag(-60);
+    await expect(page.getByText("Museum Burg Zug moved")).toBeVisible();
   });
 
   test("lets go of a slider when a pen is lifted beside it", async ({ page }) => {
@@ -687,5 +748,58 @@ test.describe("phone", () => {
     await swipe(page, [by(at, 10, 0), by(at, 70, 60)]);
     expect(await position()).not.toBe(before);
     await expect(undo).toBeDisabled();
+
+    // Two fingers zoom, wherever the second one lands.
+    await swipe(page, [by(at, 70, 60), by(at, 10, 0)]);
+    const cdp = await page.context().newCDPSession(page);
+    const first = { x: at[0] - 100, y: at[1], id: 0 };
+    const second = { x: at[0], y: at[1], id: 1 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [first, second],
+    });
+    for (let i = 1; i <= 8; i++) {
+      const touchPoints = [first, { ...second, x: second.x + i * 8 }];
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(moved).toBeHidden();
+    await expect(undo).toBeDisabled();
+  });
+
+  test("moves circled stations by holding one of them", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const card = (await page.getByRole("group", { name: "Casino" }).boundingBox())!;
+    const [x, y] = [page.viewportSize()!.width / 2, (72 + card.y) / 2];
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Zones 8" }).tap();
+    await page.getByRole("button", { name: "Select multiple" }).tap();
+    const circle = (from: Point): Point[] => [
+      from,
+      [x + 60, y - 40],
+      [x + 60, y + 130],
+      [x - 60, y + 130],
+      [x - 60, y - 40],
+    ];
+    await swipe(page, circle([x - 60, y - 30]));
+    const selected = page.getByText("2 stations", { exact: true });
+    await expect(selected).toBeVisible();
+    await expect(page.getByText("Hold one to move")).toBeVisible();
+    const undo = page.getByRole("button", { name: "Undo", exact: true }).first();
+    await swipe(page, circle([x, y]));
+    await expect(undo).toBeDisabled();
+
+    await swipe(
+      page,
+      [
+        [x + 12, y],
+        [x + 60, y - 40],
+      ],
+      600,
+    );
+    await expect(page.getByText("2 stations moved")).toBeVisible();
+    await expect(selected).toBeVisible();
   });
 });

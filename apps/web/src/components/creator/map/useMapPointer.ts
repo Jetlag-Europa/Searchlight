@@ -48,9 +48,7 @@ type Point = [x: number, y: number];
 const SETTLING_MS = 600;
 const MOUSE_REACH = 10;
 const FINGER_REACH = 22;
-/** To drag a pin the pointer has to be on it: beside it, the map is meant. */
-const GRAB_REACH = 7;
-/** A finger can't aim that well, but it can rest on a selected pin before it drags. */
+/** How long a finger rests on or near a selected pin to pick it up. */
 const HOLD_MS = 350;
 /** Moves of the pointer below this are part of a click. */
 const CLICK_SLACK = 4;
@@ -146,6 +144,18 @@ export function useMapPointer(map: L.Map): void {
     };
     const hit = (at: Point, within = reach) =>
       itemAt($doc.get(), shownNow(), viewOf(map), at, within);
+    /** The pin that a drag from here moves: it has to begin on it, as beside it the map is meant. */
+    const grabbed = (at: Point, isMouse: boolean): ItemRef | null => {
+      const { tool, selection } = $ui.get();
+      if (tool.id === "move") return null;
+      const ref = hit(at, 0);
+      if (!ref || !findItem($doc.get(), ref)!.item.enabled) return null;
+      // A finger aims too badly to tell the pin from the start of a lasso: it has to rest first.
+      const canGrab = isSelected(selection, ref)
+        ? isMouse || tool.id !== "lasso"
+        : isMouse && tool.id === "select";
+      return canGrab ? ref : null;
+    };
 
     const wake = () => {
       clearTimeout(resting?.timer);
@@ -157,17 +167,14 @@ export function useMapPointer(map: L.Map): void {
       L.DomUtil.enableTextSelection();
     };
     const begin = (e: PointerEvent): Gesture | null => {
-      const { tool, selection, panel } = $ui.get();
-      if (e.button !== 0 || panel.id === "area" || isPanning) return null;
+      const { tool, panel } = $ui.get();
+      if (e.button !== 0 || !e.isPrimary || panel.id === "area" || isPanning) return null;
       const at = pointOf(e);
       const isMouse = e.pointerType === "mouse";
+      const ref = e.shiftKey ? null : grabbed(at, isMouse);
+      if (ref) return dragGesture(map, at, ref);
       if (tool.id === "lasso") return lassoGesture(map, at, e.shiftKey || !isMouse);
-      if (tool.id === "move") return null;
-      if (e.shiftKey) return tool.id === "select" ? boxGesture(map, at) : null;
-      const ref = hit(at, GRAB_REACH);
-      if (!ref || !findItem($doc.get(), ref)!.item.enabled) return null;
-      const canGrab = isSelected(selection, ref) || (isMouse && tool.id === "select");
-      return canGrab ? dragGesture(map, at, ref) : null;
+      return tool.id === "select" && e.shiftKey ? boxGesture(map, at) : null;
     };
     const follow = (begun: Gesture, { pointerId }: PointerEvent) => {
       gesture = { ...begun, pointerId, hasMoved: false };
@@ -210,7 +217,7 @@ export function useMapPointer(map: L.Map): void {
       if ((e.target as Element).closest(".leaflet-control")) return;
       const begun = begin(e);
       if (begun) follow(begun, e);
-      else rest(e);
+      rest(e);
     };
     const onMove = (e: PointerEvent) => {
       const at = pointOf(e);
@@ -233,7 +240,10 @@ export function useMapPointer(map: L.Map): void {
       const ref = e.buttons ? null : hit(at);
       const known = $hovered.get();
       if (ref?.uid !== known?.uid) $hovered.set(ref);
-      container.style.cursor = ref ? "pointer" : $ui.get().tool.id === "lasso" ? "crosshair" : "";
+      if (isPanning) return;
+      const canDrag = !e.buttons && !e.shiftKey && grabbed(at, true);
+      const isLasso = $ui.get().tool.id === "lasso";
+      container.style.cursor = canDrag ? "move" : ref ? "pointer" : isLasso ? "crosshair" : "";
     };
     const onUp = (e: PointerEvent) => {
       wake();
