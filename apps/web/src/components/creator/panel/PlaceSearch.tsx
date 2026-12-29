@@ -46,6 +46,8 @@ export function PlaceSearch({
   const [active, setActive] = useState<number | null>(null);
   /** Enter came before the places did: it acts once they are there. */
   const [isWaiting, setWaiting] = useState(false);
+  /** Enter was pressed, but several places could be meant. */
+  const [isUnclear, setUnclear] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
   /** The place whose outline couldn't be had. */
   const [failed, setFailed] = useState<PlaceSuggestion | null>(null);
@@ -69,6 +71,7 @@ export function PlaceSearch({
     if (canSearchMore && results.state === "found") return searchMore();
     setWaiting(false);
     if (isClear) void start(places[0]);
+    else setUnclear(places.length > 0);
   }, [results]);
 
   const start = async (place: PlaceSuggestion) => {
@@ -96,9 +99,13 @@ export function PlaceSearch({
       const step = e.key === "ArrowDown" ? 1 : -1;
       const from = active ?? (step === 1 ? -1 : 0);
       setActive((from + step + places.length) % places.length);
+      setUnclear(false);
     } else if (e.key === "Enter") {
       if (chosen) void start(chosen);
-      else setActive(0);
+      else {
+        setActive(0);
+        setUnclear(true);
+      }
     }
   };
 
@@ -111,6 +118,7 @@ export function PlaceSearch({
           setText(next);
           setFailed(null);
           setWaiting(false);
+          setUnclear(false);
         }}
         onKeyDown={onKeyDown}
         autoFocus={window.matchMedia("(pointer: fine)").matches}
@@ -128,6 +136,7 @@ export function PlaceSearch({
           </Notice>
         )}
         {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
+        {isUnclear && isCurrent && <Notice text="Which one do you mean?" />}
         {results.state === "failed" && !isWaiting && (
           <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
             <Chip onClick={searchMore}>Try again</Chip>

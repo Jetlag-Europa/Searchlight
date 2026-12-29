@@ -35,13 +35,12 @@ export function StartCard() {
       {!isMobile && (
         <a
           href="/"
-          aria-label="Map Creator, back to Searchlight"
           className={cn(
             FLOATING,
             "absolute left-3 top-3 z-[1005] flex h-11 items-center gap-2 pl-3 pr-4 font-poppins text-[15px] font-semibold outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
-          <ChevronLeft className="size-4 text-muted-foreground" aria-hidden /> Map Creator
+          <ChevronLeft className="size-4 text-muted-foreground" aria-hidden /> Searchlight
         </a>
       )}
       <div

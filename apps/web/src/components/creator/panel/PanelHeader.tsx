@@ -7,12 +7,14 @@ import {
   FolderOpen,
   Keyboard,
   LayoutGrid,
+  Play,
   Redo2,
   SlidersHorizontal,
   Undo2,
 } from "lucide-react";
 import { toast } from "react-toastify";
 
+import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { openImport } from "@/components/creator/import/flow";
 import { TextField } from "@/components/creator/panel/fields";
 import { IconButton } from "@/components/creator/panel/parts";
@@ -28,6 +30,7 @@ import { useOnline } from "@/hooks/useOnline";
 import { $game } from "@/lib/creator/derive";
 import { saveGameFile } from "@/lib/creator/exportActions";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
+import { $isBlocked } from "@/lib/creator/readiness";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { $saveState } from "@/lib/creator/state/saving";
 import {
@@ -161,6 +164,8 @@ function UndoRedo() {
 }
 
 export function MapMenu() {
+  const { busy, tryIt } = useTryIt();
+  const isBlocked = useStore($isBlocked);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -169,6 +174,14 @@ export function MapMenu() {
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {/* Elsewhere it has a button of its own. */}
+        <DropdownMenuItem
+          className="md:hidden"
+          disabled={isBlocked || busy}
+          onSelect={() => void tryIt()}
+        >
+          <Play /> Try it
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={newMap}>
           <FilePlus2 /> New map
         </DropdownMenuItem>
