@@ -16,7 +16,7 @@ import {
   selectedKinds,
   selectionOf,
   switchAction,
-  toggleSelected,
+  togglePin,
 } from "@/components/creator/map/items";
 import {
   $aim,
@@ -39,6 +39,7 @@ import {
 } from "@/components/creator/map/placing";
 import { latOf, lngOf, screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
 import { dispatchWithUndo } from "@/components/creator/notify";
+import { railPlaceOf } from "@/lib/creator/state/doc";
 import { $doc, $ui, dispatch, NOTHING_SELECTED, select } from "@/lib/creator/state/store";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -112,7 +113,9 @@ function dragGesture(map: L.Map, start: Point, ref: ItemRef): Gesture {
   const { scale } = viewOf(map);
   const chosen = $ui.get().selection;
   const selection = isSelected(chosen, ref) ? chosen : selectionOf(ref);
-  const uids = new Set(selectedKinds(selection).flatMap((kind) => kind.uids));
+  // Train stations with their places in the question about them, which go along.
+  const along = selection.stations.map(railPlaceOf);
+  const uids = new Set([...selectedKinds(selection).flatMap((kind) => kind.uids), ...along]);
   const [lng, lat] = findItem($doc.get(), ref)!.at;
   return {
     start,
@@ -293,7 +296,7 @@ export function useMapPointer(map: L.Map): void {
         const isRemoved = !findItem($doc.get(), ref)!.item.enabled;
         if (isRemoved) dispatch(switchAction(selectionOf(ref), true));
         const isAdding = tool.id === "lasso" || e.originalEvent.shiftKey;
-        select(isAdding ? toggleSelected(selection, ref) : selectionOf(ref));
+        select(isAdding ? togglePin($doc.get(), selection, ref) : selectionOf(ref));
       };
       // A finger may tap again, which zooms.
       if (reach === FINGER_REACH && map.doubleClickZoom.enabled()) {

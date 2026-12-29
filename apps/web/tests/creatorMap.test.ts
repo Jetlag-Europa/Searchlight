@@ -11,6 +11,7 @@ import {
   moveAction,
   onlySelected,
   removal,
+  togglePin,
   toggleSelected,
 } from "@/components/creator/map/items";
 import { Arrivals } from "@/components/creator/map/motion";
@@ -255,8 +256,16 @@ describe("selecting on the map", () => {
     expect([0, 6, 9, 12].map((px) => at(px))).toEqual(["a", "a", "a", "a"]);
     // Its question is about the places.
     expect(at(9, { panel: { id: "question", layerId: "trains" } })).toBe(railPlaceOf("a"));
-    const selection = { stations: [], places: { trains: [railPlaceOf("a")] } };
-    expect(at(9, { selection })).toBe(railPlaceOf("a"));
+    const place = railPlaceOf("a");
+    const selection = { stations: [], places: { trains: [place] } };
+    expect([0, 3, 9].map((px) => at(px, { selection }))).toEqual([place, place, place]);
+
+    // Both go when it is taken out of what is selected, wherever it is clicked.
+    const both = { stations: ["a", "b"], places: { trains: [place] } };
+    expect([0, 3, 9].map((px) => at(px, { selection: both }))).toEqual(["a", "a", "a"]);
+    const left = togglePin(withTrains, both, { uid: "a" });
+    expect(left).toEqual({ stations: ["b"], places: { trains: [] } });
+    expect(togglePin(withTrains, left, { uid: "a" }).stations).toEqual(["b", "a"]);
   });
 
   it("adds, toggles and counts", () => {

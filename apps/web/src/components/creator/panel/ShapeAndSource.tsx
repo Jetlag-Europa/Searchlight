@@ -12,7 +12,7 @@ import { showDistance } from "@/lib/creator/distance";
 import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
 import { simplifyPolygonLayerTopology } from "@/lib/creator/geometry/simplifyRegions";
 import type { Layer, Place } from "@/lib/creator/state/doc";
-import { dispatch, openPanel } from "@/lib/creator/state/store";
+import { dispatch } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
 /** What a point of a shape takes in the game file. */
@@ -126,14 +126,12 @@ function Source({ layer }: { layer: Layer }) {
 
   const reload = async () => {
     setBusy(true);
-    const id = await loadLayer(key, {
+    await loadLayer(key, {
       ...source,
       marginKm: margin || undefined,
       replaces: key === source.key ? undefined : layer.id,
     });
     setBusy(false);
-    if (!id || id === layer.id) return;
-    openPanel({ id: "question", layerId: id });
   };
 
   return (

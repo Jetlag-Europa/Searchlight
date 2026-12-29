@@ -16,7 +16,16 @@ import { assembleGame } from "@/lib/creator/derive";
 import { $exchanged, $jobs, $lateJobs, $openJobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { findTips } from "@/lib/creator/readiness";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
-import { $doc, $history, dispatch, openDoc, redo, undo } from "@/lib/creator/state/store";
+import {
+  $doc,
+  $history,
+  $ui,
+  dispatch,
+  openDoc,
+  openPanel,
+  redo,
+  undo,
+} from "@/lib/creator/state/store";
 
 import { box, osmNode, qlever, rectanglePlayArea, stubServices } from "./helpers/creatorFixtures";
 
@@ -717,6 +726,19 @@ it("keeps the unit and the radius while the regions wait for an area that has th
   expect($doc.get()).toMatchObject({ unit: "meters", radius: 333 });
 });
 
+it("keeps the unit chosen while the first draft loads when the area is changed then", async () => {
+  world.country = "US";
+  const release = holdBack("places", "stations", "regions");
+  startMap("Zurich", area(CITY));
+  await vi.waitFor(() => expect($doc.get().unit).toBe("miles"));
+  dispatch({ type: "unit", unit: "meters" });
+  dispatch({ type: "set", patch: { radius: 333 } });
+  changeArea(area(WIDER));
+  release();
+  await settled();
+  expect($doc.get()).toMatchObject({ unit: "meters", radius: 333 });
+});
+
 // ── One question in place of another ───────────────────────────────────────
 
 const switchTo = (key: string, from: string) => loadLayer(key, { replaces: layerOf(from)!.id });
@@ -727,17 +749,29 @@ it("changes two questions as one step, and only when the other one is there", as
   remove("regions:10");
   reopen();
   const release = holdBack("regions");
+  openPanel({ id: "question", layerId: layerOf("regions:8")!.id });
   const done = switchTo("regions:10", "regions:8");
   await pause();
   expect(keysNow()).toEqual(["regions:8", "museum"]);
+  openPanel({ id: "area" });
   release();
   expect(await done).toBe(layerOf("regions:10")!.id);
   expect(keysNow()).toEqual(["museum", "regions:10"]);
   expect($exchanged.get()).toEqual({ gone: "Borough", instead: "Ward" });
+  // Whoever did something else meanwhile stays there.
+  expect($ui.get().panel).toEqual({ id: "area" });
   undo();
   expect(keysNow()).toEqual(["regions:8", "museum"]);
   await settled();
   expect(keysNow()).toEqual(["regions:8", "museum"]);
+});
+
+it("shows the new question to one who looks at the old one", async () => {
+  await start();
+  remove("regions:10");
+  openPanel({ id: "question", layerId: layerOf("regions:8")!.id });
+  const id = await switchTo("regions:10", "regions:8");
+  expect($ui.get().panel).toEqual({ id: "question", layerId: id });
 });
 
 it("keeps a question and its edits when the one instead fails, also in a map opened again", async () => {

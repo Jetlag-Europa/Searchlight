@@ -5,7 +5,7 @@ import { findRegionLevels, loadLayer, type RegionLevel } from "@/lib/creator/bui
 import { isRegions } from "@/lib/creator/build/layers";
 import { count } from "@/lib/creator/checks/tip";
 import type { Layer } from "@/lib/creator/state/doc";
-import { openPanel, useDoc } from "@/lib/creator/state/store";
+import { useDoc } from "@/lib/creator/state/store";
 
 /** The ways to divide the play area into regions; empty until known. */
 export function useRegionLevels(wanted = true): RegionLevel[] {
@@ -44,9 +44,8 @@ export function RegionLevels({ layer }: { layer: Layer }) {
   const change = async (next: string) => {
     if (next === key || loading) return;
     setLoading(next);
-    const id = await loadLayer(next, { replaces: layer.id });
+    await loadLayer(next, { replaces: layer.id });
     setLoading(null);
-    if (id) openPanel({ id: "question", layerId: id });
   };
 
   return (

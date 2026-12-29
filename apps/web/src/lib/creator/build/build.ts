@@ -53,7 +53,7 @@ import {
   REGIONS_KEY,
   type Station,
 } from "@/lib/creator/state/doc";
-import { $doc, dispatch, openDoc, stepsWith } from "@/lib/creator/state/store";
+import { $doc, $ui, dispatch, openDoc, openPanel, stepsWith } from "@/lib/creator/state/store";
 
 export { loadOutline, type PlaceSuggestion, suggestPlaces };
 
@@ -164,12 +164,18 @@ export async function loadLayer(
       const old = doc.layers.find((l) => l.id === replaces);
       if (isChosen && downloads.isCurrent && old) {
         downloads.replacements.delete(replaces);
+        const { panel } = $ui.get();
         const actions: CreatorAction[] = [
           { type: "layer/remove", id: replaces },
           { type: "layer/fetched", layer },
         ];
         dispatch({ type: "all", actions });
         // It may have been edited or forgotten about since, as when this is tried again much later.
+        const id = layerWith(key)?.id;
+        // Only one who still looks at the old question goes on to the new one.
+        if (id && panel.id === "question" && panel.layerId === replaces) {
+          openPanel({ id: "question", layerId: id });
+        }
         $exchanged.set({ gone: old.name, instead: lastLayerWith(key, downloads)?.name ?? name });
       }
       // Steps that have it anyway get it like any other.
@@ -354,8 +360,9 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
       ],
     });
   }
-  if (country && OTHER_SCRIPTS.test(country)) {
-    downloads.deliver({ type: "set", patch: { englishNames: true } });
+  if (country) {
+    const names = OTHER_SCRIPTS.test(country) && { englishNames: true };
+    downloads.deliver({ type: "set", patch: { ...names, isAdapted: true } });
   }
 }
 
@@ -454,9 +461,7 @@ async function runDownloads(
   downloads.expect(wanted);
   const { signal } = downloads;
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
-  // One whose questions about regions wait for an area that has them isn't.
-  const isNew =
-    isWanted(REGIONS) && !doc.layers.some((l) => l.source) && regionsBefore(downloads).length === 0;
+  const isNew = isWanted(REGIONS) && !doc.isAdapted && !doc.layers.some((l) => l.source);
   if (isNew) await adaptToCountry(downloads, doc);
   if (signal.aborted) return;
   const questions = wanted.filter((w) => categoryOf(w.key));

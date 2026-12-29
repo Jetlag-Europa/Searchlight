@@ -133,10 +133,10 @@ export function PinsLayer({
             continue;
           }
           if (isPin) {
-            if (isChosen) drawHalo(ctx, x, y, radius);
+            if (isChosen) drawHalo(ctx, x, y, isDragged ? radius + 4 : radius);
             const color = isChosen ? SELECTED_COLOR : colors.ofPlace(layer, place.uid);
             drawIconPin(ctx, x, y, color, icon);
-          } else if (isChosen) drawSelected(ctx, x, y, 7);
+          } else if (isChosen) drawSelected(ctx, x, y, isDragged ? LIFTED_RADIUS : 7);
           else drawDot(ctx, x, y, { color: colors.ofPlace(layer, place.uid), radius, ring: 1.25 });
           if (isChosen && isPhone()) continue;
           const name = () => labels.name(place.name, x, y + radius + 8);

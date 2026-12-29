@@ -55,6 +55,8 @@ export interface CreatorDoc {
   layers: Layer[];
   /** English names where the map data has them. */
   englishNames: boolean;
+  /** Its unit and names were set to what is usual in its country, so they are the user's now. */
+  isAdapted?: true;
   kml: { maxLayers: number; playArea: boolean; circles: boolean };
   /** Kept from a loaded game. */
   preserved: PreservedGameMetadata | null;
@@ -117,6 +119,7 @@ type Settings = Pick<
   | "thermometer"
   | "stationNameLength"
   | "englishNames"
+  | "isAdapted"
   | "kml"
   | "preserved"
   | "replaces"
