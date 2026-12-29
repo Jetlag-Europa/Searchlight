@@ -13,9 +13,10 @@ import {
 } from "@/lib/creator/build/build";
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
+import { showDistance } from "@/lib/creator/distance";
 import { $jobs, $lateJobs, $openJobs } from "@/lib/creator/jobs";
 import { playAreaBounds } from "@/lib/creator/playArea";
-import type { StationTypeId } from "@/lib/creator/presets";
+import { convertDistanceUnit, type StationTypeId } from "@/lib/creator/presets";
 import { fromParts, noteChange } from "@/lib/creator/sources/parts";
 import { curateStations } from "@/lib/creator/state/curate";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
@@ -52,7 +53,7 @@ const row = (mode: StationTypeId, count: number, lat: number) =>
     ),
   );
 const zones = (stations: ReturnType<typeof row>, hasBuses = true) =>
-  chooseStations(stations, "medium", zurich(), hasBuses);
+  chooseStations(stations, "medium", zurich(), hasBuses, "meters");
 
 it("picks a size, radius and radars that suit the area", () => {
   expect(sizeOf(rectanglePlayArea([8.5, 47.35, 8.55, 47.38]))).toBe("small");
@@ -65,8 +66,12 @@ it("picks a size, radius and radars that suit the area", () => {
   expect(newDoc("Country", rectanglePlayArea([6, 46, 10, 47.5]), "miles")).toMatchObject({
     size: "large",
     unit: "miles",
-    radius: 0.62,
+    radius: 0.5,
   });
+  const { rules } = chooseStations([], "medium", zurich(), true, "miles");
+  expect(showDistance(convertDistanceUnit(rules.spacing, "meters", "miles"), "miles")).toMatch(
+    /^0\.\d5? mi$/,
+  );
 });
 
 it("keeps a well-known terminus next to a busier station", () => {

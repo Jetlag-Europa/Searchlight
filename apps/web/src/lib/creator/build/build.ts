@@ -231,12 +231,13 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
 function runStations(downloads: Downloads): Promise<void> {
   const ready = downloads.run("stations", async (signal) => {
     const ctx = downloads.context({ signal });
-    const { size, stationRules } = $doc.get();
+    const { size, stationRules, unit } = $doc.get();
     let buses = !stationRules.auto && stationRules.modes.includes("bus");
     for (;;) {
       const stations = await loadStations(ctx, buses);
       const actions: CreatorAction[] = [{ type: "stations/fetched", stations }];
-      const choice = stationRules.auto && chooseStations(stations, size, downloads.area, buses);
+      const choice =
+        stationRules.auto && chooseStations(stations, size, downloads.area, buses, unit);
       if (choice) actions.unshift({ type: "stations/rules", patch: choice.rules });
       downloads.deliver({ type: "all", actions });
       if (choice && choice.needsBuses) buses = true;

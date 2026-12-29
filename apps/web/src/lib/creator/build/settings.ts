@@ -10,7 +10,7 @@ import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 
 const MEDIUM_FROM_KM2 = 30;
 const LARGE_FROM_KM2 = 1500;
-/** Zones of 500 m get lost in a whole country. */
+/** Zones of 500 m get lost in a whole country; half a mile is wide enough. */
 const COUNTRY_FROM_KM2 = 10_000;
 const COUNTRY_RADIUS_METERS = 1000;
 
@@ -44,7 +44,10 @@ export function newDoc(
     ...doc,
     name,
     playArea,
-    radius: isCountry ? convertDistanceUnit(COUNTRY_RADIUS_METERS, "meters", unit) : doc.radius,
+    radius:
+      isCountry && unit !== "miles"
+        ? convertDistanceUnit(COUNTRY_RADIUS_METERS, "meters", unit)
+        : doc.radius,
     stationRules: { ...doc.stationRules, auto: true },
     radars: radarsFor(doc.radars as number[], unit, playArea),
   };
@@ -61,6 +64,14 @@ const zonesWith = (stations: Station[], rules: StationRules, area: PlayAreaFeatu
   curateStations(stations, rules, area).filter((s) => s.enabled).length;
 
 const WIDEST_SPACING_METERS = 20_000;
+
+/** A spacing that reads as a round number of miles: 600 m is 0.37 mi, so 0.4 mi. */
+const inRoundMiles = (meters: number) =>
+  convertDistanceUnit(
+    Math.ceil(convertDistanceUnit(meters, "meters", "miles") * 20) / 20,
+    "miles",
+    "meters",
+  );
 
 /**
  * Leaves out stations until there aren't too many: buses first, then trams, and only
@@ -106,6 +117,7 @@ export function chooseStations(
   size: GameScale,
   area: PlayAreaFeatureCollection,
   hasBuses: boolean,
+  unit: DistanceUnit,
 ): StationChoice {
   const target = ZONE_TARGETS[size];
   let rules: StationRules = { ...SIZE_DEFAULTS[size].stationRules, auto: true };
@@ -119,5 +131,7 @@ export function chooseStations(
   while (rules.spacing > closest && zonesWith(stations, rules, area) < target.least) {
     rules = { ...rules, spacing: Math.max(closest, rules.spacing - 50) };
   }
-  return { rules: thinned(rules, stations, area, target), needsBuses: false };
+  rules = thinned(rules, stations, area, target);
+  if (unit === "miles") rules = { ...rules, spacing: inRoundMiles(rules.spacing) };
+  return { rules, needsBuses: false };
 }
