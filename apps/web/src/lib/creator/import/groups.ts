@@ -63,6 +63,7 @@ export function sharedKind(features: readonly ImportedRawFeature[]): string | un
 export function kindFieldOf(
   features: readonly ImportedRawFeature[],
   withStyle: boolean,
+  isSubject: (key: string) => boolean = () => false,
 ): string | null {
   const fields = new Set(features.flatMap((f) => Object.keys(f.attributes ?? {})));
   const candidates = [...fields].filter((key) => KIND_FIELDS.test(key));
@@ -70,7 +71,9 @@ export function kindFieldOf(
   const isUseful = (field: string) => {
     const groups = groupBy(features, field);
     const without = groups.find((g) => !g.key)?.features.length ?? 0;
-    return groups.length > 1 && groups.length <= MOST_GROUPS && without * 2 < features.length;
+    // However many there are when each is a question's name.
+    const isFew = groups.length <= MOST_GROUPS || groups.every(({ key }) => !key || isSubject(key));
+    return groups.length > 1 && isFew && without * 2 < features.length;
   };
   return candidates.find(isUseful) ?? null;
 }

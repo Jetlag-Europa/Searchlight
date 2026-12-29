@@ -47,7 +47,7 @@ it("writes the rules for players", () => {
     "• Same nearest: Museum",
     "• Same length of station name",
     "• Closer to: Museum, Kreis border",
-    "• Which is closest: Museum",
+    "• Which one near the seekers is closest: Museum",
   ]);
   const stations = doc.stations.map((s, i) => (i ? s : { ...s, pinned: true }));
   expect(rulesText({ ...doc, stations })).toContain("• Only the 2 stations on the map count\n");

@@ -17,7 +17,7 @@ const NAMES: Record<FeatureEnabledFor, string> = {
 const EXAMPLES: Record<FeatureEnabledFor, string> = {
   matching: "Is our nearest museum the same?",
   measuring: "Are you closer to a museum than me?",
-  tentacle: "Which museum is closest to you?",
+  tentacle: "Which museum near me is closest to you?",
 };
 
 const SEEN = "creator-questions-explained";

@@ -90,6 +90,10 @@ function useFor(name: string, features: ImportedRawFeature[], file: FileContext)
   return isAround ? "area" : "question";
 }
 
+/** The folders of a game's own file that aren't questions; zones can have a shape of their own. */
+const ownUse = (name: string): Use | null =>
+  CIRCLE_NAME.test(name) ? "sizes" : STATION_NAME.test(name) ? "stations" : null;
+
 const FAMILY_NAMES: Record<GeometryFamily, string> = {
   points: "pins",
   lines: "lines",
@@ -116,15 +120,17 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
         : { question: knownSubject(name, style) ?? asQuestionName(name) };
     };
     const kind = sharedKind(list);
-    const isOurs =
-      kind && (file.settings?.questions.some((q) => q.name === kind) || isCategory(kind));
+    const isSubject = (name: string) =>
+      file.settings?.questions.some((q) => q.name === name) || isCategory(name);
+    const isOurs = kind && isSubject(kind);
     // "Bakery 2" goes on with "Bakery", which was too much for one folder.
     const isPart = folder.name.replace(/ \d+$/, "") === kind;
     const isKnown = kind && (isOurs || isPart || knownSubject(kind));
     const use =
-      folder.areStations && family === "points"
+      (file.settings && !isSubject(folder.name.replace(/ \d+$/, "")) && ownUse(folder.name)) ||
+      (folder.areStations && family === "points"
         ? "stations"
-        : useFor(isOurs ? kind : isNamed ? folder.name : "", list, file);
+        : useFor(isOurs ? kind : isNamed ? folder.name : "", list, file));
     const label = isNamed ? folder.name : file.isOneFolder ? "Everything" : "Without a folder";
     const row: ImportRow = {
       id: `${folder.name}|${family}`,
@@ -136,7 +142,7 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
       color: parseMyMapsStyleUrl(styleUrl).color,
       ...(areSeparate && { areSeparate }),
     };
-    const field = use === "question" ? kindFieldOf(list, family === "points") : null;
+    const field = use === "question" ? kindFieldOf(list, family === "points", isSubject) : null;
     if (!field) return [row];
     if (!isSplit) return [{ ...row, isSplit }];
     return groupBy(list, field).map(({ key, features: group }) => {

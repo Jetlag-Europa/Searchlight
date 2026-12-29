@@ -478,7 +478,9 @@ export function retryMissing(): void {
   // Brings with it what failed for want of the stations.
   if (stations?.state === "failed") retryJob("stations");
   const keys = new Set($missing.get().map((m) => m.key));
-  for (const key of keys) if (jobs[key]?.error !== NEEDS_STATIONS) retryJob(key);
+  for (const key of keys) {
+    if (stations?.state !== "failed" || jobs[key]?.error !== NEEDS_STATIONS) retryJob(key);
+  }
 }
 
 /** Stops everything still downloading; what arrived stays. */

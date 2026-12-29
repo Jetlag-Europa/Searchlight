@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { allNamesOf, normalizeMatchName } from "@/lib/creator/names";
-import type { CreatorDoc } from "@/lib/creator/state/doc";
+import { type CreatorDoc, railPlaceOf } from "@/lib/creator/state/doc";
 
 const MOST_FOUND = 6;
 
@@ -43,7 +43,7 @@ export const useMapEntries = ({ stations, layers }: CreatorDoc) =>
   useMemo(() => {
     const shown = stations.filter((s) => s.enabled);
     // The rail station question has the same train stations again.
-    const taken = new Set(shown.map((s) => `rail_station-${s.uid}`));
+    const taken = new Set(shown.map((s) => railPlaceOf(s.uid)));
     return {
       stations: shown.map((s) => entry(allNamesOf(s), s)),
       places: layers.flatMap((layer) =>

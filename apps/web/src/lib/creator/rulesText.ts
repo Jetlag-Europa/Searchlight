@@ -122,7 +122,7 @@ function textWith(doc: CreatorDoc, most: number): string {
     line("Same nearest", subjects("matching")),
     doc.stationNameLength ? "• Same length of station name" : null,
     line("Closer to", [...subjects("measuring"), ...subjects("measuring", true)]),
-    line("Which is closest", subjects("tentacle")),
+    line("Which one near the seekers is closest", subjects("tentacle")),
   ]
     .filter((l) => l !== null)
     .join("\n");

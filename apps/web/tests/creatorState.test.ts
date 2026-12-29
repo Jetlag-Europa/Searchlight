@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { assembleGame, questionCount } from "@/lib/creator/derive";
 import { rulesText } from "@/lib/creator/rulesText";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorAction, type CreatorDoc, reduce } from "@/lib/creator/state/doc";
+import { type CreatorAction, type CreatorDoc, railPlaceOf, reduce } from "@/lib/creator/state/doc";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import * as history from "@/lib/creator/state/history";
 
@@ -199,4 +199,17 @@ it("counts and lists only the questions the game has", () => {
   expect(questionCount(doc()) - questionCount(empty)).toBe(1);
   expect(questionCount(empty)).toBe(built.compiled.questions.length);
   expect(rulesText(empty)).not.toContain("Museum");
+});
+
+it("changes a train station in the rail station question, too", () => {
+  const [first] = doc().stations;
+  const trains = layer("Rail Station", [poi(first.name, first.lng, first.lat)]);
+  trains.items[0].uid = railPlaceOf(first.uid);
+  const layers = [{ ...trains, source: { key: "rail_station" } }];
+  const patch = { name: "Main", at: [8.55, 47.38] as [number, number] };
+  const d = run(doc({ layers }), { type: "stations/edit", uids: [first.uid], patch });
+  expect(d.layers[0].items[0]).toMatchObject({
+    name: "Main",
+    geometry: { coordinates: [8.55, 47.38] },
+  });
 });

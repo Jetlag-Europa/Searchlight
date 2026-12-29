@@ -149,6 +149,9 @@ const TWIN_DEGREES = 0.004;
 const close = (a: [number, number], b: [number, number]) =>
   Math.abs(a[0] - b[0]) < TWIN_DEGREES * 1.5 && Math.abs(a[1] - b[1]) < TWIN_DEGREES;
 
+/** The uid a station has as a place of the rail station question. */
+export const railPlaceOf = (uid: string) => `rail_station-${uid}`;
+
 type Spot = Pick<Station, "name" | "lng" | "lat">;
 export const isSameStation = (a: Spot, b: Spot): boolean =>
   close([a.lng, a.lat], [b.lng, b.lat]) && shareName(a, b);
@@ -371,9 +374,13 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
           ...(tier !== undefined && { tier: tier ?? undefined }),
         };
       });
-      return action.patch.at || action.patch.by
-        ? curatedStations(doc, stations)
-        : { ...doc, stations };
+      const isMoved = action.patch.at || action.patch.by;
+      const next = isMoved ? curatedStations(doc, stations) : { ...doc, stations };
+      // The same train stations are places of a question.
+      const trains = doc.layers.find((l) => l.source?.key === "rail_station");
+      if (!trains) return next;
+      const uids = action.uids.map(railPlaceOf);
+      return reduce(next, { type: "places/edit", id: trains.id, uids, patch: action.patch });
     }
     case "stations/on":
       return curatedStations(

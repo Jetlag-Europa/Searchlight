@@ -2,6 +2,7 @@ import { validateGameDefinition } from "@searchlight/shared";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { assembleGameDefinition } from "@/lib/creator/assemble";
+import { CATALOGUE } from "@/lib/creator/catalogue";
 import { assembleGame } from "@/lib/creator/derive";
 import { mapFromFile, readRows } from "@/lib/creator/import/apply";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
@@ -439,6 +440,27 @@ it.each([true, false])(
     ]);
   },
 );
+
+it("brings back zones with a shape of their own, and any number of questions in a folder", () => {
+  const kinds = CATALOGUE.filter((c) => c.family === "points" && c.id !== "rail_station");
+  const layers = kinds.slice(0, 14).map((c) => ({ ...many(c.name, 2), kmlFolder: "Places" }));
+  const def = assembleGameDefinition(draft({ layers }));
+  const [first, ...others] = def.hidingZones.features.features;
+  const ring = box(8.53, 47.36, 8.54, 47.37) as [number, number][];
+  const square = { type: "Polygon" as const, coordinates: [ring] };
+  const shaped = { ...first, properties: { name: "Old town" }, geometry: square };
+  def.hidingZones.features.features = [shaped, ...others];
+  for (const isOnly of [false, true]) {
+    if (isOnly) def.hidingZones.features.features = [shaped];
+    const res = readKml(buildGameKml(def, { includeHidingZoneCircles: true }).kml);
+    if (!res.ok || res.kind !== "folders") throw new Error("not read");
+    const rows = guessRows(res.folders, contextOf(res.folders, false, res.settings));
+    const doc = mapFromFile(readRows("Again", rows, res.settings))!;
+    expect(doc.extraZones.map((z) => z.properties?.name)).toEqual(["Old town"]);
+    expect(doc.stations).toHaveLength(isOnly ? 0 : others.length);
+    expect(doc.layers.map((l) => l.name)).toEqual(layers.map((l) => l.name));
+  }
+});
 
 it("splits folders by what their pins are: a type, OpenStreetMap tags or how they look", () => {
   const grouped = [

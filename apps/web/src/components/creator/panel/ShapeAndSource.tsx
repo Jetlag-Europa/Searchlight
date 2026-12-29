@@ -121,6 +121,7 @@ function Source({ layer }: { layer: Layer }) {
   const [busy, setBusy] = useState(false);
   const isCustom = source.key.startsWith(CUSTOM_PREFIX);
   const key = isCustom ? CUSTOM_PREFIX + query.trim() : source.key;
+  const isFromStations = source.key === "rail_station";
   const changed = key !== source.key || margin !== (source.marginKm ?? 0);
 
   const reload = async () => {
@@ -134,7 +135,7 @@ function Source({ layer }: { layer: Layer }) {
 
   return (
     <div className="grid gap-2">
-      {layer.family === "points" && (
+      {!isFromStations && layer.family === "points" && (
         <div>
           <div className="flex items-baseline justify-between">
             <h3 className="font-medium">Look further than the play area</h3>
@@ -170,7 +171,13 @@ function Source({ layer }: { layer: Layer }) {
         <RefreshCw aria-hidden className={cn(busy && "animate-spin")} /> Download again
       </Button>
       <p className="text-xs text-muted-foreground">
-        From OpenStreetMap: <code className="break-all">{source.key}</code>
+        {isFromStations ? (
+          "From this map's stations"
+        ) : (
+          <>
+            From OpenStreetMap: <code className="break-all">{source.key}</code>
+          </>
+        )}
       </p>
     </div>
   );

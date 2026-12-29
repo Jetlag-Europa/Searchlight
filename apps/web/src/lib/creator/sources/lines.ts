@@ -38,7 +38,7 @@ import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import { loadStations } from "@/lib/creator/sources/stations";
 import type { FetchContext, LineRule, RouteRule } from "@/lib/creator/sources/types";
-import type { Place } from "@/lib/creator/state/doc";
+import { type Place, railPlaceOf } from "@/lib/creator/state/doc";
 
 /** A piece of a line, as mapped. */
 interface Piece {
@@ -244,7 +244,7 @@ export async function loadRailStations(ctx: FetchContext): Promise<Place[]> {
     stations,
   );
   return trains.map((s, i) => ({
-    uid: `rail_station-${s.uid}`,
+    uid: railPlaceOf(s.uid),
     ref: s.osmId,
     name: names[i],
     geometry: { type: "Point", coordinates: [s.lng, s.lat] },

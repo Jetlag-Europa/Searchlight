@@ -46,6 +46,8 @@ function addCorner(at: Position, isFirst: boolean): void {
   const { shape } = $editing.get();
   if (shape?.id !== "corners") return;
   if (isFirst && shape.corners.length >= 3) return closeCorners(shape);
+  // Fewer corners there don't make a shape.
+  if (isFirst) return;
   change({ shape: { ...shape, corners: [...shape.corners, at] } });
   const count = shape.corners.length + 1;
   const canClose = count >= 3 && $byKeyboard.get();

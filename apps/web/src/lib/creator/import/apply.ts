@@ -1,4 +1,4 @@
-import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
+import type { HidingZoneFeature, PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { newDoc } from "@/lib/creator/build/settings";
@@ -41,6 +41,8 @@ export interface FileContent {
   name: string;
   area: PlayAreaFeatureCollection | null;
   stations: ImportedStations;
+  /** Hiding zones that are shapes rather than a circle around a station. */
+  zones: HidingZoneFeature[];
   settings?: KmlSettings;
   /** The questions, for a map of a size: small ones have no "Which is closest?". */
   layersFor: (size: GameScale) => Layer[];
@@ -156,6 +158,13 @@ function knownStations(
   };
 }
 
+const shapedZones = (features: readonly ImportedRawFeature[]) =>
+  features.flatMap(({ name, geometry }): HidingZoneFeature[] =>
+    geometry.type === "Polygon" || geometry.type === "MultiPolygon"
+      ? [{ type: "Feature", geometry, properties: { name } }]
+      : [],
+  );
+
 /** What the rows amount to. `settings` are those of a file from the Map Creator. */
 export function readRows(
   name: string,
@@ -184,6 +193,7 @@ export function readRows(
     name,
     area: playAreaFrom(outlines, name),
     stations,
+    zones: settings ? shapedZones(featuresFor(rows, "stations")) : [],
     settings,
     layersFor: (size) => layersOf(rows, size, settings),
     makeArea,
@@ -242,6 +252,10 @@ export function addToMap(
   const toUnit = (meters: number) => convertDistanceUnit(meters, "meters", doc.unit);
   const actions: CreatorAction[] = [];
   if (content.area) actions.push({ type: "area", playArea: content.area });
+  if (content.zones.length) {
+    const extraZones = [...doc.extraZones, ...content.zones];
+    actions.push({ type: "set", patch: { extraZones } });
+  }
   if (stations.length) {
     const size = radius && toUnit(radius);
     const isFirst = !doc.stations.some((s) => s.enabled);
