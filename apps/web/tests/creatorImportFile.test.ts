@@ -1,10 +1,12 @@
-import { validateGameDefinition } from "@searchlight/shared";
+import { type Position, validateGameDefinition } from "@searchlight/shared";
+import * as turf from "@turf/turf";
+import type { FeatureCollection } from "geojson";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { assembleGameDefinition } from "@/lib/creator/assemble";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { assembleGame } from "@/lib/creator/derive";
-import { mapFromFile, readRows } from "@/lib/creator/import/apply";
+import { mapFromFile, readRows, unusableAreas } from "@/lib/creator/import/apply";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
 import { readText } from "@/lib/creator/import/file";
 import { BY_STYLE, groupBy, kindFieldOf } from "@/lib/creator/import/groups";
@@ -182,13 +184,9 @@ const feature = (name: string, geometry: object) => ({
   geometry,
 });
 
-it("JSON import rejects non-numeric coordinates, bow-tie play areas and explains invalid .game.json", () => {
+it("JSON import rejects non-numeric coordinates and explains invalid .game.json", () => {
   const parse = (value: object) => readText(JSON.stringify(value), "a.json");
   expect(parse(feature("Bogus", { type: "Point", coordinates: [null, ""] })).ok).toBe(false);
-  const bowtie = parse(
-    feature("Bowtie", { type: "Polygon", coordinates: [pts("8,0 9,1 9,0 8,1 8,0")] }),
-  );
-  expect(areaOfAll(folder(bowtie).features)).toBeNull();
   const badGame = parse({
     name: "Broken",
     map: { center: "not-coords", playArea: areaOf() },
@@ -502,6 +500,51 @@ it("unions touching polygons into one play area, or buffers one around points", 
   ]);
   const around = buildSurroundingPlayArea(pts("4.9,52.37 4.48,51.92 5.12,52.09"), 2);
   expect(around?.features.map((f) => f.geometry.type)).toEqual(["Polygon"]);
+});
+
+const areaKm2Of = (...polygons: Position[][][]) => {
+  const area = playAreaFrom([{ type: "MultiPolygon", coordinates: polygons }]);
+  return area && turf.area(area as FeatureCollection) / 1e6;
+};
+const square = box(8, 47, 8.1, 47.1);
+const whole = areaKm2Of([square])!;
+
+it.each<[string, Position[][][], number]>([
+  ["crosses itself in the middle", [[pts("8,47 8.1,47.1 8.1,47 8,47.1 8,47")]], 1 / 2],
+  ["has a small loop", [[pts("8,47 8.1,47 8.1,47.1 8.0001,47.1 7.9999,47.0999 8,47")]], 1],
+  ["touches itself", [[pts("8,47 8.05,47.1 8.1,47 8.1,47.1 8.05,47.1 8,47.1 8,47")]], 1 / 2],
+  ["goes around twice", [[[...square, ...square]]], 1],
+  ["has a tiny part", [[square], [box(9, 47, 9.000003, 47.000003)]], 1],
+  ["has a part without an inside", [[square], [pts("9,47 9.1,47 9,47")]], 1],
+  ["has parts on top of each other", [[square], [box(8.05, 47, 8.1, 47.1)]], 1],
+  [
+    "has holes that overlap",
+    [[square, box(8.02, 47, 8.06, 47.1), box(8.04, 47, 8.07, 47.1)]],
+    1 / 2,
+  ],
+  ["has a hole that sticks out", [[square, box(8.05, 46.9, 8.2, 47.2)]], 1 / 2],
+])("takes a play area as drawn that %s", (_, polygons, share) => {
+  expect(areaKm2Of(...polygons)! / whole).toBeCloseTo(share, 2);
+});
+
+it("checks the borders of long outlines, too", () => {
+  const circle = turf.circle([8, 47], 10, { steps: 5000 }).geometry.coordinates[0] as Position[];
+  const twisted = [...circle.slice(0, 2500), ...circle.slice(2500, -1).reverse(), circle[0]];
+  const drawn = areaKm2Of([twisted])!;
+  expect(drawn / areaKm2Of([circle])!).toBeCloseTo(1, 1);
+});
+
+it("tells which play areas can't be used", () => {
+  const areas = [pts("8,47 8.1,47.1 8,47"), square].map((coordinates) =>
+    feature("Border", { type: "LineString", coordinates }),
+  );
+  const res = readText(
+    JSON.stringify({ type: "FeatureCollection", name: "Play area", features: areas }),
+    "Play area.geojson",
+  );
+  const { features } = folder(res);
+  const rows = [{ id: "a", folder: "a", label: "a", question: "", use: "area" as const, features }];
+  expect(unusableAreas(rows)).toEqual([features[0]]);
 });
 
 it.each([

@@ -137,6 +137,41 @@ test.describe("desktop", () => {
     await expect(page.getByRole("dialog")).toContainText(/3\s*hiding zones/);
   });
 
+  test("says so when a file's play area can't be used", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Open a file" }).click();
+    const feature = (name: string, type: string, coordinates: unknown) => ({
+      type: "Feature",
+      properties: { name },
+      geometry: { type, coordinates },
+    });
+    const line = [
+      [8.5, 47.1],
+      [8.6, 47.2],
+      [8.5, 47.1],
+    ];
+    const open = (name: string, features: object[]) =>
+      page.getByLabel("Files to open").setInputFiles({
+        name,
+        mimeType: "application/geo+json",
+        buffer: Buffer.from(JSON.stringify({ type: "FeatureCollection", features })),
+      });
+    await open("Play area.geojson", [
+      feature("Edge", "LineString", line),
+      feature("Zug", "Point", CASINO),
+    ]);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Not usable as play area, encloses nothing: Edge");
+    await expect(dialog).toContainText("The play area can't be used: it will go around the pins.");
+    await expect(dialog.getByRole("button", { name: "Open", exact: true })).toBeEnabled();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Open a file" }).click();
+    await open("Play area.geojson", [feature("Edge", "LineString", line)]);
+    await expect(dialog).toContainText("encloses nothing: Edge");
+    await expect(dialog.getByRole("button", { name: "Open", exact: true })).toBeDisabled();
+  });
+
   test("draws an area with the keyboard", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");

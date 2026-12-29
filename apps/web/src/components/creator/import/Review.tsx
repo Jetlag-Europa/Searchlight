@@ -9,9 +9,9 @@ import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
 import { SwitchRow } from "@/components/creator/panel/fields";
 import { KIND_NAMES, KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
-import { regionsAsArea } from "@/lib/creator/import/apply";
+import { regionsAsArea, unusableAreas } from "@/lib/creator/import/apply";
 import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
-import { ROOT_FOLDER } from "@/lib/creator/import/parsed";
+import { describePlaces, ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import { useDoc } from "@/lib/creator/state/store";
 
 /** What each part of the file was taken for, to correct before it goes on the map. */
@@ -24,7 +24,11 @@ export function Review(state: ReviewState) {
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const used = rows.filter((r) => r.use !== "skip");
   const unsure = used.filter(isUnsure).length;
-  const hasArea = used.some((r) => r.use === "area");
+  const areas = rows.filter((r) => r.use === "area");
+  const areaIds = areas.map((r) => r.id).join();
+  const unusable = useMemo(() => unusableAreas(areas), [state.folders, areaIds]);
+  const hasArea = areas.flatMap((r) => r.features).length > unusable.length;
+  const isNothing = !hasArea && used.length === areas.length;
   const hasStations = used.some((r) => r.use === "stations");
   const regions = useMemo(() => (hasArea ? null : regionsAsArea(rows)), [hasArea, rows]);
   // A file with its own area and stations is a map, not something to add to this one.
@@ -37,7 +41,7 @@ export function Review(state: ReviewState) {
     <Button
       key="new"
       variant={isMap || isEmpty ? "default" : "outline"}
-      disabled={used.length === 0}
+      disabled={isNothing}
       onClick={finish("new")}
     >
       {isEmpty ? "Open" : "Open as new map"}
@@ -46,26 +50,34 @@ export function Review(state: ReviewState) {
       <Button
         key="add"
         variant={isMap ? "outline" : "default"}
-        disabled={used.length === 0}
+        disabled={isNothing}
         onClick={finish("add")}
       >
         {onlyThese ? "Use in this map" : "Add to this map"}
       </Button>
     ),
   ];
+  const otherArea = `will ${regions ? `be all of ${regions.label}` : "go around the pins"}`;
+  const noArea = areas.length ? "The play area can't be used" : "No play area in the file";
+  const isWithout = !hasArea && !isNothing;
   const notes = [
-    isEmpty &&
-      !hasArea &&
-      `No play area in the file: it will ${regions ? `be all of ${regions.label}` : "go around the pins"}.`,
+    isWithout && isEmpty && `${noArea}: it ${otherArea}.`,
+    isWithout &&
+      !isEmpty &&
+      areas.length > 0 &&
+      `${noArea}: a new map's ${otherArea}, this map keeps its own.`,
     (isEmpty || isMap) &&
       hasStations &&
       !context.settings &&
       "This file has no game settings, so default radars and rules will be used.",
   ].filter(Boolean);
+  const problems = unusable.length
+    ? [...state.problems, `Not usable as play area, encloses nothing: ${describePlaces(unusable)}`]
+    : state.problems;
   return (
     <>
       <div className="space-y-3 px-5 pb-3">
-        <Problems {...state} />
+        <Problems {...state} problems={problems} />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
           {where?.near && `Near ${where.near}. `}
           {unsure ? "Name the highlighted questions." : "Check how each layer will be imported."}

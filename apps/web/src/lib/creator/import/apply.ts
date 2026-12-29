@@ -84,6 +84,13 @@ function withoutSpecks(area: PlayAreaFeatureCollection): PlayAreaFeatureCollecti
 const featuresFor = (rows: readonly ImportRow[], use: Use) =>
   rows.filter((r) => r.use === use).flatMap((r) => r.features);
 
+/** What is marked as play area but encloses nothing. */
+export const unusableAreas = (rows: readonly ImportRow[]): ImportedRawFeature[] =>
+  featuresFor(rows, "area").filter((f) => {
+    const shape = enclosedArea(f);
+    return !shape || !playAreaFrom([shape]);
+  });
+
 /** Stations with the zone size drawn around them, or in the middle of a circle without one. */
 function sizedStations(rows: readonly ImportRow[]): ImportedRawFeature[] {
   const all = featuresFor(rows, "sizes").flatMap((f) => {
