@@ -325,4 +325,16 @@ test.describe("phone", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Zones 9" })).toBeVisible();
   });
+
+  test("keeps the map where it was when placing is cancelled", async ({ page }) => {
+    await buildZug(page);
+    const pane = page.locator(".leaflet-map-pane");
+    const position = () => pane.evaluate((el) => getComputedStyle(el).transform);
+    const before = await position();
+    await page.getByLabel("Add", { exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Station" }).tap();
+    await expect.poll(position).not.toBe(before);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await expect.poll(position).toBe(before);
+  });
 });

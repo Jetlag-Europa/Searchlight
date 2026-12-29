@@ -29,7 +29,13 @@ import {
   isPhone,
   shownNow,
 } from "@/components/creator/map/mapState";
-import { centerAim, dropPin, isPlacing, positionAt } from "@/components/creator/map/placing";
+import {
+  centerAim,
+  dropPin,
+  isPlacing,
+  positionAt,
+  recenter,
+} from "@/components/creator/map/placing";
 import { latOf, lngOf, screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { $doc, $ui, dispatch, NOTHING_SELECTED, select } from "@/lib/creator/state/store";
@@ -37,6 +43,8 @@ import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 type Point = [x: number, y: number];
 
+/** How long the panel takes to come back. */
+const SETTLING_MS = 600;
 const MOUSE_REACH = 10;
 const FINGER_REACH = 22;
 const DOT_REACH = 7;
@@ -268,6 +276,14 @@ export function useMapPointer(map: L.Map): void {
     window.addEventListener("keyup", onSpace);
     map.on("click", onClick).on("dblclick", onDoubleClick);
 
+    // On phones the panel comes back after placing: the map goes along, as it did before.
+    let settling: { at: { x: number; y: number }; until: number } | null = null;
+    const onCovered = () => {
+      if (!isPhone()) return;
+      centerAim();
+      if (settling && Date.now() < settling.until) settling.at = recenter(settling.at);
+    };
+
     // Each tool has its cursor, and quick clicks place pins rather than zoom.
     const stopTool = $ui.subscribe(({ tool, panel }) => {
       const isBusy = tool.id !== "select" || panel.id === "area";
@@ -276,14 +292,18 @@ export function useMapPointer(map: L.Map): void {
       if (panel.id === "area") return;
       container.style.cursor = isBusy ? "crosshair" : "";
       // The arrow keys move the pin then, not the map.
-      if (isPlacing()) map.keyboard.disable();
-      else {
+      if (isPlacing()) {
+        map.keyboard.disable();
+        settling = null;
+      } else {
         map.keyboard.enable();
+        const at = $aim.get();
+        if (at) settling = { at, until: Date.now() + SETTLING_MS };
         $aim.set(null);
         $found.set(null);
       }
     });
-    const stopCovered = $coveredBottom.listen(() => isPhone() && centerAim());
+    const stopCovered = $coveredBottom.listen(onCovered);
 
     return () => {
       container.removeEventListener("pointerdown", onDown, true);

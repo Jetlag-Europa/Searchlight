@@ -2,6 +2,7 @@ import { useStore } from "@nanostores/react";
 import { LoaderCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { dispatchWithUndo } from "@/components/creator/notify";
 import { SwitchRow } from "@/components/creator/panel/fields";
 import { Section, Segments, SubPanel } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
@@ -79,7 +80,12 @@ function Unit() {
       <Segments
         label="Units"
         value={unit === "miles" ? "miles" : "meters"}
-        onChange={(next) => dispatch({ type: "unit", unit: next })}
+        onChange={(next) =>
+          dispatchWithUndo(
+            { type: "unit", unit: next },
+            `Radars and radius changed to the usual sizes in ${next}`,
+          )
+        }
         options={[
           { value: "meters", name: "Meters" },
           { value: "miles", name: "Miles" },

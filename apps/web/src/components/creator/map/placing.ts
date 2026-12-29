@@ -167,13 +167,17 @@ export function startAiming(what: string, { x, y } = freeCenter()) {
   announce(`${what}. Arrow keys move the pin, Enter places it.`);
 }
 
+/** Brings what was in the middle to the middle of what is free now, and returns where that is. */
+export function recenter(from: { x: number; y: number }): { x: number; y: number } {
+  const to = freeCenter();
+  $map.get()?.panBy([from.x - to.x, from.y - to.y], { animate: false });
+  return to;
+}
+
 /** Brings the pin to the middle of what is free, along with the map under it. */
 export function centerAim(): void {
   const from = $aim.get();
-  if (!from) return;
-  const to = freeCenter();
-  $map.get()?.panBy([from.x - to.x, from.y - to.y], { animate: false });
-  $aim.set(to);
+  if (from) $aim.set(recenter(from));
 }
 
 export const ARROWS: Record<string, [east: number, north: number]> = {
