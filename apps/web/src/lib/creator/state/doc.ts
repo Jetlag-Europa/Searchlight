@@ -117,7 +117,8 @@ export type CreatorAction =
   | { type: "load"; doc: CreatorDoc }
   | { type: "set"; patch: Partial<Settings> }
   | { type: "unit"; unit: DistanceUnit }
-  | { type: "area"; playArea: PlayAreaFeatureCollection | null }
+  /** `outdates`: source keys of the questions that are downloaded again for it. */
+  | { type: "area"; playArea: PlayAreaFeatureCollection | null; outdates?: readonly string[] }
   /** Adds what is to come, in place of the one with the key `instead` if given. */
   | { type: "downloads/add"; downloads: Download[]; instead?: string }
   | { type: "downloads/end"; key: string; none: boolean }
@@ -217,6 +218,28 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
+/** Stations are as well known as before when that couldn't be found out this time. */
+function knownAsBefore(stations: Station[], before: readonly Station[]): Station[] {
+  const known = new Map(before.map((s) => [s.osmId, s.wikipedias]));
+  return stations.map((s) => ({ ...s, wikipedias: s.wikipedias ?? known.get(s.osmId) }));
+}
+
+/**
+ * Places that couldn't be rated are what they were on the map, and those that were in the
+ * game stay ahead of the others.
+ */
+function ratedAsBefore(places: Place[], before: readonly Place[]): Place[] {
+  if (!places.some((p) => p.isUnrated)) return places;
+  const known = new Map(before.map((p) => [p.ref, p]));
+  const wasOn = (p: Place) => Number(known.get(p.ref)?.enabled ?? false);
+  return places
+    .map((p) => {
+      const old = p.isUnrated && known.get(p.ref);
+      return old ? { ...p, extra: old.extra } : p;
+    })
+    .sort((a, b) => wasOn(b) - wasOn(a));
+}
+
 function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] = []): CreatorDoc {
   const known = doc.layers.find((l) => l.source && l.source.key === incoming.source?.key);
   if (!known) {
@@ -228,7 +251,7 @@ function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] =
     layers.splice(next < 0 ? layers.length : next, 0, withItems(layer, layer.items, doc));
     return { ...doc, layers };
   }
-  const items = mergeDownload(known.items, incoming.items, {
+  const items = mergeDownload(known.items, ratedAsBefore(incoming.items, known.items), {
     refOf: (p) => p.ref,
     isOwn: (p) => !p.ref,
     isTwin: (own, p) =>
@@ -240,7 +263,13 @@ function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] =
   });
   return editLayer(doc, known.id, (l) =>
     withItems(
-      { ...l, family: incoming.family, source: incoming.source, noOverlaps: incoming.noOverlaps },
+      {
+        ...l,
+        family: incoming.family,
+        source: incoming.source,
+        noOverlaps: incoming.noOverlaps,
+        isOutdated: undefined,
+      },
       items,
       doc,
     ),
@@ -287,7 +316,10 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       };
       return {
         ...curatedStations(next, next.stations, { respace: true }),
-        layers: next.layers.map((l) => withItems(l, l.items, next)),
+        layers: next.layers.map((l) => {
+          const isOutdated = l.source && action.outdates?.includes(l.source.key);
+          return withItems(isOutdated ? { ...l, isOutdated } : l, l.items, next);
+        }),
       };
     }
     case "downloads/add": {
@@ -302,11 +334,17 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         downloads: doc.downloads.flatMap((d) =>
           d.key !== action.key ? [d] : action.none ? [{ ...d, none: true }] : [],
         ),
+        // None in this area is an answer, too.
+        ...(action.none && {
+          layers: doc.layers.map((l) =>
+            l.isOutdated && l.source?.key === action.key ? { ...l, isOutdated: undefined } : l,
+          ),
+        }),
       };
     case "stations/fetched":
       return curatedStations(
         doc,
-        mergeDownload(doc.stations, action.stations, {
+        mergeDownload(doc.stations, knownAsBefore(action.stations, doc.stations), {
           refOf: (s) => s.osmId,
           isOwn: (s) => Boolean(s.custom),
           isTwin: (own, s) => close([own.lng, own.lat], [s.lng, s.lat]) && shareName(own, s),

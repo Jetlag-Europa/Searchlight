@@ -35,9 +35,9 @@ it("writes the rules for players", () => {
     "Medium game · 59 km² · 2 hiding zones",
     "",
     "Hiding",
+    "• Only the 2 stations on the map count: all train stations, tram stops at least 600 m apart, but always the busiest",
     "• Zone size: 400 m around each station, except",
     "  – 800 m at all tram stops",
-    "• Stations: train, tram",
     "",
     "Questions",
     "• Radar: 500 m, 1 km",
@@ -52,13 +52,38 @@ it("writes the rules for players", () => {
   const [hb, enge] = doc.stations;
   const zoo = station("c", "Zoo", 8.57, 47.38, { modes: ["tram"] });
   const mixed = rulesText({ ...doc, stations: [hb, enge, zoo] }).split("\n");
-  expect(mixed.slice(4, 6)).toEqual([
+  expect(mixed.slice(5, 7)).toEqual([
     "• Zone size: 400 m around each station, except",
     "  – 800 m at: Enge",
   ]);
   const uniform = rulesText({ ...doc, stations: [enge], unit: "miles", tiers: { Outer: 0.5 } });
   expect(uniform).toContain("• Zone size: 0.5 mi around every station");
   expect(uniform).toContain("23 mi²");
+});
+
+it("keeps the rules short enough for one message, whatever the game", () => {
+  const stops = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      station(`${i}`, `Place de la République ${i}`, 8.54, 47.37, {
+        custom: true,
+        tier: i % 2 ? "Outer" : undefined,
+      }),
+    );
+  const paris = rulesText({ ...doc, stations: stops(400) }).split("\n");
+  // Stations of a game somebody made weren't chosen by the map's rules.
+  expect(paris.slice(4, 7)).toEqual([
+    "• Only the 400 stations on the map count",
+    "• Zone size: 400 m around each station, except",
+    "  – 800 m at 200 stations, see the map",
+  ]);
+  const layers = Array.from({ length: 60 }, (_, i) =>
+    layer(`Place of interest ${i}`, [poi("A", 8.54, 47.37), poi("B", 8.55, 47.38)], {
+      enabledFor: ["matching", "measuring", "tentacle"],
+    }),
+  );
+  const long = rulesText({ ...doc, layers });
+  expect(long.length).toBeLessThanOrEqual(2000);
+  expect(long).toMatch(/• Same nearest: Place of interest 0, .* and 40 more/);
 });
 
 it("tells what updating a game changes", () => {

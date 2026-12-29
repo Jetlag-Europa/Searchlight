@@ -5,7 +5,8 @@ import { layerIcon } from "@/components/creator/icons";
 import { Chip, IconTile } from "@/components/creator/panel/parts";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useOnline } from "@/hooks/useOnline";
-import { retryJob } from "@/lib/creator/build/build";
+import { retryJob, retryMissing } from "@/lib/creator/build/build";
+import type { Missing } from "@/lib/creator/build/missing";
 import { categoryOf } from "@/lib/creator/catalogue";
 import type { Job } from "@/lib/creator/jobs";
 
@@ -72,15 +73,17 @@ export function FailedJob({ jobKey, job }: { jobKey: string; job: Job }) {
   );
 }
 
-/** Says how many downloads failed, and tries them all again. */
-export function FailedJobs({ keys }: { keys: readonly string[] }) {
+/** Says how many questions couldn't be downloaded for the play area, and tries them all again. */
+export function MissingQuestions({ missing }: { missing: readonly Missing[] }) {
   const online = useOnline();
   return (
     <div className="flex min-h-9 items-center gap-2.5 px-3.5 text-[13px] max-md:px-4">
       <span role="status" className="min-w-0 text-amber-400">
-        {online ? `${keys.length} didn't load` : "You're offline"}
+        {online
+          ? `${missing.length === 1 ? missing[0].name : `${missing.length} questions`} didn't load`
+          : "You're offline"}
       </span>
-      <TryAgain onClick={() => keys.forEach(retryJob)} />
+      <TryAgain what={missing.length === 1 ? missing[0].name : undefined} onClick={retryMissing} />
     </div>
   );
 }

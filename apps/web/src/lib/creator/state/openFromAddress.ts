@@ -35,9 +35,9 @@ export async function openFromAddress(): Promise<void> {
   removeParam("finish");
 }
 
-/** So that a reload doesn't do it again. The address has the opened map's ID by now. */
+/** So that a reload doesn't do it again. */
 function removeParam(name: string): void {
   const url = new URL(window.location.href);
   url.searchParams.delete(name);
-  window.history.replaceState(null, "", url);
+  window.history.replaceState(window.history.state, "", url);
 }

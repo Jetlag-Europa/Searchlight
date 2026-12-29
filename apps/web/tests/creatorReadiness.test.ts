@@ -347,10 +347,27 @@ it("never brings stations back to space them out", async () => {
   expect(after.stationRules.spacing).toBe(750);
 });
 
+it("tells which questions are still for the area before, and what a map does without", async () => {
+  const key = "museum";
+  const old = doc({ layers: [museums({ source: { key }, isOutdated: true })] });
+  const failed = { state: "failed" as const };
+  const tips = await tipsFor(old, {
+    museum: { name: "Museum", ...failed },
+    zoo: { name: "Zoo", ...failed },
+    park: { name: "Park", state: "done", lacking: ["Wikipedia"] },
+  });
+  expect(tips.map((t) => [t.text, t.note])).toEqual([
+    ["2 questions didn't load", "1 of them is still for the area before"],
+    ["Wikipedia didn't load", "Something may be missing or out of date"],
+  ]);
+  // Not while it is on its way.
+  expect(await tipsFor(old, { museum: { name: "Museum", state: "loading" } })).toEqual([]);
+});
+
 it("lists what stops the game first, then failed downloads", async () => {
   const failed = { museum: { name: "Museum", state: "failed" as const } };
   const tips = await tipsFor(doc({ stations: [], radars: [90_000] }), failed);
-  expect(ids(tips)).toEqual(["zones-none", "failed", "radar"]);
+  expect(ids(tips)).toEqual(["zones-none", "failed:questions", "radar"]);
 });
 
 it("counts zones in no region or in several", async () => {

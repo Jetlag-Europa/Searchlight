@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 
 import { hasSelection } from "@/components/creator/map/items";
-import { $announcement } from "@/components/creator/map/mapState";
 import { startPlacing } from "@/components/creator/map/placing";
 import { PlacingBar } from "@/components/creator/map/PlacingBar";
 import { IconButton } from "@/components/creator/panel/parts";
@@ -94,9 +93,6 @@ export function ToolBar() {
   return (
     <>
       <PlacingBar />
-      <p role="status" className="sr-only">
-        {useStore($announcement)}
-      </p>
       {isMobile ? <PhoneTools /> : <DesktopTools />}
     </>
   );

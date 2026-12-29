@@ -241,7 +241,7 @@ async function fameOf(cities: readonly Ranked[], signal: AbortSignal): Promise<F
     const own = idsOf(city).map(refOf);
     return {
       country: city.suggestion.country,
-      languages: most(own.flatMap((ref) => counts.get(items.get(ref) ?? "") ?? [])),
+      languages: most(own.flatMap((ref) => counts.get(items.get(ref) ?? "") || [])),
       people: most(own.flatMap((ref) => people.get(ref) || [])),
     };
   });

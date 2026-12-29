@@ -2,7 +2,7 @@ import { ChevronDown, Download, EllipsisVertical, MapIcon, Minus, Plus } from "l
 import { useMemo, useState } from "react";
 
 import { DoneButton, Row } from "@/components/creator/finish/parts";
-import { IconButton } from "@/components/creator/panel/parts";
+import { Chip, IconButton } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -32,11 +32,11 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
   const [open, setOpen] = useState(false);
   const [tooBig, setTooBig] = useState<string | null>(null);
   const options = kmlOptions(doc);
-  const folders = useMemo(
-    () => planKmlFolders(game.definition, kmlOptions(doc)).folders,
-    [game, doc],
-  );
-  const leftOut = leftOutOfMyMaps(folders);
+  const folders = useMemo(() => planKmlFolders(game.definition, kmlOptions(doc)), [game, doc]);
+  const layers = `${folders.length} ${folders.length === 1 ? "layer" : "layers"}`;
+  const isTooMany = folders.length > MY_MAPS_MOBILE_MAX_LAYERS;
+  const setKml = (patch: Partial<CreatorDoc["kml"]>) =>
+    dispatch({ type: "set", patch: { kml: { ...doc.kml, ...patch } } });
   const save = async (type: "kml" | "kmz", onlyFolder?: string) => {
     const { bytes } = await saveMyMapsFile(game, { ...options, onlyFolder }, type);
     setTooBig(
@@ -45,16 +45,28 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
         : null,
     );
   };
+  const leftOut = leftOutOfMyMaps(folders);
   const warning = leftOut ?? tooBig;
+  const most = leftOut ? MY_MAPS_DESKTOP_MAX_LAYERS : MY_MAPS_MOBILE_MAX_LAYERS;
+  const fitsWithoutCircles = useMemo(
+    () =>
+      isTooMany &&
+      doc.kml.circles &&
+      planKmlFolders(game.definition, { ...kmlOptions(doc), includeHidingZoneCircles: false })
+        .length <= most,
+    [game, doc, isTooMany, most],
+  );
   return (
     <div>
       <Row
         icon={<MapIcon />}
         title="Google My Maps"
         detail={
-          folders.length > MY_MAPS_MOBILE_MAX_LAYERS
-            ? `${folders.length} layers, phones show only ${MY_MAPS_MOBILE_MAX_LAYERS}`
-            : `${folders.length} layers, so it works on phones`
+          warning
+            ? layers
+            : isTooMany
+              ? `${layers}, phones show only ${MY_MAPS_MOBILE_MAX_LAYERS}`
+              : "Fits My Maps on phones"
         }
       >
         <Button
@@ -73,17 +85,24 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
         </Button>
         <DoneButton icon={<Download />} label="KMZ" done="Saved" onClick={() => save("kmz")} />
       </Row>
-      {warning && <p className="-mt-1 px-5 pb-3 text-xs text-amber-400">{warning}</p>}
+      {(warning || fitsWithoutCircles) && (
+        <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pb-3 text-xs">
+          {warning && <p className="text-amber-400">{warning}</p>}
+          {fitsWithoutCircles && (
+            <Chip onClick={() => setKml({ circles: false })}>Leave out the zone circles</Chip>
+          )}
+        </div>
+      )}
       {open && (
         <div className="space-y-3 px-5 pb-4">
-          <Settings kml={doc.kml} />
+          <Settings kml={doc.kml} set={setKml} />
           <ol className="divide-y rounded-lg border">
             {folders.map((folder, i) => (
               <FolderRow
                 key={folder.name}
                 number={i + 1}
                 folder={folder}
-                others={folders.filter((f) => f.kind === "features" && f !== folder)}
+                others={folders.filter((f) => f.kind === "questions" && f !== folder)}
                 onSave={() => void save("kml", folder.name)}
               />
             ))}
@@ -104,9 +123,13 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
   );
 }
 
-function Settings({ kml }: { kml: CreatorDoc["kml"] }) {
-  const set = (patch: Partial<CreatorDoc["kml"]>) =>
-    dispatch({ type: "set", patch: { kml: { ...kml, ...patch } } });
+function Settings({
+  kml,
+  set,
+}: {
+  kml: CreatorDoc["kml"];
+  set: (patch: Partial<CreatorDoc["kml"]>) => void;
+}) {
   const most = (maxLayers: number) => set({ maxLayers });
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
@@ -142,6 +165,9 @@ function Settings({ kml }: { kml: CreatorDoc["kml"] }) {
   );
 }
 
+/** The questions with something in it. */
+const namesIn = ({ parts }: KmlFolderPlan) => parts.flatMap(({ layer }) => layer?.name ?? []);
+
 function FolderRow({
   number,
   folder,
@@ -153,13 +179,14 @@ function FolderRow({
   others: KmlFolderPlan[];
   onSave: () => void;
 }) {
-  const isShared = folder.layerNames.length > 1;
+  const layerNames = namesIn(folder);
+  const isShared = layerNames.length > 1;
   return (
     <li className="flex min-h-10 items-center gap-2 py-1 pl-3 pr-1 text-[13px]">
       <span className="w-4 shrink-0 tabular-nums text-muted-foreground">{number}</span>
       <span className="min-w-0 flex-1">
         {folder.name}{" "}
-        {isShared && <span className="text-muted-foreground">{folder.layerNames.join(", ")}</span>}
+        {isShared && <span className="text-muted-foreground">{layerNames.join(", ")}</span>}
       </span>
       <span className="tabular-nums text-muted-foreground">
         {folder.featureCount.toLocaleString("en")}
@@ -174,19 +201,19 @@ function FolderRow({
           <DropdownMenuItem onSelect={onSave}>
             <Download /> Save only this layer
           </DropdownMenuItem>
-          {folder.layerNames.length > 0 && <DropdownMenuSeparator />}
+          {layerNames.length > 0 && <DropdownMenuSeparator />}
           {isShared &&
-            folder.layerNames.map((name) => (
+            layerNames.map((name) => (
               <DropdownMenuItem key={name} onSelect={() => putIn(name, [name])}>
                 Split off {name}
               </DropdownMenuItem>
             ))}
           {!isShared &&
-            folder.layerNames.length === 1 &&
+            layerNames.length === 1 &&
             others.map((other) => (
               <DropdownMenuItem
                 key={other.name}
-                onSelect={() => putIn(other.name, [...folder.layerNames, ...other.layerNames])}
+                onSelect={() => putIn(other.name, [...layerNames, ...namesIn(other)])}
               >
                 Put together with {other.name}
               </DropdownMenuItem>

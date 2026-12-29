@@ -6,7 +6,14 @@ import { AttributionControl, MapContainer, TileLayer, useMap, useMapEvent } from
 import { AreaLayers } from "@/components/creator/area/AreaLayers";
 import { GameLayers } from "@/components/creator/map/GameLayers";
 import { fitArea, MapControls } from "@/components/creator/map/MapControls";
-import { $isClose, $map, CLOSE_ZOOM, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import {
+  $announcement,
+  $isClose,
+  $map,
+  CLOSE_ZOOM,
+  fitBounds,
+  flyTo,
+} from "@/components/creator/map/mapState";
 import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
@@ -67,6 +74,9 @@ export function CreatorMap() {
         {panel.id === "area" ? <AreaLayers /> : <GameLayers />}
       </MapContainer>
       <MapControls />
+      <p role="status" className="sr-only">
+        {useStore($announcement)}
+      </p>
     </section>
   );
 }

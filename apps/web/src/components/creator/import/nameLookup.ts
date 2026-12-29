@@ -46,12 +46,12 @@ const SEARCH_EVERY_MS = 1000;
 
 export function openNames(entries: ListEntry[], fileName: string): void {
   const { playArea, name } = $doc.get();
-  const subject = knownSubject(fileName);
+  const subject = STATION_NAME.test(fileName) ? null : knownSubject(fileName);
   $import.set({
     step: "names",
     entries,
     findings: entries.map(() => ({ state: "waiting", options: [] })),
-    as: subject && !STATION_NAME.test(fileName) ? "question" : "stations",
+    as: subject ? "question" : "stations",
     question: subject ?? "",
     area: playArea && { name, outline: playArea },
     run: "ready",

@@ -11,6 +11,10 @@ export function normalizeMatchName(name: string): string {
     .trim();
 }
 
+/** Whether a name starts in another script than English: "京都駅", also with "(Shimogyō)" behind it. */
+export const isInOtherScript = (name: string): boolean =>
+  /^\P{L}*(?!\p{Script=Latin})\p{L}/u.test(name);
+
 /** Words for a station that some sources add to a name and others don't. */
 const NOISE =
   /\b((underground|tube|dlr|mrt|lrt|subway|metro|railway|rail|train|tram)? ?(station|stop)|bahnhof|bhf|ferry terminal|pier|metroasema|rautatieasema|asema|stasjon|tunnelbanestation|istasyonu|stacja|dworzec|nadrazi|palyaudvar|vasutallomas|estacion|estacao|stazione)\b|\bgare( de| du| des| d)?( la| l)?\b/g;

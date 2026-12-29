@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { isInOtherScript } from "@/lib/creator/names";
 import { matchStationNames, searchNames } from "@/lib/creator/stationNames";
 
 const NAMES = [
@@ -102,4 +103,20 @@ it("finds a station by a longer or shorter form of its name", () => {
   expect(search("Government Centre")).toEqual(["Government Center"]);
   expect(search("par")).toEqual(["Park Street"]);
   expect(search("Foo St")).toEqual([]);
+});
+
+it("tells which names stayed in another script", () => {
+  const names = [
+    "小畑川中央公園 (Rakusaiguchi)",
+    "Kyoto Zoo (京都市動物園)",
+    "Łódź",
+    "Парк",
+    "3号公園",
+    "42",
+  ];
+  expect(names.filter(isInOtherScript)).toEqual([
+    "小畑川中央公園 (Rakusaiguchi)",
+    "Парк",
+    "3号公園",
+  ]);
 });

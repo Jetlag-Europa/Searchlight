@@ -124,6 +124,56 @@ test.describe("desktop", () => {
     await expect(page.getByRole("dialog")).toContainText(/3\s*hiding zones/);
   });
 
+  test("draws an area with the keyboard", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Draw it" }).focus();
+    await page.keyboard.press("Enter");
+    const said = page.getByRole("region", { name: "Map" }).getByRole("status");
+    for (const [i, key] of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].entries()) {
+      await page.keyboard.press(`Shift+${key}`);
+      await page.keyboard.press(i % 2 ? "Space" : "Enter");
+      await expect(said).toContainText(`${i + 1} corner`);
+    }
+    await page.keyboard.press("Backspace");
+    await expect(said).toHaveText("3 corners");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(said).toHaveText("Shape closed");
+    await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
+  });
+
+  test("offers a way on when there is no outline", async ({ page }) => {
+    await mockServices(page);
+    let isOut = true;
+    await page.route(/qlever|nominatim/, (route) => (isOut ? route.abort() : route.fallback()));
+    await page.goto("/create");
+    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+    const problem = page
+      .getByRole("status")
+      .filter({ hasText: "Couldn't get the outline of Zug." });
+    await expect(problem.getByRole("button", { name: "Draw it" })).toBeVisible({ timeout: 20_000 });
+    isOut = false;
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+  });
+
+  test("makes no step of neighbours that aren't there", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: /^Play area/ }).click();
+    const neighbours = page.getByRole("button", { name: "All neighbours" });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(page.getByRole("checkbox", { name: "Baar" })).toBeVisible();
+    await neighbours.click();
+    await expect(page.getByRole("checkbox", { name: "Baar" })).toBeChecked();
+    await expect(neighbours).toBeEnabled();
+    await neighbours.click();
+    await expect(page.getByText("There are no other towns next to it.")).toBeVisible();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+  });
+
   test("keeps what was edited and the region questions when the play area changes", async ({
     page,
   }) => {
@@ -158,6 +208,44 @@ test.describe("desktop", () => {
   });
 });
 
+test.describe("going back", () => {
+  for (const [name, device] of Object.entries({ desktop, phone })) {
+    test.describe(name, () => {
+      test.use(device);
+
+      test("closes what is open, one at a time, and then leaves", async ({ page }) => {
+        await page.goto("/privacy");
+        await buildZug(page);
+        const museums = page.getByRole("button", { name: /^Museum/ }).first();
+        const home = page.getByLabel("Name of the map");
+        const isAt = async (text: string) => {
+          await expect(page.getByText(text).first()).toBeVisible();
+          await page.goBack();
+          await expect(page.getByText(text).first()).toBeHidden();
+          await expect(page).toHaveURL(/map=/);
+        };
+
+        await museums.click();
+        await page.getByRole("button", { name: "Add by hand" }).click();
+        await isAt(name === "phone" ? "Move the map under the pin" : "Click to add a place");
+        await isAt("In the game");
+        await expect(home).toBeVisible();
+        await page.goForward();
+        await expect(home).toBeVisible();
+
+        // Closed in another way, it leaves no step behind.
+        await museums.click();
+        await page.getByRole("button", { name: "Back" }).click();
+        await page.getByRole("button", { name: "Finish" }).click();
+        await isAt("Rules for players");
+
+        await page.goBack();
+        await expect(page).toHaveURL(/privacy/);
+      });
+    });
+  }
+});
+
 test.describe("adding it to Searchlight", () => {
   test.use(desktop);
 
@@ -187,6 +275,8 @@ test.describe("phone", () => {
     await expect(page.getByRole("button", { name: "Zones 8" })).toBeVisible();
     await page.getByLabel("Add", { exact: true }).tap();
     await page.getByRole("menuitem", { name: "Station" }).tap();
+    const search = await page.getByPlaceholder("Address or place").locator("..").boundingBox();
+    expect(search!.x + search!.width).toBeLessThan(page.viewportSize()!.width);
     await page.getByRole("button", { name: "Place here" }).tap();
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Guthirt");
     await page.keyboard.press("Enter");

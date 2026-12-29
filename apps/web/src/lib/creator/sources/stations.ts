@@ -12,7 +12,12 @@ import {
 } from "@/lib/creator/sources/stations/merge";
 import { namesOnMap, withoutPlatforms } from "@/lib/creator/sources/stations/names";
 import { openStreetMap } from "@/lib/creator/sources/stations/osm";
-import type { StationData, StationSource, Stop } from "@/lib/creator/sources/stations/source";
+import type {
+  BusSource,
+  StationData,
+  StationSource,
+  Stop,
+} from "@/lib/creator/sources/stations/source";
 import { timetables } from "@/lib/creator/sources/stations/timetables";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import { askStationWikipedias } from "@/lib/creator/sources/wikipedias";
@@ -22,32 +27,46 @@ import type { Station } from "@/lib/creator/state/doc";
 /** Where stations come from, those with the best names and places first. */
 const STATION_SOURCES: readonly StationSource[] = [openStreetMap, timetables];
 
-/**
- * Bus stops of the timetables, which know how important each is, with the stations
- * OpenStreetMap has; all of its stops where there are no timetables to be had.
- */
-async function loadBuses(ctx: FetchContext): Promise<Stop[]> {
-  const inParts = (load: (ctx: FetchContext) => Promise<Stop[]>) =>
+/** Bus stops of the first source that has any, with the bus stations of the others. */
+async function loadBuses(ctx: FetchContext, sources: readonly StationSource[]): Promise<Stop[]> {
+  const inOrder = sources
+    .flatMap(({ name, buses }) => (buses ? [{ name, ...buses }] : []))
+    .sort((a, b) => a.priority - b.priority);
+  let failure: { reason: unknown } | undefined;
+  const ask = (name: string, load: BusSource["load"]): Promise<Stop[]> =>
     fromParts(
       ctx.playArea,
       (part) => load({ ...ctx, playArea: part }),
       (stop) => stop.ref,
-    );
-  const [stops, stations] = await Promise.all([
-    inParts(timetables.loadBuses).catch(() => []),
-    inParts(openStreetMap.loadBusStations).catch(() => []),
-  ]);
-  ctx.signal.throwIfAborted();
-  return stops.length > 0 ? [...stations, ...stops] : inParts(openStreetMap.loadBuses);
+    ).catch((reason) => {
+      ctx.signal.throwIfAborted();
+      ctx.lacks(name);
+      failure = { reason };
+      return [];
+    });
+  const stations = inOrder.map(({ name, loadStations }) =>
+    loadStations ? ask(name, loadStations) : [],
+  );
+  for (const [i, { name, load }] of inOrder.entries()) {
+    const stops = await ask(name, load);
+    if (stops.length === 0) continue;
+    const others = await Promise.all(stations.filter((_, n) => n !== i));
+    return [...others.flat(), ...stops];
+  }
+  if (failure) throw failure.reason;
+  return [];
 }
 
 /** A source's data for all parts of the play area. */
-async function loadParts(source: StationSource, ctx: FetchContext): Promise<StationData> {
+async function loadParts(
+  load: NonNullable<StationSource["load"]>,
+  ctx: FetchContext,
+): Promise<StationData> {
   const parts: StationData[] = [];
   const stops = await fromParts(
     ctx.playArea,
     async (part) => {
-      const data = await source.load({ ...ctx, playArea: part });
+      const data = await load({ ...ctx, playArea: part });
       parts.push(data);
       return data.stops;
     },
@@ -61,12 +80,18 @@ async function loadParts(source: StationSource, ctx: FetchContext): Promise<Stat
 }
 
 /** What the sources have; one that doesn't answer is done without, unless none knows a stop. */
-async function askSources(ctx: FetchContext): Promise<StationData[]> {
-  const answers = await Promise.allSettled(STATION_SOURCES.map((source) => loadParts(source, ctx)));
+async function askSources(
+  ctx: FetchContext,
+  sources: readonly StationSource[],
+): Promise<StationData[]> {
+  const answers = await Promise.allSettled(
+    sources.map(({ load }) => (load ? loadParts(load, ctx) : { stops: [] })),
+  );
   ctx.signal.throwIfAborted();
   const data = answers.map((a) => (a.status === "fulfilled" ? a.value : { stops: [] }));
   const failed = answers.find((a) => a.status === "rejected");
   if (failed && data.every((d) => d.stops.length === 0)) throw failed.reason;
+  answers.forEach((a, i) => a.status === "rejected" && ctx.lacks(sources[i].name));
   return data;
 }
 
@@ -121,8 +146,15 @@ function townsOf({ playArea }: FetchContext, data: readonly StationData[]): stri
 }
 
 /** All stations in the play area with their lines, one entry each however many sources have it. */
-export async function loadStations(ctx: FetchContext, withBuses: boolean): Promise<Station[]> {
-  const [data, buses] = await Promise.all([askSources(ctx), withBuses ? loadBuses(ctx) : []]);
+export async function loadStations(
+  ctx: FetchContext,
+  withBuses: boolean,
+  sources = STATION_SOURCES,
+): Promise<Station[]> {
+  const [data, buses] = await Promise.all([
+    askSources(ctx, sources),
+    withBuses ? loadBuses(ctx, sources) : [],
+  ]);
   const inside = [...data.map((d) => d.stops), buses].map((stops) =>
     withoutPlatforms(stops.filter((s) => pointInPlayAreaMask(s.lng, s.lat, ctx.playArea))),
   );
@@ -151,9 +183,13 @@ export async function loadStations(ctx: FetchContext, withBuses: boolean): Promi
     [...new Set(served.flatMap(itemsOf))].sort(),
     ctx.signal,
   );
+  const fameOf = (station: MergedStation) => {
+    const counts = itemsOf(station).map((item) => wikipedias.get(item));
+    return counts.includes(undefined) ? undefined : Math.max(0, ...(counts as number[]));
+  };
   const named = await mapInSlices([...stations.entries()], ctx.signal, ([i, station]) => ({
     ...station,
-    wikipedias: Math.max(0, ...itemsOf(merged[i]).map((item) => wikipedias.get(item) ?? 0)),
+    wikipedias: fameOf(merged[i]),
     name: names[i],
     altNames: altNamesOf(merged[i], names[i]),
   }));

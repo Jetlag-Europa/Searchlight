@@ -60,8 +60,8 @@ export default {
         },
       },
       fontFamily: {
-        poppins: ["'Poppins'"],
-        oxygen: ["'Oxygen'"],
+        poppins: ["'Poppins'", "sans-serif"],
+        oxygen: ["'Oxygen'", "sans-serif"],
       },
       // text-destructive uses its own readable red; bg-/border-/ring-
       // destructive keep the dark fill that red buttons need.

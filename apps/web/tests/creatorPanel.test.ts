@@ -174,7 +174,7 @@ it("sizes a kind of transport as a rule, also for stations that come later", () 
   doc = reduce(doc, sizeAction(doc, ["c", "hb"], 600));
   doc = reduce(doc, kindSizeAction(doc, kind, 200));
   expect(sizes()).toEqual({ hb: 600, a: 200, b: 400, c: 600 });
-  expect(rulesText(doc).split("\n").slice(4, 8)).toEqual([
+  expect(rulesText(doc).split("\n").slice(5, 9)).toEqual([
     "• Zone size: 600 m around each station, except",
     "  – 200 m at tram stops",
     "  – 400 m at: b",
@@ -213,9 +213,11 @@ describe("how the stations were chosen", () => {
   it("says which kinds the spacing leaves alone", () => {
     expect(choice({})).toEqual({
       how: "all train stations, tram stops at least 600 m apart, but always the busiest",
+      hasSpacing: true,
       used: 2,
       found: 3,
     });
+    expect(choice({ modes: ["rail"] }).hasSpacing).toBe(true);
     expect(choice({ spacing: 0 }).how).toBe("all train and tram stations");
     expect(choice({ keepRail: false }).how).toBe(
       "train and tram stations at least 600 m apart, but always the busiest",

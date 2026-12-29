@@ -45,6 +45,8 @@ export interface CreatorGeometryLayer {
   icon?: FeatureIcon;
   noOverlaps?: boolean;
   source?: LayerSource;
+  /** Still what the play area before this one had: the download for this one is to come, or failed. */
+  isOutdated?: boolean;
   /** Uses this many places at most, the best known first. */
   limit?: number;
   /** Which of a KML file's folders it shares when there are more questions than folders. */

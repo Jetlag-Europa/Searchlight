@@ -4,11 +4,7 @@ import type { MultiPolygon, Polygon } from "geojson";
 
 import { compileGameDefinition } from "@/game-definition/compile";
 import { round6 } from "@/lib/creator/geometry/positions";
-import {
-  type KmlExportOptions,
-  type KmlFolderPlanResult,
-  planKmlFolders,
-} from "@/lib/creator/kmlPlan";
+import { type KmlExportOptions, type KmlFolderPlan, planKmlFolders } from "@/lib/creator/kmlPlan";
 import { SETTINGS_KEY, settingsOf } from "@/lib/creator/kmlSettings";
 import {
   FEATURE_ICON_META,
@@ -18,10 +14,12 @@ import {
 } from "@/lib/creator/presets";
 import { hidingZoneCircles } from "@/maps/geo-utils/hidingZones";
 
+type FeatureLayer = NonNullable<GameDefinition["features"]>[number];
+
 export interface KmlExportResult {
   kml: string;
   folderCount: number;
-  plan: KmlFolderPlanResult;
+  plan: KmlFolderPlan[];
 }
 
 // XML 1.0 forbids C0 control chars except TAB (0x09), LF (0x0A), CR (0x0D).
@@ -197,6 +195,9 @@ function polyStyleXml(
   return { styleId, xml };
 }
 
+const nameOf = (properties: { name?: unknown } | null | undefined, otherwise: string): string =>
+  typeof properties?.name === "string" && properties.name ? properties.name : otherwise;
+
 /**
  * Generates a Google My Maps-compatible KML 2.2 document for a Searchlight
  * GameDefinition.
@@ -205,116 +206,71 @@ export function buildGameKml(
   definition: GameDefinition,
   options: KmlExportOptions = {},
 ): KmlExportResult {
-  const plan = planKmlFolders(definition, options);
-  const includePlayArea = options.includePlayArea ?? true;
-  const includeCircles = options.includeHidingZoneCircles ?? false;
   const onlyFolder = options.onlyFolder?.trim() || undefined;
-  const wantFolder = (name: string) => !onlyFolder || name === onlyFolder;
+  const plan = planKmlFolders(definition, options);
 
-  const styles: string[] = [];
-  const emittedStyleIds = new Set<string>();
-  const ensureStyle = (defStyle: { styleId: string; xml: string }) => {
-    if (!emittedStyleIds.has(defStyle.styleId)) {
-      emittedStyleIds.add(defStyle.styleId);
-      styles.push(defStyle.xml);
-    }
-    return defStyle.styleId;
+  const styles = new Map<string, string>();
+  const ensureStyle = ({ styleId, xml }: { styleId: string; xml: string }) => {
+    styles.set(styleId, xml);
+    return styleId;
   };
-
-  const folders: Array<{ name: string; placemarks: string[] }> = [];
-
-  // 1. Play area folder (optional)
-  if (includePlayArea && wantFolder("Play Area") && definition.map.playArea.features.length > 0) {
-    // As a line: a filled shape would catch every tap in Google Maps.
-    const playAreaStyleId = ensureStyle(lineStyleXml("#111827", 2.5));
-    folders.push({
-      name: "Play Area",
-      placemarks: definition.map.playArea.features.map((f, i) =>
-        placemarkXml(
-          typeof f.properties?.name === "string" && f.properties.name
-            ? f.properties.name
-            : `${definition.name} Play Area${i > 0 ? ` ${i + 1}` : ""}`,
-          playAreaStyleId,
-          outlineOf(f.geometry),
-        ),
-      ),
-    });
-  }
-
   const compiled = compileGameDefinition(definition);
-
-  // 2. Hiding zones (stations) folder
-  if (wantFolder("Stations") && definition.hidingZones.features.features.length > 0) {
-    const hasPointZones = definition.hidingZones.features.features.some(
-      (f) => f.geometry.type === "Point",
-    );
-    const hasPolyZones = definition.hidingZones.features.features.some(
-      (f) => f.geometry.type !== "Point",
-    );
-    const stationStyleId = hasPointZones
-      ? ensureStyle(myMapsPointStyleXml("station", "#1A237E"))
-      : "";
-    const polyZoneStyleId = hasPolyZones ? ensureStyle(polyStyleXml("#1A237E", 1.5, "26")) : "";
-    folders.push({
-      name: "Stations",
-      placemarks: definition.hidingZones.features.features.map((f, i) => {
-        const name =
-          typeof f.properties?.name === "string" && f.properties.name
-            ? f.properties.name
-            : `Zone ${i + 1}`;
-        const extra: Record<string, string> = {};
-        const rawTier = f.properties?.tier;
-        if (rawTier !== undefined && rawTier !== null && String(rawTier).trim() !== "") {
-          extra.tier = String(rawTier).trim();
-        }
-        // The radius goes with each station, so re-importing the file keeps it.
-        const radius = compiled.hidingZones.stations?.[i]?.radius;
-        if (f.geometry.type === "Point" && radius) {
-          // Exact: convertDistanceUnit rounds miles to 2 significant figures.
-          extra.radius_m = String(turf.convertLength(radius.value, radius.unit, "meters"));
-        }
-        const styleId = f.geometry.type === "Point" ? stationStyleId : polyZoneStyleId;
-        return placemarkXml(name, styleId, f.geometry, extra);
-      }),
-    });
-  }
-
-  // 3. Optional hiding zone circle outlines (line rings keep My Maps readable)
-  if (
-    includeCircles &&
-    wantFolder("Hiding Zone Circles") &&
-    definition.hidingZones.features.features.length > 0
-  ) {
-    const zoneCircleStyleId = ensureStyle(lineStyleXml("#1A237E", 1.5));
-    const circles = hidingZoneCircles(compiled);
-    const circlePlacemarks: string[] = [];
-    for (const circle of circles) {
-      const simplified = turf.truncate(circle, { precision: 6 });
-      const stationName = circle.properties?.properties?.name;
-      const name = typeof stationName === "string" && stationName ? stationName : "Hiding Zone";
-      circlePlacemarks.push(placemarkXml(name, zoneCircleStyleId, outlineOf(simplified.geometry)));
-    }
-    if (circlePlacemarks.length > 0) {
-      folders.push({
-        name: "Hiding Zone Circles",
-        placemarks: circlePlacemarks,
-      });
-    }
-  }
-
-  // 4. Feature layers grouped according to `plan.layerAssignments`
-  const featureFolderBuckets = new Map<string, string[]>();
   const layers = (definition.features ?? []).filter((l) => l.data.features.length > 0);
 
-  layers.forEach((layer, idx) => {
-    const folderName = plan.layerAssignments[layer.name] ?? layer.name;
-    if (!wantFolder(folderName)) return;
+  const areaPlacemarks = (from: number, to: number) => {
+    // As a line: a filled shape would catch every tap in Google Maps.
+    const styleId = ensureStyle(lineStyleXml("#111827", 2.5));
+    return definition.map.playArea.features
+      .slice(from, to)
+      .map((f, i) =>
+        placemarkXml(
+          nameOf(
+            f.properties,
+            `${definition.name} Play Area${from + i > 0 ? ` ${from + i + 1}` : ""}`,
+          ),
+          styleId,
+          outlineOf(f.geometry),
+        ),
+      );
+  };
 
-    const color = layer.color ?? inferLayerColor(layer.name, idx);
-    const icon = layer.icon ?? inferLayerIcon(layer.name);
+  const stationPlacemarks = (from: number, to: number) =>
+    definition.hidingZones.features.features.slice(from, to).map((f, i) => {
+      const isPoint = f.geometry.type === "Point";
+      const extra: Record<string, string> = {};
+      const tier = String(f.properties?.tier ?? "").trim();
+      if (tier) extra.tier = tier;
+      // The radius goes with each station, so re-importing the file keeps it.
+      const radius = compiled.hidingZones.stations?.[from + i]?.radius;
+      if (isPoint && radius) {
+        // Exact: convertDistanceUnit rounds miles to 2 significant figures.
+        extra.radius_m = String(turf.convertLength(radius.value, radius.unit, "meters"));
+      }
+      const styleId = ensureStyle(
+        isPoint ? myMapsPointStyleXml("station", "#1A237E") : polyStyleXml("#1A237E", 1.5, "26"),
+      );
+      return placemarkXml(nameOf(f.properties, `Zone ${from + i + 1}`), styleId, f.geometry, extra);
+    });
 
-    const allPoints = layer.data.features.every((f) => f.geometry.type === "Point");
-    const allLines = layer.data.features.every(
+  // Line rings keep My Maps readable.
+  const circlePlacemarks = (from: number, to: number) => {
+    const styleId = ensureStyle(lineStyleXml("#1A237E", 1.5));
+    return hidingZoneCircles(compiled)
+      .slice(from, to)
+      .map((circle) =>
+        placemarkXml(
+          nameOf(circle.properties?.properties, "Hiding Zone"),
+          styleId,
+          outlineOf(turf.truncate(circle, { precision: 6 }).geometry),
+        ),
+      );
+  };
+
+  const layerPlacemarks = (layer: FeatureLayer, from: number, to: number, folder: string) => {
+    const { features } = layer.data;
+    const color = layer.color ?? inferLayerColor(layer.name, layers.indexOf(layer));
+    const allPoints = features.every((f) => f.geometry.type === "Point");
+    const allLines = features.every(
       (f) => f.geometry.type === "LineString" || f.geometry.type === "MultiLineString",
     );
     // Uncolored small multi-region polygon layers (2-15 regions) get distinct
@@ -323,46 +279,38 @@ export function buildGameKml(
       !layer.color &&
       !allPoints &&
       !allLines &&
-      layer.data.features.length >= 2 &&
-      layer.data.features.length <= REGION_POLY_PALETTE.length;
-
-    const baseStyleId = usePerRegionColors
-      ? ""
-      : allPoints
-        ? ensureStyle(myMapsPointStyleXml(icon, color))
-        : allLines
-          ? ensureStyle(lineStyleXml(color, 2.4))
-          : ensureStyle(polyStyleXml(color, 1.2, "20"));
-
-    const placemarks = layer.data.features.map((f, fIdx) => {
-      const name =
-        typeof f.properties?.name === "string" && f.properties.name
-          ? f.properties.name
-          : `${layer.name} ${fIdx + 1}`;
-      const featureStyleId = usePerRegionColors
-        ? ensureStyle(
-            polyStyleXml(REGION_POLY_PALETTE[fIdx % REGION_POLY_PALETTE.length], 1.2, "4c"),
-          )
-        : baseStyleId;
-      return placemarkXml(
-        name,
-        featureStyleId,
+      features.length >= 2 &&
+      features.length <= REGION_POLY_PALETTE.length;
+    const styleId = usePerRegionColors
+      ? null
+      : ensureStyle(
+          allPoints
+            ? myMapsPointStyleXml(layer.icon ?? inferLayerIcon(layer.name), color)
+            : allLines
+              ? lineStyleXml(color, 2.4)
+              : polyStyleXml(color, 1.2, "20"),
+        );
+    return features.slice(from, to).map((f, i) =>
+      placemarkXml(
+        nameOf(f.properties, `${layer.name} ${from + i + 1}`),
+        styleId ?? ensureStyle(polyStyleXml(REGION_POLY_PALETTE[from + i], 1.2, "4c")),
         f.geometry,
         // Tells what they are where the folder doesn't.
-        folderName === layer.name ? undefined : { type: layer.name },
-      );
+        folder === layer.name ? undefined : { type: layer.name },
+      ),
+    );
+  };
+
+  const placemarksOf = ({ name, kind, parts }: KmlFolderPlan): string[] =>
+    parts.flatMap(({ layer, from, to }) => {
+      if (layer) return layerPlacemarks(layer, from, to, name);
+      if (kind === "area") return areaPlacemarks(from, to);
+      return kind === "stations" ? stationPlacemarks(from, to) : circlePlacemarks(from, to);
     });
 
-    const bucket = featureFolderBuckets.get(folderName) ?? [];
-    bucket.push(...placemarks);
-    featureFolderBuckets.set(folderName, bucket);
-  });
-
-  for (const [name, placemarks] of featureFolderBuckets.entries()) {
-    if (placemarks.length > 0) {
-      folders.push({ name, placemarks });
-    }
-  }
+  const folders = plan
+    .filter((f) => !onlyFolder || f.name === onlyFolder)
+    .map((folder) => ({ name: folder.name, placemarks: placemarksOf(folder) }));
 
   const folderXml = folders
     .map(
@@ -378,7 +326,7 @@ export function buildGameKml(
     `  <Document>`,
     `    <name>${escapeXml(docName)}</name>`,
     `    ${dataXml({ [SETTINGS_KEY]: JSON.stringify(settingsOf(definition)) })}`,
-    styles.join("\n"),
+    [...styles.values()].join("\n"),
     folderXml,
     `  </Document>`,
     `</kml>`,

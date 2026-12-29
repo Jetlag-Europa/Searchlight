@@ -20,7 +20,13 @@ import {
   flyTo,
   shownNow,
 } from "@/components/creator/map/mapState";
-import { dropPin, isPlacing, moveAim, startPlacing } from "@/components/creator/map/placing";
+import {
+  ARROWS,
+  dropPin,
+  isPlacing,
+  moveAim,
+  startPlacing,
+} from "@/components/creator/map/placing";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { isUnnamed } from "@/lib/creator/state/defaults";
 import {
@@ -35,12 +41,6 @@ import {
 import { isTypingIn } from "@/lib/openWhenFree";
 
 const METERS_PER_DEGREE = 111_320;
-const ARROWS: Record<string, [east: number, north: number]> = {
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-  ArrowUp: [0, 1],
-  ArrowDown: [0, -1],
-};
 
 export function removeSelected(): void {
   const { selection } = $ui.get();
@@ -85,8 +85,8 @@ function nudge([east, north]: [number, number], meters: number) {
   dispatch(moveAction(selection, { by }), { group: `nudge:${first.uids.join()}` });
 }
 
-/** Closes the card, then ends the tool. */
-function back() {
+/** Closes the card, then ends the tool; false when there is neither. */
+export function closeOnMap(): boolean {
   const { selection, tool } = $ui.get();
   if (tool.id === "move") $ui.setKey("tool", { id: "select" });
   else if (hasSelection(selection)) select(NOTHING_SELECTED);
@@ -110,7 +110,8 @@ const LETTERS: Record<string, () => void> = {
   "0": fitSelected,
 };
 
-const isOnControl = (e: KeyboardEvent) =>
+/** Whether the key is for what has the focus, not for the map. */
+export const isOnControl = (e: KeyboardEvent) =>
   (e.target as Element).closest("button, a, [role]") !== null;
 
 /** Whether the card of a pin without a name is open: letters are for its name then. */
@@ -145,7 +146,7 @@ function press(e: KeyboardEvent): boolean | void {
   }
   switch (e.key) {
     case "Escape":
-      return back();
+      return closeOnMap();
     case "Delete":
     case "Backspace":
       return removeSelected();

@@ -8,6 +8,7 @@ import { Arrivals } from "@/components/creator/map/motion";
 import { usePinIcons } from "@/components/creator/map/PinIcons";
 import { PinsLayer } from "@/components/creator/map/PinsLayer";
 import { PointerLayer } from "@/components/creator/map/PointerLayer";
+import { RadarPreview } from "@/components/creator/map/RadarPreview";
 import { useStationDots } from "@/components/creator/map/stationDots";
 import { useQuestionShapes } from "@/components/creator/map/useQuestionShapes";
 import { splitOf } from "@/lib/creator/split";
@@ -101,6 +102,7 @@ export function GameLayers() {
         isMoving={tool.id === "move"}
         icons={pictures}
       />
+      <RadarPreview />
       <PointerLayer
         doc={doc}
         tool={tool}

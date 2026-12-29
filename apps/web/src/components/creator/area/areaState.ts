@@ -47,6 +47,12 @@ const NOTHING: Editing = { area: null, shape: null, mode: "add", past: [], futur
 export const $editing = atom<Editing>(NOTHING);
 
 export type Level = "towns" | "districts" | "regions";
+/** What one of them is called. */
+export const ONE: Record<Level, string> = {
+  towns: "town",
+  districts: "district",
+  regions: "region",
+};
 export const $level = atom<Level>("towns");
 /** The towns, districts or regions a click picks; null while they load. */
 export const $towns = atom<readonly Town[] | null>(null);
@@ -94,6 +100,15 @@ export function startEditing(area: Area | null, shape: NewShape | null = null): 
   if (mapId !== loadedFor) loadedTowns.clear();
   loadedFor = mapId;
   $hoveredTown.set(null);
+}
+
+/** What the editor goes on with the next time it opens, instead of starting over. */
+let resumed: Editing | null = null;
+export const resumeEditing = (left: Editing) => (resumed = left);
+export function takeResumed(): Editing | null {
+  const left = resumed;
+  resumed = null;
+  return left;
 }
 
 export function change(patch: Partial<Step>, group?: string): void {

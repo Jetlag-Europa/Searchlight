@@ -1,22 +1,35 @@
 import type { DistanceUnit } from "@searchlight/shared";
 import { Plus, X } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { Problem, SwitchRow } from "@/components/creator/panel/fields";
 import { Chip, Section, SubPanel } from "@/components/creator/panel/parts";
 import { checkDistance, RADAR_SIZES, RADAR_STEPS, showDistance } from "@/lib/creator/distance";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
-import { dispatch, useDoc } from "@/lib/creator/state/store";
+import { $ui, dispatch, useDoc } from "@/lib/creator/state/store";
 
 const setRadars = (radars: CreatorDoc["radars"]) => dispatch({ type: "set", patch: { radars } });
+
+const preview = (size: number | null) => $ui.setKey("radar", size);
+/** Shows on the map how far `size` reaches while it is pointed at. */
+const previews = (size: number) => ({
+  onPointerEnter: () => preview(size),
+  onPointerLeave: () => preview(null),
+  onFocus: () => preview(size),
+  onBlur: () => preview(null),
+});
 
 /** Which radar sizes players can ask. */
 export function RadarPanel() {
   const radars = useDoc((doc) => doc.radars);
   const unit = useDoc((doc) => doc.unit);
   const sizes = Array.isArray(radars) ? radars : [];
-  const setSizes = (next: number[]) =>
+  useEffect(() => () => preview(null), []);
+  const setSizes = (next: number[]) => {
+    // Its button moves away from the pointer.
+    preview(null);
     setRadars(next.length ? [...new Set(next)].sort((a, b) => a - b) : false);
+  };
   const unused = RADAR_STEPS[unit].filter((size) => !sizes.includes(size));
 
   return (
@@ -46,6 +59,7 @@ export function RadarPanel() {
                   key={size}
                   on
                   aria-label={`Remove ${showDistance(size, unit)}`}
+                  {...previews(size)}
                   onClick={() => setSizes(sizes.filter((s) => s !== size))}
                 >
                   {showDistance(size, unit)}
@@ -56,7 +70,12 @@ export function RadarPanel() {
           )}
           <div role="group" aria-label="Add a size" className="flex flex-wrap gap-1.5">
             {unused.map((size) => (
-              <Chip key={size} dashed onClick={() => setSizes([...sizes, size])}>
+              <Chip
+                key={size}
+                dashed
+                onClick={() => setSizes([...sizes, size])}
+                {...previews(size)}
+              >
                 <Plus aria-hidden />
                 {showDistance(size, unit)}
               </Chip>
@@ -94,7 +113,10 @@ function OtherSize({ unit, onAdd }: { unit: DistanceUnit; onAdd: (size: number) 
         onChange={(e) => {
           setText(e.target.value);
           setProblem(null);
+          const checked = checkDistance(e.target.value, unit, RADAR_SIZES);
+          preview("value" in checked ? checked.value : null);
         }}
+        onBlur={() => preview(null)}
         aria-label="Another size"
         aria-invalid={problem !== null}
         aria-describedby={problem ? id : undefined}

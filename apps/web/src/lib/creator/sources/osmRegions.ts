@@ -6,6 +6,7 @@ import type {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { pointInside } from "@/lib/creator/areaOps";
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
 import { askOverpass, overpassBox } from "@/lib/creator/overpass";
 import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
@@ -150,8 +151,7 @@ async function onlyTowns(regions: Region[], signal: AbortSignal): Promise<Region
   const finestFirst = regions.toSorted((a, b) => (b.level ?? 0) - (a.level ?? 0));
   await mapInSlices(finestFirst, signal, (region) => {
     if (towns.some((town) => pointInArea(town.inside, region.shape))) return;
-    const inside = turf.pointOnFeature(region.shape).geometry.coordinates as Position;
-    towns.push({ region, inside });
+    towns.push({ region, inside: pointInside(region.shape) });
   });
   return towns.map((town) => town.region);
 }

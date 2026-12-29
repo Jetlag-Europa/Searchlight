@@ -1,7 +1,7 @@
 import { count, type Tip } from "@/lib/creator/checks/tip";
 import { MODE_GROUPS } from "@/lib/creator/modes";
 import { normalizeMatchName } from "@/lib/creator/names";
-import { Grid, metersBetween } from "@/lib/creator/sources/grid";
+import { directionsOf, Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { splitOf } from "@/lib/creator/split";
 import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc, Station } from "@/lib/creator/state/doc";
@@ -73,17 +73,6 @@ function hintsFor(doc: CreatorDoc, stations: readonly Station[]): ((s: Station) 
     return `near ${next.name}`;
   };
   return [...regions, line, kind, nextTo];
-}
-
-/** Which way each lies from the middle of them: "north" and "south". */
-function directionsOf(same: readonly Station[]): string[] {
-  const middle = (of: (s: Station) => number) => same.reduce((n, s) => n + of(s), 0) / same.length;
-  const [lng, lat] = [middle((s) => s.lng), middle((s) => s.lat)];
-  return same.map((s) => {
-    const [east, north] = [(s.lng - lng) * Math.cos((lat * Math.PI) / 180), s.lat - lat];
-    if (Math.abs(north) > Math.abs(east)) return north > 0 ? "north" : "south";
-    return east > 0 ? "east" : "west";
-  });
 }
 
 interface Renaming {

@@ -1,6 +1,12 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
-import { $editing, $result, loadedTowns } from "@/components/creator/area/areaState";
+import {
+  $editing,
+  $result,
+  loadedTowns,
+  ONE,
+  resumeEditing,
+} from "@/components/creator/area/areaState";
 import { fitBounds, isInFreePart, isPhone } from "@/components/creator/map/mapState";
 import { offerUndo } from "@/components/creator/notify";
 import {
@@ -35,6 +41,17 @@ export function showWholeArea(area = $result.get()): void {
 
 export const leaveArea = () => openPanel({ id: "home" });
 
+/** Leaves by the browser's Back, which is easily one too many: the changes can be brought back. */
+export function backOutOfArea(): void {
+  const left = $editing.get();
+  leaveArea();
+  if (!left.past.length) return;
+  offerUndo("Play area not changed", () => {
+    resumeEditing(left);
+    openPanel({ id: "area" });
+  });
+}
+
 /** Names the changed area after the towns that are in it now. */
 function nameFor(area: Area, before: PlayAreaFeatureCollection): string {
   const old = before.features.find((f) => f.properties?.name)?.properties?.name;
@@ -45,7 +62,7 @@ function nameFor(area: Area, before: PlayAreaFeatureCollection): string {
     const then = inside(towns, areaOf(before));
     const now = inside(towns, area);
     const isSame = then.length === now.length && then.every((t) => now.includes(t));
-    if (!isSame) return renameArea(name, then, now, level.slice(0, -1));
+    if (!isSame) return renameArea(name, then, now, ONE[level]);
   }
   return name;
 }

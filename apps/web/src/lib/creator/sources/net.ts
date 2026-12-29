@@ -5,12 +5,15 @@
 export class SourceError extends Error {
   /** It had too many requests from here. */
   readonly isBusy: boolean;
+  /** It took too long. */
+  readonly isTimeout: boolean;
   /** How many seconds it said to wait. */
   readonly retryAfter?: number;
 
-  constructor(message: string, { isBusy = false, retryAfter = 0 } = {}) {
+  constructor(message: string, { isBusy = false, isTimeout = false, retryAfter = 0 } = {}) {
     super(message);
     this.isBusy = isBusy;
+    this.isTimeout = isTimeout;
     if (retryAfter > 0) this.retryAfter = retryAfter;
   }
 }
@@ -108,7 +111,8 @@ async function load(
   } catch (err) {
     signal?.throwIfAborted();
     if (err instanceof SourceError) throw err;
-    throw new SourceError(timeout.aborted ? `${host}: no answer` : `${host}: ${String(err)}`);
+    const isTimeout = timeout.aborted;
+    throw new SourceError(`${host}: ${isTimeout ? "no answer" : String(err)}`, { isTimeout });
   }
 }
 

@@ -19,7 +19,13 @@ import {
   ROOT_FOLDER,
   SUBFOLDER,
 } from "@/lib/creator/import/parsed";
-import { AREA_NAME, CIRCLE_NAME, knownSubject, STATION_NAME } from "@/lib/creator/import/subjects";
+import {
+  AREA_NAME,
+  CIRCLE_NAME,
+  isCategory,
+  knownSubject,
+  STATION_NAME,
+} from "@/lib/creator/import/subjects";
 import type { KmlSettings } from "@/lib/creator/kmlSettings";
 import { type GameScale, parseMyMapsStyleUrl } from "@/lib/creator/presets";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -65,6 +71,8 @@ function useFor(name: string, features: ImportedRawFeature[], file: FileContext)
   const [first] = features;
   if (file.settings?.questions.some((q) => q.name === name)) return "question";
   if (isStart(name)) return "skip";
+  // "Rail Station", beside the stations that have zones.
+  if (isCategory(name) && file.hasStations) return "question";
   if (first.family === "points") {
     const { icon } = parseMyMapsStyleUrl(usualStyle(features));
     const isStation = STATION_NAME.test(name) || (icon === "station" && !file.hasStations);
@@ -101,10 +109,6 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
   return families.flatMap((list): ImportRow[] => {
     const [{ family }] = list;
     const styleUrl = usualStyle(list);
-    const use =
-      folder.areStations && family === "points"
-        ? "stations"
-        : useFor(isNamed ? folder.name : "", list, file);
     const about = (name: string, style?: string): Pick<ImportRow, "question" | "kinds"> => {
       const setting = file.settings?.questions.find((q) => q.name === name);
       return setting
@@ -112,8 +116,15 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
         : { question: knownSubject(name, style) ?? asQuestionName(name) };
     };
     const kind = sharedKind(list);
-    const isKnown =
-      kind && (file.settings?.questions.some((q) => q.name === kind) || knownSubject(kind));
+    const isOurs =
+      kind && (file.settings?.questions.some((q) => q.name === kind) || isCategory(kind));
+    // "Bakery 2" goes on with "Bakery", which was too much for one folder.
+    const isPart = folder.name.replace(/ \d+$/, "") === kind;
+    const isKnown = kind && (isOurs || isPart || knownSubject(kind));
+    const use =
+      folder.areStations && family === "points"
+        ? "stations"
+        : useFor(isOurs ? kind : isNamed ? folder.name : "", list, file);
     const label = isNamed ? folder.name : file.isOneFolder ? "Everything" : "Without a folder";
     const row: ImportRow = {
       id: `${folder.name}|${family}`,
@@ -174,7 +185,8 @@ export function contextOf(
     points,
     hasStations: folders.some(
       ({ name, areStations, features }) =>
-        (areStations || STATION_NAME.test(name)) && features.some((f) => f.family === "points"),
+        (areStations || (STATION_NAME.test(name) && !isCategory(name))) &&
+        features.some((f) => f.family === "points"),
     ),
     hasArea: folders.some((f) => AREA_NAME.test(f.name) && enclosedArea(f.features[0])),
     isNamedAfterFile,

@@ -28,26 +28,33 @@ export interface KmlExportOptions {
   onlyFolder?: string;
 }
 
+type FeatureLayer = NonNullable<GameDefinition["features"]>[number];
+
+/** Some or all things of a question, or of what a base folder is for. */
+interface KmlFolderPart {
+  /** None in base folders. */
+  layer?: FeatureLayer;
+  /** From this one up to `to` of its list: Google takes only so many per layer. */
+  from: number;
+  to: number;
+}
+
 export interface KmlFolderPlan {
   name: string;
-  kind: "base" | "features";
-  /** Searchlight feature layer names placed in this folder (empty for base folders). */
-  layerNames: string[];
+  kind: "area" | "stations" | "circles" | "questions";
+  parts: readonly KmlFolderPart[];
   featureCount: number;
 }
 
-export interface KmlFolderPlanResult {
-  folders: KmlFolderPlan[];
-  /** Resolved KML folder name for each Searchlight feature layer name. */
-  layerAssignments: Record<string, string>;
-}
-
-function ownString(record: Record<string, string> | undefined, key: string): string | undefined {
-  if (!record || !Object.hasOwn(record, key)) {
-    return undefined;
-  }
-  const v = record[key];
-  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+/** Layers that go into one folder, or into several numbered ones if they are too many for one. */
+interface Group {
+  name: string;
+  theme: string;
+  family: "points" | "lines" | "polygons" | "mixed";
+  /** The folder was chosen by hand. */
+  isChosen: boolean;
+  layers: readonly FeatureLayer[];
+  count: number;
 }
 
 function inferThematicGroup(layerName: string): string {
@@ -65,204 +72,146 @@ function inferThematicGroup(layerName: string): string {
   return "Places of Interest";
 }
 
+function familyOf({ data }: FeatureLayer): Group["family"] {
+  const isAll = (end: string) => data.features.every((f) => f.geometry.type.endsWith(end));
+  return isAll("Point") ? "points" : isAll("LineString") ? "lines" : "polygons";
+}
+
+function groupsOf(layers: readonly FeatureLayer[], themes: Map<string, string>): Group[] {
+  const chosen = Map.groupBy(layers, (l) => l.kmlFolder?.trim() || l);
+  return [...chosen].map(([folder, own]) => {
+    const isChosen = typeof folder === "string";
+    const [{ name }] = own;
+    const family = familyOf(own[0]);
+    const theme = family === "lines" ? "Lines" : (themes.get(name) ?? inferThematicGroup(name));
+    return {
+      name: isChosen ? folder : name,
+      theme: isChosen ? folder : theme,
+      family,
+      isChosen,
+      layers: own,
+      count: own.reduce((n, l) => n + l.data.features.length, 0),
+    };
+  });
+}
+
+const foldersFor = (count: number) => Math.ceil(count / MY_MAPS_MAX_FEATURES_PER_LAYER);
+
+/** How bad it is to have two groups in one folder: small ones of the same theme go together first. */
+function costOf(a: Group, b: Group): number {
+  const isSameTheme = a.theme === b.theme;
+  // Regions lie over each other, so each set needs a layer that can be hidden.
+  if (a.family === "polygons" || b.family === "polygons") return Infinity;
+  if (a.isChosen && b.isChosen) return Infinity;
+  if ((a.isChosen || b.isChosen) && !isSameTheme) return Infinity;
+  const count = a.count + b.count;
+  const savesNone = foldersFor(count) === foldersFor(a.count) + foldersFor(b.count);
+  const difference = a.family !== b.family ? 3 : a.family === "lines" ? 2 : isSameTheme ? 0 : 1;
+  return (savesNone ? 1e12 : 0) + difference * 1e9 + count;
+}
+
+function joined(a: Group, b: Group): Group {
+  const isSameFamily = a.family === b.family;
+  const theme =
+    a.theme === b.theme ? a.theme : isSameFamily ? "Places of Interest" : "Places and Lines";
+  return {
+    name: theme,
+    theme,
+    family: isSameFamily ? a.family : "mixed",
+    isChosen: a.isChosen || b.isChosen,
+    layers: [...a.layers, ...b.layers],
+    count: a.count + b.count,
+  };
+}
+
+/** Puts groups together until they need no more than so many folders, if they can. */
+function pack(groups: Group[], most: number): Group[] {
+  const needed = groups.reduce((n, g) => n + foldersFor(g.count), 0);
+  if (needed <= most) return groups;
+  let best = { cost: Infinity, pair: [] as Group[] };
+  groups.forEach((a, i) => {
+    for (const b of groups.slice(i + 1)) {
+      const cost = costOf(a, b);
+      if (cost < best.cost) best = { cost, pair: [a, b] };
+    }
+  });
+  const [a, b] = best.pair;
+  if (!a) return groups;
+  return pack(
+    groups.flatMap((g) => (g === a ? joined(a, b) : g === b ? [] : g)),
+    most,
+  );
+}
+
+/** What of the lists goes into the folder that takes the things from `start` on. */
+function partsFrom(
+  start: number,
+  lists: readonly { layer?: FeatureLayer; count: number }[],
+): KmlFolderPart[] {
+  let before = 0;
+  return lists.flatMap(({ layer, count }) => {
+    const from = Math.max(0, start - before);
+    const to = Math.min(count, start - before + MY_MAPS_MAX_FEATURES_PER_LAYER);
+    before += count;
+    return from < to ? [{ layer, from, to }] : [];
+  });
+}
+
 /**
- * Plans how Searchlight layers map into Google My Maps KML folders.
+ * Plans which folders the KML has; each becomes a layer in My Maps.
  *
- * By default:
- * - Base layers (Play Area, Stations, optional Hiding Zone Circles) and
- *   non-POI feature layers (Polygons & Lines) each get their own folder.
- * - Point (POI) layers automatically fill the remaining slots up to
- *   `maxLayers` (default 9 for mobile Google Maps): if enough slots exist,
- *   each POI gets its own folder; otherwise POIs pack into thematic groups
- *   (Public Amenities, Places of Interest, Nature & Leisure) or 1 POIs folder.
- * - Any layer's `kmlFolder` places it in a chosen folder instead.
+ * The play area, the stations and their circles have their own, as has each question
+ * as long as `maxLayers` allows. Beyond that the smallest points go together by theme, then
+ * lines; sets of regions never do. A folder chosen by hand (`kmlFolder`) is kept. What is
+ * too much for one folder goes on in a second one: "Rail Station 2".
  */
 export function planKmlFolders(
   definition: GameDefinition,
   options: KmlExportOptions = {},
-): KmlFolderPlanResult {
-  const maxLayers = Math.max(
-    1,
-    Math.min(
-      MY_MAPS_DESKTOP_MAX_LAYERS,
-      Math.round(options.maxLayers ?? MY_MAPS_MOBILE_MAX_LAYERS),
-    ),
-  );
-  const includePlayArea = options.includePlayArea ?? true;
-  const includeCircles = options.includeHidingZoneCircles ?? false;
-
-  const baseFolders: KmlFolderPlan[] = [];
-  if (includePlayArea && definition.map.playArea.features.length > 0) {
-    baseFolders.push({
-      name: "Play Area",
-      kind: "base",
-      layerNames: [],
-      featureCount: definition.map.playArea.features.length,
-    });
-  }
-  const stationCount = definition.hidingZones.features.features.length;
-  if (stationCount > 0) {
-    baseFolders.push({
-      name: "Stations",
-      kind: "base",
-      layerNames: [],
-      featureCount: stationCount,
-    });
-  }
-  if (includeCircles && stationCount > 0) {
-    baseFolders.push({
-      name: "Hiding Zone Circles",
-      kind: "base",
-      layerNames: [],
-      featureCount: stationCount,
-    });
-  }
-
-  const activeLayers = (definition.features ?? []).filter((l) => l.data.features.length > 0);
-  const isPoiLayer = (l: (typeof activeLayers)[number]) =>
-    l.data.features.every((f) => f.geometry.type === "Point");
-
-  const assignments = Object.create(null) as Record<string, string>;
-  const fixedFeatureFolderNames = new Set<string>();
-  const autoPois: (typeof activeLayers)[number][] = [];
-
-  // 1. Assign layers with a folder chosen by hand and non-POI (polygon/line) layers first.
-  for (const layer of activeLayers) {
-    const override = layer.kmlFolder?.trim();
-    if (override) {
-      assignments[layer.name] = override;
-      fixedFeatureFolderNames.add(override);
-    } else if (!isPoiLayer(layer)) {
-      assignments[layer.name] = layer.name;
-      fixedFeatureFolderNames.add(layer.name);
-    } else {
-      autoPois.push(layer);
+): KmlFolderPlan[] {
+  const { maxLayers = MY_MAPS_MOBILE_MAX_LAYERS } = options;
+  const folders: KmlFolderPlan[] = [];
+  const used = new Set<string>();
+  const add = (
+    name: string,
+    kind: KmlFolderPlan["kind"],
+    lists: readonly { layer?: FeatureLayer; count: number }[],
+  ) => {
+    const total = lists.reduce((n, l) => n + l.count, 0);
+    for (let start = 0; start < total; start += MY_MAPS_MAX_FEATURES_PER_LAYER) {
+      let free = name;
+      for (let n = 2; used.has(free); n++) free = `${name} ${n}`;
+      used.add(free);
+      const parts = partsFrom(start, lists);
+      const featureCount = parts.reduce((n, p) => n + p.to - p.from, 0);
+      folders.push({ name: free, kind, parts, featureCount });
     }
-  }
-
-  // 2. Pack auto-assigned POI layers into the remaining slots up to `maxLayers`.
-  const remainingSlots = maxLayers - baseFolders.length - fixedFeatureFolderNames.size;
-
-  if (autoPois.length > 0) {
-    if (autoPois.length <= remainingSlots) {
-      // Plenty of room: every POI layer gets its own dedicated folder.
-      for (const layer of autoPois) {
-        assignments[layer.name] = layer.name;
-      }
-    } else if (remainingSlots <= 1) {
-      // Only 1 (or 0) slot left: pack all auto POIs into one "POIs" folder.
-      for (const layer of autoPois) {
-        assignments[layer.name] = "POIs";
-      }
-    } else {
-      // 2+ slots available: start from thematic groups, then expand or merge
-      // to use all `remainingSlots` cleanly.
-      const buckets = new Map<string, (typeof activeLayers)[number][]>();
-      for (const layer of autoPois) {
-        const groupName =
-          ownString(options.layerGroups, layer.name) ?? inferThematicGroup(layer.name);
-        const list = buckets.get(groupName) ?? [];
-        list.push(layer);
-        buckets.set(groupName, list);
-      }
-
-      // If a thematic bucket has only 1 layer, rename it to that layer's own name.
-      const groups: Array<{
-        name: string;
-        layers: (typeof activeLayers)[number][];
-      }> = [...buckets.entries()].map(([name, layers]) => ({
-        name: layers.length === 1 ? layers[0].name : name,
-        layers,
-      }));
-
-      // Too many groups for remainingSlots -> merge the two smallest groups until it fits.
-      while (groups.length > remainingSlots) {
-        groups.sort((a, b) => a.layers.length - b.layers.length);
-        const a = groups.shift()!;
-        const b = groups.shift()!;
-        groups.push({
-          name: b.layers.length > 1 ? b.name : a.layers.length > 1 ? a.name : "Places of Interest",
-          layers: [...b.layers, ...a.layers],
-        });
-      }
-
-      // Extra free slots -> peel off the largest layer from the biggest multi-layer group
-      // into its own dedicated folder so no available slot goes unused.
-      while (groups.length < remainingSlots) {
-        const splittable = groups
-          .filter((g) => g.layers.length > 1)
-          .sort((a, b) => b.layers.length - a.layers.length)[0];
-        if (!splittable) break;
-        // Extract the layer with the most features so crowded layers get their own folder.
-        splittable.layers.sort((a, b) => b.data.features.length - a.data.features.length);
-        const peeled = splittable.layers.shift()!;
-        if (splittable.layers.length === 1) {
-          splittable.name = splittable.layers[0].name;
-        }
-        groups.push({ name: peeled.name, layers: [peeled] });
-      }
-
-      for (const g of groups) {
-        for (const layer of g.layers) {
-          assignments[layer.name] = g.name;
-        }
-      }
-    }
-  }
-
-  // 3. Build ordered folder plans (base folders first, then feature folders in order of appearance).
-  // Disambiguate any feature folder whose name collides with an active base folder
-  // while reserving all existing non-colliding feature folder names so distinct folders never merge.
-  const baseFolderNames = new Set(baseFolders.map((f) => f.name));
-  const usedFolderNames = new Set(baseFolderNames);
-  for (const layer of activeLayers) {
-    const raw = assignments[layer.name] ?? layer.name;
-    if (!baseFolderNames.has(raw)) usedFolderNames.add(raw);
-  }
-  const baseCollisionAliases = new Map<string, string>();
-  const disambiguateFolder = (name: string) => {
-    if (!baseFolderNames.has(name)) return name;
-    const existingAlias = baseCollisionAliases.get(name);
-    if (existingAlias) return existingAlias;
-    let candidate = `${name} (Features)`;
-    let n = 2;
-    while (usedFolderNames.has(candidate)) {
-      candidate = `${name} (Features ${n++})`;
-    }
-    usedFolderNames.add(candidate);
-    baseCollisionAliases.set(name, candidate);
-    return candidate;
   };
-  const featureFolderMap = new Map<string, KmlFolderPlan>();
-  for (const layer of activeLayers) {
-    const folderName = disambiguateFolder(assignments[layer.name] ?? layer.name);
-    assignments[layer.name] = folderName;
-    const existing = featureFolderMap.get(folderName);
-    if (existing) {
-      existing.layerNames.push(layer.name);
-      existing.featureCount += layer.data.features.length;
-    } else {
-      featureFolderMap.set(folderName, {
-        name: folderName,
-        kind: "features",
-        layerNames: [layer.name],
-        featureCount: layer.data.features.length,
-      });
-    }
-  }
 
-  return { folders: [...baseFolders, ...featureFolderMap.values()], layerAssignments: assignments };
+  const stations = [{ count: definition.hidingZones.features.features.length }];
+  if (options.includePlayArea ?? true) {
+    add("Play Area", "area", [{ count: definition.map.playArea.features.length }]);
+  }
+  add("Stations", "stations", stations);
+  if (options.includeHidingZoneCircles) add("Hiding Zone Circles", "circles", stations);
+
+  const layers = (definition.features ?? []).filter((l) => l.data.features.length > 0);
+  const groups = groupsOf(layers, new Map(Object.entries(options.layerGroups ?? {})));
+  const most = Math.min(maxLayers, MY_MAPS_DESKTOP_MAX_LAYERS) - folders.length;
+  for (const group of pack(groups, most)) {
+    add(
+      group.name,
+      "questions",
+      group.layers.map((l) => ({ layer: l, count: l.data.features.length })),
+    );
+  }
+  return folders;
 }
 
 /** What Google My Maps would silently leave out of the file, or null. */
 export function leftOutOfMyMaps(folders: readonly KmlFolderPlan[]): string | null {
-  const list = (names: string[]) => new Intl.ListFormat("en").format(names);
   const extra = folders.slice(MY_MAPS_DESKTOP_MAX_LAYERS).map((f) => f.name);
-  if (extra.length) {
-    return `Google takes ${MY_MAPS_DESKTOP_MAX_LAYERS} layers at most and would leave out ${list(extra)}.`;
-  }
-  const full = folders.filter((f) => f.featureCount > MY_MAPS_MAX_FEATURES_PER_LAYER);
-  if (!full.length) return null;
-  const most = MY_MAPS_MAX_FEATURES_PER_LAYER.toLocaleString("en");
-  return `Google takes ${most} items per layer and would leave out the rest of ${list(full.map((f) => f.name))}.`;
+  if (!extra.length) return null;
+  const names = new Intl.ListFormat("en").format(extra);
+  return `Google takes ${MY_MAPS_DESKTOP_MAX_LAYERS} layers at most and would leave out ${names}.`;
 }

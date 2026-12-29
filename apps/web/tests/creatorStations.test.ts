@@ -2,9 +2,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { StationTypeId } from "@/lib/creator/presets";
+import { loadStations } from "@/lib/creator/sources/stations";
 import { addLines, mergeStops, modesOf } from "@/lib/creator/sources/stations/merge";
 import { withoutPlatforms } from "@/lib/creator/sources/stations/names";
-import type { Stop } from "@/lib/creator/sources/stations/source";
+import type { StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import { timetables } from "@/lib/creator/sources/stations/timetables";
 
 import { fetchContext, stubServices } from "./helpers/creatorFixtures";
@@ -135,6 +136,36 @@ it("notes lines on the station of their kind rather than on a closer one", async
   expect(lines).toEqual({ Hall: [], Kerb: ["4"] });
 });
 
+it("takes the buses of the first source that has any, and bus stations of the others", async () => {
+  const stops = (ref: string, lng: number): Promise<Stop[]> =>
+    Promise.resolve([{ ref, name: ref, lng, lat: 47.38, modes: ["bus"], isScheduled: true }]);
+  const city: StationSource = {
+    name: "City buses",
+    buses: { priority: 1, load: () => stops("City", 8.52) },
+  };
+  const mapped: StationSource = {
+    name: "Mapped",
+    load: async () => ({ stops: [] }),
+    buses: {
+      priority: 2,
+      load: () => stops("Pole", 8.54),
+      loadStations: () => stops("Terminal", 8.56),
+    },
+  };
+  const down: StationSource = {
+    name: "Timetables",
+    buses: { priority: 0, load: () => Promise.reject(new Error("down")) },
+  };
+  const lacks = vi.fn();
+  const names = async (...sources: StationSource[]) =>
+    (await loadStations(fetchContext({ lacks }), true, sources)).map((s) => s.name);
+  expect(await names(mapped, city)).toEqual(["City", "Terminal"]);
+  expect(await names(mapped)).toEqual(["Pole"]);
+  expect(lacks).not.toHaveBeenCalled();
+  expect(await names(mapped, down, city)).toEqual(["City", "Terminal"]);
+  expect(lacks).toHaveBeenCalledWith("Timetables");
+});
+
 describe("timetables", () => {
   const load = async (...stops: object[]) => {
     stubServices({ other: () => stops });
@@ -160,6 +191,38 @@ describe("timetables", () => {
     expect(stops.map((s) => [s.ref, s.name, s.modes.join(), s.importance])).toEqual([
       ["transitous:a", "Zürich HB", "rail", 0.07],
       ["transitous:d", "Frente Al 7401", "tram", 0],
+    ]);
+  });
+  it("isn't waited for twice when it hangs", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 60_000);
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+    const fetched = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("aborted"));
+    await expect(timetables.load(fetchContext())).rejects.toThrow("no answer");
+    await expect(timetables.buses.load(fetchContext())).rejects.toThrow("still no answer");
+    expect(fetched).toHaveBeenCalledTimes(1);
+    clock.mockRestore();
+    expect(await load({ ...at, name: "City", stopId: "a", modes: ["TRAM"] })).toHaveLength(1);
+  });
+
+  it("names bus stops after their crossing when their name says too little", async () => {
+    const rows = [
+      ["TRES CRUCES", "Daniel Munoz y Acevedo Diaz"],
+      ["C.MA. RAMIREZ", "Nuevos Accesos y Carlos Ma. Ramirez"],
+      ["GARIBALDI", "Gral. Flores y Garibaldi"],
+      ["GARIBALDI", "8 de Octubre y Garibaldi"],
+      ["P.7 R.102", undefined],
+    ];
+    const stops = rows.map(([name, description], i) => ({
+      ...{ ...at, name, description, stopId: `${i}`, modes: ["BUS"] },
+    }));
+    stubServices({ other: () => stops });
+    const found = await timetables.buses.load(fetchContext());
+    expect(found.map((s) => s.name)).toEqual([
+      "TRES CRUCES",
+      "Nuevos Accesos y Carlos Ma. Ramirez",
+      "Gral. Flores y Garibaldi",
+      "8 de Octubre y Garibaldi",
+      "P.7 R.102",
     ]);
   });
 });

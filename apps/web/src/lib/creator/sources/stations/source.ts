@@ -4,7 +4,7 @@ import type { FetchContext } from "@/lib/creator/sources/types";
 
 /** A stop as one source has it. */
 export interface Stop extends LngLat {
-  /** Where it was found, such as "node/123". Edits survive a new download by it. */
+  /** Unique over all sources, such as "node/123". Edits survive a new download by it. */
   ref: string;
   name: string;
   nameEn?: string;
@@ -40,8 +40,18 @@ export interface StationData {
  * list it in `stations.ts`: stops of different sources are merged there.
  */
 export interface StationSource {
+  /** What to call it when it didn't load: "Timetables". */
+  name: string;
   /** Every stop but those of buses. */
-  load: (ctx: FetchContext) => Promise<StationData>;
-  /** Bus stops, asked for only when wanted, as there are so many. */
-  loadBuses?: (ctx: FetchContext) => Promise<Stop[]>;
+  load?: (ctx: FetchContext) => Promise<StationData>;
+  /** Asked for only when wanted, as there are so many. */
+  buses?: BusSource;
+}
+
+export interface BusSource {
+  /** 1 is asked first. The next one is only asked when it has none, or doesn't answer. */
+  priority: number;
+  load: (ctx: FetchContext) => Promise<Stop[]>;
+  /** Its bus stations, which are added to the stops of any other source. */
+  loadStations?: (ctx: FetchContext) => Promise<Stop[]>;
 }

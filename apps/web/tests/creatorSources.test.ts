@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { categoryOf } from "@/lib/creator/catalogue";
 import { landInBox } from "@/lib/creator/geometry/land";
 import { coreName } from "@/lib/creator/names";
+import { areaQuery } from "@/lib/creator/sources/areaShape";
 import { withoutSea } from "@/lib/creator/sources/coast";
+import { distinctNames } from "@/lib/creator/sources/distinctNames";
 import {
   type Fame,
   type FoundPlace,
@@ -14,6 +16,7 @@ import {
   suggestPlaces,
 } from "@/lib/creator/sources/geocode";
 import { assembleLines, loadLines } from "@/lib/creator/sources/lines";
+import { askRegions, TOWNS } from "@/lib/creator/sources/osmRegions";
 import { overpassFilters, sparqlFilters } from "@/lib/creator/sources/osmTags";
 import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { placeRule } from "@/lib/creator/sources/placeRule";
@@ -30,6 +33,7 @@ import { loadStations } from "@/lib/creator/sources/stations";
 import { namesOnMap, withoutPlatforms } from "@/lib/creator/sources/stations/names";
 import { lineNames } from "@/lib/creator/sources/stations/osm";
 import type { LineRule, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
+import { forgetWikipedias } from "@/lib/creator/sources/wikipedias";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
 import photonCities from "./fixtures/photon-cities.json";
@@ -47,7 +51,10 @@ import {
   zurich,
 } from "./helpers/creatorFixtures";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  forgetWikipedias();
+});
 
 const ringArea = (ring: number[][]) =>
   Math.abs(ring.slice(1).reduce((sum, [x, y], i) => sum + ring[i][0] * y - x * ring[i][1], 0)) / 2;
@@ -123,6 +130,70 @@ it("asks QLever when Overpass fails, and still works without knowing what is fam
   expect(calls.some((c) => c.url.includes("wikidata.org"))).toBe(true);
 });
 
+it("lists a town whose neighbour bends around it", async () => {
+  // The middle of the bent one is outside of it, so its nearest corner is on their border.
+  const bent = "8.5 47.36,8.54 47.36,8.54 47.4,8.53 47.4,8.53 47.37,8.5 47.37,8.5 47.36";
+  const inner = "8.5 47.37,8.53 47.37,8.53 47.4,8.5 47.4,8.5 47.37";
+  const town = (id: number, name: string, ring: string) => ({
+    ...{ s: `relation/${id}`, name, level: "7", wkt: `POLYGON((${ring}))` },
+  });
+  stubServices({ qlever: () => qlever(town(1, "Bent", bent), town(2, "Inner", inner)) });
+  const area = areaQuery(zurich(), 0);
+  const towns = await askRegions(`${TOWNS}7`, area, new AbortController().signal);
+  expect(towns.map((t) => t.name).sort()).toEqual(["Bent", "Inner"]);
+});
+
+it("never calls two places the same, whatever is near them", () => {
+  const at = (lng: number, lat: number, street?: string) => ({
+    ...{ name: "Livia", lng, lat },
+    tags: street ? { "addr:street": street } : ({} as Record<string, string>),
+  });
+  const stations = [
+    { name: "Clifton", lng: 8.54, lat: 47.38 },
+    { name: "Swinton", lng: 8.552, lat: 47.38 },
+  ];
+  expect(distinctNames([at(8.54, 47.379), at(8.5, 47.38, "High Street")], stations)).toEqual([
+    "Livia (Clifton)",
+    "Livia (High Street)",
+  ]);
+  // Both are nearest to Clifton: then the next station, the direction, and a number.
+  expect(distinctNames([at(8.535, 47.379), at(8.5, 47.38)], [stations[0]])).toEqual([
+    "Livia (Clifton, east)",
+    "Livia (Clifton, west)",
+  ]);
+  const three = [at(8.54, 47.37), at(8.54, 47.36), at(8.54, 47.355)];
+  expect(new Set(distinctNames(three, stations)).size).toBe(3);
+  expect(distinctNames([at(8.1, 47), at(8.1, 47.2)], stations)).toEqual([
+    "Livia (south)",
+    "Livia (north)",
+  ]);
+});
+
+it("asks for each Wikipedia count once, and doesn't take an unknown one for 0", async () => {
+  const gallery = (id: number, lng: number, name: string, wikidata: string) =>
+    osmNode(id, lng, 47.38, { tourism: "gallery", name, wikidata });
+  const load = async (galleries: unknown[], counts?: () => unknown) => {
+    const calls = stubServices({ overpass: () => ({ elements: galleries }), qlever: counts });
+    const found = await loadPlaces(categories("museum"), fetchContext());
+    return {
+      names: shown(found.get("museum")),
+      lacking: found.lacking.get("museum"),
+      asked: calls.filter((c) => /qlever|wikidata/.test(c.url)).length,
+    };
+  };
+  const count = (item: string, n: string) => () => qlever({ item, count: n });
+  const known = gallery(1, 8.52, "Whitworth", "Q1");
+  const added = gallery(2, 8.55, "Unheard of", "Q2");
+  expect((await load([known], count("Q1", "20"))).names).toEqual(["Whitworth"]);
+  expect(await load([known])).toEqual({ names: ["Whitworth"], asked: 0 });
+  // Unknown is doubtful, and said to be; known to be nothing is out.
+  expect(await load([known, added])).toMatchObject({
+    names: ["Whitworth", "(Unheard of)"],
+    lacking: ["Wikipedia"],
+  });
+  expect((await load([known, added], count("Q2", "0"))).names).toEqual(["Whitworth"]);
+});
+
 it("fails with the wait a service asked for when no source answers", async () => {
   stubServices({
     qlever: () => new Response("busy", { status: 429, headers: { "Retry-After": "18" } }),
@@ -134,16 +205,22 @@ it("fails with the wait a service asked for when no source answers", async () =>
 it("takes places from several sources, and does without one that fails", async () => {
   const at = { lng: 8.55, lat: 47.38, area: 0 };
   const register: PlaceSource = {
+    name: "Register",
     has: ({ id }) => id !== "castle",
     // Whatever another source calls a museum is one: it has no tags to judge by.
     find: async () => new Map([["museum", [{ ref: "city/1", name: "Old Mill", ...at }]]]),
   };
-  const broken: PlaceSource = { has: () => true, find: () => Promise.reject(new Error("down")) };
+  const broken: PlaceSource = {
+    name: "Broken",
+    has: () => true,
+    find: () => Promise.reject(new Error("down")),
+  };
   const wanted = categories("museum", "castle");
   const load = (...sources: PlaceSource[]) => loadPlaces(wanted, fetchContext(), { sources });
 
   const found = await load(register, broken);
   expect(shown(found.get("museum"))).toEqual(["Old Mill"]);
+  expect(found.lacking.get("museum")).toEqual(["Broken"]);
   expect(() => found.get("castle")).toThrow("down");
   // The first source is the one that counts.
   const other = await load(broken, register);
@@ -918,6 +995,7 @@ it("says when a place is clearly meant, and puts the best known of two cities fi
     extent: [20, 47.2, 20.2, 47] as [number, number, number, number],
   };
   const search = (answers: unknown, counts: Record<string, string> = {}) => {
+    forgetWikipedias();
     const calls = stubServices({
       other: () => answers,
       qlever: (query) =>

@@ -1,4 +1,4 @@
-import { validateGameDefinition } from "@searchlight/shared";
+import { type GameDefinition, validateGameDefinition } from "@searchlight/shared";
 import { expect, it } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
@@ -10,13 +10,14 @@ import {
 } from "@/lib/creator/assemble";
 import { sanitizeDefinitionForCreatorCopy } from "@/lib/creator/handoff";
 import { buildGameKml, hexToKmlColor } from "@/lib/creator/kml";
-import { leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kmlPlan";
+import { type KmlFolderPlan, leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kmlPlan";
 
 import {
   box,
   draft,
   expectText,
   layer,
+  many,
   poi,
   pts,
   station,
@@ -25,6 +26,9 @@ import {
 
 const strictIssues = async (def: Parameters<typeof checkGameQuality>[0]) =>
   (await checkGameQuality(def)).filter((i) => i.level === "error" || i.strict);
+/** The questions in each folder. */
+const contents = (folders: KmlFolderPlan[]) =>
+  Object.fromEntries(folders.map((f) => [f.name, f.parts.map((p) => p.layer?.name).join()]));
 const zurichPolygon = zurich().features[0].geometry;
 
 it("assembles a valid, compilable, check-game-clean GameDefinition", async () => {
@@ -182,7 +186,7 @@ it("the KML escapes XML, combines POIs for My Maps, emits zone circles and tells
   // Play Area + Stations + Circles = 3, plus 10 POI categories packed into 6 folders.
   const both = buildGameKml(def, { includeHidingZoneCircles: true });
   expect(both.folderCount).toBe(9);
-  expect(leftOutOfMyMaps(both.plan.folders)).toBeNull();
+  expect(leftOutOfMyMaps(both.plan)).toBeNull();
   expectText(both.kml, [
     "Zurich &amp; Friends",
     "Main &lt;HB&gt;",
@@ -191,7 +195,7 @@ it("the KML escapes XML, combines POIs for My Maps, emits zone circles and tells
   ]);
   // Each in a folder chosen by hand: Play Area + Stations + 10 layers.
   const own = def.features?.map((f) => ({ ...f, kmlFolder: f.name }));
-  const { folders } = planKmlFolders({ ...def, features: own });
+  const folders = planKmlFolders({ ...def, features: own });
   expect(folders).toHaveLength(12);
   expect(leftOutOfMyMaps(folders)).toContain("Category 9 and Category 10");
 });
@@ -227,9 +231,9 @@ it("planKmlFolders keeps polygon and line layers in their own folders and honour
     includePlayArea: false,
     includeHidingZoneCircles: true,
   });
-  expect(plan.folders).toHaveLength(9);
+  expect(plan).toHaveLength(9);
   for (const name of ["Province", "Municipality", "Coastline", "Train Line"])
-    expect(plan.layerAssignments[name]).toBe(name);
+    expect(contents(plan)[name]).toBe(name);
   const lines = "Lines & Transit";
   const together = ["Coastline", "Train Line", "Airport"];
   const overridden = planKmlFolders(
@@ -241,12 +245,28 @@ it("planKmlFolders keeps polygon and line layers in their own folders and honour
     },
     { maxLayers: 8, includePlayArea: false, includeHidingZoneCircles: true },
   );
-  expect(overridden.layerAssignments).toMatchObject({
-    Coastline: lines,
-    "Train Line": lines,
-    Airport: lines,
-  });
-  expect(overridden.folders.length).toBeLessThanOrEqual(8);
+  expect(contents(overridden)[lines]).toBe(together.join());
+  expect(overridden.length).toBeLessThanOrEqual(8);
+});
+
+it("no folder has more things than My Maps takes", () => {
+  const made = (...layers: CreatorGeometryLayer[]) => assembleGameDefinition(draft({ layers }));
+  const sizes = (def: GameDefinition, maxLayers: number) =>
+    planKmlFolders(def, { maxLayers }).map((f) => [f.name, f.featureCount]);
+  // As in Switzerland: by theme, stations and hospitals would be too many together.
+  const country = [many("Rail Station", 1736), many("Hospital", 476), many("Museum", 624)];
+  expect(sizes(made(...country), 4)).toEqual([
+    ["Play Area", 1],
+    ["Stations", 1],
+    ["Rail Station", 1736],
+    ["Places of Interest", 1100],
+  ]);
+  const def = made(many("Rail Station", 2100), many("Museum", 2));
+  expect(sizes(def, 9).slice(2)).toEqual([
+    ["Rail Station", 2000],
+    ["Rail Station 2", 100],
+    ["Museum", 2],
+  ]);
 });
 
 it("the KML handles a __proto__ layer, writes no HTML descriptions, and makes outer rings CCW", () => {

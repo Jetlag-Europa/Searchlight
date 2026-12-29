@@ -7,6 +7,7 @@ import { Section, Segments, SubPanel } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { setEnglishNames } from "@/lib/creator/build/build";
 import { usualForSize } from "@/lib/creator/gameSize";
+import { isInOtherScript } from "@/lib/creator/names";
 import type { GameScale } from "@/lib/creator/presets";
 import { SIZE_DEFAULTS } from "@/lib/creator/state/defaults";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
@@ -112,6 +113,26 @@ function EnglishNames() {
           />
         )}
       </SwitchRow>
+      {on && wanted === null && <WithoutEnglish />}
     </Section>
+  );
+}
+
+/** How many names stay as they are, where that can be seen: in another script. */
+function WithoutEnglish() {
+  const stations = useDoc((doc) => doc.stations);
+  const layers = useDoc((doc) => doc.layers);
+  const count = useMemo(
+    () =>
+      [...stations, ...layers.flatMap((l) => l.items)].filter(
+        (item) => item.enabled && isInOtherScript(item.name),
+      ).length,
+    [stations, layers],
+  );
+  if (count === 0) return null;
+  return (
+    <p className="pb-1.5 text-xs text-muted-foreground">
+      {count.toLocaleString("en")} {count === 1 ? "place has" : "places have"} no English name.
+    </p>
   );
 }

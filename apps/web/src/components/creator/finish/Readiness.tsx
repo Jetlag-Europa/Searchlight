@@ -1,12 +1,12 @@
 import { useStore } from "@nanostores/react";
 import { Check, LoaderCircle, X } from "lucide-react";
-import { useState } from "react";
 
 import { TipList } from "@/components/creator/finish/TipList";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { stopBuild } from "@/lib/creator/build/build";
 import { $jobs, $openJobs } from "@/lib/creator/jobs";
 import { $isBlocked, $isChecked, $tips } from "@/lib/creator/readiness";
+import { $ui } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
 const PILL =
@@ -58,9 +58,12 @@ const Checking = ({ compact }: { compact?: boolean }) => (
   </span>
 );
 
+/** Unless a tip opened another dialog. */
+const close = () => $ui.get().dialog === "tips" && $ui.setKey("dialog", null);
+
 function Tips({ compact }: { compact?: boolean }) {
   const tips = useStore($tips);
-  const [open, setOpen] = useState(false);
+  const isOpen = useStore($ui, { keys: ["dialog"] }).dialog === "tips";
   const isBlocked = useStore($isBlocked);
   const problems = tips.filter((t) => t.level === "problem").length;
 
@@ -96,7 +99,7 @@ function Tips({ compact }: { compact?: boolean }) {
     );
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={isOpen} onOpenChange={(open) => (open ? $ui.setKey("dialog", "tips") : close())}>
       <PopoverTrigger className={cn(PILL, "data-[state=open]:bg-accent")}>
         {state.mark}
         {state.text}
@@ -117,7 +120,7 @@ function Tips({ compact }: { compact?: boolean }) {
           tips={tips}
           most={6}
           // The offer to undo comes up where the tips are.
-          onDone={(how, tip) => (how === "shown" || tip.fix?.done) && setOpen(false)}
+          onDone={(how, tip) => (how === "shown" || tip.fix?.done) && close()}
           className="max-h-[60vh] overflow-y-auto"
           rowClassName="rounded-lg py-1.5 pl-2.5 pr-1 hover:bg-accent/50"
         />

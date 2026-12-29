@@ -25,9 +25,11 @@ import {
   isDrawing,
   type Level,
   type NewShape,
+  ONE,
   redoArea,
   startEditing,
   startShape,
+  takeResumed,
   undoArea,
 } from "@/components/creator/area/areaState";
 import { DrawBar } from "@/components/creator/area/DrawBar";
@@ -42,10 +44,10 @@ import { readShapes } from "@/components/creator/area/readShapes";
 import { ShapeControls } from "@/components/creator/area/ShapeControls";
 import { TownList } from "@/components/creator/area/TownList";
 import { useAreaKeys } from "@/components/creator/area/useAreaKeys";
-import { useTowns } from "@/components/creator/area/useTowns";
+import { type TownsState, useTowns } from "@/components/creator/area/useTowns";
 import { viewOf } from "@/components/creator/map/CanvasLayer";
 import { $map, freeCenter } from "@/components/creator/map/mapState";
-import { positionAt } from "@/components/creator/map/placing";
+import { positionAt, startAiming } from "@/components/creator/map/placing";
 import { Chip, IconButton, ScrollArea, Segments } from "@/components/creator/panel/parts";
 import { Sheet } from "@/components/creator/panel/Sheet";
 import { FLOATING } from "@/components/creator/ui";
@@ -117,7 +119,9 @@ function useStartEditing() {
   useEffect(() => {
     const { playArea } = $doc.get();
     const isDrawingFirst = $ui.get().tool.id === "draw-area" || !playArea;
-    startEditing(playArea && areaOf(playArea), isDrawingFirst ? EMPTY_SHAPE : null);
+    const resumed = takeResumed();
+    if (resumed) $editing.set(resumed);
+    else startEditing(playArea && areaOf(playArea), isDrawingFirst ? EMPTY_SHAPE : null);
     showWholeArea();
     return () => startEditing(null);
   }, []);
@@ -143,6 +147,7 @@ function useSheetSize(shape: NewShape | null) {
   useEffect(() => {
     $ui.setKey("tool", isDrawn ? { id: "draw-area", cut: false } : { id: "select" });
     $ui.setKey("sheet", hasSettings ? "half" : "peek");
+    if (isDrawn) startAiming("Drawing");
     return hasSettings ? onceSheetRests(showWholeArea) : undefined;
   }, [isDrawn, hasSettings]);
   useEffect(() => () => $ui.setKey("sheet", "half"), []);
@@ -152,7 +157,7 @@ function Header() {
   const { past, future } = useStore($editing);
   return (
     <header className="flex shrink-0 items-center gap-1 border-b px-2.5 py-2 max-md:px-3 max-md:pt-0">
-      <h2 className="flex-1 px-1.5 font-[Poppins] text-base font-semibold">Play area</h2>
+      <h2 className="flex-1 px-1.5 font-poppins text-base font-semibold">Play area</h2>
       <IconButton label="Undo" keys="Ctrl Z" disabled={!past.length} onClick={undoArea}>
         <Undo2 />
       </IconButton>
@@ -180,7 +185,7 @@ function PhoneHeader() {
         onClick={() => $ui.setKey("sheet", isOpen ? "peek" : "half")}
         className="min-h-11 min-w-0 flex-1 rounded-lg px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className="flex items-center gap-1 font-[Poppins] text-[15px] font-semibold leading-tight">
+        <span className="flex items-center gap-1 font-poppins text-[15px] font-semibold leading-tight">
           Play area
           <ChevronUp
             className={cn(
@@ -225,7 +230,7 @@ function FinishButtons() {
 function Contents() {
   const { shape, area } = useStore($editing);
   const level = useStore($level);
-  const townsState = useTowns();
+  const { state, retry } = useTowns();
   const hasTowns = useStore($towns)?.length !== 0 || area !== null;
   return (
     <ScrollArea>
@@ -242,9 +247,9 @@ function Contents() {
                 onChange={(next) => $level.set(next)}
               />
             )}
-            <Ways area={area} hasNeighbors={townsState !== "loading"} />
+            <Ways area={area} townsState={state} />
           </div>
-          {hasTowns && <TownList state={townsState} />}
+          {hasTowns && <TownList state={state} onRetry={retry} />}
         </>
       )}
     </ScrollArea>
@@ -293,9 +298,7 @@ function Numbers() {
     <dl className="flex shrink-0 gap-4 border-b px-3.5 py-3">
       <Number name={unit} value={size} />
       {stations && <Number name={stations === "1" ? "station" : "stations"} value={stations} />}
-      {stations && (
-        <Number name={count === 1 ? level.slice(0, -1) : level} value={String(count ?? "–")} />
-      )}
+      {stations && <Number name={count === 1 ? ONE[level] : level} value={String(count ?? "–")} />}
     </dl>
   );
 }
@@ -303,20 +306,14 @@ function Numbers() {
 const Number = ({ name, value }: { name: string; value: string }) => (
   <div className="flex flex-1 flex-col-reverse">
     <dt className="text-xs text-muted-foreground">{name}</dt>
-    <dd className="font-[Poppins] text-2xl font-semibold leading-tight tabular-nums">{value}</dd>
+    <dd className="font-poppins text-2xl font-semibold leading-tight tabular-nums">{value}</dd>
   </div>
 );
 
 /** The other ways to change the area. */
-function Ways({
-  area,
-  hasNeighbors,
-}: {
-  area: Area | null;
-  /** Whether the towns around it are known. */
-  hasNeighbors: boolean;
-}) {
+function Ways({ area, townsState }: { area: Area | null; townsState: TownsState }) {
   const towns = useStore($towns);
+  const level = useStore($level);
   const hasStations = useDoc((doc) => doc.stations.some((s) => s.enabled));
   const file = useRef<HTMLInputElement>(null);
   const corners = useMemo(() => draggableCorners(area), [area]);
@@ -341,9 +338,18 @@ function Ways({
         <Way
           icon={Plus}
           name="All neighbours"
-          disabled={!hasNeighbors}
+          disabled={townsState === "loading"}
           onClick={() => {
-            addTowns(neighborsOf(area, towns!));
+            const neighbors = neighborsOf(area, towns!);
+            if (!neighbors.length) {
+              const text =
+                townsState === "failed"
+                  ? `The ${level} around it didn't load.`
+                  : `There are no other ${level} next to it.`;
+              // Below Cancel and Done.
+              return void toast.info(text, { className: "md:mt-14" });
+            }
+            addTowns(neighbors);
             showWholeArea();
           }}
         />

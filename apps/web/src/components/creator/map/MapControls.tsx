@@ -60,10 +60,10 @@ export function MapControls() {
     <div
       className={cn(
         FLOATING,
-        "absolute right-3 z-[1000] flex flex-col items-center p-1 max-md:top-[calc(env(safe-area-inset-top)+68px)] max-md:p-0 md:bottom-7",
+        "absolute right-3 z-[1000] flex flex-col items-center p-1 max-md:top-[calc(env(safe-area-inset-top)+68px)] max-md:p-0 md:bottom-7 md:w-[54px]",
       )}
     >
-      {/* An open question shows its own places. */}
+      {/* An open question shows its own places. At the loose end, so that nothing else moves. */}
       {hasPlaces && panel.id !== "question" && panel.id !== "area" && (
         <button
           type="button"
@@ -74,7 +74,7 @@ export function MapControls() {
           }}
           className={cn(
             BUTTON,
-            "mb-1 h-12 w-11 gap-0.5 py-1.5 text-[10px] font-medium aria-pressed:bg-primary aria-pressed:text-primary-foreground",
+            "mb-1 h-12 w-11 max-md:order-last max-md:mb-0 gap-0.5 py-1.5 text-[10px] font-medium aria-pressed:bg-primary aria-pressed:text-primary-foreground",
           )}
         >
           <MapPin className="size-[18px]" aria-hidden />

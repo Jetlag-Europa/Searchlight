@@ -183,7 +183,12 @@ export function SubPanel({
         <IconButton label="Back" onClick={() => openPanel({ id: "home" })}>
           <ChevronLeft />
         </IconButton>
-        <div className="flex min-w-0 flex-1 items-center gap-2 font-[Poppins] text-base font-semibold">
+        {/* Not an h2, which may not hold the field that some titles are. */}
+        <div
+          role="heading"
+          aria-level={2}
+          className="flex min-w-0 flex-1 items-center gap-2 font-poppins text-base font-semibold"
+        >
           {title}
         </div>
         {actions}

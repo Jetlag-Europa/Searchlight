@@ -11,6 +11,18 @@ export function metersBetween(a: LngLat, b: LngLat): number {
   return Math.hypot((a.lng - b.lng) * perLng, (a.lat - b.lat) * METERS_PER_DEGREE);
 }
 
+/** Which way each lies from the middle of them: "north" and "south". */
+export function directionsOf(points: readonly LngLat[]): string[] {
+  const middle = (of: (p: LngLat) => number) =>
+    points.reduce((sum, p) => sum + of(p), 0) / points.length;
+  const [lng, lat] = [middle((p) => p.lng), middle((p) => p.lat)];
+  return points.map((p) => {
+    const [east, north] = [(p.lng - lng) * Math.cos((lat * Math.PI) / 180), p.lat - lat];
+    if (Math.abs(north) > Math.abs(east)) return north > 0 ? "north" : "south";
+    return east > 0 ? "east" : "west";
+  });
+}
+
 /** Finds what lies near a point without looking at everything. */
 export class Grid<T> {
   private readonly rows = new Map<number, Map<number, T[]>>();

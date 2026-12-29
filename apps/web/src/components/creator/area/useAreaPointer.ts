@@ -15,7 +15,14 @@ import {
 import { type Handle, handlesOf } from "@/components/creator/area/handles";
 import { viewOf } from "@/components/creator/map/CanvasLayer";
 import { $coveredBottom } from "@/components/creator/map/covered";
-import { $aim, freeCenter, isPhone } from "@/components/creator/map/mapState";
+import {
+  $aim,
+  $byKeyboard,
+  $map,
+  announce,
+  freeCenter,
+  isPhone,
+} from "@/components/creator/map/mapState";
 import { positionAt } from "@/components/creator/map/placing";
 import { screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
 import type { Area } from "@/lib/creator/areaOps";
@@ -27,15 +34,46 @@ type Point = [x: number, y: number];
 const MOUSE_REACH = 12;
 const FINGER_REACH = 24;
 
-export const closeCorners = (shape: NewShape & { id: "corners" }) =>
+export function closeCorners(shape: NewShape & { id: "corners" }): void {
   change({ shape: { ...shape, isClosed: true } });
+  announce("Shape closed");
+}
+
+const inCorners = (count: number) => `${count} ${count === 1 ? "corner" : "corners"}`;
 
 /** Adds a corner; the first one again closes the shape. */
 export function addCorner(at: Position, isFirst: boolean): void {
   const { shape } = $editing.get();
   if (shape?.id !== "corners") return;
-  if (isFirst && shape.corners.length >= 3) closeCorners(shape);
-  else change({ shape: { ...shape, corners: [...shape.corners, at] } });
+  if (isFirst && shape.corners.length >= 3) return closeCorners(shape);
+  change({ shape: { ...shape, corners: [...shape.corners, at] } });
+  const count = shape.corners.length + 1;
+  const canClose = count >= 3 && $byKeyboard.get();
+  announce(inCorners(count) + (canClose ? ". Enter again closes the shape." : ""));
+}
+
+export function dropLastCorner(shape: NewShape & { id: "corners" }): void {
+  if (!shape.corners.length) return;
+  change({ shape: { ...shape, corners: shape.corners.slice(0, -1) } });
+  announce(inCorners(shape.corners.length - 1));
+}
+
+/** Less than the pin moves with one key. */
+const SAME_SPOT = 8;
+
+/** Adds a corner where the pin is; false when it is still on the last one. */
+export function addCornerAtAim(): boolean {
+  const map = $map.get();
+  const aim = $aim.get();
+  const { shape } = $editing.get();
+  if (!map || !aim || shape?.id !== "corners") return false;
+  const view = viewOf(map);
+  const isAt = ([lng, lat]: Position) =>
+    Math.hypot(screenX(view, worldX(lng)) - aim.x, screenY(view, worldY(lat)) - aim.y) < SAME_SPOT;
+  const { corners } = shape;
+  if (corners.length && isAt(corners.at(-1)!)) return false;
+  addCorner(positionAt(view, aim.x, aim.y), corners.length > 0 && isAt(corners[0]));
+  return true;
 }
 
 const townAt = (at: Position): Town | undefined =>
@@ -83,6 +121,7 @@ export function useAreaPointer(map: L.Map): void {
       }
       if (e.pointerType !== "mouse" || !container.contains(e.target as Node)) return;
       const { shape } = $editing.get();
+      $byKeyboard.set(false);
       if (!isPhone()) $aim.set(isDrawing(shape) ? { x: at[0], y: at[1] } : null);
       if (shape) {
         container.style.cursor = isDrawing(shape) ? "crosshair" : handleAt(at) ? "move" : "";
@@ -130,13 +169,16 @@ export function useAreaPointer(map: L.Map): void {
     };
 
     // On phones the map moves under a corner in the middle.
-    const aimAtCenter = () => {
+    const prepare = () => {
       const { shape } = $editing.get();
       if (isPhone()) $aim.set(isDrawing(shape) ? freeCenter() : null);
       else if (!isDrawing(shape)) $aim.set(null);
+      // The arrow keys move the pin then, not the map.
+      if (isDrawing(shape)) map.keyboard.disable();
+      else map.keyboard.enable();
     };
-    const stopEditing = $editing.subscribe(aimAtCenter);
-    const stopCovered = $coveredBottom.listen(aimAtCenter);
+    const stopEditing = $editing.subscribe(prepare);
+    const stopCovered = $coveredBottom.listen(prepare);
 
     container.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove);
@@ -155,6 +197,7 @@ export function useAreaPointer(map: L.Map): void {
       stopCovered();
       $aim.set(null);
       $hoveredTown.set(null);
+      map.keyboard.enable();
       container.style.cursor = "";
     };
   }, [map]);

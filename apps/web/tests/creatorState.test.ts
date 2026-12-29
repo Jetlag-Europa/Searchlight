@@ -54,6 +54,27 @@ it("keeps a removed station out after its part of the play area was away for a w
   expect(offs(run(away, { type: "area", playArea: zurich() }))).toEqual(["user", "on", "on"]);
 });
 
+it("keeps places in the game when it can't be found out how well known they are", () => {
+  const place = (id: string, extra?: boolean) => ({
+    ...layer("Museum", [poi(id, 8.54, 47.37)]).items[0],
+    ...{ uid: id, ref: id, extra },
+  });
+  const museums = (...items: ReturnType<typeof place>[]) => ({
+    ...doc().layers[0],
+    limit: 2,
+    items,
+  });
+  const before = doc({ layers: [museums(place("Lowry"), place("Whitworth"))] });
+  const isUnrated = true;
+  const fetched = museums(
+    place("New"),
+    { ...place("Whitworth", true), isUnrated },
+    { ...place("Lowry", true), isUnrated },
+  );
+  const [{ items }] = run(before, { type: "layer/fetched", layer: fetched }).layers;
+  expect(items.flatMap((p) => (p.enabled ? [p.name] : []))).toEqual(["Whitworth", "Lowry"]);
+});
+
 it("doesn't swap other stations when one is added or removed by hand", () => {
   const spaced = run(doc(), { type: "stations/rules", patch: { spacing: 300 } });
   const mine = station("m", "Mine", 8.5501, 47.38, { custom: true });

@@ -11,10 +11,11 @@ const CLICKS_MS = 400;
 export type TownsState = "loading" | "all" | "failed";
 
 /** Loads what a click picks, for the area and what is around it. */
-export function useTowns(): TownsState {
+export function useTowns(): { state: TownsState; retry: () => void } {
   const level = useStore($level);
   const { area } = useStore($editing);
   const [state, setState] = useState<TownsState>("loading");
+  const [tries, setTries] = useState(0);
   // With the last town taken out, there are still those to pick another one from.
   const last = useRef<Area>(null);
 
@@ -49,6 +50,6 @@ export function useTowns(): TownsState {
       clearTimeout(timer);
       request.abort();
     };
-  }, [level, area]);
-  return state;
+  }, [level, area, tries]);
+  return { state, retry: () => setTries(tries + 1) };
 }

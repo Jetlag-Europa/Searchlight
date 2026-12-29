@@ -31,8 +31,17 @@ function useHoverHighlight(layerId: string) {
   };
 }
 
-/** One subject of questions: its places, the kinds asked, and how well it splits the zones. */
-export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }) {
+/**
+ * One subject of questions: its places, the kinds asked, and how well it splits the zones.
+ * `isOld`: its places couldn't be downloaded again after the play area changed.
+ */
+export const QuestionRow = memo(function QuestionRow({
+  layer,
+  isOld,
+}: {
+  layer: Layer;
+  isOld: boolean;
+}) {
   const count = layer.items.reduce((n, p) => n + Number(p.enabled), 0);
   const split = useSplit(layer);
   const loading = useStore($jobs)[layer.source?.key ?? ""]?.state === "loading";
@@ -68,6 +77,9 @@ export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }
           />
           <KindToggles layer={layer} count={count} />
         </div>
+        {isOld && (
+          <p className="pb-1 text-xs leading-none text-amber-400">Still for the area before</p>
+        )}
         {splitsZones(layer) && count > 1 && (
           <div className="mt-[3px] flex items-center gap-2">
             <SplitBar split={split} color={layer.color} className="flex-1" />

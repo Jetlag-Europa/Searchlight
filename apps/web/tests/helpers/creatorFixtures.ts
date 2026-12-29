@@ -105,6 +105,7 @@ export const fetchContext = (extra: Partial<FetchContext> = {}): FetchContext =>
   englishNames: false,
   signal: new AbortController().signal,
   stations: async () => [],
+  lacks: () => {},
   ...extra,
 });
 
@@ -149,6 +150,13 @@ export const poi = (name: string, lng: number, lat: number, enabled = true): Ite
   pointAt(lng, lat),
   enabled,
 ];
+
+/** A layer with so many points. */
+export const many = (name: string, count: number) =>
+  layer(
+    name,
+    Array.from({ length: count }, (_, i) => poi(`${name} ${i + 1}`, 8.51 + i * 1e-5, 47.38)),
+  );
 
 /** Asserts `text` contains every `present` string and none of `absent`. */
 export const expectText = (text: string, present: string[], absent: string[] = []) => {

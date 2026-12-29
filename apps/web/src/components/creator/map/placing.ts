@@ -160,12 +160,12 @@ export function startMoving(): void {
 }
 
 /** Shows the pin, to be moved with the mouse or the arrow keys. */
-function startAiming(what: string, { x, y } = freeCenter()) {
+export function startAiming(what: string, { x, y } = freeCenter()) {
   $aim.set({ x, y });
   if (isPhone()) centerAim();
-  // A button pressed with a key shows its focus, one that was clicked doesn't.
-  $byKeyboard.set(document.activeElement?.matches(":focus-visible") ?? false);
   focusMap();
+  // The browser shows the focus after a key was pressed, and doesn't after a click.
+  $byKeyboard.set(document.activeElement?.matches(":focus-visible") ?? false);
   announce(`${what}. Arrow keys move the pin, Enter places it.`);
 }
 
@@ -177,6 +177,13 @@ export function centerAim(): void {
   $map.get()?.panBy([from.x - to.x, from.y - to.y], { animate: false });
   $aim.set(to);
 }
+
+export const ARROWS: Record<string, [east: number, north: number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1],
+};
 
 /** Moves the pin, or the map under it where the free part of the map ends. */
 export function moveAim([east, north]: readonly [number, number], pixels: number): void {

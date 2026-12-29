@@ -9,12 +9,12 @@ import type { FetchContext } from "@/lib/creator/sources/types";
 import type { CreatorAction, Download, Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch } from "@/lib/creator/state/store";
 
-type Work = (signal: AbortSignal) => Promise<"done" | "none">;
+type Work = (ctx: FetchContext) => Promise<"done" | "none">;
 
 const RETRY_SECONDS = [4, 15];
 const LONGEST_WAIT_SECONDS = 60;
 /** Why something made from the stations failed; it is tried again when they arrive. */
-const NEEDS_STATIONS = "The stations didn't load";
+export const NEEDS_STATIONS = "The stations didn't load";
 
 /**
  * Everything downloaded for one play area. Its results only ever arrive in the
@@ -51,6 +51,7 @@ export class Downloads {
         if (this.jobs.stations?.state === "failed") throw new Error(NEEDS_STATIONS);
         return this.isCurrent ? $doc.get().stations : [];
       },
+      lacks: () => {},
       ...changes,
     };
   }
@@ -85,10 +86,11 @@ export class Downloads {
     const { signal } = this;
     for (let attempt = 0; ; attempt++) {
       this.update(key, { state: "loading" });
+      const lacking = new Set<string>();
       try {
-        const state = await work(signal);
+        const state = await work(this.context({ signal, lacks: (source) => lacking.add(source) }));
         this.deliver({ type: "downloads/end", key, none: state === "none" });
-        this.update(key, { state });
+        this.update(key, { state, ...(lacking.size > 0 && { lacking: [...lacking] }) });
         return;
       } catch (err) {
         if (signal.aborted) return;

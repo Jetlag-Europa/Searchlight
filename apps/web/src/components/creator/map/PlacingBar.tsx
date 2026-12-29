@@ -78,8 +78,8 @@ function QuestionChoice({ layerId, name }: { layerId: string | null; name?: stri
   return (
     <Popover open={isOpen} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="secondary" size="sm" className="gap-1.5 max-md:h-11">
-          {current?.name ?? name ?? NEW_QUESTION} <ChevronDown />
+        <Button variant="secondary" size="sm" className="gap-1.5 max-md:h-11 max-md:max-w-[45%]">
+          <span className="truncate">{current?.name ?? name ?? NEW_QUESTION}</span> <ChevronDown />
         </Button>
       </PopoverTrigger>
       <PopoverContent side="top" className="w-60 p-1">

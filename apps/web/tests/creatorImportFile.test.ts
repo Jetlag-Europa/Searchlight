@@ -25,7 +25,7 @@ import { stationsFrom } from "@/lib/creator/import/stations";
 import { decodeImportedText } from "@/lib/creator/import/text";
 import { buildGameKml } from "@/lib/creator/kml";
 
-import { areaOf, box, draft, layer, poi, pts, station } from "./helpers/creatorFixtures";
+import { areaOf, box, draft, layer, many, poi, pts, station } from "./helpers/creatorFixtures";
 
 /** The features of the file's first folder, failing the test if it didn't parse into folders. */
 const folder = (res: ParsedImportFile, i = 0) => {
@@ -418,6 +418,27 @@ it("brings a map back as it was from the file made for My Maps", () => {
   // The play area comes back as an outline, with the map's name.
   expect({ ...game.definition, map: def.map }).toEqual(def);
 });
+
+it.each([true, false])(
+  "a question in two folders comes back as one, and train stations aren't zones (settings: %s)",
+  (hasSettings) => {
+    const def = assembleGameDefinition(
+      draft({ layers: [many("Rail Station", 2100), many("Bakery", 2100)] }),
+    );
+    const res = readKml(buildGameKml(def).kml);
+    if (!res.ok || res.kind !== "folders") throw new Error("not read");
+    expect(res.folders.map((f) => f.name)).toContain("Rail Station 2");
+    // My Maps doesn't keep the settings.
+    const settings = hasSettings ? res.settings : undefined;
+    const rows = guessRows(res.folders, contextOf(res.folders, false, settings));
+    const doc = mapFromFile(readRows("Again", rows, settings))!;
+    expect(doc.stations).toHaveLength(1);
+    expect(doc.layers.map((l) => [l.name, l.items.length])).toEqual([
+      ["Rail Station", 2100],
+      ["Bakery", 2100],
+    ]);
+  },
+);
 
 it("splits folders by what their pins are: a type, OpenStreetMap tags or how they look", () => {
   const grouped = [

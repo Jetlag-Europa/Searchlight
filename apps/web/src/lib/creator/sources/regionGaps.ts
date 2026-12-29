@@ -1,6 +1,7 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { pointInside } from "@/lib/creator/areaOps";
 import { sideOf } from "@/lib/creator/sources/areaShape";
 import type { LngLat } from "@/lib/creator/sources/grid";
 import type { Shape } from "@/lib/creator/sources/osmRegions";
@@ -83,8 +84,8 @@ export async function withDistinctNames(regions: Place[], coarser: Loaders): Pro
     if (!named.some(isShared(named))) return named;
     const around = await load();
     const parentOf = (region: Place) => {
-      const [lng, lat] = turf.pointOnFeature(shapeOf(region)).geometry.coordinates;
-      return around.find((r) => pointInArea([lng, lat], shapeOf(r)))?.name;
+      const inside = pointInside(shapeOf(region));
+      return around.find((r) => pointInArea(inside, shapeOf(r)))?.name;
     };
     const needsMore = isShared(named);
     named = named.map((region) => {

@@ -66,7 +66,7 @@ export function MapName({ className }: { className?: string }) {
       onSave={(text) => dispatch({ type: "set", patch: { name: text } })}
       aria-label="Name of the map"
       placeholder="Name your map"
-      className={cn("truncate font-[Poppins] font-semibold", className)}
+      className={cn("truncate font-poppins font-semibold", className)}
     />
   );
 }
@@ -202,7 +202,4 @@ export function MapMenu() {
 }
 
 /** The current map stays in the list of recent ones, so there is nothing to confirm. */
-export function newMap() {
-  openDoc(emptyDoc());
-  window.history.replaceState(null, "", window.location.pathname);
-}
+export const newMap = () => openDoc(emptyDoc());

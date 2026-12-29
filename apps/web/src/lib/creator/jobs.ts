@@ -11,6 +11,8 @@ export interface Job {
   isLate?: boolean;
   /** When it tries again by itself. */
   retryAt?: number;
+  /** Done, but without these sources, as they didn't answer. */
+  lacking?: string[];
   /** For the details view: what went wrong. */
   error?: string;
 }

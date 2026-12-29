@@ -2,7 +2,13 @@ import type { GameDefinition } from "@searchlight/shared";
 import { atom, computed, onMount } from "nanostores";
 
 import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
-import { findRegionLevels, type RegionLevel, retryJob } from "@/lib/creator/build/build";
+import {
+  findRegionLevels,
+  type RegionLevel,
+  retryJob,
+  retryMissing,
+} from "@/lib/creator/build/build";
+import { missingQuestions } from "@/lib/creator/build/missing";
 import { islandsTip } from "@/lib/creator/checks/islands";
 import { issueTips } from "@/lib/creator/checks/issues";
 import { nowhereTip } from "@/lib/creator/checks/place";
@@ -32,21 +38,47 @@ const LAST = [
 ];
 const CHECK_DELAY_MS = 400;
 
-const failedTips = (jobs: Record<string, Job>): Tip[] => {
-  const failed = Object.entries(jobs).filter(([, job]) => job.state === "failed");
-  if (!failed.length) return [];
-  return [
-    {
-      id: "failed",
-      level: "problem",
-      text:
-        failed.length === 1
-          ? `${failed[0][1].name} didn't load`
-          : `${failed.length} things didn't load`,
-      fix: { label: "Try again", action: () => failed.forEach(([key]) => retryJob(key)) },
+/** Sources that didn't answer while others did, so that something may be wrong or missing. */
+function lackingTips(jobs: Record<string, Job>): Tip[] {
+  const done = Object.entries(jobs).filter(([, { state }]) => state === "done");
+  const names = new Set(done.flatMap(([, { lacking = [] }]) => lacking));
+  return [...names].map((name) => ({
+    id: `lacking:${name}`,
+    level: "tip",
+    text: `${name} didn't load`,
+    note: "Something may be missing or out of date",
+    fix: {
+      label: "Try again",
+      action: () => {
+        for (const [key, { lacking }] of done) if (lacking?.includes(name)) retryJob(key);
+      },
     },
+  }));
+}
+
+/** What the map lacks because a service didn't answer: zones, and questions. */
+function failedTips(doc: CreatorDoc, jobs: Record<string, Job>): Tip[] {
+  const missing = missingQuestions(doc, jobs);
+  const old = missing.filter((m) => m.layerId).length;
+  const tip = (id: string, what: string, note: string | false): Tip => ({
+    id,
+    level: "problem",
+    text: `${what} didn't load`,
+    ...(note && { note }),
+    fix: { label: "Try again", action: retryMissing },
+  });
+  const isOld = "What is on the map is still for the area before";
+  const areOld = `${old} of them ${old === 1 ? "is" : "are"} still for the area before`;
+  const questions = missing.length === 1 ? missing[0].name : `${missing.length} questions`;
+  return [
+    ...(jobs.stations?.state === "failed"
+      ? [tip("failed:stations", "The stations", doc.stations.length > 0 && isOld)]
+      : []),
+    ...(missing.length > 0
+      ? [tip("failed:questions", questions, old > 0 && (old < missing.length ? areOld : isOld))]
+      : []),
   ];
-};
+}
 
 interface Findings {
   game: AssembledGame;
@@ -80,7 +112,8 @@ export function findTips(
     ...(islands ? [islands] : []),
     ...zoneTips(doc),
     ...namingTips(doc),
-    ...failedTips(jobs),
+    ...failedTips(doc, jobs),
+    ...lackingTips(jobs),
     ...questionTips(doc, levels),
   ];
   if (game.ok) tips.push(...issueTips(doc, game.definition, issues));

@@ -11,16 +11,23 @@ function listStops(kinds: readonly ModeGroup[]): string {
   return `${names} ${kinds.some((g) => RAIL.includes(g.name)) ? "stations" : "stops"}`;
 }
 
+/** Whether rules chose the stations, rather than whoever made the game or file they are from. */
+export const isRuled = ({ stations }: Pick<CreatorDoc, "stations">): boolean =>
+  stations.some((s) => !s.custom);
+
 /** How the stations were chosen, and how many of those there are. */
 export function stationChoice(doc: Pick<CreatorDoc, "stations" | "stationRules" | "unit">): {
   how: string;
+  /** Whether the spacing can leave any out. */
+  hasSpacing: boolean;
   used: number;
   found: number;
 } {
   const { spacing, keepRail } = doc.stationRules;
   const kinds = [...stationsByGroup(doc).keys()];
   const isRail = (g: ModeGroup) => RAIL.includes(g.name);
-  const isKept = (g: ModeGroup) => spacing === 0 || (keepRail && isRail(g));
+  const isAlwaysKept = (g: ModeGroup) => keepRail && isRail(g);
+  const isKept = (g: ModeGroup) => spacing === 0 || isAlwaysKept(g);
   const kept = kinds.filter(isKept);
   const spaced = kinds.filter((g) => !isKept(g));
   const apart = showDistance(convertDistanceUnit(spacing, "meters", doc.unit), doc.unit);
@@ -32,5 +39,6 @@ export function stationChoice(doc: Pick<CreatorDoc, "stations" | "stationRules" 
     .filter(Boolean)
     .join(", ");
   const near = doc.stations.filter((s) => s.off !== "area" && s.off !== "mode");
-  return { how, used: near.filter((s) => s.enabled).length, found: near.length };
+  const hasSpacing = !kinds.every(isAlwaysKept);
+  return { how, hasSpacing, used: near.filter((s) => s.enabled).length, found: near.length };
 }

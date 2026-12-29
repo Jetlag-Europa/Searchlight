@@ -121,6 +121,7 @@ const belongs = (place: TaggedPlace, { tags, filter }: PlaceRule) =>
   Object.entries(tags).some(([key, values]) => values.includes(place.tags[key]));
 
 export const openStreetMap: PlaceSource = {
+  name: "Mapped places",
   has: ({ source: { tags, filter } }) => filter !== undefined || Object.keys(tags).length > 0,
   find: async (categories, area, signal) => {
     const rules = categories.map((c) => c.source);

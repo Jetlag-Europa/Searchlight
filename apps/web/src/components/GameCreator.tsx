@@ -16,11 +16,12 @@ import { ToolBar } from "@/components/creator/map/ToolBar";
 import { tellReplacedRegions } from "@/components/creator/notify";
 import { Panel } from "@/components/creator/panel/Panel";
 import { StartCard } from "@/components/creator/panel/StartCard";
+import { stepBackThroughOpen } from "@/components/creator/stepBack";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { keepDownloading } from "@/lib/creator/build/build";
 import { openFromAddress } from "@/lib/creator/state/openFromAddress";
 import { startSaving } from "@/lib/creator/state/saving";
-import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
+import { $ui, useDoc } from "@/lib/creator/state/store";
 
 /** The Map Creator: the map fills the window, everything else floats on it. */
 export function GameCreator() {
@@ -35,20 +36,14 @@ export function GameCreator() {
     const stopDownloading = keepDownloading();
     const stopTelling = tellReplacedRegions();
     void openFromAddress().finally(() => setReady(true));
-    // The address names the open map, so a reload brings it back.
-    const stopAddress = $doc.subscribe((doc) => {
-      const url = new URL(window.location.href);
-      if (!doc.playArea || url.searchParams.get("map") === doc.mapId) return;
-      url.searchParams.set("map", doc.mapId);
-      window.history.replaceState(null, "", url);
-    });
     return () => {
       stopSaving();
       stopDownloading();
       stopTelling();
-      stopAddress();
     };
   }, []);
+  // The address says which map to open; from then on it follows the map.
+  useEffect(() => (ready ? stepBackThroughOpen() : undefined), [ready]);
 
   return (
     <TooltipProvider delayDuration={400}>

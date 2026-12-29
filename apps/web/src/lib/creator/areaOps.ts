@@ -137,6 +137,12 @@ function samplesIn(town: Area): Position[] {
   return points;
 }
 
+/** A point well inside a town, not on its border, where its neighbours are, too. */
+export function pointInside(town: Area): Position {
+  const points = samplesIn(town);
+  return points[Math.floor(points.length / 2)];
+}
+
 /** Whether most of the town is in the area. */
 export function isTownIn(area: Area | null, town: Area): boolean {
   if (!area) return false;

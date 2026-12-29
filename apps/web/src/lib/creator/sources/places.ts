@@ -3,6 +3,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { round6 } from "@/lib/creator/geometry/positions";
 import { normalizeMatchName } from "@/lib/creator/names";
+import { distinctNames } from "@/lib/creator/sources/distinctNames";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { openStreetMap } from "@/lib/creator/sources/osmPlaces";
 import { fromParts } from "@/lib/creator/sources/parts";
@@ -17,14 +18,14 @@ import type {
   PlaceSource,
 } from "@/lib/creator/sources/types";
 import { askWikipedias } from "@/lib/creator/sources/wikipedias";
-import type { Place, Station } from "@/lib/creator/state/doc";
+import type { Place } from "@/lib/creator/state/doc";
 
 export const isPlaceCategory = (category: Category): category is PlaceCategory =>
   "tags" in category.source;
 
 /**
  * Where places come from. Places that several have are joined. A kind can't be had when the
- * first source that has it fails; it is done without the others.
+ * first source that has it fails; it is done without the others, which is told to the user.
  */
 const SOURCES: readonly PlaceSource[] = [openStreetMap];
 
@@ -33,14 +34,26 @@ const SOURCES: readonly PlaceSource[] = [openStreetMap];
 const GONE =
   /\((historical|closed|demolished|defunct|former)[^)]*\)|^(ehemalige[rs]?|former|voormalige?|ancien(ne)?) /i;
 
-/** As the rules want it: `tags` is empty when the source has none. */
-interface Rated extends OsmPlace {
+/** Nearly as the rules want it: `tags` is empty when the source has none. */
+interface Rated extends Omit<OsmPlace, "wikipedias"> {
   isTagged: boolean;
+  /** Undefined when it couldn't be found out, which isn't the same as 0. */
+  wikipedias: number | undefined;
 }
 
 /** What to judge a place by: a source without tags vouches for what it sends. */
 const rulesFor = (place: Rated, { judge, bonus, twinOf }: PlaceRule) =>
   place.isTagged ? { judge, bonus, twinOf } : {};
+
+const asKnownIn = (wikipedias: number, place: Rated): OsmPlace => ({ ...place, wikipedias });
+
+/** "unsure" when it depends on how well known the place is, and that is unknown. */
+function verdictOn(place: Rated, { judge }: Pick<PlaceRule, "judge">) {
+  if (!judge) return "yes";
+  if (place.wikipedias !== undefined) return judge(asKnownIn(place.wikipedias, place));
+  const verdict = judge(asKnownIn(0, place));
+  return judge(asKnownIn(Infinity, place)) === verdict ? verdict : "unsure";
+}
 
 const isOpen = ({ name, tags, wikidata }: Rated) =>
   !/^(private|no)$/.test(tags.access ?? "") &&
@@ -62,7 +75,7 @@ const isNameless = ({ name, wikidata }: Rated) =>
   !wikidata && NAMELESS.has(normalizeMatchName(name).replace(/^the /, ""));
 
 /** How well known a place is, then how large, then signs that it can be visited. */
-const scoreOf = ({ wikipedias, wikidata, tags, area }: Rated): number =>
+const scoreOf = ({ wikipedias = 0, wikidata, tags, area }: Rated): number =>
   10 * Math.log2(1 + wikipedias) +
   (wikidata ? 4 : 0) +
   (tags.wikipedia ? 4 : 0) +
@@ -90,14 +103,14 @@ function withoutTwins(places: Ranked[], rule: PlaceRule): Ranked[] {
       meters <= 15 ||
       // The museums in one building are one, whichever is known best.
       (part.area === 0 && whole.area > 0 && whole.area < 10_000 && meters <= reach) ||
-      (!part.wikipedias && reach > 40 && meters <= 1.2 * reach && part.area < whole.area / 4)
+      (part.wikipedias === 0 && reach > 40 && meters <= 1.2 * reach && part.area < whole.area / 4)
     );
   };
   for (const p of places.toSorted((a, b) => b.score - a.score || b.area - a.area)) {
     const name = `name ${normalizeMatchName(p.name)}`;
     const item = p.wikidata;
     const sameName = known.get(name) ?? [];
-    const twin = rulesFor(p, rule).twinOf?.(p);
+    const twin = rulesFor(p, rule).twinOf?.(asKnownIn(p.wikipedias ?? 0, p));
     const sameTwin = (twin && known.get(twin)) || [];
     const sameItem = (item && known.get(item)) || [];
     const isTwin =
@@ -124,15 +137,21 @@ async function placesOf(
 ): Promise<Place[]> {
   const ranked = await mapInSlices(found, ctx.signal, (place): Ranked[] => {
     if (!isOpen(place)) return [];
-    const { judge, bonus } = rulesFor(place, rule);
-    const verdict = judge?.(place) ?? "yes";
+    const own = rulesFor(place, rule);
+    const verdict = verdictOn(place, own);
     if (verdict === "no") return [];
-    const extra = verdict === "extra" || isNameless(place);
-    const score = scoreOf(place) + (bonus?.(place) ?? 0) - (extra ? 1000 : 0);
+    const extra = verdict !== "yes" || isNameless(place);
+    const bonus = own.bonus?.(asKnownIn(place.wikipedias ?? 0, place)) ?? 0;
+    const score = scoreOf(place) + bonus - (extra ? 1000 : 0);
     return [{ ...place, score, extra }];
   });
   const places = withoutTwins(ranked.flat(), rule);
-  const names = await distinctNames(places, ctx);
+  const isShared = new Set(places.map((p) => normalizeMatchName(p.name))).size < places.length;
+  const stations = isShared ? await ctx.stations() : [];
+  const names = distinctNames(
+    places,
+    stations.filter((s) => !s.unserved),
+  );
   return places.map((p, i) => ({
     uid: `${id}-${p.ref}`,
     ref: p.ref,
@@ -140,26 +159,8 @@ async function placesOf(
     geometry: { type: "Point", coordinates: [p.lng, p.lat] },
     enabled: true,
     ...(p.extra && { extra: true }),
+    ...(p.wikipedias === undefined && { isUnrated: true }),
   }));
-}
-
-/** The names, with where it is behind those that several have: "Cineworld (Leicester Square)". */
-async function distinctNames(places: readonly Ranked[], ctx: FetchContext): Promise<string[]> {
-  const uses = Map.groupBy(places, (p) => normalizeMatchName(p.name));
-  if (uses.size === places.length) return places.map((p) => p.name);
-  const nearby = new Grid<Station>(5000);
-  for (const s of await ctx.stations()) nearby.add(s, s);
-  const whereIs = (p: Ranked): string | undefined => {
-    const stations = nearby.near(p).filter((s) => !s.unserved);
-    const nearest =
-      stations.length > 0 &&
-      stations.reduce((a, b) => (metersBetween(p, b) < metersBetween(p, a) ? b : a));
-    return p.tags.branch ?? p.tags["addr:street"] ?? (nearest ? nearest.name : undefined);
-  };
-  return places.map((p) => {
-    const where = uses.get(normalizeMatchName(p.name))!.length > 1 && whereIs(p);
-    return where ? `${p.name} (${where})` : p.name;
-  });
 }
 
 // ── Together ───────────────────────────────────────────────────────────────
@@ -168,6 +169,8 @@ interface Answers {
   found: Map<string, FoundPlace[]>;
   /** Why a kind can't be had, by category id. */
   failed: Map<string, unknown>;
+  /** The names of other sources that didn't answer, by category id. */
+  lacking: Map<string, string[]>;
 }
 
 /** What the sources have of each category, each source on its own. */
@@ -197,17 +200,21 @@ async function askSources(
   signal.throwIfAborted();
   const found = new Map<string, FoundPlace[]>();
   const failed = new Map<string, unknown>();
+  const lacking = new Map<string, string[]>();
   for (const category of categories) {
-    const own = answers.filter((_, i) => sources[i].has(category));
-    if (own[0]?.status === "rejected") failed.set(category.id, own[0].reason);
-    else {
-      const places = own.flatMap((a) =>
-        a.status === "fulfilled" ? a.value.get(category.id)! : [],
-      );
-      found.set(category.id, places);
+    const own = answers.flatMap((answer, i) =>
+      sources[i].has(category) ? [{ ...answer, name: sources[i].name }] : [],
+    );
+    if (own[0]?.status === "rejected") {
+      failed.set(category.id, own[0].reason);
+      continue;
     }
+    const places = own.flatMap((a) => (a.status === "fulfilled" ? a.value.get(category.id)! : []));
+    found.set(category.id, places);
+    const names = own.flatMap((a) => (a.status === "rejected" ? a.name : []));
+    if (names.length > 0) lacking.set(category.id, names);
   }
-  return { found, failed };
+  return { found, failed, lacking };
 }
 
 /** Places by category; asking for a kind that couldn't be had throws why. */
@@ -217,6 +224,8 @@ export class LoadedPlaces {
     readonly failed: ReadonlyMap<string, unknown>,
     /** Kinds that aren't worth a question in a first draft, by category id. */
     readonly unsuited: ReadonlySet<string>,
+    /** The names of sources that didn't answer, though another one has the kind, too. */
+    readonly lacking: ReadonlyMap<string, string[]>,
   ) {}
 
   get(categoryId: string): Place[] {
@@ -233,7 +242,7 @@ export async function loadPlaces(
 ): Promise<LoadedPlaces> {
   const mask = buildPlayAreaMask(ctx.playArea, marginKm);
   const area = marginKm ? mask : ctx.playArea;
-  const { found, failed } = await askSources(categories, area, ctx.signal, sources);
+  const { found, failed, lacking } = await askSources(categories, area, ctx.signal, sources);
   const inside = new Map(
     [...found].map(([id, places]) => [
       id,
@@ -264,11 +273,15 @@ export async function loadPlaces(
       name: ((ctx.englishNames && p.nameEn) || p.name).split(";")[0].trim(),
       lng: round6(p.lng),
       lat: round6(p.lat),
-      wikipedias: wikipedias.get(p.wikidata ?? "") ?? 0,
+      wikipedias: p.wikidata ? wikipedias.get(p.wikidata) : 0,
     }));
     if (!places) continue;
     byCategory.set(category.id, await placesOf(category, places, ctx));
-    if (category.source.draftWhen?.(places) === false) unsuited.add(category.id);
+    if (places.some((p) => verdictOn(p, rulesFor(p, category.source)) === "unsure")) {
+      lacking.set(category.id, [...(lacking.get(category.id) ?? []), "Wikipedia"]);
+    }
+    if (category.source.draftWhen?.(places.map((p) => asKnownIn(p.wikipedias ?? 0, p))) === false)
+      unsuited.add(category.id);
   }
-  return new LoadedPlaces(byCategory, failed, unsuited);
+  return new LoadedPlaces(byCategory, failed, unsuited, lacking);
 }

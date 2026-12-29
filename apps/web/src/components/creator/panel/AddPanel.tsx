@@ -112,9 +112,9 @@ function Group({ name, children }: { name?: string; children: ReactNode }) {
   return (
     <section className="pb-2">
       {name && (
-        <h2 className="px-3.5 pb-1 pt-2 text-xs font-medium text-muted-foreground max-md:px-4">
+        <h3 className="px-3.5 pb-1 pt-2 text-xs font-medium text-muted-foreground max-md:px-4">
           {name}
-        </h2>
+        </h3>
       )}
       <ul>{children}</ul>
     </section>

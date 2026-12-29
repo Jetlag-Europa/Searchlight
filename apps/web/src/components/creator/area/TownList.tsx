@@ -7,11 +7,11 @@ import {
   $hoveredTown,
   $level,
   $towns,
-  type Level,
+  ONE,
   toggleTown,
 } from "@/components/creator/area/areaState";
 import type { TownsState } from "@/components/creator/area/useTowns";
-import { Count } from "@/components/creator/panel/parts";
+import { Chip, Count } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { useGradually } from "@/hooks/useGradually";
 import { type Area, isTownIn } from "@/lib/creator/areaOps";
@@ -22,11 +22,10 @@ import { outlinePath } from "@/lib/creator/outlinePath";
 import { useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
-const NAMES: Record<Level, string> = { towns: "town", districts: "district", regions: "region" };
 const SEARCH_FROM = 8;
 
 /** Every town to pick from, for the keyboard and for those hard to hit on the map. */
-export function TownList({ state }: { state: TownsState }) {
+export function TownList({ state, onRetry }: { state: TownsState; onRetry: () => void }) {
   const towns = useStore($towns);
   const level = useStore($level);
   const { area } = useStore($editing);
@@ -42,14 +41,11 @@ export function TownList({ state }: { state: TownsState }) {
   }, [towns, wanted, area]);
 
   if (!towns) return <Loading />;
+  if (!towns.length && state === "failed") {
+    return <Failed text={`Couldn't load the ${level}. Drawing still works.`} onRetry={onRetry} />;
+  }
   if (!towns.length) {
-    return (
-      <p className="px-3.5 py-4 text-muted-foreground max-md:px-4">
-        {state === "failed"
-          ? `Couldn't load the ${level}. Drawing still works.`
-          : `No ${level} here.`}
-      </p>
-    );
+    return <p className="px-3.5 py-4 text-muted-foreground max-md:px-4">No {level} here.</p>;
   }
   return (
     <div className="pb-2">
@@ -64,8 +60,11 @@ export function TownList({ state }: { state: TownsState }) {
       <TownGroup title="Included" towns={included} isIn />
       <TownGroup title="Around" towns={around} />
       {state === "loading" && !around.length && <Loading />}
+      {state === "failed" && (
+        <Failed text={`Couldn't load the ${level} around it.`} onRetry={onRetry} />
+      )}
       {state !== "loading" && !included.length && !around.length && (
-        <p className="px-3.5 py-2 text-muted-foreground max-md:px-4">No such {NAMES[level]}.</p>
+        <p className="px-3.5 py-2 text-muted-foreground max-md:px-4">No such {ONE[level]}.</p>
       )}
     </div>
   );
@@ -115,6 +114,13 @@ function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?
     </section>
   );
 }
+
+const Failed = ({ text, onRetry }: { text: string; onRetry: () => void }) => (
+  <div role="status" className="flex items-center gap-3 px-3.5 py-3 max-md:px-4">
+    <p className="flex-1 text-muted-foreground">{text}</p>
+    <Chip onClick={onRetry}>Try again</Chip>
+  </div>
+);
 
 const THUMBNAIL = 28;
 

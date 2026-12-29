@@ -13,7 +13,7 @@ import {
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
 import { overpassFilters, sparqlFilters, type TagValues } from "@/lib/creator/sources/osmTags";
-import type { Line, StationData, Stop } from "@/lib/creator/sources/stations/source";
+import type { Line, StationData, StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
 
 /** Everything read from OpenStreetMap is listed here, as QLever only sends what it is asked for. */
@@ -261,15 +261,19 @@ ${patterns} }`,
 }
 
 /** Everything mapped in OpenStreetMap, with the lines that stop there. */
-export const openStreetMap = {
-  load: (ctx: FetchContext) =>
+export const openStreetMap: StationSource = {
+  name: "Mapped stations",
+  load: (ctx) =>
     firstAnswer(
       async (signal) => readAll(await askOverpass(stationsQuery(areaBox(ctx.playArea)), signal)),
       (signal) => fromQlever(ctx, signal),
       ctx.signal,
     ),
-  loadBuses: (ctx: FetchContext) => askBuses(ctx, BUS_STOPS),
-  loadBusStations: (ctx: FetchContext) => askBuses(ctx, BUS_STATIONS),
+  buses: {
+    priority: 2,
+    load: (ctx) => askBuses(ctx, BUS_STOPS),
+    loadStations: (ctx) => askBuses(ctx, BUS_STATIONS),
+  },
 };
 
 const askBuses = (ctx: FetchContext, tags: TagValues): Promise<Stop[]> =>

@@ -57,7 +57,10 @@ export function SpotFinder({
     <Command
       shouldFilter={false}
       label={label}
-      className={cn("relative max-md:w-full", isInline ? "flex w-full flex-col-reverse" : "w-56")}
+      className={cn(
+        "relative max-md:w-full max-md:min-w-0",
+        isInline ? "flex w-full flex-col-reverse" : "w-56",
+      )}
       onKeyDown={(e) => {
         if (e.key === "Enter" && canLookFurther) setEntered(settled);
         if (e.key !== "Escape") return;

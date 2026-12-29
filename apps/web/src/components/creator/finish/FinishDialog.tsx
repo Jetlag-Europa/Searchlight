@@ -1,10 +1,10 @@
 import { useStore } from "@nanostores/react";
 import { formatGameDefinitionJson } from "@searchlight/shared";
 import {
-  ChevronRight,
   ClipboardList,
   Copy,
   Download,
+  ExternalLink,
   FileJson,
   LoaderCircle,
   Play,
@@ -167,10 +167,10 @@ function TryRow() {
       <Row
         icon={<Play />}
         title="Try it on this device"
-        detail="Ask test questions first"
+        detail="Opens a test game in a new tab"
         className="flex-1"
       >
-        <ChevronRight className="size-4 text-muted-foreground" />
+        <ExternalLink className="size-4 text-muted-foreground" aria-hidden />
       </Row>
     </button>
   );
@@ -189,7 +189,7 @@ function GameFileRow({ game }: { game: ReadyGame }) {
       title="Game file"
       detail={
         editing ? (
-          <GameId placeholder={game.definition.id ?? ""} />
+          <GameId placeholder={game.definition.id ?? ""} autoFocus />
         ) : (
           <p className="flex gap-1">
             <span className="truncate">{gameFileName(game)}</span>
@@ -218,14 +218,14 @@ function GameFileRow({ game }: { game: ReadyGame }) {
 }
 
 /** The game's permanent ID, also its file's name. */
-function GameId({ placeholder }: { placeholder: string }) {
+function GameId(props: { placeholder: string; autoFocus?: boolean }) {
   const customId = useDoc((d) => d.customId);
   return (
     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
       ID
       <TextField
         value={customId}
-        placeholder={placeholder}
+        {...props}
         onSave={(id) => dispatch({ type: "set", patch: { customId: id } })}
         className="h-8 flex-1 border-input px-2 text-foreground"
       />

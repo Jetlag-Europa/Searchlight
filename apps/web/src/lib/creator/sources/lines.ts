@@ -32,6 +32,7 @@ import {
   FOR_PLACES,
   sideOf,
 } from "@/lib/creator/sources/areaShape";
+import { distinctNames } from "@/lib/creator/sources/distinctNames";
 import { firstAnswer } from "@/lib/creator/sources/net";
 import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
@@ -230,16 +231,20 @@ export async function loadLines(
 }
 
 /** The train stations among the map's stations, also those that aren't hiding zones. */
-export async function loadRailStations({ stations }: FetchContext): Promise<Place[]> {
-  return (await stations())
-    .filter((s) => !s.unserved && s.off !== "area" && !s.removed && s.modes?.some(isTrain))
-    .map((s) => ({
-      uid: `rail_station-${s.uid}`,
-      ref: s.osmId,
-      name: s.name,
-      geometry: { type: "Point", coordinates: [s.lng, s.lat] },
-      enabled: true,
-    }));
+export async function loadRailStations(ctx: FetchContext): Promise<Place[]> {
+  const stations = (await ctx.stations()).filter((s) => !s.unserved && s.off !== "area");
+  const trains = stations.filter((s) => !s.removed && s.modes?.some(isTrain));
+  const names = distinctNames(
+    trains.map((s) => ({ ...s, tags: {} })),
+    stations,
+  );
+  return trains.map((s, i) => ({
+    uid: `rail_station-${s.uid}`,
+    ref: s.osmId,
+    name: names[i],
+    geometry: { type: "Point", coordinates: [s.lng, s.lat] },
+    enabled: true,
+  }));
 }
 
 const isTrain = (mode: string) => mode === "rail" || mode === "suburban";

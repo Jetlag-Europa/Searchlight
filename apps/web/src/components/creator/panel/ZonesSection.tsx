@@ -2,12 +2,11 @@ import { useStore } from "@nanostores/react";
 import { ChevronRight } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 
-import { SizeField, StepSlider } from "@/components/creator/panel/fields";
+import { SizeField, SliderRow, StepSlider } from "@/components/creator/panel/fields";
 import { FailedJob } from "@/components/creator/panel/JobRow";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
 import { Count, Section } from "@/components/creator/panel/parts";
-import { StationChoiceLine } from "@/components/creator/panel/StationChoice";
-import { Tooltip } from "@/components/ui/tooltip";
+import { Spacing, StationChoiceLine } from "@/components/creator/panel/StationChoice";
 import { zoneCoverage } from "@/lib/creator/coverage";
 import { zoneCount } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
@@ -35,6 +34,7 @@ export function ZonesSection() {
       </div>
       {job?.state === "failed" ? <FailedJob jobKey="stations" job={job} /> : <ModeChips />}
       <StationChoiceLine />
+      <Spacing />
       <ZoneSize />
     </Section>
   );
@@ -68,10 +68,7 @@ function ZoneSize() {
   const save = (value: number, group?: string) =>
     dispatch({ type: "set", patch: { radius: value } }, { group });
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-3 text-[13px]">
-      <Tooltip label="From the station to the edge">
-        <span className="shrink-0 text-muted-foreground">Zone size</span>
-      </Tooltip>
+    <SliderRow name="Zone size" explanation="From the station to the edge">
       <StepSlider
         aria-label="Zone size"
         aria-valuetext={showDistance(radius, unit)}
@@ -86,6 +83,6 @@ function ZoneSize() {
         onSave={save}
         className="shrink-0"
       />
-    </div>
+    </SliderRow>
   );
 }

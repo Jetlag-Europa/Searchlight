@@ -31,7 +31,14 @@ type Results =
   | { state: "failed" };
 
 /** Finds a place while typing and shows its outline on the map; Enter chooses it: a map starts there. */
-export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMap }) {
+export function PlaceSearch({
+  onChoose = startMap,
+  onDraw,
+}: {
+  onChoose?: typeof startMap;
+  /** Offered for a place whose outline can't be had. */
+  onDraw?: (place: PlaceSuggestion) => void;
+}) {
   const [text, setText] = useState("");
   /** Asked for with Enter or a button, as opposed to while typing. */
   const [asked, setAsked] = useState<{ query: string } | null>(null);
@@ -40,7 +47,8 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
   /** Enter came before the places did: it acts once they are there. */
   const [isWaiting, setWaiting] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** The place whose outline couldn't be had. */
+  const [failed, setFailed] = useState<PlaceSuggestion | null>(null);
   const results = useSuggestions(text.trim(), asked);
   const places = results.state === "found" ? results.places : [];
   const chosen = active === null ? undefined : places[active];
@@ -65,14 +73,14 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
 
   const start = async (place: PlaceSuggestion) => {
     setStarting(place.id);
-    setProblem(null);
+    setFailed(null);
     try {
       onChoose(
         place.name,
         outlines[place.id] ?? (await loadOutline(place, new AbortController().signal)),
       );
     } catch {
-      setProblem(`Couldn't get the outline of ${place.name}.`);
+      setFailed(place);
     }
     setStarting(null);
   };
@@ -101,7 +109,7 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
         value={text}
         onChange={(next) => {
           setText(next);
-          setProblem(null);
+          setFailed(null);
           setWaiting(false);
         }}
         onKeyDown={onKeyDown}
@@ -113,7 +121,12 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
         className="h-[52px] gap-3 rounded-xl px-3.5 text-base max-md:h-[52px]"
       />
       <div role="status" className="text-[13px]">
-        {problem && <Notice text={problem} />}
+        {failed && (
+          <Notice text={`Couldn't get the outline of ${failed.name}.`}>
+            <Chip onClick={() => void start(failed)}>Try again</Chip>
+            {onDraw && <Chip onClick={() => onDraw(failed)}>Draw it</Chip>}
+          </Notice>
+        )}
         {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
         {results.state === "failed" && !isWaiting && (
           <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
@@ -147,9 +160,9 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
 
 function Notice({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
-    <p className="flex min-h-11 items-center gap-3 px-1 pt-2 text-muted-foreground">
+    <p className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 px-1 pt-2 text-muted-foreground">
       {text}
-      {children}
+      {children && <span className="flex gap-2">{children}</span>}
     </p>
   );
 }

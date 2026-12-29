@@ -251,6 +251,8 @@ export function useMapPointer(map: L.Map): void {
     // Holding space pans, whatever the tool.
     const onSpace = (e: KeyboardEvent) => {
       if (e.code !== "Space" || !["BODY", "DIV"].includes((e.target as Element).tagName)) return;
+      // It adds a corner then.
+      if ($ui.get().tool.id === "draw-area" && $byKeyboard.get()) return;
       if (e.type === "keydown") e.preventDefault();
       isPanning = e.type === "keydown";
       container.style.cursor = isPanning ? "grab" : "";

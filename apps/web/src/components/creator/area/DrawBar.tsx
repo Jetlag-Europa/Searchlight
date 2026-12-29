@@ -3,26 +3,26 @@ import { MousePointerClick, Undo2 } from "lucide-react";
 
 import {
   $editing,
+  $level,
   $towns,
   dropShape,
   isDrawing,
   type NewShape,
+  ONE,
   undoArea,
 } from "@/components/creator/area/areaState";
 import { leaveArea } from "@/components/creator/area/finishArea";
-import { addCorner, closeCorners } from "@/components/creator/area/useAreaPointer";
-import { viewOf } from "@/components/creator/map/CanvasLayer";
+import { addCornerAtAim, closeCorners } from "@/components/creator/area/useAreaPointer";
 import { MapBar } from "@/components/creator/map/MapBar";
-import { $aim, $map, showSpot } from "@/components/creator/map/mapState";
-import { positionAt } from "@/components/creator/map/placing";
+import { $byKeyboard, $map, focusMap, showSpot } from "@/components/creator/map/mapState";
 import { SpotFinder } from "@/components/creator/map/SpotFinder";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
-function hintFor(shape: NewShape | null, hasTowns: boolean, click: string): string | null {
-  if (!shape) return hasTowns ? `${click} a town to add or remove it` : null;
+function hintFor(shape: NewShape | null, town: string | null, click: string): string | null {
+  if (!shape) return town && `${click} a ${town} to add or remove it`;
   if (shape.id === "circle") return `${click} where its middle is, or drag it`;
   if (shape.id !== "corners") return null;
   if (shape.isClosed) return `Drag the corners, double-${click.toLowerCase()} one to remove it`;
@@ -45,10 +45,15 @@ const PlaceFinder = () => (
 export function DrawBar() {
   const { shape } = useStore($editing);
   const hasTowns = Boolean(useStore($towns)?.length);
+  const town = ONE[useStore($level)];
+  const isByKeyboard = useStore($byKeyboard);
   const isMobile = useIsMobile();
   if (isMobile && isDrawing(shape)) return <PhoneDrawing shape={shape} />;
 
-  const text = hintFor(shape, hasTowns, isMobile ? "Tap" : "Click");
+  const text =
+    isByKeyboard && isDrawing(shape)
+      ? "Arrow keys move the pin, Enter adds a corner"
+      : hintFor(shape, hasTowns ? town : null, isMobile ? "Tap" : "Click");
   if (!text) return null;
   const hint = (
     <p role="status" className="flex items-center gap-2 px-3 py-2">
@@ -71,6 +76,19 @@ export function DrawBar() {
     <MapBar label="Hint">
       {hint}
       {isDrawing(shape) && <PlaceFinder />}
+      {isDrawing(shape) && (
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={shape.corners.length < 3}
+          onClick={() => {
+            closeCorners(shape);
+            focusMap();
+          }}
+        >
+          Close shape
+        </Button>
+      )}
     </MapBar>
   );
 }
@@ -79,11 +97,6 @@ export function DrawBar() {
 function PhoneDrawing({ shape }: { shape: NewShape & { id: "corners" } }) {
   const count = shape.corners.length;
   const hasArea = useStore($editing).area !== null;
-  const add = () => {
-    const map = $map.get();
-    const aim = $aim.get();
-    if (map && aim) addCorner(positionAt(viewOf(map), aim.x, aim.y), false);
-  };
   return (
     <MapBar label="Drawing">
       <p className="px-2 text-xs text-muted-foreground">Move the map under the pin</p>
@@ -104,7 +117,11 @@ function PhoneDrawing({ shape }: { shape: NewShape & { id: "corners" } }) {
             <Undo2 />
           </Button>
         )}
-        <Button variant={count < 3 ? "default" : "secondary"} onClick={add} className="flex-1">
+        <Button
+          variant={count < 3 ? "default" : "secondary"}
+          onClick={addCornerAtAim}
+          className="flex-1"
+        >
           Add corner
         </Button>
         {count >= 3 && (

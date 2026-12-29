@@ -43,7 +43,7 @@ export function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<Load
     places.then(
       (found) => {
         for (const [id, items] of found.byCategory) downloads.counts.set(id, countOf(items));
-        if (found.failed.size > 0) downloads.places.delete(key);
+        if (found.failed.size + found.lacking.size > 0) downloads.places.delete(key);
       },
       () => downloads.places.delete(key),
     );
@@ -64,7 +64,10 @@ function itemsFor(
   if (!isPlaceCategory(category)) throw new Error(`Nothing finds ${category.id}`);
   const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
   const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, { marginKm });
-  return places.then((found) => found.get(category.id));
+  return places.then((found) => {
+    found.lacking.get(category.id)?.forEach(ctx.lacks);
+    return found.get(category.id);
+  });
 }
 
 /** Whether these are worth a question nobody asked for. */

@@ -3,15 +3,16 @@ import type { DistanceUnit } from "@searchlight/shared";
 import { CaseSensitive, Plus, Radar, Thermometer } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { FailedJobs, JobRow } from "@/components/creator/panel/JobRow";
+import { JobRow, MissingQuestions } from "@/components/creator/panel/JobRow";
 import { Chip, Count, IconTile } from "@/components/creator/panel/parts";
 import { QuestionRow } from "@/components/creator/panel/QuestionRow";
 import { QuestionsLegend } from "@/components/creator/panel/QuestionsLegend";
 import { Switch } from "@/components/ui/switch";
+import { $missing } from "@/lib/creator/build/missing";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { questionCount } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
-import { $jobs } from "@/lib/creator/jobs";
+import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
@@ -26,19 +27,18 @@ const orderOf = (key: string | undefined) =>
 export function QuestionsSection() {
   const layers = useDoc((doc) => doc.layers);
   const count = useDoc(questionCount);
-  const jobs = Object.entries(useStore($jobs)).filter(
-    ([key, job]) =>
-      key !== "stations" &&
-      job.state !== "done" &&
-      job.state !== "none" &&
-      !layers.some((l) => l.source?.key === key),
+  const missing = useStore($missing);
+  const isOld = new Set(missing.map((m) => m.layerId));
+  const jobs = Object.entries(useStore($jobs)).filter(([key, job]) =>
+    job.state === "failed"
+      ? missing.some((m) => m.key === key && !m.layerId)
+      : isOpen(job) && key !== "stations" && !layers.some((l) => l.source?.key === key),
   );
-  const failed = jobs.filter(([, job]) => job.state === "failed").map(([key]) => key);
   const rows = [
     ...layers.map((layer) => ({
       key: layer.id,
       order: orderOf(layer.source?.key),
-      row: <QuestionRow layer={layer} />,
+      row: <QuestionRow layer={layer} isOld={isOld.has(layer.id)} />,
     })),
     ...jobs.map(([key, job]) => ({
       key,
@@ -76,7 +76,8 @@ export function QuestionsSection() {
         name="Station name length"
         question="Is your station's name as long as mine?"
       />
-      {failed.length > 1 && <FailedJobs keys={failed} />}
+      {/* A single one that isn't on the map has a row that says so. */}
+      {(missing.length > 1 || missing[0]?.layerId) && <MissingQuestions missing={missing} />}
       {rows.length > 0 && <QuestionsLegend />}
       <ul>
         {rows.map(({ key, row }) => (

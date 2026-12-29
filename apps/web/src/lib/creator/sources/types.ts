@@ -24,7 +24,10 @@ export interface CreatorPointItem extends Curated {
   modePriority?: number;
   /** Source importance score (e.g. Transitous GTFS importance) used as tie-breaker when thinning. */
   importance?: number;
-  /** In how many languages Wikipedia has it, as people know a terminus with few trains, too. */
+  /**
+   * In how many languages Wikipedia has it, as people know a terminus with few trains, too.
+   * Undefined when that couldn't be found out.
+   */
   wikipedias?: number;
   /** Every kind of transport that stops here, the most important first. */
   modes?: StationTypeId[];
@@ -45,6 +48,8 @@ export interface CreatorGeoFeatureItem extends Curated {
   ref?: string;
   /** Doesn't look like the real thing (a clinic among hospitals): listed, but off unless switched on. */
   extra?: boolean;
+  /** How well known it is couldn't be found out, so the map keeps to what it knew before. */
+  isUnrated?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */
   originalId?: string | number;
   originalProperties?: Record<string, unknown>;
@@ -56,6 +61,8 @@ export interface FetchContext {
   signal: AbortSignal;
   /** The map's stations, once they arrived. */
   stations: () => Promise<readonly Station[]>;
+  /** Told the name of a source that didn't answer, when what it has is done without. */
+  lacks: (source: string) => void;
 }
 
 /** A place as a source has it. */
@@ -104,6 +111,8 @@ export interface PlaceRule {
 
 /** Somewhere places come from. To add one, write it in a file of its own and list it in `places.ts`. */
 export interface PlaceSource {
+  /** What to call it when it didn't load. */
+  name: string;
   /** Whether it knows any of this kind. */
   has: (category: PlaceCategory) => boolean;
   /** The places by category id, with as few downloads as possible. */

@@ -8,9 +8,12 @@ import {
   keepDownloading,
   knownCount,
   retryJob,
+  retryMissing,
+  setEnglishNames,
   startMap,
   stopBuild,
 } from "@/lib/creator/build/build";
+import { $missing } from "@/lib/creator/build/missing";
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
@@ -117,6 +120,33 @@ it("keeps the metros of a big city: trams go first, and then never the busiest",
   const chosen = curateStations(busiest, rules, zurich()).filter((s) => s.enabled);
   expect(chosen.filter((s) => s.importance === 1)).toHaveLength(9);
   expect(chosen.length).toBeLessThan(300);
+});
+
+it("switches zones and train stations between English and local names together", async () => {
+  const stops = Array.from({ length: 12 }, (_, i) =>
+    osmNode(i, 8.505 + i * 0.007, 47.36 + (i % 4) * 0.015, {
+      ...{ railway: "station", train: "yes" },
+      ...{ name: `站${"甲乙丙丁戊己庚辛壬癸子丑"[i]}`, "name:en": `Stop ${"abcdefghijkl"[i]}` },
+    }),
+  );
+  stubServices({
+    overpass: (query) => ({ elements: query.includes("railway") ? stops : [] }),
+    other: (url) => (url.includes("transitous") ? [] : { features: [] }),
+  });
+  startMap("Zurich", zurich());
+  await vi.waitFor(() => expect(stateOf("rail_station")).toBe("done"));
+  const names = () => {
+    const { stations, layers } = $doc.get();
+    return [stations, layers.find((l) => l.source?.key === "rail_station")!.items].map((items) =>
+      items.map((s) => s.name).sort(),
+    );
+  };
+  for (const on of [true, false]) {
+    await setEnglishNames(on);
+    const [zones, trains] = names();
+    expect(zones[0]).toBe(on ? "Stop a" : "站丁");
+    expect(trains).toEqual(zones);
+  }
 });
 
 it("asks only for what was added to an area, however its border was drawn again", async () => {
@@ -239,6 +269,27 @@ it("tries again by itself, then says it failed, and can be asked to try once mor
   retryJob("museum");
   await until(() => stateOf("museum") === "done");
   expect(layerNames()).toContain("Museum");
+});
+
+it("knows which questions are still for the area before, until they are downloaded", async () => {
+  let isUp = true;
+  answers(() => (isUp ? museums : undefined));
+  startMap("Zurich", zurich());
+  await vi.waitFor(() => expect($openJobs.get()).toBe(0));
+  await vi.waitFor(() => expect($lateJobs.get()).toEqual([]));
+  const missing = $missing.get().length;
+  isUp = false;
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  changeArea(rectanglePlayArea([8.5, 47.35, 8.7, 47.42]));
+  for (let i = 0; i < 300 && stateOf("museum") !== "failed"; i++)
+    await vi.advanceTimersByTimeAsync(500);
+  const { id } = $doc.get().layers.find((l) => l.name === "Museum")!;
+  expect($missing.get()).toContainEqual({ key: "museum", name: "Museum", layerId: id });
+  isUp = true;
+  retryMissing();
+  for (let i = 0; i < 300 && $openJobs.get() > 0; i++) await vi.advanceTimersByTimeAsync(500);
+  expect($missing.get()).toHaveLength(missing);
+  expect($doc.get().layers.find((l) => l.name === "Museum")?.items).toHaveLength(3);
 });
 
 it("goes on with what a saved map still waited for, but not with what was stopped", async () => {

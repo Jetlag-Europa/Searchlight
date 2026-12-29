@@ -59,7 +59,7 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
         <IconButton label="Back" onClick={onBack}>
           <ChevronLeft />
         </IconButton>
-        <h1 className="font-[Poppins] text-xl font-semibold">Edit a game</h1>
+        <h1 className="font-poppins text-xl font-semibold">Edit a game</h1>
       </div>
       {games === "loading" && (
         <LoaderCircle

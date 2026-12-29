@@ -3,13 +3,23 @@ import type { FeatureEnabledFor } from "@searchlight/shared";
 import { playedKinds } from "@/lib/creator/assemble";
 import { areaKm2, radiusOf, zoneCount } from "@/lib/creator/derive";
 import { showArea, showDistance } from "@/lib/creator/distance";
-import { kindOf, kindTierOf, stationsByGroup, stopsOf } from "@/lib/creator/modes";
+import { kindOf, kindTierOf, stopsOf } from "@/lib/creator/modes";
 import { SIZE_DEFAULTS } from "@/lib/creator/state/defaults";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
+import { isRuled, stationChoice } from "@/lib/creator/stationChoice";
 import { kindOfTier } from "@/lib/creator/zoneSizes";
 
-const line = (label: string, values: string[]) =>
-  values.length ? `• ${label}: ${values.join(", ")}` : null;
+/** What fits into one message on Discord. */
+const MOST_CHARACTERS = 2000;
+/** More stations of a size than this are counted: the map shows which ones they are. */
+const MOST_STATIONS_NAMED = 12;
+
+/** "Museum, Zoo and 7 more" */
+function listed(values: readonly string[], most: number): string {
+  const more = values.length - most;
+  // "and 1 more" is no shorter than its name.
+  return more > 1 ? `${values.slice(0, most).join(", ")} and ${more} more` : values.join(", ");
+}
 
 type Stations = CreatorDoc["stations"];
 
@@ -23,7 +33,7 @@ function mostCommon(sizes: readonly number[], usual: number): number {
 }
 
 /** The size of every zone: the usual one, then where it is another. */
-function zoneSizes(doc: CreatorDoc): string[] {
+function zoneSizes(doc: CreatorDoc, most: number): string[] {
   const stations = doc.stations.filter((s) => s.enabled);
   if (stations.length === 0) return [];
   const sizesOf = (some: Stations) => some.map((s) => radiusOf(doc, s));
@@ -45,24 +55,41 @@ function zoneSizes(doc: CreatorDoc): string[] {
       byKind.push([size, `at ${others.length ? "" : "all "}${stopsOf(kind)}`]);
     }
   }
-  const named = Map.groupBy(exceptions, (s) => radiusOf(doc, s));
+  const others = Map.groupBy(exceptions, (s) => radiusOf(doc, s));
   const lines = [
     ...byKind,
-    ...[...named].map(([size, own]) => [size, `at: ${own.map((s) => s.name).join(", ")}`] as const),
+    ...[...others].map(([size, own]): [number, string] => [
+      size,
+      own.length > Math.min(most, MOST_STATIONS_NAMED)
+        ? `at ${own.length} stations, see the map`
+        : `at: ${own.map((s) => s.name).join(", ")}`,
+    ]),
   ];
+  const more = lines.splice(most);
   return [
     `• Zone size: ${showDistance(usual, doc.unit)} around ${lines.length ? "each station, except" : "every station"}`,
     ...lines.map(([size, where]) => `  – ${showDistance(size, doc.unit)} ${where}`),
+    ...(more.length ? [`  – ${more.length} other sizes, see the map`] : []),
   ];
 }
 
-/** The map's rules as text to paste into a chat, for players. */
-export function rulesText(doc: CreatorDoc): string {
+/** Which stations count, with the reason where the map has rules for that. */
+function stationsThatCount(doc: CreatorDoc): string | null {
+  const count = doc.stations.filter((s) => s.enabled).length;
+  if (!count) return null;
+  const { how } = stationChoice(doc);
+  const only = count === 1 ? "station" : `${count.toLocaleString("en")} stations`;
+  return `• Only the ${only} on the map ${count === 1 ? "counts" : "count"}${isRuled(doc) && how ? `: ${how}` : ""}`;
+}
+
+/** With at most so many names in each list. */
+function textWith(doc: CreatorDoc, most: number): string {
+  const line = (label: string, values: readonly string[]) =>
+    values.length ? `• ${label}: ${listed(values, most)}` : null;
   const subjects = (kind: FeatureEnabledFor, isRegion = false) =>
     doc.layers
       .filter((l) => playedKinds(l).includes(kind) && (l.family === "polygons") === isRegion)
       .map((l) => (isRegion && kind === "measuring" ? `${l.name} border` : l.name));
-  const groups = stationsByGroup(doc);
   const radars =
     doc.radars === true ? ["any size"] : (doc.radars || []).map((r) => showDistance(r, doc.unit));
 
@@ -75,11 +102,8 @@ export function rulesText(doc: CreatorDoc): string {
     ].join(" · "),
     "",
     "Hiding",
-    ...zoneSizes(doc),
-    line(
-      "Stations",
-      [...groups.keys()].map((g) => g.name.toLowerCase()),
-    ),
+    stationsThatCount(doc),
+    ...zoneSizes(doc, most),
     line(
       "Zones with a shape of their own",
       doc.extraZones.map((z, i) => String(z.properties?.name ?? `Zone ${i + 1}`)),
@@ -96,4 +120,14 @@ export function rulesText(doc: CreatorDoc): string {
   ]
     .filter((l) => l !== null)
     .join("\n");
+}
+
+/** The map's rules as text to paste into a chat, for players. */
+export function rulesText(doc: CreatorDoc): string {
+  let text = "";
+  for (const most of [Infinity, 20, 10, 5, 2]) {
+    text = textWith(doc, most);
+    if (text.length <= MOST_CHARACTERS) break;
+  }
+  return text;
 }

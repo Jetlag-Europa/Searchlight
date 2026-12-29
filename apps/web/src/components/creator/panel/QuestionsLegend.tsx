@@ -1,12 +1,11 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
-import { CircleHelp } from "lucide-react";
+import { CircleHelp, X } from "lucide-react";
 import { useState } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
 import { KIND_COLUMNS } from "@/components/creator/panel/KindToggle";
 import { IconButton } from "@/components/creator/panel/parts";
 import { KINDS } from "@/components/creator/panel/questionTexts";
-import { Button } from "@/components/ui/button";
 import { readStorage, writeStorage } from "@/lib/safeStorage";
 import { cn } from "@/lib/utils";
 
@@ -16,9 +15,9 @@ const NAMES: Record<FeatureEnabledFor, string> = {
   tentacle: "Which",
 };
 const EXAMPLES: Record<FeatureEnabledFor, string> = {
-  matching: "Is your nearest museum the same as mine?",
-  measuring: "Are you closer to a museum than I am?",
-  tentacle: "Which museum are you closest to?",
+  matching: "Is our nearest museum the same?",
+  measuring: "Are you closer to a museum than me?",
+  tentacle: "Which museum is closest to you?",
 };
 
 const SEEN = "creator-questions-explained";
@@ -48,9 +47,16 @@ export function QuestionsLegend() {
         </div>
       </div>
       {open && (
-        <div className="mx-3.5 mb-2 grid gap-2 rounded-lg border bg-secondary/40 p-3 text-xs max-md:mx-4 max-md:text-[13px]">
-          <p className="font-semibold">What seekers can ask the hider</p>
-          <ul className="grid gap-1.5">
+        <div className="relative mx-3.5 mb-2 grid gap-2 rounded-lg border bg-secondary/40 px-3 py-2.5 text-xs max-md:mx-4">
+          <p className="font-semibold">What seekers can ask</p>
+          <IconButton
+            label="Close"
+            className="absolute right-0.5 top-0.5"
+            onClick={() => show(false)}
+          >
+            <X />
+          </IconButton>
+          <ul className="grid gap-1">
             {KINDS.map((kind) => {
               const Icon = KIND_ICONS[kind];
               return (
@@ -68,17 +74,8 @@ export function QuestionsLegend() {
                 <i key={width} className="rounded-[1px] bg-sky-500" style={{ flexGrow: width }} />
               ))}
             </i>
-            Each block is an answer, as wide as its share of the zones. Many even blocks narrow it
-            down best.
+            A block per answer, as wide as its share of the zones. Many even ones are best.
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-8 max-md:h-11"
-            onClick={() => show(false)}
-          >
-            Got it
-          </Button>
         </div>
       )}
     </>

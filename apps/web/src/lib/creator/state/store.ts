@@ -58,6 +58,8 @@ export const useDoc = <T>(select: (doc: CreatorDoc) => T): T =>
 
 export type Panel =
   | { id: "home" }
+  /** On the start screen: the games to change. */
+  | { id: "games" }
   | { id: "area" }
   /** `choice`: shows right away how they were chosen. */
   | { id: "stations"; choice?: boolean }
@@ -96,11 +98,13 @@ export interface CreatorUi {
   preview: PlayAreaFeatureCollection | null;
   /** Left out stations shown faintly: what a kind of transport would add. */
   ghosts: readonly string[];
+  /** A radar size, in the map's unit, to show the reach of. */
+  radar: number | null;
   /** Stations taken out by hand stay on the map as hollow rings, to bring back. */
   showRemoved: boolean;
   /** Where the map moves to; a new object moves it again. */
   fit: { bounds: Bounds } | { at: [lng: number, lat: number] } | null;
-  dialog: "finish" | "commands" | "shortcuts" | null;
+  dialog: "finish" | "commands" | "shortcuts" | "tips" | null;
   /** Phones: how much of the screen the panel takes. */
   sheet: "peek" | "half" | "full";
 }
@@ -112,6 +116,7 @@ const initialUi = (): CreatorUi => ({
   highlight: null,
   preview: null,
   ghosts: [],
+  radar: null,
   showRemoved: false,
   fit: null,
   dialog: null,

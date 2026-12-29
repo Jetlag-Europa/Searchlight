@@ -3,7 +3,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
-import { SizeField, StepSlider, SwitchRow } from "@/components/creator/panel/fields";
+import { SizeField, SliderRow, StepSlider, SwitchRow } from "@/components/creator/panel/fields";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
 import { Button } from "@/components/ui/button";
 import { count } from "@/lib/creator/checks/tip";
@@ -12,22 +12,19 @@ import { showDistance, SPACINGS, ZONE_STEPS } from "@/lib/creator/distance";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import { reduce } from "@/lib/creator/state/doc";
 import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
-import { stationChoice } from "@/lib/creator/stationChoice";
+import { isRuled, stationChoice } from "@/lib/creator/stationChoice";
 
 /** In meters, but round in the map's unit. */
 const stepsIn = (unit: DistanceUnit) => [
   0,
   ...ZONE_STEPS[unit].map((step) => convertDistanceUnit(step, unit, "meters")),
 ];
-const LABEL = "Least distance between stations";
+const LABEL = "Spacing: least distance between stations";
 
 const useSpacingText = (meters: number) => {
   const unit = useDoc((doc) => doc.unit);
   return meters ? showDistance(convertDistanceUnit(meters, "meters", unit), unit) : "Any";
 };
-
-/** Whether rules chose the stations, rather than whoever made the game or file they are from. */
-const useIsRuled = () => useDoc((doc) => doc.stations.some((s) => !s.custom));
 
 function useStationChoice() {
   const stations = useDoc((doc) => doc.stations);
@@ -41,15 +38,15 @@ function useStationChoice() {
 
 /** Which stations are used and why, to change it. */
 export const StationChoice = ({ isOpen }: { isOpen?: boolean }) =>
-  useIsRuled() ? <ChosenByRules isOpen={isOpen} /> : <SpaceOutOnce />;
+  useDoc(isRuled) ? <ChosenByRules isOpen={isOpen} /> : <SpaceOutOnce />;
 
 /** "69 of 215 stations: all train stations, tram stops at least 600 m apart", or what a loaded game could add. */
 export function StationChoiceLine() {
-  const isRuled = useIsRuled();
+  const isChosen = useDoc(isRuled);
   const { how, used, found } = useStationChoice();
   const others = useDoc((doc) => doc.stations.reduce((n, s) => n + Number(s.off === "mode"), 0));
   const apart = useSpacingText(useDoc((doc) => doc.stationRules.spacing));
-  if (!isRuled || (!how && !others)) return null;
+  if (!isChosen || (!how && !others)) return null;
   return (
     <button
       type="button"
@@ -68,55 +65,63 @@ export function StationChoiceLine() {
   );
 }
 
-/** "All train stations, tram stops at least 600 m apart: 69 of 215" */
-function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
-  const { how, used, found } = useStationChoice();
-  const { spacing, keepRail } = useDoc((doc) => doc.stationRules);
+/** How far apart stations are at least, where that leaves any out. */
+export function Spacing() {
+  const isChosen = useDoc(isRuled);
+  const { hasSpacing } = useStationChoice();
+  const { spacing } = useDoc((doc) => doc.stationRules);
   const unit = useDoc((doc) => doc.unit);
   const text = useSpacingText(spacing);
-  const setSpacing = (meters: number, group?: string) =>
+  if (!isChosen || !hasSpacing) return null;
+  const save = (meters: number, group?: string) =>
     dispatch({ type: "stations/rules", patch: { spacing: meters } }, { group });
+  return (
+    <SliderRow name="Spacing" explanation={LABEL}>
+      <StepSlider
+        aria-label={LABEL}
+        aria-valuetext={text}
+        steps={stepsIn(unit)}
+        value={spacing}
+        onChange={save}
+      />
+      <SizeField
+        aria-label={`${LABEL}, typed`}
+        value={convertDistanceUnit(spacing, "meters", unit)}
+        unit={unit}
+        limits={SPACINGS}
+        onSave={(value) => save(convertDistanceUnit(value, unit, "meters"))}
+        className="shrink-0"
+      />
+    </SliderRow>
+  );
+}
+
+function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
+  const { how, hasSpacing, used, found } = useStationChoice();
+  const { spacing, keepRail } = useDoc((doc) => doc.stationRules);
+  const text = useSpacingText(spacing);
   return (
     <Disclosure
       isOpen={isOpen}
-      title={
-        <>
-          {how ? capitalized(how) : "Stations"}
-          <span className="font-normal tabular-nums text-muted-foreground">
-            : {used.toLocaleString("en")} of {found.toLocaleString("en")}
-          </span>
-        </>
-      }
+      title="Kinds and spacing"
+      value={hasSpacing ? (spacing ? text : "None") : "All kept"}
     >
       <ModeChips />
-      <div className="mt-3 flex min-h-10 flex-wrap items-center gap-x-3">
-        <span className="shrink-0">At least apart</span>
-        <StepSlider
-          aria-label={LABEL}
-          aria-valuetext={text}
-          steps={stepsIn(unit)}
-          value={spacing}
-          onChange={setSpacing}
-        />
-        <SizeField
-          aria-label={`${LABEL}, typed`}
-          value={convertDistanceUnit(spacing, "meters", unit)}
-          unit={unit}
-          limits={SPACINGS}
-          onSave={(value) => setSpacing(convertDistanceUnit(value, unit, "meters"))}
-        />
-      </div>
+      <Spacing />
       <SwitchRow
         checked={keepRail}
         onCheckedChange={(on) => dispatch({ type: "stations/rules", patch: { keepRail: on } })}
       >
         Keep every train and metro station
       </SwitchRow>
+      {how && (
+        <p className="text-xs tabular-nums text-muted-foreground">
+          {used.toLocaleString("en")} of {found.toLocaleString("en")} stations: {how}
+        </p>
+      )}
     </Disclosure>
   );
 }
-
-const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** Stations of a game or a file were chosen by somebody: they only go when asked to. */
 function SpaceOutOnce() {
