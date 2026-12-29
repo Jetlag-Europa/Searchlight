@@ -349,12 +349,15 @@ it("never brings stations back to space them out", async () => {
 
 it("tells which questions are still for the area before, and what a map does without", async () => {
   const key = "museum";
-  const old = doc({ layers: [museums({ source: { key }, isOutdated: true })] });
+  const old = doc({
+    layers: [museums({ source: { key }, isOutdated: true })],
+    downloads: [{ key: "park", name: "Park", lacking: ["Wikipedia"] }],
+  });
   const failed = { state: "failed" as const };
   const tips = await tipsFor(old, {
     museum: { name: "Museum", ...failed },
     zoo: { name: "Zoo", ...failed },
-    park: { name: "Park", state: "done", lacking: ["Wikipedia"] },
+    park: { name: "Park", state: "done" },
   });
   expect(tips.map((t) => [t.text, t.note])).toEqual([
     ["2 questions didn't load", undefined],
@@ -363,7 +366,11 @@ it("tells which questions are still for the area before, and what a map does wit
   ]);
   expect((await applied(old, tips[1].fix!)).layers).toEqual([]);
   // Not while it is on its way.
-  expect(await tipsFor(old, { museum: { name: "Museum", state: "loading" } })).toEqual([]);
+  const loading = { state: "loading" as const };
+  const jobs = { museum: { name: "Museum", ...loading }, park: { name: "Park", ...loading } };
+  expect(await tipsFor(old, jobs)).toEqual([]);
+  // Also in a map opened again.
+  expect((await tipsFor(old)).map((t) => t.text)).toContain("Wikipedia didn't load");
 });
 
 it("lists what stops the game first, then failed downloads", async () => {

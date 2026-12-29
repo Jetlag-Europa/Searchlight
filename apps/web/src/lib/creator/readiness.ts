@@ -39,9 +39,10 @@ const LAST = [
 const CHECK_DELAY_MS = 400;
 
 /** Sources that didn't answer while others did, so that something may be wrong or missing. */
-function lackingTips(jobs: Record<string, Job>): Tip[] {
-  const done = Object.entries(jobs).filter(([, { state }]) => state === "done");
-  const names = new Set(done.flatMap(([, { lacking = [] }]) => lacking));
+function lackingTips({ downloads = [] }: CreatorDoc, jobs: Record<string, Job>): Tip[] {
+  // Not while it is tried again.
+  const done = downloads.filter(({ key }) => (jobs[key]?.state ?? "done") === "done");
+  const names = new Set(done.flatMap(({ lacking = [] }) => lacking));
   return [...names].map((name) => ({
     id: `lacking:${name}`,
     level: "tip",
@@ -50,7 +51,7 @@ function lackingTips(jobs: Record<string, Job>): Tip[] {
     fix: {
       label: "Try again",
       action: () => {
-        for (const [key, { lacking }] of done) if (lacking?.includes(name)) retryJob(key);
+        for (const { key, lacking } of done) if (lacking?.includes(name)) retryJob(key);
       },
     },
   }));
@@ -94,7 +95,7 @@ function failedTips(doc: CreatorDoc, jobs: Record<string, Job>): Tip[] {
           tip(
             "failed:stations",
             "The stations",
-            doc.stations.length > 0 && "The stations shown are from the previous play area",
+            doc.stations.length > 0 && "You only see those the map had before",
           ),
         ]
       : []),
@@ -136,7 +137,7 @@ export function findTips(
     ...zoneTips(doc),
     ...namingTips(doc),
     ...failedTips(doc, jobs),
-    ...lackingTips(jobs),
+    ...lackingTips(doc, jobs),
     ...questionTips(doc, levels),
   ];
   if (game.ok) tips.push(...issueTips(doc, game.definition, issues));

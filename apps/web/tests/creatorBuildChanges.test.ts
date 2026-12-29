@@ -2,8 +2,19 @@
 import type { Bounds } from "@searchlight/shared";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { changeArea, keepDownloading, loadLayer, startMap } from "@/lib/creator/build/build";
+import {
+  changeArea,
+  keepDownloading,
+  loadLayer,
+  retryJob,
+  setStationModes,
+  startMap,
+} from "@/lib/creator/build/build";
+import { $missing } from "@/lib/creator/build/missing";
+import { assembleGame } from "@/lib/creator/derive";
 import { $jobs, $lateJobs, $openJobs, $replaced } from "@/lib/creator/jobs";
+import { findTips } from "@/lib/creator/readiness";
+import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { $doc, $history, dispatch, openDoc, redo, undo } from "@/lib/creator/state/store";
 
 import { box, osmNode, qlever, rectanglePlayArea, stubServices } from "./helpers/creatorFixtures";
@@ -173,6 +184,14 @@ const start = async (bounds = CITY) => {
   startMap("Zurich", area(bounds));
   await settled();
 };
+/** Lets the tries of a service that is down pass. */
+async function untilFailed(key: string) {
+  for (let i = 0; i < 300 && $jobs.get()[key]?.state !== "failed"; i++) {
+    await vi.advanceTimersByTimeAsync(500);
+  }
+  expect($jobs.get()[key]?.state).toBe("failed");
+}
+const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
 /** As when the page is closed and opened again, with its steps. */
 const reopen = () => {
   const saved = structuredClone($history.get());
@@ -182,6 +201,120 @@ const reopen = () => {
 const layerOf = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);
 const namesIn = (key: string) => layerOf(key)?.items.map((p) => p.name);
 const remove = (key: string) => dispatch({ type: "layer/remove", id: layerOf(key)!.id });
+const zones = (doc: CreatorDoc = $doc.get()) => doc.stations.filter((s) => s.enabled);
+const tips = () => {
+  const doc = $doc.get();
+  return findTips(doc, { game: assembleGame(doc), jobs: $jobs.get() });
+};
+const tipTexts = () => tips().map((t) => t.text);
+
+// ── Sources that don't answer ──────────────────────────────────────────────
+
+it("keeps the stations as they are when their main source fails, until it answers again", async () => {
+  await start();
+  const [a, b] = zones();
+  dispatch({ type: "stations/edit", uids: [a.uid], patch: { name: "Mine" } });
+  dispatch({ type: "stations/on", uids: [b.uid], on: false });
+  const spots = () => $doc.get().stations.map(({ uid, name, enabled }) => [uid, name, enabled]);
+  const before = spots();
+
+  world.isMapUp = false;
+  fakeTimers();
+  changeArea(area(WIDER));
+  await untilFailed("stations");
+  expect(spots()).toEqual(before);
+  expect(tipTexts()).toContain("The stations didn't load");
+
+  // Still so in a map opened again.
+  reopen();
+  await untilFailed("stations");
+  expect(spots()).toEqual(before);
+  expect(tipTexts()).toContain("The stations didn't load");
+  expect($missing.get().map((m) => m.key)).not.toContain("stations");
+
+  world.isMapUp = true;
+  vi.useRealTimers();
+  retryJob("stations");
+  await settled();
+  const after = $doc.get().stations;
+  expect(after.length).toBeGreaterThan(before.length);
+  expect(after.every((s) => s.osmId?.startsWith("node/"))).toBe(true);
+  expect(after.filter((s) => s.name === "Mine")).toHaveLength(1);
+  expect(after.find((s) => s.uid === b.uid)?.enabled).toBe(false);
+  expect(new Set(after.map((s) => s.osmId)).size).toBe(after.length);
+  expect(tipTexts()).not.toContain("The stations didn't load");
+});
+
+it("drafts from the timetables alone, and says so also after a reload, until it was tried again", async () => {
+  world.stops = grid("train", 100, [8.5, 47.35, 8.7, 47.42]);
+  world.isMapUp = false;
+  await start();
+  const count = $doc.get().stations.length;
+  expect(count).toBeGreaterThan(40);
+  dispatch({ type: "stations/on", uids: [zones()[0].uid], on: false });
+  const off = $doc.get().stations.find((s) => !s.enabled)!;
+  const lacks = "Mapped stations didn't load";
+  expect(tipTexts()).toContain(lacks);
+
+  reopen();
+  await pause();
+  expect($jobs.get().stations).toBeUndefined();
+  expect(tipTexts()).toContain(lacks);
+
+  // A larger area does with the timetables, too.
+  changeArea(area(WIDER));
+  await settled();
+  expect($doc.get().stations.length).toBeGreaterThan(count);
+  expect(tipTexts()).toContain(lacks);
+
+  world.isMapUp = true;
+  reopen();
+  const again = tips().find((t) => t.text === lacks)!.fix!.action;
+  await (again as () => unknown)();
+  await settled();
+  expect(tipTexts()).not.toContain(lacks);
+  const { stations } = $doc.get();
+  expect(new Set(stations.map((s) => `${s.lng} ${s.lat}`)).size).toBe(stations.length);
+  expect(stations.filter((s) => s.osmId?.startsWith("transitous")).map((s) => s.uid)).toEqual([
+    off.uid,
+  ]);
+  // The question about them follows.
+  expect(layerOf("rail_station")!.items.every((p) => !p.name.includes("Company"))).toBe(true);
+});
+
+it("keeps what only the timetables knew when they don't answer for a larger area", async () => {
+  await start();
+  const { stations } = $doc.get();
+  world.areTimetablesUp = false;
+  const known = stations.map((s) => [s.uid, s.importance]);
+  // One that isn't on the map in OpenStreetMap.
+  const only = { ...stations[0], uid: "st-transitous:x", osmId: "transitous:x", name: "Pier" };
+  dispatch({
+    type: "stations/fetched",
+    stations: [...stations, { ...only, lng: 8.503, lat: 47.419 }],
+  });
+  changeArea(area(WIDER));
+  await settled();
+  const after = $doc.get().stations;
+  const byUid = new Map(after.map((s) => [s.uid, s.importance]));
+  expect(known.map(([uid]) => [uid, byUid.get(uid as string)])).toEqual(known);
+  expect(after.filter((s) => s.name === "Pier")).toHaveLength(1);
+  expect(after.length).toBeGreaterThan(stations.length + 1);
+  expect(tipTexts()).toContain("Timetables didn't load");
+});
+
+it("doesn't exchange the bus stops on the map for those of another source", async () => {
+  world.stops = [...grid("tram", 100, CITY), ...grid("bus", 2000, WIDER)];
+  await start();
+  setStationModes(["bus"], true);
+  await settled();
+  const before = $doc.get().stations.map((s) => s.uid);
+  world.areTimetablesUp = false;
+  fakeTimers();
+  changeArea(area(WIDER));
+  await untilFailed("stations");
+  expect($doc.get().stations.map((s) => s.uid)).toEqual(before);
+});
 
 // ── Questions removed while they download ──────────────────────────────────
 

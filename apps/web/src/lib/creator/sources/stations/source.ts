@@ -44,6 +44,8 @@ export interface StationData {
 export interface StationSource {
   /** What to call it when it didn't load: "Timetables". */
   name: string;
+  /** How the `ref` of its stops begins. */
+  refs?: RegExp;
   /** Every stop but those of buses. */
   load?: (ctx: FetchContext) => Promise<StationData>;
   /** Asked for only when wanted, as there are so many. */

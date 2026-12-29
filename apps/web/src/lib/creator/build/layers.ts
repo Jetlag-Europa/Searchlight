@@ -105,7 +105,8 @@ export async function loadWanted(
   };
   const category = categoryOf(key);
   if (!category) throw new Error(`Unknown source ${key}`);
-  const found = await itemsFor(downloads, category, ctx, source);
+  const onMap = lastLayerWith(key, downloads)?.items;
+  const found = await itemsFor(downloads, category, { ...ctx, onMap }, source);
   if (found.length === 0) return null;
   const { items, noOverlaps } =
     category.family === "polygons" ? await mend(found) : { items: found, noOverlaps: false };

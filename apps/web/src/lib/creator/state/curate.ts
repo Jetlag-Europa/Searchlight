@@ -152,13 +152,14 @@ export function curatePlaces<T extends Place>(
 export function mergeDownload<T extends Curated & { name: string }>(
   before: readonly T[],
   fetched: readonly T[],
-  { refOf, isOwn, isTwin, position }: MergeRules<T>,
+  { refOf, isOwn, isTwin, position, keepsAll }: MergeRules<T>,
 ): T[] {
   const arrived = new Set(fetched.map(refOf));
   const isEdited = (item: T) =>
     decided(item) || item.nameEdited || item.moved || ("tier" in item && Boolean(item.tier));
   // Edited ones that didn't come again stay too, as when the play area shrinks for a while.
-  const own = before.filter((item) => isOwn(item) || (isEdited(item) && !arrived.has(refOf(item))));
+  const stays = (item: T) => isEdited(item) || (keepsAll && item.off !== "area");
+  const own = before.filter((item) => isOwn(item) || (stays(item) && !arrived.has(refOf(item))));
   const edited = new Map<string, T>();
   for (const item of before) {
     const ref = refOf(item);
@@ -187,4 +188,6 @@ interface MergeRules<T> {
   isOwn: (item: T) => boolean;
   isTwin: (own: T, fetched: T) => boolean;
   position: (item: T) => Partial<T>;
+  /** Also those stay that didn't come again, as something was missing in the download. */
+  keepsAll?: boolean;
 }

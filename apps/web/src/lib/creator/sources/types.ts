@@ -63,6 +63,8 @@ export interface FetchContext {
   stations: () => Promise<readonly Station[]>;
   /** Told the name of a source that didn't answer, when what it has is done without. */
   lacks: (source: string) => void;
+  /** What the map has from the last time: another source would give it other names and ids. */
+  onMap?: readonly { ref?: string; modes?: readonly StationTypeId[] }[];
 }
 
 /** A place as a source has it. */

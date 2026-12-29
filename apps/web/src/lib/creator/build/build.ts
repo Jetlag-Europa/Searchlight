@@ -40,6 +40,7 @@ import {
   type RegionSet,
 } from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
+import type { FetchContext } from "@/lib/creator/sources/types";
 import { forgetWikipedias } from "@/lib/creator/sources/wikipedias";
 import {
   type CreatorAction,
@@ -50,6 +51,7 @@ import {
   type NewDownload,
   reduce,
   REGIONS_KEY,
+  type Station,
 } from "@/lib/creator/state/doc";
 import { $doc, dispatch, openDoc, stepsWith } from "@/lib/creator/state/store";
 
@@ -315,15 +317,24 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
   }
 }
 
+/** What to tell `loadStations` about those the map has. */
+const asOnMap = (stations: readonly Station[]): FetchContext["onMap"] =>
+  stations.flatMap(({ custom, osmId, modes }) => (custom ? [] : { ref: osmId, modes }));
+
 /** Downloads the stations, and chooses which of them are zones unless the user did. */
 function runStations(downloads: Downloads): Promise<void> {
   const ready = downloads.run(STATIONS.key, async (ctx) => {
     const doc = () => downloads.doc ?? $doc.get();
-    const { size, stationRules, unit } = doc();
+    const { size, stationRules, unit, stations: old } = doc();
+    let isPartial = false;
+    const lacks = (source: string) => {
+      isPartial = true;
+      ctx.lacks(source);
+    };
     let buses = !stationRules.auto && stationRules.modes.includes("bus");
     for (;;) {
-      const stations = await loadStations(ctx, buses);
-      const actions: CreatorAction[] = [{ type: "stations/fetched", stations }];
+      const stations = await loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
+      const actions: CreatorAction[] = [{ type: "stations/fetched", stations, isPartial }];
       // Unless they were changed meanwhile.
       const isAuto = doc().stationRules.auto;
       const choice = isAuto && chooseStations(stations, size, downloads.area, buses, unit);
@@ -422,7 +433,9 @@ export function areaChange(playArea: PlayAreaFeatureCollection): CreatorAction {
   const downloads = [
     ...(wantsStations ? [STATIONS] : []),
     ...(wantsRegions ? [REGIONS] : []),
-    ...wanted.filter((w) => !isRegions(w.key)).map((w) => ({ ...w, none: undefined })),
+    ...wanted
+      .filter((w) => !isRegions(w.key))
+      .map((w) => ({ ...w, none: undefined, lacking: undefined })),
   ];
   return {
     type: "all",
@@ -464,8 +477,14 @@ export async function setEnglishNames(on: boolean): Promise<void> {
     const stations = (async (): Promise<CreatorAction | null> => {
       if (doc.stations.every((s) => s.custom)) return null;
       const withBuses = doc.stationRules.modes.includes("bus");
-      const found = await loadStations(downloads.context({ englishNames: on }), withBuses);
-      return { type: "stations/fetched", stations: found };
+      let isPartial = false;
+      const ctx = downloads.context({
+        englishNames: on,
+        lacks: () => (isPartial = true),
+        onMap: asOnMap(doc.stations),
+      });
+      const found = await loadStations(ctx, withBuses);
+      return { type: "stations/fetched", stations: found, isPartial };
     })();
     const ctx = downloads.context({
       englishNames: on,
@@ -497,15 +516,26 @@ export async function setEnglishNames(on: boolean): Promise<void> {
 
 /** Tries a failed download again, or what was never downloaded for this play area. */
 export function retryJob(key: string): void {
-  const { playArea } = $doc.get();
+  const { playArea, downloads: listed } = $doc.get();
   if (!playArea) return;
   const downloads = downloadsFor(playArea);
-  if (downloads.jobs[key]) return void downloads.retry(key);
+  const known = listed?.find((d) => d.key === key);
+  const isKept = Boolean(known?.lacking);
+  if (downloads.jobs[key]) void downloads.retry(key);
+  else if (key === STATIONS.key) void findStations();
+  else again(downloads, key, known);
+  // Its places are the stations, which may be others now.
+  if (key === STATIONS.key && isKept) again(downloads, "rail_station");
+}
+
+/** Downloads a question once more: the one on the map, or else what was listed for it. */
+function again(downloads: Downloads, key: string, listed?: Download): void {
   const layer = layerWith(key);
-  if (!layer?.source) return;
-  const wanted: Download = { ...layer.source, name: layer.name };
-  downloads.announce([{ ...wanted, ifHas: [key] }]);
-  void runWanted(downloads, wanted);
+  const wanted = layer?.source ? { ...layer.source, name: layer.name } : listed;
+  if (!wanted) return;
+  const fresh: Download = { ...wanted, lacking: undefined };
+  downloads.announce([{ ...fresh, ...(layer && { ifHas: [key] }) }]);
+  void runWanted(downloads, fresh);
 }
 
 /** Tries everything again that is missing on the map. */

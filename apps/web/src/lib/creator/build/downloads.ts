@@ -93,8 +93,11 @@ export class Downloads {
       const lacking = new Set<string>();
       try {
         const state = await work(this.context({ signal, lacks: (source) => lacking.add(source) }));
-        this.deliver({ type: "downloads/end", key, none: state === "none" });
-        this.update(key, { state, ...(lacking.size > 0 && { lacking: [...lacking] }) });
+        this.deliver({
+          ...{ type: "downloads/end", key, none: state === "none" },
+          ...(lacking.size > 0 && { lacking: [...lacking] }),
+        });
+        this.update(key, { state });
         return;
       } catch (err) {
         if (signal.aborted) return;

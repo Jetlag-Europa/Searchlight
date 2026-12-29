@@ -78,12 +78,14 @@ export interface Download extends LayerSource {
   draft?: true;
   /** There are none in this play area; a larger one may have some. */
   none?: boolean;
+  /** It is there, but without these sources, as they didn't answer. */
+  lacking?: string[];
   /** Id of the question it takes the place of, as long as that is there. */
   replaces?: string;
 }
 
 /** Whether it still has to be downloaded. */
-export const isToCome = ({ none }: Download) => !none;
+export const isToCome = ({ none, lacking }: Download) => !none && !lacking;
 
 /** Finds out which sets of regions there are, then lists those chosen instead of itself. */
 export const REGIONS_KEY = "regions";
@@ -133,8 +135,9 @@ export type CreatorAction =
   | { type: "area"; playArea: PlayAreaFeatureCollection | null; outdates?: readonly string[] }
   /** Adds what is to come, in place of the one with the key `instead` if given. */
   | { type: "downloads/add"; downloads: NewDownload[]; instead?: string }
-  | { type: "downloads/end"; key: string; none: boolean }
-  | { type: "stations/fetched"; stations: Station[] }
+  | { type: "downloads/end"; key: string; none: boolean; lacking?: string[] }
+  /** `isPartial`: a source didn't answer, so what the map knows from before stays. */
+  | { type: "stations/fetched"; stations: Station[]; isPartial?: boolean }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
@@ -238,10 +241,23 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
-/** Stations are as well known as before when that couldn't be found out this time. */
-function knownAsBefore(stations: Station[], before: readonly Station[]): Station[] {
-  const known = new Map(before.map((s) => [s.osmId, s.wikipedias]));
-  return stations.map((s) => ({ ...s, wikipedias: s.wikipedias ?? known.get(s.osmId) }));
+/** Stations are as well known and served as before when that couldn't be found out this time. */
+function knownAsBefore(
+  stations: Station[],
+  before: readonly Station[],
+  isPartial?: boolean,
+): Station[] {
+  const known = new Map(before.map((s) => [s.osmId, s]));
+  return stations.map((s) => {
+    const old = known.get(s.osmId);
+    if (!old) return s;
+    const { modes, modePriority, importance, lines, unserved } = old;
+    return {
+      ...s,
+      wikipedias: s.wikipedias ?? old.wikipedias,
+      ...(isPartial && { modes, modePriority, importance, lines, unserved }),
+    };
+  });
 }
 
 /**
@@ -362,7 +378,13 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       return {
         ...doc,
         downloads: doc.downloads.flatMap((d) =>
-          d.key !== action.key ? [d] : action.none ? [{ ...d, none: true }] : [],
+          d.key !== action.key
+            ? [d]
+            : action.none
+              ? [{ ...d, none: true }]
+              : action.lacking
+                ? [{ ...d, lacking: action.lacking }]
+                : [],
         ),
         // None in this area is an answer, too.
         ...(action.none && {
@@ -374,12 +396,17 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "stations/fetched":
       return curatedStations(
         doc,
-        mergeDownload(doc.stations, knownAsBefore(action.stations, doc.stations), {
-          refOf: (s) => s.osmId,
-          isOwn: (s) => Boolean(s.custom),
-          isTwin: isSameStation,
-          position: ({ lng, lat }) => ({ lng, lat }),
-        }),
+        mergeDownload(
+          doc.stations,
+          knownAsBefore(action.stations, doc.stations, action.isPartial),
+          {
+            keepsAll: action.isPartial,
+            refOf: (s) => s.osmId,
+            isOwn: (s) => Boolean(s.custom),
+            isTwin: isSameStation,
+            position: ({ lng, lat }) => ({ lng, lat }),
+          },
+        ),
         { respace: true },
       );
     case "stations/add":

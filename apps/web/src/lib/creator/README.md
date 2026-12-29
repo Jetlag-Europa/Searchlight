@@ -46,7 +46,9 @@ well known. Nominatim is only asked when the user presses a button, as its rules
 **What a service didn't say is unknown, not "no".** Where a rule needs to know how well known a
 place is (`wikipedias`) and that couldn't be found out, the place stays as it was on the map, and a
 new one is listed as doubtful. Counts are kept per item, so a changed area asks only for new ones.
-A source that others can stand in for reports itself with `ctx.lacks(name)`, which becomes a tip.
+A source that others can stand in for reports itself with `ctx.lacks(name)`, which is kept in
+`doc.downloads` and becomes a tip. None can stand in for the one the map's stations are from
+(`ctx.onMap`): they would get other names and ids. Then the download fails and the map stays.
 
 ## To add…
 

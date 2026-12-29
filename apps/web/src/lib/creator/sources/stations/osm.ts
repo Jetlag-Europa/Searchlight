@@ -266,6 +266,7 @@ ${patterns} }`,
 /** Everything mapped in OpenStreetMap, with the lines that stop there. */
 export const openStreetMap: StationSource = {
   name: "Mapped stations",
+  refs: /^(node|way|relation)\//,
   load: (ctx) =>
     firstAnswer(
       async (signal) => readAll(await askOverpass(stationsQuery(areaBox(ctx.playArea)), signal)),

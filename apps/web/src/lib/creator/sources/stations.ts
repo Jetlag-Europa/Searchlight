@@ -28,12 +28,16 @@ import type { Station } from "@/lib/creator/state/doc";
 /** Where stations come from, those with the best names and places first. */
 const STATION_SOURCES: readonly StationSource[] = [openStreetMap, timetables];
 
+/** Whether the map has something from this source, such as bus stops. */
+const isOnMap = ({ onMap = [] }: FetchContext, { refs }: StationSource, mode?: StationTypeId) =>
+  onMap.some((s) => s.ref && refs?.test(s.ref) && (!mode || s.modes?.[0] === mode));
+
 /** Bus stops of the first source that has any, with the bus stations of the others. */
 async function loadBuses(ctx: FetchContext, sources: readonly StationSource[]): Promise<Stop[]> {
   const inOrder = sources
-    .flatMap(({ name, buses }) => (buses ? [{ name, ...buses }] : []))
+    .flatMap((source) => (source.buses ? [{ source, name: source.name, ...source.buses }] : []))
     .sort((a, b) => a.priority - b.priority);
-  let failure: { reason: unknown } | undefined;
+  const failures = new Map<BusSource["load"], unknown>();
   const ask = (name: string, load: BusSource["load"]): Promise<Stop[]> =>
     fromParts(
       ctx.playArea,
@@ -42,19 +46,21 @@ async function loadBuses(ctx: FetchContext, sources: readonly StationSource[]): 
     ).catch((reason) => {
       ctx.signal.throwIfAborted();
       ctx.lacks(name);
-      failure = { reason };
+      failures.set(load, reason);
       return [];
     });
   const stations = inOrder.map(({ name, loadStations }) =>
     loadStations ? ask(name, loadStations) : [],
   );
-  for (const [i, { name, load }] of inOrder.entries()) {
+  for (const [i, { source, name, load }] of inOrder.entries()) {
     const stops = await ask(name, load);
+    // Those of another source would go by other names and ids.
+    if (failures.has(load) && isOnMap(ctx, source, "bus")) break;
     if (stops.length === 0) continue;
     const others = await Promise.all(stations.filter((_, n) => n !== i));
     return [...others.flat(), ...stops];
   }
-  if (failure) throw failure.reason;
+  for (const reason of failures.values()) throw reason;
   return [];
 }
 
@@ -80,7 +86,11 @@ async function loadParts(
   };
 }
 
-/** What the sources have; one that doesn't answer is done without, unless none knows a stop. */
+/**
+ * What the sources have; one that doesn't answer is done without, unless none knows a stop.
+ * The main one has to answer when the map has stations from it: those of the others go by
+ * other names and ids.
+ */
 async function askSources(
   ctx: FetchContext,
   sources: readonly StationSource[],
@@ -91,7 +101,8 @@ async function askSources(
   ctx.signal.throwIfAborted();
   const data = answers.map((a) => (a.status === "fulfilled" ? a.value : { stops: [] }));
   const failed = answers.find((a) => a.status === "rejected");
-  if (failed && data.every((d) => d.stops.length === 0)) throw failed.reason;
+  const isMainNeeded = answers[0].status === "rejected" && isOnMap(ctx, sources[0]);
+  if (failed && (isMainNeeded || data.every((d) => d.stops.length === 0))) throw failed.reason;
   answers.forEach((a, i) => a.status === "rejected" && ctx.lacks(sources[i].name));
   return data;
 }

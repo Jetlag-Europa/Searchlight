@@ -131,6 +131,7 @@ const loadStops = ({ playArea, signal }: FetchContext, buses: boolean) =>
 /** Transitous, which joins the timetables that transport companies publish. */
 export const timetables = {
   name: "Timetables",
+  refs: /^transitous:/,
   load: async (ctx) => ({ stops: await loadStops(ctx, false) }),
   buses: {
     // They know how important each stop is.
