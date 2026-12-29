@@ -14,7 +14,7 @@ import {
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
-import { $jobs, $lateJobs, $openJobs } from "@/lib/creator/jobs";
+import { $jobs, $lateJobs, $openJobs, $replaced } from "@/lib/creator/jobs";
 import { playAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit, type StationTypeId } from "@/lib/creator/presets";
 import { fromParts, noteChange } from "@/lib/creator/sources/parts";
@@ -329,4 +329,49 @@ it("finds the nearest airport outside", async () => {
   const nearest = await findNearest("airport", new AbortController().signal);
   expect(nearest).toMatchObject({ name: "Zurich Airport", marginKm: 9 });
   expect(nearest?.km).toBeCloseTo(7.5, 1);
+});
+
+it("keeps the questions about regions when the area changes, and never adds a double", async () => {
+  const strip = (w: number, e: number) =>
+    `POLYGON((${box(w, 47.35, e, 47.42)
+      .map((p) => p.join(" "))
+      .join(",")}))`;
+  // The larger area has counties, too, with the borders of the boroughs.
+  const boroughs = [8.5, 8.552, 8.604, 8.656].map((w, i) => ({
+    ...{ s: `relation/${i + 1}`, name: `Borough ${"ABCD"[i]}`, level: "8" },
+    wkt: strip(w, w + 0.052),
+  }));
+  const wards = Array.from("abcdefghijklmnop", (letter, i) => ({
+    ...{ s: `relation/${i + 20}`, name: `Ward ${letter}`, level: "10" },
+    wkt: strip(8.5 + i * 0.013, 8.513 + i * 0.013),
+  }));
+  const counties = boroughs.map((b, i) => ({ ...b, s: `relation/${i + 60}`, level: "6" }));
+  answers(() => museums);
+  const working = vi.mocked(fetch).getMockImplementation()!;
+  let isLarger = false;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const form = new URLSearchParams(String(init?.body ?? ""));
+    const query = form.get("query") ?? "";
+    const all = [...boroughs, ...wards, ...(isLarger ? counties : [])];
+    if (query.includes("?border_type")) {
+      return qlever(...all.map(({ s, level }) => ({ s, level, area: "4000000", iso: "XX-1" })));
+    }
+    const level = /admin_level (\d+)/.exec(query)?.[1];
+    if (level) return qlever(...all.filter((r) => r.level === level));
+    const isAboutRegions = form.get("data")?.includes("admin_level");
+    return isAboutRegions ? new Response("busy", { status: 503 }) : working(input, init);
+  });
+  const regions = () =>
+    $doc.get().layers.flatMap((l) => (l.source?.key.startsWith("regions:") ? [l.source.key] : []));
+
+  startMap("Zurich", rectanglePlayArea([8.5, 47.35, 8.656, 47.42]));
+  await vi.waitFor(() => expect(regions()).toEqual(["regions:8", "regions:10"]));
+  await vi.waitFor(() => expect($openJobs.get()).toBe(0));
+  $replaced.set(null);
+  isLarger = true;
+  changeArea(rectanglePlayArea([8.5, 47.35, 8.708, 47.42]));
+  await vi.waitFor(() => expect($doc.get().layers[0].items).toHaveLength(4));
+  await vi.waitFor(() => expect($openJobs.get()).toBe(0));
+  expect(regions()).toEqual(["regions:8", "regions:10"]);
+  expect($replaced.get()).toBeNull();
 });

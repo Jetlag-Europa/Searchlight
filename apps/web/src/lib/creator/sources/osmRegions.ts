@@ -19,6 +19,7 @@ import {
 import { firstAnswer } from "@/lib/creator/sources/net";
 import { fromParts } from "@/lib/creator/sources/parts";
 import { townLevel } from "@/lib/creator/sources/regionNames";
+import { mapInSlices } from "@/lib/creator/sources/slices";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 export type Shape = PolygonGeometry | MultiPolygonGeometry;
@@ -144,13 +145,14 @@ const LARGEST_TOWN_M2 = 3e9;
  * Towns among regions of their level and above: a county made of towns is none, but Munich
  * is a district and Berlin a state of its own.
  */
-function onlyTowns(regions: Region[]): Region[] {
+async function onlyTowns(regions: Region[], signal: AbortSignal): Promise<Region[]> {
   const towns: { region: Region; inside: Position }[] = [];
-  for (const region of regions.toSorted((a, b) => (b.level ?? 0) - (a.level ?? 0))) {
-    if (towns.some((town) => pointInArea(town.inside, region.shape))) continue;
+  const finestFirst = regions.toSorted((a, b) => (b.level ?? 0) - (a.level ?? 0));
+  await mapInSlices(finestFirst, signal, (region) => {
+    if (towns.some((town) => pointInArea(town.inside, region.shape))) return;
     const inside = turf.pointOnFeature(region.shape).geometry.coordinates as Position;
     towns.push({ region, inside });
-  }
+  });
   return towns.map((town) => town.region);
 }
 
@@ -161,7 +163,9 @@ export async function askRegions(
   signal: AbortSignal,
 ): Promise<Region[]> {
   const regions = await askWhich(which, query, signal);
-  return typeof which === "string" && which.startsWith(TOWNS) ? onlyTowns(regions) : regions;
+  return typeof which === "string" && which.startsWith(TOWNS)
+    ? onlyTowns(regions, signal)
+    : regions;
 }
 
 function askWhich(which: Which, { wkt, box }: AreaQuery, signal: AbortSignal): Promise<Region[]> {
@@ -174,12 +178,12 @@ OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:name:en> ?name_en } }`,
         s,
       );
       const regions = new Map<string, Region>();
-      for (const { s: uri, name, name_en: nameEn, level, wkt: text } of rows) {
+      await mapInSlices(rows, s, ({ s: uri, name, name_en: nameEn, level, wkt: text }) => {
         const shape = parseWktGeometry(text ?? "");
-        if (!name || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) continue;
+        if (!name || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) return;
         const ref = osmRef(uri);
         regions.set(ref, { ref, name, nameEn, level: Number(level), shape });
-      }
+      });
       return [...regions.values()];
     },
     async (s) => {

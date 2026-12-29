@@ -256,7 +256,9 @@ const el = (localName: string, attrs = ""): El => {
 class FakeDomParser {
   parseFromString(xml: string) {
     const stack = [el("#document")];
-    for (const [, close, tag, attrs, text] of xml.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
+    for (const [, close, tag, attrs, text] of xml.matchAll(
+      /<(\/?)(?:\w+:)?(\w+)([^>]*)>|([^<]+)/g,
+    )) {
       if (text !== undefined) stack.at(-1)!.textContent += text.trim();
       else if (close) stack.pop();
       else {
@@ -272,6 +274,20 @@ const readKml = (xml: string) => {
   vi.stubGlobal("DOMParser", FakeDomParser);
   return readText(xml, "a.kml");
 };
+
+it("KML import reads recorded tracks as lines", () => {
+  const coords = (...all: string[]) => all.map((at) => `<gx:coord>${at}</gx:coord>`).join("");
+  const res = readKml(`<kml><Document><Folder><name>Way</name>
+      <Placemark><name>One</name><gx:Track><when>2026-08-01T10:00:00Z</when>
+        ${coords("8.54 47.37 408", "8.55 47.38 410")}</gx:Track></Placemark>
+      <Placemark><name>Two</name><gx:MultiTrack><gx:Track>${coords("8.5 47.3", "8.6 47.4")}</gx:Track>
+        <gx:Track>${coords("8.7 47.3", "8.8 47.4")}</gx:Track></gx:MultiTrack></Placemark>
+    </Folder></Document></kml>`);
+  expect(folder(res).features.map((f) => f.geometry)).toEqual([
+    { type: "LineString", coordinates: pts("8.54,47.37 8.55,47.38") },
+    { type: "MultiLineString", coordinates: [pts("8.5,47.3 8.6,47.4"), pts("8.7,47.3 8.8,47.4")] },
+  ]);
+});
 
 it("KML import parses folders of points with ExtendedData and polygons with holes", () => {
   const res = readKml(`<kml><Document>

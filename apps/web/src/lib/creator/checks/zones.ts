@@ -1,9 +1,9 @@
-import { setStationMode } from "@/lib/creator/build/build";
+import { findStations, setStationMode } from "@/lib/creator/build/build";
 import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
 import { zoneCoverage } from "@/lib/creator/coverage";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
-import { MODE_GROUPS, stopsOf, wouldAdd } from "@/lib/creator/modes";
+import { addableModes, knowsModes, stopsOf } from "@/lib/creator/modes";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
 import { thinStationsBySpacing } from "@/lib/creator/spacing";
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
@@ -124,15 +124,12 @@ function closerTogether(doc: CreatorDoc): Fix {
 
 /** More stations: the next kind of transport, less room between them, or the list to pick from. */
 function addStations(doc: CreatorDoc): Fix {
-  const next = ["Metro", "Tram", "Bus", "Boat"]
-    .map((name) => MODE_GROUPS.find((g) => g.name === name)!)
-    .filter((g) => !g.modes.some((m) => doc.stationRules.modes.includes(m)))
-    .map((group) => ({ group, adds: wouldAdd(doc, group)?.length }))
-    .find(({ adds }) => adds !== 0);
+  if (!knowsModes(doc)) return { label: "Find stations", action: () => void findStations() };
+  const [next] = addableModes(doc);
   if (!next) return closerTogether(doc);
   const { group, adds } = next;
   return {
-    label: `Add ${stopsOf(group)}${adds ? ` (+${adds})` : ""}`,
+    label: `Add ${stopsOf(group)}${adds ? ` (+${adds.length})` : ""}`,
     action: () => group.modes.forEach((mode) => setStationMode(mode, true)),
   };
 }

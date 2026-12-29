@@ -17,18 +17,24 @@ export const entry = <T>(names: readonly string[], item: T): Entry<T> => ({
   item,
 });
 
-/** The entries whose words start with what was typed, the best match first. */
+/** The entries with words that start like the typed ones, the best match first. */
 export function find<T>(entries: readonly Entry<T>[], query: string): T[] {
   const wanted = normalizeMatchName(query);
   if (!wanted) return [];
+  const words = wanted.split(" ").map((word) => ` ${word}`);
   const starting: T[] = [];
   const inside: T[] = [];
+  /** "add station" in "Add a station". */
+  const scattered: T[] = [];
   for (const { text, item } of entries) {
     if (text.startsWith(wanted)) starting.push(item);
     else if (text.includes(` ${wanted}`)) inside.push(item);
+    else if (words.length > 1 && words.every((word) => ` ${text}`.includes(word))) {
+      scattered.push(item);
+    }
     if (starting.length >= MOST_FOUND) break;
   }
-  return [...starting, ...inside].slice(0, MOST_FOUND);
+  return [...starting, ...inside, ...scattered].slice(0, MOST_FOUND);
 }
 
 /** What is on the map, to search; made once per opening, however many letters are typed. */

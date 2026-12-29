@@ -12,12 +12,12 @@ import {
 } from "@/components/creator/map/items";
 import {
   $aim,
-  $announcement,
   $byKeyboard,
   $found,
   $map,
   $naming,
   $workedOn,
+  announce,
   coveredEdges,
   flyTo,
   focusMap,
@@ -78,7 +78,7 @@ export function dropPin(): void {
     const ref = onlySelected(selection);
     if (ref) dispatch(moveAction(selectionOf(ref), { at }));
     $ui.setKey("tool", { id: "select" });
-    $announcement.set("Moved");
+    announce("Moved");
     return;
   }
   const placed = spot?.uid
@@ -89,7 +89,7 @@ export function dropPin(): void {
   if (isPhone()) $ui.setKey("tool", { id: "select" });
   select(selectionOf(placed));
   if (!spot) $naming.set({});
-  $announcement.set(`${findItem($doc.get(), placed)?.item.name} added`);
+  announce(`${findItem($doc.get(), placed)?.item.name} added`);
 }
 
 function bringBack(ref: ItemRef): ItemRef {
@@ -163,7 +163,7 @@ function startAiming(what: string, { x, y } = freeCenter()) {
   // A button pressed with a key shows its focus, one that was clicked doesn't.
   $byKeyboard.set(document.activeElement?.matches(":focus-visible") ?? false);
   focusMap();
-  $announcement.set(`${what}. Arrow keys move the pin, Enter places it.`);
+  announce(`${what}. Arrow keys move the pin, Enter places it.`);
 }
 
 /** Brings the pin to the middle of what is free, along with the map under it. */
@@ -194,7 +194,7 @@ export function aimAt(spot: Spot): void {
   $found.set(spot);
   flyTo([spot.lng, spot.lat], 16);
   $aim.set(freeCenter());
-  $announcement.set(`${spot.name}. Enter places the pin.`);
+  announce(`${spot.name}. Enter places the pin.`);
 }
 
 /** Places go to this question from now on; without an id to a new one called `name`. */

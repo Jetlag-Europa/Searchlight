@@ -21,8 +21,8 @@ const GROUPS: { title: string; keys: [name: string, ...keys: string[]][] }[] = [
     keys: [
       ["Select", "V"],
       ["Draw around several", "L"],
-      ["Place a station", "S"],
-      ["Place a place", "P"],
+      ["Add a station", "S"],
+      ["Add a place", "P"],
       ["Change play area", "A"],
     ],
   },

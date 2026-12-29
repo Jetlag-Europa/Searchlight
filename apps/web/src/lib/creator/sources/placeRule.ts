@@ -29,11 +29,12 @@ export const placeRule = <
   const Tags extends Record<string, readonly string[]>,
   const Read extends string = never,
 >(
-  rule: Omit<PlaceRule, "tags" | "reads" | "judge" | "bonus" | "twinOf"> & {
+  rule: Omit<PlaceRule, "tags" | "reads" | "judge" | "bonus" | "twinOf" | "draftWhen"> & {
     tags: Tags;
     reads?: readonly Read[];
     judge?: (place: Asked<keyof Tags, Read>) => "yes" | "extra" | "no";
     bonus?: (place: Asked<keyof Tags, Read>) => number;
     twinOf?: (place: Asked<keyof Tags, Read>) => string | undefined;
+    draftWhen?: (places: readonly Asked<keyof Tags, Read>[]) => boolean;
   },
 ): PlaceRule => rule;

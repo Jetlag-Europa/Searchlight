@@ -1,4 +1,4 @@
-import { computed, map } from "nanostores";
+import { atom, computed, map } from "nanostores";
 
 /**
  * What a download is doing, by what it brings: "stations", a category's id or
@@ -30,3 +30,12 @@ export const $openJobs = computed(
 export const $lateJobs = computed($jobs, (jobs) =>
   Object.values(jobs).filter((job) => isOpen(job) && job.isLate),
 );
+
+/** Questions about regions that couldn't cover a changed play area, and what came instead. */
+export interface ReplacedRegions {
+  gone: string[];
+  instead: string[];
+}
+
+/** To tell the user once; set back to null when shown. */
+export const $replaced = atom<ReplacedRegions | null>(null);

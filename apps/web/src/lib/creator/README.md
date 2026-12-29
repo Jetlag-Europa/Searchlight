@@ -34,7 +34,7 @@ added part is asked for; the answers for the rest are kept by the browser for a 
 ## Services
 
 Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
-or fails (`firstAnswer`). Both must read the same tags, so those a rule looks at are listed with it.
+or fails (`firstAnswer`). Both ask for the same tags, from one list (`sources/osmTags.ts`).
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
 well known. Nominatim is only asked when the user presses a button, as its rules want it.
 
@@ -45,6 +45,7 @@ well known. Nominatim is only asked when the user presses a button, as its rules
 - `placeRule({ tags })`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps
   ranking. Other tags they look at go in `reads`; reading any other one is a type error.
   What names give away is in `sources/placeNames.ts`: add words there to judge a kind better.
+  `draftWhen` keeps it out of a first draft where there is nothing real: mountains in a flat city.
 - `{ ways, as }`: lines by a tag filter, all as one or each by its name.
 - `{ routes }`: transit lines.
 - `{ load }`: anything else, as a function.

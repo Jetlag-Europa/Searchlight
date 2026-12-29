@@ -184,9 +184,15 @@ export function rankPlaces(
     .sort((a, b) => b.score - a.score)
     // It also finds similar names: those only count for an important place.
     .filter(({ score, match }, _, [best]) => match > 0 || score > best.score - 2);
-  return ranked.filter(({ suggestion: { name, bounds } }, i) => {
-    const isSame = (better: Ranked) =>
-      better.suggestion.name === name && isSameBox(better.suggestion.bounds, bounds);
+  return ranked.filter(({ suggestion: { name, bounds, where, kind, at } }, i) => {
+    const isSame = ({ suggestion: better }: Ranked) =>
+      better.name === name &&
+      (isSameBox(better.bounds, bounds) ||
+        // A city and its municipality: nobody could tell them apart in the list.
+        (better.where === where &&
+          better.kind === kind &&
+          better.bounds !== undefined &&
+          contains(better.bounds, at)));
     return !ranked.slice(0, i).some(isSame);
   });
 }
@@ -210,29 +216,54 @@ const rivalsOf = ([best, ...others]: readonly Ranked[]): Ranked[] =>
 const REF_TYPES: Record<string, string> = { N: "node", R: "relation" };
 const refOf = (id: string) => `${REF_TYPES[id[0]]}/${id.slice(1)}`;
 
-/** In how many languages Wikipedia has each of these cities; none for those it can't tell. */
-async function countWikipedias(
-  cities: readonly Ranked[],
-  signal: AbortSignal,
-): Promise<(number | undefined)[]> {
+/** What tells how well known a city is. */
+export interface Fame {
+  country?: string;
+  /** In how many languages Wikipedia has it. */
+  languages?: number;
+  people?: number;
+}
+
+/** The fame of each of these cities, as far as it is known. */
+async function fameOf(cities: readonly Ranked[], signal: AbortSignal): Promise<Fame[]> {
   const idsOf = ({ suggestion, pointId }: Ranked) => [suggestion.id, ...(pointId ? [pointId] : [])];
   const refs = cities.flatMap(idsOf).map((id) => `<https://www.openstreetmap.org/${refOf(id)}>`);
   const rows = await askQlever(
-    `SELECT ?s ?item WHERE { VALUES ?s { ${refs.join(" ")} } ?s osmtag:wikidata ?item }`,
+    `SELECT ?s ?item ?people WHERE { VALUES ?s { ${refs.join(" ")} } ?s osmtag:wikidata ?item OPTIONAL { ?s osmkey:population ?people } }`,
     signal,
     { timeoutMs: DECIDE_MS },
   );
   const items = new Map(rows.map((r) => [osmRef(r.s), r.item?.split("/").pop() ?? ""]));
+  const people = new Map(rows.map((r) => [osmRef(r.s), Number(r.people?.replace(/\D/g, ""))]));
   const counts = await askWikipedias([...new Set(items.values())], signal);
+  const most = (known: number[]) => (known.length > 0 ? Math.max(...known) : undefined);
   return cities.map((city) => {
-    const known = idsOf(city).flatMap((id) => counts.get(items.get(refOf(id)) ?? "") ?? []);
-    return known.length > 0 ? Math.max(...known) : undefined;
+    const own = idsOf(city).map(refOf);
+    return {
+      country: city.suggestion.country,
+      languages: most(own.flatMap((ref) => counts.get(items.get(ref) ?? "") ?? [])),
+      people: most(own.flatMap((ref) => people.get(ref) || [])),
+    };
   });
 }
 
 const DECIDE_MS = 2000;
-/** So much better known that hardly anybody means the other one. */
-const CLEAR_LEAD = 1.5;
+/** So much better known that hardly anybody means the one in another country: Birmingham. */
+const LEAD_ABROAD = 1.3;
+/** In one country people add the state unless there is one that everybody means: Springfield. */
+const LEAD_AT_HOME = 3;
+/** One with that many more people may be meant, however few articles there are: Guadalajara. */
+const MUCH_LARGER = 2;
+
+/** Whether the first of several cities with one name is clearly the one people mean. */
+export const isClearlyMeant = (first: Fame, others: readonly Fame[]): boolean =>
+  others.every(
+    ({ country, languages, people }) =>
+      first.languages !== undefined &&
+      languages !== undefined &&
+      first.languages > languages * (country === first.country ? LEAD_AT_HOME : LEAD_ABROAD) &&
+      (people ?? 0) < (first.people ?? Infinity) * MUCH_LARGER,
+  );
 
 /** Puts the best known of several cities of one name first. */
 async function decideRivals(
@@ -242,22 +273,21 @@ async function decideRivals(
   const inOrder = ranked.map((r) => r.suggestion);
   const cities = [ranked[0], ...rivalsOf(ranked)];
   if (cities.length === 1) return [{ ...inOrder[0], isClear: true }, ...inOrder.slice(1)];
-  let counts: (number | undefined)[] = [];
+  let fame: Fame[] = [];
   try {
-    counts = await countWikipedias(
-      cities,
-      AbortSignal.any([signal, AbortSignal.timeout(DECIDE_MS)]),
-    );
+    fame = await fameOf(cities, AbortSignal.any([signal, AbortSignal.timeout(DECIDE_MS)]));
   } catch {
     signal.throwIfAborted();
   }
   // Without knowing about the first, the others can't be said to be better known.
-  if (counts[0] === undefined) return inOrder;
-  const [first, second] = cities
-    .map(({ suggestion }, i) => ({ suggestion, count: counts[i] ?? 0 }))
-    .sort((a, b) => b.count - a.count);
-  const isClear = counts.every((c) => c !== undefined) && first.count > second.count * CLEAR_LEAD;
-  return [{ ...first.suggestion, isClear }, ...inOrder.filter((s) => s !== first.suggestion)];
+  if (fame[0]?.languages === undefined) return inOrder;
+  const [first, ...others] = cities
+    .map(({ suggestion }, i) => ({ suggestion, ...fame[i] }))
+    .sort((a, b) => (b.languages ?? 0) - (a.languages ?? 0));
+  return [
+    { ...first.suggestion, isClear: isClearlyMeant(first, others) },
+    ...inOrder.filter((s) => s !== first.suggestion),
+  ];
 }
 
 const toSuggestion = (p: NominatimPlace): PlaceSuggestion => {

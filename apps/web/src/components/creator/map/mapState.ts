@@ -28,8 +28,17 @@ export const $me = atom<{ lng: number; lat: number } | null>(null);
 /** An address or place searched for, for a pin to go there. */
 export const $found = atom<Spot | null>(null);
 
-/** Read out by screen readers. */
+const ANNOUNCED_MS = 5000;
+/** What screen readers read out. */
 export const $announcement = atom("");
+let announced: ReturnType<typeof setTimeout> | undefined;
+
+/** Has it read out once; it doesn't stay to be found when it is no longer true. */
+export function announce(text: string): void {
+  $announcement.set(text);
+  clearTimeout(announced);
+  announced = setTimeout(() => $announcement.set(""), ANNOUNCED_MS);
+}
 
 /** Moves the focus to the card of the selected item, to name it; each new object asks again. */
 export const $naming = atom<object | null>(null);

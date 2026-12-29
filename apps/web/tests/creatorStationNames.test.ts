@@ -88,6 +88,14 @@ it("finds a station by a longer or shorter form of its name", () => {
     name,
   }));
   expect(match("Porter Sq", list).unsure).toEqual([{ name: "Porter Sq", options: ["Porter"] }]);
+  const oxford = ["Manchester Oxford Road", "Salford Central"].map((name) => ({
+    ...stations[0],
+    uid: name,
+    name,
+  }));
+  expect(match("Oxford Road", oxford).unsure).toEqual([
+    { name: "Oxford Road", options: ["Manchester Oxford Road"] },
+  ]);
   const search = (text: string) => searchNames(list, text).map((s) => s.name);
   expect(search("Porter Square")).toEqual(["Porter"]);
   expect(search("harvard sq")).toEqual(["Harvard Square"]);

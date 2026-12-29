@@ -61,7 +61,10 @@ export const isWide = (area: PlayAreaFeatureCollection): boolean => sideOf(area)
 
 /** Enough detail for the size of the area, in meters: 5 in a city, 100 in a country. */
 export const defaultTolerance = (area: PlayAreaFeatureCollection): number =>
-  Math.round(Math.min(100, Math.max(5, sideOf(area) / 2000)));
+  toleranceFor(sideOf(area));
+
+export const toleranceFor = (side: number): number =>
+  Math.round(Math.min(100, Math.max(5, side / 2000)));
 
 /** An area as each service takes it. */
 export interface AreaQuery {

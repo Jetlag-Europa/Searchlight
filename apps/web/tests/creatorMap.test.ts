@@ -12,7 +12,7 @@ import {
   toggleSelected,
 } from "@/components/creator/map/items";
 import { Arrivals } from "@/components/creator/map/motion";
-import { findSpots } from "@/components/creator/map/spots";
+import { findSpots, nameNearby } from "@/components/creator/map/spots";
 import { latOf, lngOf, worldPerMeter, worldX, worldY } from "@/components/creator/map/world";
 import {
   type Area,
@@ -25,7 +25,7 @@ import {
   renameArea,
   simplifyArea,
 } from "@/lib/creator/areaOps";
-import { boundsToShow } from "@/lib/creator/playArea";
+import { boundsToShow, withoutFarIslands } from "@/lib/creator/playArea";
 import { mainTownIn } from "@/lib/creator/sources/mainTown";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
@@ -115,6 +115,14 @@ describe("changing the play area", () => {
     const canton = [salem, lynn];
     expect(renameArea("Canton", canton, [...canton, boston], "town")).toBe("Canton + 1 town");
     expect(renameArea("Canton", canton, [salem], "town")).toBe("Salem");
+    const manchester = ["Manchester", "Bury", "Bolton", "Wigan"].map((name) => town(name));
+    const [city, bury, bolton, wigan] = manchester;
+    const warrington = town("Warrington", 180);
+    const rename = (now: typeof manchester) =>
+      renameArea("Greater Manchester", manchester, now, "town");
+    expect(rename([city, bury, bolton, warrington])).toBe("Greater Manchester");
+    expect(rename([...manchester, warrington])).toBe("Greater Manchester + 1 town");
+    expect(rename([city, wigan, warrington])).toBe("Manchester + 2 towns");
     const around = [boston, salem, lynn];
     const added = ["Hull", "Quincy", "Milton"].map((name) => town(name));
     const swapped = [boston, ...added];
@@ -262,6 +270,14 @@ describe("finding an address", () => {
     ]);
   });
 
+  it("names a new station after its street when there is no stop, but not a place", async () => {
+    const street = { geometry: { coordinates: [8.54, 47.37] }, properties: { name: "Heimplatz" } };
+    stubFetch((url: string) => ({ features: url.includes("layer=street") ? [street] : [] }));
+    const { signal } = new AbortController();
+    expect(await nameNearby([8.54, 47.37], "station", signal)).toBe("Heimplatz");
+    expect(await nameNearby([8.54, 47.37], "place", signal)).toBeNull();
+  });
+
   it("asks Nominatim only when asked to by hand", async () => {
     const calls = stubFetch((url: string) =>
       url.includes("photon")
@@ -385,4 +401,13 @@ it("shows the land with the stations rather than islands far away", () => {
   expect(boundsToShow(taiwan, [...zones, harbour])).toEqual([4, 0, 10, 3]);
   // Close by, all of it fits.
   expect(boundsToShow(areaOf(box(9, 0, 10, 3), box(8, 0, 8.1, 0.1)))).toEqual([8, 0, 10, 3]);
+});
+
+it("leaves out far islands without a station, but not one people can hide on", () => {
+  const taiwan = areaOf(box(9, 0, 10, 3), box(4, 0, 4.1, 0.1), box(9.9, 3.1, 10, 3.2));
+  const zones = Array.from({ length: 30 }, () => ({ lng: 9.5, lat: 1, enabled: true }));
+  expect(withoutFarIslands(taiwan, zones)?.features).toHaveLength(1);
+  const harbour = { lng: 4.05, lat: 0.05, enabled: true };
+  expect(withoutFarIslands(taiwan, [...zones, harbour])?.features).toHaveLength(2);
+  expect(withoutFarIslands(areaOf(box(9, 0, 10, 3)), zones)).toBeNull();
 });

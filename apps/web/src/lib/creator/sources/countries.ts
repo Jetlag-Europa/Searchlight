@@ -64,6 +64,7 @@ export const COUNTRIES: Record<string, CountryRules | undefined> = {
     counties: 4,
     words: { 4: "Canton", 6: "Bezirk", 8: "Municipality", 9: "Kreis", 10: "Quartier" },
   },
+  "CZ-10": { words: { 5: "Obvod", 9: "District" } },
   CZ: {
     words: {
       4: "Region",

@@ -55,8 +55,8 @@ interface Candidate<S> {
 /**
  * Looks for stations by any of their names. `find` finds "Swinton (Manchester)" for "Swinton"
  * and "Zürich Hauptbahnhof" for "Zurich HB", but for "Bolton" only `suggest` has
- * "Bolton-upon-Dearne": lists often name stations outside the play area, which aren't
- * loaded. A likely typo is only suggested, too.
+ * "Bolton-upon-Dearne", and for "Oxford Road" "Manchester Oxford Road": lists often name
+ * stations outside the play area, which aren't loaded. A likely typo is only suggested, too.
  */
 export function stationFinder<S extends CreatorPointItem>(stations: readonly S[]) {
   const candidates = stations.map((station): Candidate<S> => {
@@ -77,7 +77,9 @@ export function stationFinder<S extends CreatorPointItem>(stations: readonly S[]
     const wanted = coreName(name);
     if (!wanted) return [];
     const partly = candidates.filter((c) =>
-      c.cores.some((core) => core === wanted || core.startsWith(`${wanted} `)),
+      c.cores.some(
+        (core) => core === wanted || core.startsWith(`${wanted} `) || core.endsWith(` ${wanted}`),
+      ),
     );
     if (partly.length > 0) return partly;
     // "Porter Sq" is the station "Porter".

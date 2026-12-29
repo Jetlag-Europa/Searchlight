@@ -14,6 +14,12 @@ const childrenOf = (el: Element, name: string): Element[] =>
 const textOf = (el: Element, name: string): string =>
   decodeImportedText(childrenOf(el, name)[0]?.textContent ?? "");
 
+/** A recorded way: "8.54 47.37 408" for each moment. */
+const readTrack = (track: Element): Position[] =>
+  childrenOf(track, "coord").map(
+    (el) => (el.textContent ?? "").trim().split(/\s+/).map(Number) as Position,
+  );
+
 /** "8.54,47.37,0 8.55,47.38,0", also with spaces around the commas as some tools write it. */
 const readCoordinates = (el: Element): Position[] =>
   textOf(el, "coordinates")
@@ -33,6 +39,12 @@ function readGeometries(placemark: Element): GeoJsonGeometry[] {
         return normalizeAnyGeometry({ type: "Point", coordinates: readCoordinates(el)[0] });
       case "LineString":
         return normalizeAnyGeometry({ type: "LineString", coordinates: readCoordinates(el) });
+      case "Track":
+        return normalizeAnyGeometry({ type: "LineString", coordinates: readTrack(el) });
+      case "MultiTrack": {
+        const coordinates = childrenOf(el, "Track").map(readTrack);
+        return normalizeAnyGeometry({ type: "MultiLineString", coordinates });
+      }
       case "Polygon": {
         const [outer] = readRings(el, "outerBoundaryIs");
         const coordinates = [outer, ...readRings(el, "innerBoundaryIs")];

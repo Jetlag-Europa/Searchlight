@@ -28,6 +28,8 @@ export const SUBFOLDER = "folder";
 
 export interface ImportedFolder {
   name: string;
+  /** The file says that its pins are stations. */
+  areStations?: boolean;
   features: ImportedRawFeature[];
 }
 

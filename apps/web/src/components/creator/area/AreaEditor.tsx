@@ -58,7 +58,7 @@ import {
   draggableCorners,
   isTownIn,
   neighborsOf,
-  playAreaFrom,
+  originOf,
   reachesBeyond,
 } from "@/lib/creator/areaOps";
 import { showArea } from "@/lib/creator/distance";
@@ -225,7 +225,7 @@ function FinishButtons() {
 function Contents() {
   const { shape, area } = useStore($editing);
   const level = useStore($level);
-  const hasFailed = useTowns();
+  const townsState = useTowns();
   const hasTowns = useStore($towns)?.length !== 0 || area !== null;
   return (
     <ScrollArea>
@@ -242,9 +242,9 @@ function Contents() {
                 onChange={(next) => $level.set(next)}
               />
             )}
-            <Ways area={area} />
+            <Ways area={area} hasNeighbors={townsState !== "loading"} />
           </div>
-          {hasTowns && <TownList hasFailed={hasFailed} />}
+          {hasTowns && <TownList state={townsState} />}
         </>
       )}
     </ScrollArea>
@@ -264,9 +264,7 @@ function useNumbers() {
 
   const count = useMemo(
     () =>
-      area
-        ? curateStations(stations, rules, playAreaFrom(area, "")).filter((s) => s.enabled).length
-        : 0,
+      area ? curateStations(stations, rules, originOf(area)).filter((s) => s.enabled).length : 0,
     [area, stations, rules],
   );
   // Stations further out aren't downloaded before it's done.
@@ -307,7 +305,14 @@ const Number = ({ name, value }: { name: string; value: string }) => (
 );
 
 /** The other ways to change the area. */
-function Ways({ area }: { area: Area | null }) {
+function Ways({
+  area,
+  hasNeighbors,
+}: {
+  area: Area | null;
+  /** Whether the towns around it are known. */
+  hasNeighbors: boolean;
+}) {
   const towns = useStore($towns);
   const hasStations = useDoc((doc) => doc.stations.some((s) => s.enabled));
   const file = useRef<HTMLInputElement>(null);
@@ -333,6 +338,7 @@ function Ways({ area }: { area: Area | null }) {
         <Way
           icon={Plus}
           name="All neighbours"
+          disabled={!hasNeighbors}
           onClick={() => {
             addTowns(neighborsOf(area, towns!));
             showWholeArea();
@@ -376,13 +382,14 @@ function Ways({ area }: { area: Area | null }) {
 const Way = ({
   icon: Icon,
   name,
-  onClick,
+  ...props
 }: {
   icon: LucideIcon;
   name: string;
   onClick: () => void;
+  disabled?: boolean;
 }) => (
-  <Chip dashed onClick={onClick}>
+  <Chip dashed {...props}>
     <Icon aria-hidden /> {name}
   </Chip>
 );

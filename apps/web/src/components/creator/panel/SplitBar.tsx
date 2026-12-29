@@ -2,6 +2,7 @@ import { useStore } from "@nanostores/react";
 import { useDeferredValue, useMemo } from "react";
 
 import { onPanel } from "@/components/creator/panel/colors";
+import { count } from "@/lib/creator/checks/tip";
 import { type Split, splitOf } from "@/lib/creator/split";
 import type { Layer } from "@/lib/creator/state/doc";
 import { $doc } from "@/lib/creator/state/store";
@@ -45,7 +46,7 @@ export function SplitBar({
       role="img"
       aria-label={
         split
-          ? `${answers.length} ${answers.length === 1 ? "answer" : "answers"}, the most common for ${answers[0].count} of ${split.total} zones`
+          ? `${VERDICTS[split.verdict]}: ${count(answers.length, "answer", "answers")}, the most common for ${answers[0].count} of ${count(split.total, "zone", "zones")}`
           : "Not known yet"
       }
       className={cn("relative block h-[5px] overflow-hidden rounded-full", className)}

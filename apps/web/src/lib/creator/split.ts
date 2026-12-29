@@ -184,3 +184,19 @@ export function isOutOfReach(doc: Pick<CreatorDoc, "stations" | "size">, layer: 
   });
   return inReach.length < split.total * FEW_IN_REACH;
 }
+
+/** From this share of the zones on, two sets of regions ask the same thing. */
+export const SAME_REGIONS_SHARE = 0.8;
+
+/** The share of zones that two sets of regions put in the same groups, from both answers of each. */
+export function sameGroupsShare(answers: readonly (readonly [unknown, unknown])[]): number {
+  // Each region of either set counts with the other set's region it shares most zones with.
+  const share = (side: 0 | 1) => {
+    const own = Map.groupBy(answers, (pair) => pair[side]);
+    const most = [...own.values()].map((pairs) =>
+      Math.max(...[...Map.groupBy(pairs, (p) => p[1 - side]).values()].map((p) => p.length)),
+    );
+    return most.reduce((sum, n) => sum + n, 0) / answers.length;
+  };
+  return answers.length > 0 ? Math.min(share(0), share(1)) : 0;
+}

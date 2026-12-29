@@ -68,7 +68,7 @@ export function RowEditor({
         </span>
         <span className="flex gap-1.5 text-xs text-muted-foreground">
           <span className="truncate">{countOf(row)}</span>
-          {isSplit === false && <SplitButton folder={row.folder} isSplit={false} />}
+          {isSplit === false && <SplitButton folder={row.folder} />}
         </span>
       </span>
       <span className="flex w-[372px] items-center gap-1.5 max-md:w-full max-md:flex-wrap max-md:pl-6">
@@ -92,13 +92,14 @@ export function RowEditor({
   );
 }
 
-export const SplitButton = ({ folder, isSplit }: { folder: string; isSplit: boolean }) => (
+/** `parts`: how many its folder was split into, to join them. */
+export const SplitButton = ({ folder, parts }: { folder: string; parts?: number }) => (
   <button
     type="button"
     className="shrink-0 rounded text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3"
-    onClick={() => splitFolder(folder, !isSplit)}
+    onClick={() => splitFolder(folder, !parts)}
   >
-    {isSplit ? "Make it one question" : "Split it up"}
+    {parts ? `Join these ${parts} into one question` : "Split it up"}
   </button>
 );
 

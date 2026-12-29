@@ -3,6 +3,7 @@ import { atom, computed, onMount } from "nanostores";
 
 import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
 import { findRegionLevels, type RegionLevel, retryJob } from "@/lib/creator/build/build";
+import { islandsTip } from "@/lib/creator/checks/islands";
 import { issueTips } from "@/lib/creator/checks/issues";
 import { nowhereTip } from "@/lib/creator/checks/place";
 import { questionTips } from "@/lib/creator/checks/questions";
@@ -73,8 +74,10 @@ export function findTips(
 ): Tip[] {
   if (!doc.playArea) return [];
   const nowhere = nowhereTip(doc);
+  const islands = islandsTip(doc);
   const tips = [
     ...(nowhere ? [nowhere] : []),
+    ...(islands ? [islands] : []),
     ...zoneTips(doc),
     ...namingTips(doc),
     ...failedTips(jobs),

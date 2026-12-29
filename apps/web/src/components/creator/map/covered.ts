@@ -9,9 +9,17 @@ export const coveredBottom = () =>
 /** The same, for those who want to know when it changes. CSS has it as `--map-covered`. */
 export const $coveredBottom = atom(0);
 
+const CREDITS_PX = 24;
+const MARGIN_PX = 12;
+
 const measure = () => {
-  $coveredBottom.set(coveredBottom());
-  document.documentElement.style.setProperty("--map-covered", `${$coveredBottom.get()}px`);
+  const covered = coveredBottom();
+  $coveredBottom.set(covered);
+  const { style } = document.documentElement;
+  style.setProperty("--map-covered", `${covered}px`);
+  // With hardly any map left, toasts go over the panel's end instead of its top.
+  const hasMap = covered < window.innerHeight * 0.8;
+  style.setProperty("--toast-bottom", `${hasMap ? covered + CREDITS_PX : MARGIN_PX}px`);
 };
 
 /** A `ref` for what lies over the bottom of the map on phones, unless it is `inert`. */

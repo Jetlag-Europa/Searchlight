@@ -24,15 +24,20 @@ export async function nameNearby(
   kind: "station" | "place",
   signal: AbortSignal,
 ): Promise<string | null> {
-  const query = new URLSearchParams({
-    lat: String(lat),
-    lon: String(lng),
-    radius: String(RADIUS_KM[kind]),
-    limit: "1",
-  });
-  for (const tag of TAGS[kind]) query.append("osm_tag", tag);
-  const [found] = await askPhoton<PhotonSpot>("reverse", query, signal).catch(() => []);
-  return found?.properties.name ?? null;
+  const nearest = async (filters: [name: string, value: string][]) => {
+    const query = new URLSearchParams([
+      ["lat", String(lat)],
+      ["lon", String(lng)],
+      ["radius", String(RADIUS_KM[kind])],
+      ["limit", "1"],
+      ...filters,
+    ]);
+    const [found] = await askPhoton<PhotonSpot>("reverse", query, signal).catch(() => []);
+    return found?.properties.name;
+  };
+  const known = await nearest(TAGS[kind].map((tag) => ["osm_tag", tag]));
+  // Stops are often named after their street.
+  return known ?? (kind === "station" ? await nearest([["layer", "street"]]) : undefined) ?? null;
 }
 
 /** An address or place found by name. */

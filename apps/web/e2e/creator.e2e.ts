@@ -2,13 +2,13 @@ import { readFile } from "node:fs/promises";
 
 import type { Page } from "@playwright/test";
 
-import { mockServices } from "./creatorServices";
+import { mockApi, mockServices } from "./creatorServices";
 import { expect, test } from "./fixtures";
 import { desktop, phone } from "./sessions";
 
 /**
  * The Map Creator from a town's name to a game file. The public services it asks are mocked,
- * so this needs only the web app: no API, no seed.
+ * and so is Searchlight's API where it's needed, so this needs only the web app.
  */
 
 type Point = [lng: number, lat: number];
@@ -25,8 +25,13 @@ async function buildZug(page: Page) {
   await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
 }
 
-/** Where Casino is in the file that Finish saves. */
-async function savedCasino(page: Page): Promise<Point> {
+interface SavedGame {
+  hidingZones: { features: { features: { id: string; geometry: { coordinates: Point } }[] } };
+  features: { name: string; data: { features: { properties: { name: string } }[] } }[];
+}
+
+/** The game in the file that Finish saves. */
+async function savedGame(page: Page): Promise<SavedGame> {
   await page.getByRole("button", { name: "Finish" }).click();
   const dialog = page.getByRole("dialog");
   const download = page.waitForEvent("download");
@@ -34,10 +39,12 @@ async function savedCasino(page: Page): Promise<Point> {
   const file = await readFile(await (await download).path(), "utf8");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  const game = JSON.parse(file) as {
-    hidingZones: { features: { features: { id: string; geometry: { coordinates: Point } }[] } };
-  };
-  return game.hidingZones.features.features.find((f) => f.id === "casino")!.geometry.coordinates;
+  return JSON.parse(file) as SavedGame;
+}
+
+async function savedCasino(page: Page): Promise<Point> {
+  const { hidingZones } = await savedGame(page);
+  return hidingZones.features.features.find((f) => f.id === "casino")!.geometry.coordinates;
 }
 
 // The map jumps instead of flying, so nothing has to wait for it.
@@ -117,8 +124,11 @@ test.describe("desktop", () => {
     await expect(page.getByRole("dialog")).toContainText(/3\s*hiding zones/);
   });
 
-  test("keeps what was edited when the play area changes", async ({ page }) => {
+  test("keeps what was edited and the region questions when the play area changes", async ({
+    page,
+  }) => {
     await buildZug(page);
+    await expect(page.getByRole("button", { name: /^Borough 4/ })).toBeVisible();
     await page.keyboard.press("Control+k");
     await page.getByRole("combobox").fill("Casino");
     await page.getByRole("option", { name: "Casino" }).click();
@@ -137,6 +147,35 @@ test.describe("desktop", () => {
     await expect(page.getByRole("option", { name: "Kasino" })).toBeVisible();
     await page.getByRole("combobox").fill("Baar");
     await expect(page.getByRole("option", { name: "Baar" }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await expect(page.getByRole("status").getByText("Saved")).toBeVisible();
+    const { features } = await savedGame(page);
+    const districts = features.find((f) => f.name === "Borough")!.data.features;
+    expect(districts.map((f) => f.properties.name)).toEqual(
+      expect.arrayContaining(["Nordost", "Nordwest", "Südost", "Südwest"]),
+    );
+  });
+});
+
+test.describe("adding it to Searchlight", () => {
+  test.use(desktop);
+
+  test("adds the game, then updates it after a change", async ({ page }) => {
+    const { imports } = await mockApi(page);
+    await buildZug(page);
+    await page.getByRole("button", { name: "Finish" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByRole("status").getByText("Zug is on Searchlight")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("switch", { name: "Thermometer" }).click();
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(dialog).toContainText("Thermometer");
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("status").getByText("Zug is on Searchlight")).toBeVisible();
+    expect(imports).toEqual(["/games/import", "/games/g1/import"]);
   });
 });
 

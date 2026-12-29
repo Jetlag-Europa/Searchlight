@@ -1,15 +1,14 @@
 import { useStore } from "@nanostores/react";
-import { Check } from "lucide-react";
-import { useRef } from "react";
+import { Check, ListChecks } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { CuratedList } from "@/components/creator/panel/CuratedList";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
 import { KeepOnly } from "@/components/creator/panel/KeepOnly";
-import { SubPanel } from "@/components/creator/panel/parts";
+import { Chip, SubPanel } from "@/components/creator/panel/parts";
 import { NormalSize, SizeNames, SizesByTransport } from "@/components/creator/panel/Sizes";
 import { StationChoice } from "@/components/creator/panel/StationChoice";
-import { Tooltip } from "@/components/ui/tooltip";
 import { radiusOf } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
 import type { Station } from "@/lib/creator/state/doc";
@@ -45,6 +44,7 @@ function StationList() {
     stationRules: useDoc((d) => d.stationRules),
   };
   const unit = useDoc((d) => d.unit);
+  const [isSelecting, setSelecting] = useState(false);
   return (
     <CuratedList
       noun="stations"
@@ -56,7 +56,20 @@ function StationList() {
           ? dispatch({ type: "stations/on", uids: [s.uid], on })
           : dispatchWithUndo({ type: "stations/on", uids: [s.uid], on }, `${s.name} removed`)
       }
-      before={(s) => <SelectBox station={s} />}
+      tools={
+        <Chip
+          on={isSelecting}
+          aria-pressed={isSelecting}
+          className="max-md:hidden"
+          onClick={() => {
+            setSelecting(!isSelecting);
+            if (isSelecting) select({});
+          }}
+        >
+          <ListChecks aria-hidden /> Select
+        </Chip>
+      }
+      before={(s) => isSelecting && <SelectBox station={s} />}
       after={(s) => {
         const size = radiusOf(sizes, s);
         return size !== sizes.radius && showDistance(size, unit);
@@ -65,29 +78,27 @@ function StationList() {
   );
 }
 
-/** Adds the station to what is selected on the map; Shift takes everything in between along. */
+/** Adds the station to what is selected on the map, to change several at once; Shift takes everything in between along. */
 function SelectBox({ station: { uid, name } }: { station: Station }) {
   const { stations } = useStore($ui, { keys: ["selection"] }).selection;
   const shift = useRef(false);
   return (
-    <Tooltip label="Select to change several">
-      <label className="relative -mx-1.5 grid size-7 shrink-0 cursor-pointer place-items-center max-md:hidden">
-        <input
-          type="checkbox"
-          aria-label={`Select ${name}`}
-          checked={stations.includes(uid)}
-          onPointerDown={(e) => (shift.current = e.shiftKey)}
-          onChange={(e) => {
-            if (!e.target.checked) return select({ stations: stations.filter((s) => s !== uid) });
-            select({ stations: shift.current ? withRange(stations, uid) : [...stations, uid] });
-          }}
-          className="peer absolute inset-0 size-full cursor-pointer appearance-none outline-none"
-        />
-        <span className="pointer-events-none grid size-4 place-items-center rounded border border-slate-500 text-transparent peer-checked:border-blue-500 peer-checked:bg-blue-500 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
-          <Check className="size-3" strokeWidth={3.5} aria-hidden />
-        </span>
-      </label>
-    </Tooltip>
+    <label className="relative -mx-1.5 grid size-7 shrink-0 cursor-pointer place-items-center max-md:hidden">
+      <input
+        type="checkbox"
+        aria-label={`Select ${name}`}
+        checked={stations.includes(uid)}
+        onPointerDown={(e) => (shift.current = e.shiftKey)}
+        onChange={(e) => {
+          if (!e.target.checked) return select({ stations: stations.filter((s) => s !== uid) });
+          select({ stations: shift.current ? withRange(stations, uid) : [...stations, uid] });
+        }}
+        className="peer absolute inset-0 size-full cursor-pointer appearance-none outline-none"
+      />
+      <span className="pointer-events-none grid size-4 place-items-center rounded border border-slate-500 text-transparent peer-checked:border-blue-500 peer-checked:bg-blue-500 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+        <Check className="size-3" strokeWidth={3.5} aria-hidden />
+      </span>
+    </label>
   );
 }
 

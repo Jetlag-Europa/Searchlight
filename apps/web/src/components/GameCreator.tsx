@@ -13,6 +13,7 @@ import { ImportReview } from "@/components/creator/import/ImportReview";
 import { CreatorMap } from "@/components/creator/map/CreatorMap";
 import { SelectionCard } from "@/components/creator/map/SelectionCard";
 import { ToolBar } from "@/components/creator/map/ToolBar";
+import { tellReplacedRegions } from "@/components/creator/notify";
 import { Panel } from "@/components/creator/panel/Panel";
 import { StartCard } from "@/components/creator/panel/StartCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -32,6 +33,7 @@ export function GameCreator() {
   useEffect(() => {
     const stopSaving = startSaving();
     const stopDownloading = keepDownloading();
+    const stopTelling = tellReplacedRegions();
     void openFromAddress().finally(() => setReady(true));
     // The address names the open map, so a reload brings it back.
     const stopAddress = $doc.subscribe((doc) => {
@@ -43,15 +45,18 @@ export function GameCreator() {
     return () => {
       stopSaving();
       stopDownloading();
+      stopTelling();
       stopAddress();
     };
   }, []);
 
   return (
     <TooltipProvider delayDuration={400}>
-      <main className="fixed inset-0 overflow-hidden bg-background text-foreground">
+      <main
+        // Not just hidden: focus going to a panel that slid out would scroll the page to it.
+        className="fixed inset-0 overflow-hidden overflow-clip bg-background text-foreground"
+      >
         {!isStarting && <h1 className="sr-only">{name || "Map Creator"}</h1>}
-        <CreatorMap />
         {panel.id === "area" && <AreaEditor />}
         {isStarting && <StartCard />}
         {started && panel.id !== "area" && (
@@ -63,6 +68,8 @@ export function GameCreator() {
             <SelectionCard />
           </>
         )}
+        {/* Last, so that the keyboard gets to the panel first. */}
+        <CreatorMap />
         <Commands />
         <FinishDialog />
         <ImportReview />

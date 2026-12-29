@@ -15,6 +15,11 @@ export const $history = atom(history.newHistory(emptyDoc()));
 export const $doc = computed($history, (h) => h.doc);
 /** Changes with every step made, undone or redone. */
 export const $stepCount = computed($history, (h) => h.past.length);
+/** Whether undo would bring back another play area. */
+export const undoesArea = () => {
+  const { past, doc } = $history.get();
+  return past.length > 0 && past.at(-1)!.doc.playArea !== doc.playArea;
+};
 export const $canUndo = computed($stepCount, (count) => count > 0);
 export const $canRedo = computed($history, (h) => h.future.length > 0);
 

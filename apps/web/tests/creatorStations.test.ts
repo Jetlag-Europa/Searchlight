@@ -1,0 +1,165 @@
+// Joining what OpenStreetMap and the timetables have, with stops as they had them in December 2026.
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { StationTypeId } from "@/lib/creator/presets";
+import { addLines, mergeStops, modesOf } from "@/lib/creator/sources/stations/merge";
+import { withoutPlatforms } from "@/lib/creator/sources/stations/names";
+import type { Stop } from "@/lib/creator/sources/stations/source";
+import { timetables } from "@/lib/creator/sources/stations/timetables";
+
+import { fetchContext, stubServices } from "./helpers/creatorFixtures";
+
+afterEach(() => vi.restoreAllMocks());
+
+type Row = [name: string, lng: number, lat: number, modes: StationTypeId[], more?: Partial<Stop>];
+const { signal } = new AbortController();
+
+/** The names of the stops that became one station, for each station. */
+async function merged(town: string, mapped: Row[], scheduled: Row[]) {
+  const toStops = (rows: Row[], isScheduled: boolean) =>
+    withoutPlatforms(
+      rows.map(
+        ([name, lng, lat, modes, more], i): Stop => ({
+          ref: `${isScheduled ? "T" : "O"}${i}`,
+          ...{ name, lng, lat, modes, isScheduled, ...more },
+        }),
+      ),
+    );
+  const stations = await mergeStops(
+    [toStops(mapped, false), toStops(scheduled, true)],
+    [town],
+    signal,
+  );
+  return stations.map((s) => ({ names: s.members.map((m) => m.name), modes: modesOf(s) }));
+}
+const namesIn = (stations: Awaited<ReturnType<typeof merged>>) => stations.map((s) => s.names);
+
+describe("one station from several stops", () => {
+  it("Taipei: railway, high-speed and metro halls with names in two spellings", async () => {
+    const stations = await merged(
+      "臺北市",
+      [
+        ["臺北", 121.517, 25.04793, ["rail"], { wikidata: "Q700588" }],
+        ["台北", 121.51705, 25.04755, ["rail"], { wikidata: "Q700588" }],
+        ["台北車站", 121.51747, 25.04624, ["metro"], { wikidata: "Q700588" }],
+      ],
+      [
+        ["台北", 121.51698, 25.04767, ["rail"]],
+        ["台北車站", 121.51742, 25.04631, ["metro"]],
+        ["臺北", 121.51711, 25.04775, ["rail"]],
+      ],
+    );
+    expect(stations).toHaveLength(1);
+    expect(stations[0].modes).toEqual(["rail", "metro"]);
+  });
+
+  it("Tokyo: Shinjuku in two scripts, but not its neighbour", async () => {
+    const stations = await merged(
+      "東京",
+      [
+        ["新宿", 139.70051, 35.69026, ["rail"], { altNames: ["Shinjuku"] }],
+        ["新宿", 139.7006, 35.69223, ["metro"], { altNames: ["Shinjuku"] }],
+        ["新宿三丁目", 139.70409, 35.6912, ["metro"], { altNames: ["Shinjuku-sanchome"] }],
+      ],
+      [["新宿 Shinjuku", 139.69972, 35.68998, ["rail", "metro"]]],
+    );
+    expect(namesIn(stations)).toEqual([["新宿", "新宿", "新宿 Shinjuku"], ["新宿三丁目"]]);
+  });
+
+  it("London: a terminus and its Underground, but Bank and Cannon Street are two", async () => {
+    const stations = await merged(
+      "London",
+      [
+        ["Bank", -0.08938, 51.5131, ["suburban", "metro"], { wikidata: "Q806704" }],
+        ["Cannon Street", -0.09036, 51.51138, ["metro"], { wikidata: "Q800615" }],
+      ],
+      [
+        ["Cannon Street Underground Station", -0.09043, 51.51151, ["metro"]],
+        ["Bank DLR Station", -0.08851, 51.51323, ["metro"]],
+        ["London Cannon Street", -0.09029, 51.51138, ["rail"]],
+      ],
+    );
+    expect(namesIn(stations).map((names) => names.sort())).toEqual([
+      ["Bank", "Bank DLR Station"],
+      ["Cannon Street", "Cannon Street Underground Station", "London Cannon Street"],
+    ]);
+  });
+
+  it("Kraków: the poles of a stop", async () => {
+    const others = Array.from(
+      "abcdefghij",
+      (letter, i): Row => [`Stop ${letter} 01`, 19.9 + i / 100, 50, ["tram"]],
+    );
+    const stations = await merged(
+      "Kraków",
+      [
+        ["Białucha 02", 19.9773, 50.06763, ["tram"]],
+        ["Białucha 01", 19.97792, 50.06782, ["tram"]],
+        ...others,
+      ],
+      [["Białucha", 19.97799, 50.06784, ["tram"]]],
+    );
+    expect(namesIn(stations)).toContainEqual(["Białucha", "Białucha", "Białucha"]);
+  });
+
+  it.each([
+    ["light rail on the map, a tram in the timetable", "suburban", "tram"],
+    ["the other way round", "tram", "suburban"],
+  ] as const)("Boston: %s", async (_, mapped, scheduled) => {
+    const stations = await merged(
+      "Boston",
+      [["BU East", -71.10431, 42.34973, [mapped]]],
+      [["Boston University East", -71.10389, 42.34974, [scheduled]]],
+    );
+    expect(namesIn(stations).map((names) => names.sort())).toEqual([
+      ["BU East", "Boston University East"],
+    ]);
+  });
+});
+
+it("notes lines on the station of their kind rather than on a closer one", async () => {
+  const stop = (name: string, lng: number, mode: StationTypeId): Stop => ({
+    ...{ ref: name, name, lng, lat: 47, modes: [mode] },
+  });
+  const stations = await mergeStops(
+    [[stop("Hall", 8.5, "metro"), stop("Kerb", 8.5012, "tram")]],
+    [],
+    signal,
+  );
+  await addLines(
+    stations,
+    [{ names: ["4"], mode: "tram", stops: [{ lng: 8.5005, lat: 47 }] }],
+    signal,
+  );
+  const lines = Object.fromEntries(stations.map((s) => [s.members[0].name, [...s.lines]]));
+  expect(lines).toEqual({ Hall: [], Kerb: ["4"] });
+});
+
+describe("timetables", () => {
+  const load = async (...stops: object[]) => {
+    stubServices({ other: () => stops });
+    return (await timetables.load(fetchContext())).stops;
+  };
+  const at = { lat: 47.38, lon: 8.54 };
+
+  it("reads what stops where, and leaves out the signals of railways", async () => {
+    const stops = await load(
+      {
+        ...at,
+        name: " Zürich HB ",
+        stopId: "a",
+        modes: ["REGIONAL_RAIL", "BUS"],
+        importance: 0.07,
+      },
+      { ...at, name: "V01435 Praha jih vjezd", stopId: "b", modes: ["REGIONAL_RAIL"] },
+      { ...at, name: "Praha HN Lc105-Lc102", stopId: "c", modes: ["LONG_DISTANCE"] },
+      { ...at, name: "Frente Al 7401", stopId: "d", modes: ["TRAM"] },
+      { ...at, name: "Only a bus", stopId: "e", modes: ["BUS"] },
+      { ...at, stopId: "nameless", modes: ["TRAM"] },
+    );
+    expect(stops.map((s) => [s.ref, s.name, s.modes.join(), s.importance])).toEqual([
+      ["transitous:a", "Zürich HB", "rail", 0.07],
+      ["transitous:d", "Frente Al 7401", "tram", 0],
+    ]);
+  });
+});

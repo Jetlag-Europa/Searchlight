@@ -1,21 +1,29 @@
 import type {
+  Bounds,
   MultiPolygonGeometry,
   PlayAreaFeatureCollection,
   PolygonGeometry,
+  Position,
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { type Land, landInBox } from "@/lib/creator/geometry/land";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
-import { cleanPolygon } from "@/lib/creator/playArea";
-import { areaBox, areaQuery, boxQuery, defaultTolerance } from "@/lib/creator/sources/areaShape";
+import { cleanPolygon, expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
+import {
+  areaBox,
+  areaQuery,
+  boxQuery,
+  defaultTolerance,
+  toleranceFor,
+} from "@/lib/creator/sources/areaShape";
 import { askWays } from "@/lib/creator/sources/lines";
 import { askRegions } from "@/lib/creator/sources/osmRegions";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 import { polygonDifference, polygonIntersect } from "@/maps/geo-utils/polygonOps";
-import { pointInArea } from "@/maps/geo-utils/ringRuns";
+import { pointInArea, ringBbox } from "@/maps/geo-utils/ringRuns";
 
 type Shape = PolygonGeometry | MultiPolygonGeometry;
 type AskContext = Pick<FetchContext, "signal">;
@@ -41,25 +49,46 @@ const findLand = async (
   area: PlayAreaFeatureCollection,
   ctx: AskContext,
 ): Promise<Shape | null> => {
-  const coast = await loadCoast(area, ctx);
-  return coast && shapeOf(coast.land, area);
+  const coast = await loadCoast(area, defaultTolerance(area), ctx);
+  return coast && shapeOf(coast, area);
 };
 
-/** The coasts in the box around an area, and what is land there; null without any. */
-async function loadCoast(area: PlayAreaFeatureCollection, ctx: AskContext) {
+/** Rings of land and sea, each with its box. */
+type Coast = Record<keyof Land, { ring: Position[]; box: Bounds }[]>;
+
+/** The coasts in the box around an area, as land and sea there; null without any. */
+async function loadCoast(
+  area: PlayAreaFeatureCollection,
+  tolerance: number,
+  ctx: AskContext,
+): Promise<Coast | null> {
   const box = areaBox(area, 0.1);
   if (turf.area(turf.bboxPolygon(box)) > LARGEST_BOX_M2) return null;
   const pieces = await askWays(COASTLINE, boxQuery(box), { ...ctx, englishNames: false });
-  const tolerance = defaultTolerance(area) / 2;
-  const paths = pieces.map((piece) => simplifyPathMeters(piece.path, tolerance));
-  const land = landInBox(paths, box);
-  return land && { land, boxes: paths.map((path) => turf.bbox(turf.multiPoint(path))) };
+  const paths = await mapInSlices(pieces, ctx.signal, (piece) =>
+    simplifyPathMeters(piece.path, tolerance / 2),
+  );
+  const found = landInBox(paths, box);
+  const withBox = (ring: Position[]) => ({ ring, box: ringBbox(ring) as Bounds });
+  return found && { land: found.land.map(withBox), sea: found.sea.map(withBox) };
 }
 
-function shapeOf({ land, sea }: Land, area: PlayAreaFeatureCollection): Shape | null {
-  const rings = (all: Land["land"]): MultiPolygonGeometry => ({
+const touch = ([w, s, e, n]: Bounds, [west, south, east, north]: Bounds) =>
+  w < east && e > west && s < north && n > south;
+const contains = ([w, s, e, n]: Bounds, [west, south, east, north]: Bounds) =>
+  w <= west && s <= south && e >= east && n >= north;
+
+/** What of an area is land. Only the coast near it is looked at: that of a country is long. */
+function shapeOf({ land, sea }: Coast, area: PlayAreaFeatureCollection): Shape | null {
+  const near = expandBoundsKm(playAreaBounds(area), 0.1);
+  const rings = (all: Coast["land"]): MultiPolygonGeometry => ({
     type: "MultiPolygon",
-    coordinates: all.map((ring) => [ring]),
+    coordinates: all.flatMap(({ ring, box }) => {
+      if (!touch(box, near)) return [];
+      if (contains(near, box)) return [[ring]];
+      const clipped = turf.bboxClip(turf.polygon([ring]), near).geometry;
+      return clipped.coordinates.length > 0 ? [clipped.coordinates as Position[][]] : [];
+    }),
   });
   const whole: MultiPolygonGeometry = {
     type: "MultiPolygon",
@@ -68,7 +97,8 @@ function shapeOf({ land, sea }: Land, area: PlayAreaFeatureCollection): Shape | 
     ),
   };
   const dry = polygonIntersect([whole, rings(land)]);
-  const shape = dry && sea.length > 0 ? polygonDifference([dry, rings(sea)]) : dry;
+  const wet = rings(sea);
+  const shape = dry && wet.coordinates.length > 0 ? polygonDifference([dry, wet]) : dry;
   return shape && cleanPolygon(shape.geometry);
 }
 
@@ -88,16 +118,15 @@ export async function withoutSea<T extends { shape: Shape }>(
 ): Promise<T[]> {
   try {
     const patience = AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
-    const coast = await loadCoast(areaAround(places.map((p) => p.shape)), { signal: patience });
+    const shapes = places.map((p) => p.shape);
+    // From the sum of their areas, as joining hundreds of towns takes longer than all the rest.
+    const side = Math.sqrt(shapes.reduce((sum, shape) => sum + turf.area(shape), 0));
+    const coast = await loadCoast(areaAround(shapes), toleranceFor(side), { signal: patience });
     if (!coast) return [...places];
     return await mapInSlices(places, signal, (place) => {
       const { shape } = place;
-      const [west, south, east, north] = turf.bbox(shape);
-      const isCoastal = coast.boxes.some(
-        ([w, s, e, n]) => w < east && e > west && s < north && n > south,
-      );
       const area = areaAround([shape]);
-      const dry = isCoastal && shapeOf(coast.land, area);
+      const dry = shapeOf(coast, area);
       const sea = dry ? turf.area(shape) - turf.area(dry) : 0;
       if (!dry || sea < Math.min(MOST_SEA_M2, turf.area(shape) * MOST_SEA)) return place;
       const meters = Math.max(50, defaultTolerance(area));

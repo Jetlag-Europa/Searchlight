@@ -6,7 +6,7 @@ import { MODE_ICONS } from "@/components/creator/icons";
 import { Chip, Count } from "@/components/creator/panel/parts";
 import { findStations, setStationMode } from "@/lib/creator/build/build";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
-import { MODE_GROUPS, type ModeGroup, stationsByGroup, wouldAdd } from "@/lib/creator/modes";
+import { addableModes, knowsModes, type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
 import type { StationRules } from "@/lib/creator/state/curate";
 import type { Station } from "@/lib/creator/state/doc";
 import { $ui, useDoc } from "@/lib/creator/state/store";
@@ -16,17 +16,7 @@ function useWouldAdd(stations: Station[], stationRules: StationRules) {
   const settled = useDeferredValue(
     useMemo(() => ({ stations, stationRules }), [stations, stationRules]),
   );
-  return useMemo(() => {
-    const byGroup = stationsByGroup(settled);
-    const adding = MODE_GROUPS.map((group) => ({
-      group,
-      adds: byGroup.has(group) ? undefined : wouldAdd(settled, group),
-    }));
-    // Buses are the only ones that don't come with the first download.
-    return adding.filter(({ group, adds }) =>
-      adds === null ? group.name === "Bus" : adds?.length !== 0,
-    );
-  }, [settled]);
+  return useMemo(() => addableModes(settled), [settled]);
 }
 
 /** Chosen kinds of transport with their stations, then the ones to add with what they would bring. */
@@ -43,8 +33,7 @@ export function ModeChips() {
 
   useEffect(() => () => $ui.setKey("ghosts", []), []);
 
-  // A game knows no kinds of transport. Which ones there are takes a download.
-  if (!stations.some((s) => s.modes)) {
+  if (!knowsModes({ stations })) {
     return (
       <div className="pt-2">
         <Chip dashed disabled={isFinding} onClick={() => void findStations()}>

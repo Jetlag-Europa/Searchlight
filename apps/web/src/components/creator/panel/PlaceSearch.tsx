@@ -35,6 +35,8 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
   const [asked, setAsked] = useState<{ query: string } | null>(null);
   /** The place pointed at; none while it isn't clear which one is meant. */
   const [active, setActive] = useState<number | null>(null);
+  /** Enter came before the places did: it acts once they are there. */
+  const [isWaiting, setWaiting] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const results = useSuggestions(text.trim(), asked);
@@ -42,7 +44,20 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
   const chosen = active === null ? undefined : places[active];
   const outlines = useOutlinePreview(chosen);
 
-  useEffect(() => setActive(places[0]?.isClear ? 0 : null), [results]);
+  // Places found for the letters before the last ones aren't what Enter means.
+  const isCurrent = results.state === "found" && results.query === text.trim();
+  const canSearchMore =
+    results.state === "failed" || (isCurrent && !places.length && !results.thorough);
+  const searchMore = () => setAsked({ query: text.trim() });
+
+  useEffect(() => {
+    const isClear = places[0]?.isClear === true;
+    setActive(isClear || (isWaiting && isCurrent && places.length > 0) ? 0 : null);
+    if (!isWaiting || (!isCurrent && results.state !== "failed")) return;
+    if (canSearchMore && results.state === "found") return searchMore();
+    setWaiting(false);
+    if (isClear) void start(places[0]);
+  }, [results]);
 
   const start = async (place: PlaceSuggestion) => {
     setStarting(place.id);
@@ -58,14 +73,11 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
     setStarting(null);
   };
 
-  const searchMore = () => setAsked({ query: text.trim() });
-  const isCurrent = results.state === "found" && results.query === text.trim();
-  const canSearchMore =
-    results.state === "failed" || (isCurrent && !places.length && !results.thorough);
-
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Enter" && canSearchMore) searchMore();
-    // Places found for the letters before the last ones aren't what Enter means.
+    if (e.key === "Enter" && (!isCurrent || canSearchMore)) {
+      return setWaiting(text.trim().length >= MIN_LETTERS);
+    }
     if (!isCurrent || !places.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -86,6 +98,7 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
         onChange={(next) => {
           setText(next);
           setProblem(null);
+          setWaiting(false);
         }}
         onKeyDown={onKeyDown}
         autoFocus={window.matchMedia("(pointer: fine)").matches}
@@ -97,12 +110,13 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
       />
       <div role="status" className="text-[13px]">
         {problem && <Notice text={problem} />}
-        {results.state === "failed" && (
+        {isWaiting && <Notice text="Searching…" />}
+        {results.state === "failed" && !isWaiting && (
           <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
             <Chip onClick={searchMore}>Try again</Chip>
           </Notice>
         )}
-        {results.state === "found" && places.length === 0 && (
+        {results.state === "found" && places.length === 0 && !isWaiting && (
           <Notice text={`No place called “${results.query}”.`}>
             {canSearchMore && <Chip onClick={searchMore}>Search more</Chip>}
           </Notice>

@@ -1,8 +1,15 @@
-import { Plus, X } from "lucide-react";
-import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { CircleMinus, CirclePlus } from "lucide-react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { TextField } from "@/components/creator/panel/fields";
-import { Chip, Count, IconButton, Segments } from "@/components/creator/panel/parts";
+import { Chip, Count, Segments } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { VirtualRows } from "@/components/creator/panel/VirtualRows";
 import type { Curated, OffReason } from "@/lib/creator/state/curate";
@@ -43,6 +50,25 @@ function focusNeighbor(button: HTMLElement): void {
   next?.querySelector<HTMLElement>("[data-switch]")?.focus();
 }
 
+/** Takes an item out of the game or back in; says so in words when pointed at. */
+function InOrOut({ item, ...props }: { item: Item } & Pick<ComponentProps<"button">, "onClick">) {
+  const [Icon, verb] = item.enabled ? [CircleMinus, "Remove"] : [CirclePlus, "Add"];
+  return (
+    <button
+      type="button"
+      data-switch
+      aria-label={`${verb} ${item.name}`}
+      className="group/switch -mr-1.5 flex h-7 min-w-7 shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:size-11"
+      {...props}
+    >
+      <span className="hidden group-hover/switch:inline group-focus-visible/switch:inline [@media(pointer:coarse)]:!hidden">
+        {verb}
+      </span>
+      <Icon className="size-4" aria-hidden />
+    </button>
+  );
+}
+
 /** Everything a question or the hiding zones could use: search it, rename it, take it out, bring it back. */
 export function CuratedList<T extends Item>({
   items,
@@ -51,6 +77,7 @@ export function CuratedList<T extends Item>({
   positionOf,
   onRename,
   onSwitch,
+  tools,
   before,
   after,
 }: {
@@ -62,6 +89,8 @@ export function CuratedList<T extends Item>({
   positionOf: (item: T) => [lng: number, lat: number];
   onRename: (item: T, name: string) => void;
   onSwitch: (item: T, on: boolean) => void;
+  /** Beside the search, for what is in the game. */
+  tools?: ReactNode;
   before?: (item: T) => ReactNode;
   after?: (item: T) => ReactNode;
 }) {
@@ -102,8 +131,16 @@ export function CuratedList<T extends Item>({
   return (
     <div>
       <div className="grid gap-2 px-3.5 py-3 max-md:px-4">
-        {items.length >= SEARCH_FROM && (
-          <SearchField label={`Search ${noun}`} value={query} onChange={setQuery} />
+        {(items.length >= SEARCH_FROM || tools) && (
+          <div className="flex items-center gap-2">
+            <SearchField
+              label={`Search ${noun}`}
+              value={query}
+              onChange={setQuery}
+              className="min-w-0 flex-1"
+            />
+            {tab === "in" && tools}
+          </div>
         )}
         {(leftOutCount > 0 || tab === "out") && (
           <Segments
@@ -141,38 +178,19 @@ export function CuratedList<T extends Item>({
                   }}
                   className="-ml-1.5 h-7 flex-1 truncate px-1.5 font-medium max-md:h-11"
                 />
-                {tab === "in" ? (
-                  <IconButton
-                    label="Remove"
-                    aria-label={`Remove ${item.name}`}
-                    data-switch
-                    onClick={(e) => {
-                      focusNeighbor(e.currentTarget);
-                      onSwitch(item, false);
-                    }}
-                    className="-mx-1 size-7 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                  >
-                    <X />
-                  </IconButton>
-                ) : (
-                  <IconButton
-                    label={item.off === "area" ? "Outside the play area" : "Add to the game"}
-                    aria-label={`Add ${item.name}`}
-                    data-switch
-                    onClick={(e) => {
-                      focusNeighbor(e.currentTarget);
-                      onSwitch(item, true);
-                    }}
-                    aria-disabled={item.off === "area"}
-                    className="size-7 aria-disabled:pointer-events-none aria-disabled:opacity-35"
-                  >
-                    <Plus />
-                  </IconButton>
-                )}
                 {tab === "in" && (
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {after?.(item)}
                   </span>
+                )}
+                {item.off !== "area" && (
+                  <InOrOut
+                    item={item}
+                    onClick={(e) => {
+                      focusNeighbor(e.currentTarget);
+                      onSwitch(item, !item.enabled);
+                    }}
+                  />
                 )}
               </div>
             )

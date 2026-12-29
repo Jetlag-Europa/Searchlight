@@ -32,7 +32,12 @@ import { fitArea } from "@/components/creator/map/MapControls";
 import { $showPlaces } from "@/components/creator/map/mapState";
 import { startPlacing } from "@/components/creator/map/placing";
 import { newMap } from "@/components/creator/panel/PanelHeader";
-import { loadLayer, setEnglishNames, setStationMode } from "@/lib/creator/build/build";
+import {
+  findStations,
+  loadLayer,
+  setEnglishNames,
+  setStationMode,
+} from "@/lib/creator/build/build";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { $game } from "@/lib/creator/derive";
 import { checkDistance, RADAR_SIZES, showDistance, ZONE_SIZES } from "@/lib/creator/distance";
@@ -42,7 +47,13 @@ import {
   saveGameFile,
   saveMyMapsFile,
 } from "@/lib/creator/exportActions";
-import { MODE_GROUPS, stationsByGroup, stopsOf } from "@/lib/creator/modes";
+import {
+  addableModes,
+  knowsModes,
+  type ModeGroup,
+  stationsByGroup,
+  stopsOf,
+} from "@/lib/creator/modes";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
 import { SIZE_DEFAULTS } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
@@ -68,19 +79,25 @@ const withGame = (act: (game: ReadyGame) => void) => () => {
 
 /** Everything that can be done, the most useful first. */
 export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
-  const used = stationsByGroup(doc);
-  const isOn = (group: (typeof MODE_GROUPS)[number]) => used.has(group);
-  const modes = MODE_GROUPS.map((group): Action => {
-    const on = isOn(group);
-    return {
-      name: `${on ? "Leave out" : "Add"} ${stopsOf(group)}`,
-      icon: MODE_ICONS[group.modes[0]],
-      words: "stations transport",
-      run: () => group.modes.forEach((mode) => setStationMode(mode, !on)),
-    };
+  const modeAction = (group: ModeGroup, on: boolean): Action => ({
+    name: `${on ? "Add" : "Leave out"} ${stopsOf(group)}`,
+    icon: MODE_ICONS[group.modes[0]],
+    words: "stations transport",
+    run: () => group.modes.forEach((mode) => setStationMode(mode, on)),
   });
-  const missing = MODE_GROUPS.findIndex((group) => !isOn(group));
-  const [nextMode] = missing < 0 ? [] : modes.splice(missing, 1);
+  const [nextMode, ...otherModes] = knowsModes(doc)
+    ? addableModes(doc).map(({ group }) => modeAction(group, true))
+    : [
+        {
+          name: "Find stations",
+          icon: TrainFront,
+          words: "add more transport train metro bus",
+          run: () => void findStations(),
+        },
+      ];
+  const usedModes = [...stationsByGroup(doc).keys()]
+    .filter((group) => group !== undefined)
+    .map((group) => modeAction(group, false));
   const added = new Set(doc.layers.map((l) => l.source?.key));
   const set = (patch: Partial<Pick<CreatorDoc, "thermometer" | "stationNameLength">>) => () =>
     dispatch({ type: "set", patch });
@@ -113,19 +130,20 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
       run: () => $ui.setKey("dialog", "finish"),
     },
     { name: "Try it", icon: Play, words: "test play", run: withGame(tryIt) },
-    ...modes,
+    ...otherModes,
+    ...usedModes,
     {
-      name: "Place a station",
+      name: "Add a station",
       icon: TrainFront,
-      words: "add new stop zone",
+      words: "place put new stop zone pin",
       keys: "S",
       run: () => startPlacing("station"),
       movesFocus: true,
     },
     {
-      name: "Place a place",
+      name: "Add a place",
       icon: MapPin,
-      words: "add new pin",
+      words: "put new pin",
       keys: "P",
       run: () => startPlacing("place"),
       movesFocus: true,

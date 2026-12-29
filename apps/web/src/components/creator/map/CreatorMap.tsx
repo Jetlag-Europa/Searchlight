@@ -31,9 +31,10 @@ export function CreatorMap() {
     <section
       aria-label="Map"
       className={cn(
-        "absolute inset-0",
+        // Isolated: everything else floats above it, whatever comes first in the page.
+        "absolute inset-0 isolate",
         "[&_.leaflet-container]:!h-full [&_.leaflet-container]:touch-none [&_.leaflet-container]:!bg-[#d8e3e6]",
-        "[&_.leaflet-container:focus-visible]:after:pointer-events-none [&_.leaflet-container:focus-visible]:after:absolute [&_.leaflet-container:focus-visible]:after:inset-0 [&_.leaflet-container:focus-visible]:after:z-[900] [&_.leaflet-container:focus-visible]:after:ring-2 [&_.leaflet-container:focus-visible]:after:ring-inset [&_.leaflet-container:focus-visible]:after:ring-blue-500",
+        "[&_.leaflet-container:focus-visible:not([data-pressed])]:after:pointer-events-none [&_.leaflet-container:focus-visible:not([data-pressed])]:after:absolute [&_.leaflet-container:focus-visible:not([data-pressed])]:after:inset-0 [&_.leaflet-container:focus-visible:not([data-pressed])]:after:z-[900] [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-2 [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-inset [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-blue-500",
         "[&_.leaflet-tile-pane]:brightness-[1.02] [&_.leaflet-tile-pane]:saturate-[.55]",
         // The credits stay readable above the sheet on phones.
         "max-md:[&_.leaflet-bottom]:mb-[--map-covered] [&_.leaflet-control-attribution]:!bg-slate-950/60 [&_.leaflet-control-attribution]:!text-slate-300 [&_.leaflet-control-attribution_a]:!text-slate-200",

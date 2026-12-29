@@ -10,9 +10,11 @@ import {
   type Level,
   toggleTown,
 } from "@/components/creator/area/areaState";
+import type { TownsState } from "@/components/creator/area/useTowns";
 import { Count } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
-import { type Area, isTownIn, playAreaFrom } from "@/lib/creator/areaOps";
+import { useGradually } from "@/hooks/useGradually";
+import { type Area, isTownIn } from "@/lib/creator/areaOps";
 import type { Town } from "@/lib/creator/build/build";
 import { showArea } from "@/lib/creator/distance";
 import { normalizeMatchName } from "@/lib/creator/names";
@@ -24,7 +26,7 @@ const NAMES: Record<Level, string> = { towns: "town", districts: "district", reg
 const SEARCH_FROM = 8;
 
 /** Every town to pick from, for the keyboard and for those hard to hit on the map. */
-export function TownList({ hasFailed }: { hasFailed: boolean }) {
+export function TownList({ state }: { state: TownsState }) {
   const towns = useStore($towns);
   const level = useStore($level);
   const { area } = useStore($editing);
@@ -43,7 +45,9 @@ export function TownList({ hasFailed }: { hasFailed: boolean }) {
   if (!towns.length) {
     return (
       <p className="px-3.5 py-4 text-muted-foreground max-md:px-4">
-        {hasFailed ? `Couldn't load the ${level}. Drawing still works.` : `No ${level} here.`}
+        {state === "failed"
+          ? `Couldn't load the ${level}. Drawing still works.`
+          : `No ${level} here.`}
       </p>
     );
   }
@@ -59,7 +63,8 @@ export function TownList({ hasFailed }: { hasFailed: boolean }) {
       )}
       <TownGroup title="Included" towns={included} isIn />
       <TownGroup title="Around" towns={around} />
-      {!included.length && !around.length && (
+      {state === "loading" && !around.length && <Loading />}
+      {state !== "loading" && !included.length && !around.length && (
         <p className="px-3.5 py-2 text-muted-foreground max-md:px-4">No such {NAMES[level]}.</p>
       )}
     </div>
@@ -68,6 +73,8 @@ export function TownList({ hasFailed }: { hasFailed: boolean }) {
 
 function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?: boolean }) {
   const unit = useDoc((doc) => doc.unit);
+  // A country can have hundreds: drawn at once, they hold up the map.
+  const shown = useGradually(towns, 30, 30);
   if (!towns.length) return null;
   return (
     <section>
@@ -75,7 +82,7 @@ function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?
         {title} <Count>{towns.length}</Count>
       </h3>
       <ul>
-        {towns.map((town) => (
+        {shown.map((town) => (
           <li key={town.id}>
             <button
               type="button"
@@ -112,10 +119,10 @@ function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?
 const THUMBNAIL = 28;
 
 function Thumbnail({ town, isIn }: { town: Town; isIn?: boolean }) {
-  const path = useMemo(
-    () => outlinePath(playAreaFrom(town.outline as Area, ""), THUMBNAIL),
-    [town],
-  );
+  const path = useMemo(() => {
+    const outline = { type: "Feature" as const, properties: {}, geometry: town.outline };
+    return outlinePath({ type: "FeatureCollection", features: [outline] }, THUMBNAIL);
+  }, [town]);
   return (
     <svg
       width={THUMBNAIL}

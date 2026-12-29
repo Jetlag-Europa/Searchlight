@@ -109,7 +109,7 @@ function Folder({
     <li className="py-2">
       <div className="flex items-baseline gap-3 text-[13px]">
         <h3 className="min-w-0 break-words font-semibold">{name}</h3>
-        <SplitButton folder={folder} isSplit />
+        <SplitButton folder={folder} parts={rows.length} />
       </div>
       <ul aria-label={name} className="ml-1 mt-1 border-l pl-3">
         {editors}

@@ -50,8 +50,15 @@ export type Level = "towns" | "districts" | "regions";
 export const $level = atom<Level>("towns");
 /** The towns, districts or regions a click picks; null while they load. */
 export const $towns = atom<readonly Town[] | null>(null);
+interface LoadedTowns {
+  area: Area;
+  towns: readonly Town[];
+  /** Also those around the area; the ones inside come first. */
+  isAll: boolean;
+}
+
 /** What was loaded to pick from, and for which area. */
-export const loadedTowns = new Map<Level, { area: Area; towns: readonly Town[] }>();
+export const loadedTowns = new Map<Level, LoadedTowns>();
 export const $hoveredTown = atom<Town | null>(null);
 
 const outlineOf = (shape: NewShape): Area | null => {

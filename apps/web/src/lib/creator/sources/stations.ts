@@ -10,7 +10,7 @@ import {
   MODE_PRIORITY,
   modesOf,
 } from "@/lib/creator/sources/stations/merge";
-import { namesOnMap } from "@/lib/creator/sources/stations/names";
+import { namesOnMap, withoutPlatforms } from "@/lib/creator/sources/stations/names";
 import { openStreetMap } from "@/lib/creator/sources/stations/osm";
 import type { StationData, StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import { timetables } from "@/lib/creator/sources/stations/timetables";
@@ -124,7 +124,7 @@ function townsOf({ playArea }: FetchContext, data: readonly StationData[]): stri
 export async function loadStations(ctx: FetchContext, withBuses: boolean): Promise<Station[]> {
   const [data, buses] = await Promise.all([askSources(ctx), withBuses ? loadBuses(ctx) : []]);
   const inside = [...data.map((d) => d.stops), buses].map((stops) =>
-    stops.filter((s) => pointInPlayAreaMask(s.lng, s.lat, ctx.playArea)),
+    withoutPlatforms(stops.filter((s) => pointInPlayAreaMask(s.lng, s.lat, ctx.playArea))),
   );
   const towns = townsOf(ctx, data);
   const merged = await mergeStops(inside, towns, ctx.signal);

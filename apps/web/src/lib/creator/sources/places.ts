@@ -216,6 +216,8 @@ export class LoadedPlaces {
   constructor(
     readonly byCategory: ReadonlyMap<string, Place[]>,
     readonly failed: ReadonlyMap<string, unknown>,
+    /** Kinds that aren't worth a question in a first draft, by category id. */
+    readonly unsuited: ReadonlySet<string>,
   ) {}
 
   get(categoryId: string): Place[] {
@@ -256,6 +258,7 @@ export async function loadPlaces(
   const items = new Set(chances.sort((a, b) => b.chance - a.chance).map((c) => c.item));
   const wikipedias = await askWikipedias([...items], ctx.signal);
   const byCategory = new Map<string, Place[]>();
+  const unsuited = new Set<string>();
   for (const category of categories) {
     const places = inside.get(category.id)?.map((p) => ({
       ...p,
@@ -264,7 +267,9 @@ export async function loadPlaces(
       lat: round6(p.lat),
       wikipedias: wikipedias.get(p.wikidata ?? "") ?? 0,
     }));
-    if (places) byCategory.set(category.id, await placesOf(category, places, ctx));
+    if (!places) continue;
+    byCategory.set(category.id, await placesOf(category, places, ctx));
+    if (category.source.draftWhen?.(places) === false) unsuited.add(category.id);
   }
-  return new LoadedPlaces(byCategory, failed);
+  return new LoadedPlaces(byCategory, failed, unsuited);
 }

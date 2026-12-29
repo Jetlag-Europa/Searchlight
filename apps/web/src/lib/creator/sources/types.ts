@@ -94,6 +94,8 @@ export interface PlaceRule {
   judge?: (place: OsmPlace) => "yes" | "extra" | "no";
   /** Points on top of how well known it is, for ranking. */
   bonus?: (place: OsmPlace) => number;
+  /** Whether there are enough real ones for a first draft: no mountains in a flat city. */
+  draftWhen?: (places: readonly OsmPlace[]) => boolean;
   /** Two with the same name within this distance are the same one. */
   sameWithinMeters: number;
   /** Two with the same text are one, also at another address in town: a country's consulate. */
@@ -130,6 +132,8 @@ export interface RegionRule {
 
 /** Anything that isn't found by tags alone. */
 export interface CustomSource {
+  /** Whether what was found is worth a question in a first draft, on a map so many meters wide. */
+  draftWhen?: (items: readonly Place[], side: number) => boolean;
   load: (ctx: FetchContext, toleranceMeters?: number) => Promise<Place[]>;
 }
 

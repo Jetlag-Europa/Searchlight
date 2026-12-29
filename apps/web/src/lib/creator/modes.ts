@@ -57,7 +57,7 @@ export function stationsByGroup({
 }
 
 /** The stations another kind of transport would add; null when they aren't downloaded. */
-export function wouldAdd(
+function wouldAdd(
   { stations, stationRules }: Pick<CreatorDoc, "stations" | "stationRules">,
   { modes }: ModeGroup,
 ): string[] | null {
@@ -67,3 +67,20 @@ export function wouldAdd(
   const after = curateStations(inArea, rules, null);
   return after.filter((s, i) => s.enabled && !inArea[i].enabled).map((s) => s.uid);
 }
+
+/** Kinds of transport the game lacks and the area has, with the stations they would add. */
+export function addableModes(
+  doc: Pick<CreatorDoc, "stations" | "stationRules">,
+): { group: ModeGroup; adds: string[] | null }[] {
+  const used = stationsByGroup(doc);
+  return (
+    MODE_GROUPS.filter((group) => !used.has(group))
+      .map((group) => ({ group, adds: wouldAdd(doc, group) }))
+      // Buses are the only ones that don't come with the first download.
+      .filter(({ group, adds }) => (adds ? adds.length > 0 : group.name === "Bus"))
+  );
+}
+
+/** A loaded game or file knows no kinds of transport: which ones there are takes a download. */
+export const knowsModes = ({ stations }: Pick<CreatorDoc, "stations">): boolean =>
+  stations.some((s) => s.modes);

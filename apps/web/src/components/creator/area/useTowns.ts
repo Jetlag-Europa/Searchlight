@@ -2,39 +2,46 @@ import { useStore } from "@nanostores/react";
 import { useEffect, useRef, useState } from "react";
 
 import { $editing, $level, $towns, loadedTowns } from "@/components/creator/area/areaState";
-import { type Area, playAreaFrom, reachesBeyond } from "@/lib/creator/areaOps";
-import { loadTowns } from "@/lib/creator/build/build";
+import { type Area, originOf, reachesBeyond } from "@/lib/creator/areaOps";
+import { loadTowns, type Town } from "@/lib/creator/build/build";
 
 /** Several towns clicked one after the other are one change. */
 const CLICKS_MS = 400;
 
-/** Loads what a click picks, for the area and what is around it. Returns whether that failed. */
-export function useTowns(): boolean {
+export type TownsState = "loading" | "all" | "failed";
+
+/** Loads what a click picks, for the area and what is around it. */
+export function useTowns(): TownsState {
   const level = useStore($level);
   const { area } = useStore($editing);
-  const [hasFailed, setFailed] = useState(false);
+  const [state, setState] = useState<TownsState>("loading");
   // With the last town taken out, there are still those to pick another one from.
   const last = useRef<Area>(null);
 
   useEffect(() => {
-    setFailed(false);
     last.current = area ?? last.current;
     const around = last.current;
-    if (!around) return $towns.set([]);
     const loaded = loadedTowns.get(level);
-    $towns.set(loaded?.towns ?? null);
+    $towns.set(loaded?.towns ?? (around ? null : []));
     // The towns around an added town are neighbours now, too.
-    if (loaded && !reachesBeyond(around, loaded.area)) return;
+    const isEnough = !around || (loaded?.isAll && !reachesBeyond(around, loaded.area));
+    setState(isEnough ? "all" : "loading");
+    if (isEnough) return;
     const request = new AbortController();
+    const show = (towns: readonly Town[], isAll: boolean) => {
+      loadedTowns.set(level, { area: around, towns, isAll });
+      $towns.set(towns);
+    };
     const load = async () => {
       try {
-        const towns = await loadTowns(playAreaFrom(around, ""), level, request.signal);
-        loadedTowns.set(level, { area: around, towns });
-        $towns.set(towns);
+        // With a list on screen already, it waits for all of the new one.
+        const showFirst = (first: Town[]) => loaded || show(first, false);
+        show(await loadTowns(originOf(around), level, request.signal, showFirst), true);
+        setState("all");
       } catch {
         if (request.signal.aborted) return;
-        setFailed(true);
-        $towns.set(loaded?.towns ?? []);
+        setState("failed");
+        $towns.set($towns.get() ?? []);
       }
     };
     const timer = setTimeout(() => void load(), loaded ? CLICKS_MS : 0);
@@ -43,5 +50,5 @@ export function useTowns(): boolean {
       request.abort();
     };
   }, [level, area]);
-  return hasFailed;
+  return state;
 }

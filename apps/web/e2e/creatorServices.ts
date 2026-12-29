@@ -15,11 +15,18 @@ const ZUG = {
   ring: "8.48 47.12,8.55 47.12,8.55 47.185,8.48 47.185,8.48 47.12",
 };
 
-/** The town north of it. */
-const BAAR = {
-  id: 1683150,
-  ring: "8.48 47.185,8.55 47.185,8.55 47.23,8.48 47.23,8.48 47.185",
-};
+const ring = (west: number, south: number, east: number, north: number) =>
+  `${west} ${south},${east} ${south},${east} ${north},${west} ${north},${west} ${south}`;
+
+/** Zug with its districts, and the town north of it. */
+const REGIONS: { id: number; name: string; level: number; ring: string }[] = [
+  { id: ZUG.id, name: "Zug", level: 8, ring: ZUG.ring },
+  { id: 2, name: "Baar", level: 8, ring: ring(8.48, 47.185, 8.55, 47.23) },
+  { id: 3, name: "Nordwest", level: 9, ring: ring(8.48, 47.16, 8.514, 47.185) },
+  { id: 4, name: "Nordost", level: 9, ring: ring(8.514, 47.16, 8.55, 47.185) },
+  { id: 5, name: "Südwest", level: 9, ring: ring(8.48, 47.12, 8.514, 47.16) },
+  { id: 6, name: "Südost", level: 9, ring: ring(8.514, 47.12, 8.55, 47.16) },
+];
 
 const STATIONS: [name: string, lat: number, lng: number, mode?: string][] = [
   ["Zug", 47.1737, 8.515],
@@ -48,13 +55,27 @@ const polygon = (ring: string) => `"POLYGON((${ring}))"`;
 
 /** The rows for one of the Creator's questions to QLever. */
 function rowsFor(query: string): Row[] {
-  if (query.includes(`osmrel:${ZUG.id}`)) return [{ wkt: polygon(ZUG.ring) }];
-  // The towns around, for the area editor.
-  if (query.includes("?level >= 4")) {
-    return [
-      { s: osm(`relation/${ZUG.id}`), name: `"Zug"`, level: "8", wkt: polygon(ZUG.ring) },
-      { s: osm(`relation/${BAAR.id}`), name: `"Baar"`, level: "8", wkt: polygon(BAAR.ring) },
-    ];
+  if (query.includes(`{ osmrel:${ZUG.id} geo:`)) return [{ wkt: polygon(ZUG.ring) }];
+  // Which sets of regions there are.
+  if (query.includes("?border_type")) {
+    return REGIONS.map((r) => ({
+      s: osm(`relation/${r.id}`),
+      level: String(r.level),
+      area: "5000000",
+    }));
+  }
+  // The regions of a set, some by their IDs, or all towns.
+  if (query.includes("?name_en ?level ?wkt")) {
+    const [, level] = /admin_level (\d+)/.exec(query) ?? [];
+    const ids = [...query.matchAll(/osmrel:(\d+)/g)].map((m) => Number(m[1]));
+    return REGIONS.filter((r) =>
+      ids.length ? ids.includes(r.id) : r.level === Number(level ?? 8),
+    ).map((r) => ({
+      s: osm(`relation/${r.id}`),
+      name: `"${r.name}"`,
+      level: String(r.level),
+      wkt: polygon(r.ring),
+    }));
   }
   if (query.includes("?key ?value")) {
     return PLACES.map(([key, value, name, lat, lng], i) => ({
@@ -134,3 +155,32 @@ function answer(route: Route) {
 /** Answers for the outside world. The app and its API stay reachable. */
 export const mockServices = (page: Page) =>
   page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), answer);
+
+/** Searchlight's own API for someone signed in, with one server to add games to. */
+export async function mockApi(page: Page): Promise<{ imports: string[] }> {
+  /** The paths games were sent to, without the trial runs. */
+  const imports: string[] = [];
+  let revision = 0;
+  const reply = (route: Route, json: object) =>
+    route.fulfill({
+      headers: {
+        "access-control-allow-origin": new URL(page.url()).origin,
+        "access-control-allow-credentials": "true",
+      },
+      json,
+    });
+  await page.route(/\/servers(\?|$)/, (route) =>
+    reply(route, { servers: [{ id: "club", name: "Club", permissions: ["games.create"] }] }),
+  );
+  await page.route(/\/games\/(\w+\/)?import(\?|$)/, (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    const isTrial = searchParams.get("dryRun") === "true";
+    const existing = revision > 0 && { name: "Zug", revision, currentRevisionId: `r${revision}` };
+    if (!isTrial) {
+      imports.push(pathname);
+      revision++;
+    }
+    return reply(route, { gameId: "g1", gameKey: "zug", revision, ...(existing && { existing }) });
+  });
+  return { imports };
+}

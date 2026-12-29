@@ -6,7 +6,7 @@ import { zoneCoverage } from "@/lib/creator/coverage";
 import { assembleGame, radiusOf } from "@/lib/creator/derive";
 import { checkDistance, readDistance, showArea, showDistance } from "@/lib/creator/distance";
 import { usualForSize } from "@/lib/creator/gameSize";
-import { MODE_GROUPS, stationsByGroup, wouldAdd } from "@/lib/creator/modes";
+import { addableModes, MODE_GROUPS, stationsByGroup } from "@/lib/creator/modes";
 import { rulesText } from "@/lib/creator/rulesText";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce, type Station } from "@/lib/creator/state/doc";
@@ -124,9 +124,14 @@ describe("kinds of transport", () => {
     expect([...stationsByGroup(doc)].map(([g, s]) => [g, s.length])).toEqual([[train, 1]]);
   });
 
-  it("knows what another one would add after spacing", () => {
-    expect(wouldAdd(doc, tram)).toEqual(["far"]);
-    expect(wouldAdd(doc, bus)).toBeNull();
+  it("offers those the area has, with what they add after spacing", () => {
+    // No metro or boats there; whether there are buses takes a download.
+    expect(addableModes(doc)).toEqual([
+      { group: tram, adds: ["far"] },
+      { group: bus, adds: null },
+    ]);
+    const trams = { ...rules, spacing: 5000 };
+    expect(addableModes({ ...doc, stationRules: trams }).map((a) => a.group)).toEqual([bus]);
   });
 });
 

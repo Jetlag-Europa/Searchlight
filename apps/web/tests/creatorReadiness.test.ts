@@ -1,13 +1,13 @@
 import { expect, it, vi } from "vitest";
 
-import { checkGameQuality } from "@/game-definition/inspect";
+import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
 import type { Fix, Tip } from "@/lib/creator/checks/tip";
 import { assembleGame } from "@/lib/creator/derive";
 import { findTips } from "@/lib/creator/readiness";
 import { emptyDoc, NEW_STATION } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
-import { box, layer, poi, station, zurich } from "./helpers/creatorFixtures";
+import { box, layer, poi, rectanglePlayArea, station, zurich } from "./helpers/creatorFixtures";
 
 vi.mock("@/lib/creator/build/build");
 // Without the worker.
@@ -20,6 +20,10 @@ vi.mock("@/maps/geo-utils/geometryClient", async () => {
 const grid = Array.from({ length: 40 }, (_, i) =>
   station(`s${i}`, `Stop ${i}`, 8.51 + (i % 8) * 0.012, 47.36 + Math.floor(i / 8) * 0.012),
 );
+const manyStations = (n: number, size: number) =>
+  Array.from({ length: n }, (_, i) =>
+    station(`m${i}`, `Halt ${i}`, 8.505 + (i % 30) * size, 47.355 + Math.floor(i / 30) * size),
+  );
 /** Ten of them with another one 230 m away. */
 const pairs = [
   ...grid,
@@ -79,6 +83,41 @@ it("has nothing to say about a good map", async () => {
 it.each<[string, Partial<CreatorDoc>]>([
   ["zones-outside", { stations: [...grid, station("x", "Far", 9, 47.36)] }],
   ["zones-crowded", { stations: pairs }],
+  ["zones-many", { stations: manyStations(600, 0.003), radius: 50 }],
+  [
+    "size",
+    {
+      playArea: rectanglePlayArea([8.4, 47.3, 8.9, 47.7]),
+      stations: manyStations(120, 0.01),
+      size: "small",
+    },
+  ],
+  [
+    "many:Museum",
+    {
+      layers: [
+        layer(
+          "Museum",
+          Array.from({ length: 250 }, (_, i) =>
+            poi(`M${i}`, 8.505 + (i % 25) * 0.0035, 47.355 + Math.floor(i / 25) * 0.006),
+          ),
+        ),
+      ],
+    },
+  ],
+  [
+    "far",
+    {
+      size: "large",
+      playArea: rectanglePlayArea([7, 46.5, 9, 48]),
+      stations: grid.map((s, i) => ({
+        ...s,
+        lng: 7.1 + (i % 8) * 0.25,
+        lat: 46.6 + Math.floor(i / 8) * 0.3,
+      })),
+      layers: [museums({ enabledFor: ["measuring", "tentacle"] })],
+    },
+  ],
   ["zones-doubles", { stations: [...grid, station("x", "Stop 3", 8.5461, 47.3601)] }],
   ["single:Zoo", { layers: [layer("Zoo", [poi("Zoo", 8.52, 47.36)])] }],
   ["none:Zoo", { layers: [layer("Zoo", [poi("Zoo", 8.52, 47.36, false)])] }],
@@ -146,6 +185,49 @@ it.each<[string, Partial<CreatorDoc>]>([
   // What it says it takes out is what it takes out.
   const promised = /\(−(\d+)\)/.exec(tip.fix.label)?.[1];
   if (promised) expect(zonesIn(before) - zonesIn(after)).toBe(Number(promised));
+});
+
+it.each<[text: string, fix: string | undefined, Partial<CreatorDoc>]>([
+  ["No hiding zones yet", "Find stations", { stations: [] }],
+  [
+    "Only 10 hiding zones",
+    "Add tram stops (+30)",
+    {
+      stations: grid.map((s, i) => ({
+        ...s,
+        modes: [i < 10 ? ("rail" as const) : ("tram" as const)],
+        ...(i >= 10 && { enabled: false, off: "mode" as const }),
+      })),
+      stationRules: { modes: ["rail"], spacing: 0, keepRail: true },
+    },
+  ],
+  ["No questions yet", "Add", { layers: [], radars: false, thermometer: false }],
+  [
+    "“博物館” needs a letter from a to z or a digit",
+    "Rename",
+    { layers: [museums({ name: "博物館" })] },
+  ],
+  ["The name is too short to make an ID of", "Set ID", { customId: "a" }],
+])("says “%s” and leads to where it is changed", async (text, fix, extra) => {
+  const tip = (await tipsFor(doc(extra))).find((t) => t.text === text);
+  expect(tip?.fix?.label).toBe(fix);
+});
+
+it("turns every finding of the checker about the game into a tip", () => {
+  const map = doc({ layers: [museums(), river] });
+  const game = assembleGame(map);
+  const textsFor = (code: string, level: QualityIssue["level"], strict = false) =>
+    findTips(map, {
+      game,
+      issues: [{ code, level, strict, path: "/x", message: "It says so" }],
+    }).map((t) => [t.level, t.text, t.fix?.label]);
+  expect(textsFor("large-file", "warning")).toEqual([
+    ["tip", "This is a very large game, slow to load on phones", "Make River lighter"],
+  ]);
+  // One this app has no words for: only when it is a mistake.
+  expect(textsFor("something-new", "error")).toEqual([["problem", "It says so", undefined]]);
+  expect(textsFor("something-new", "warning", true)).toHaveLength(1);
+  expect(textsFor("something-new", "warning")).toEqual([]);
 });
 
 it("offers one of two stations at the same spot, the more important", async () => {
@@ -292,6 +374,7 @@ it("offers finer regions only when every zone is in one", async () => {
     name: key,
     count,
     outside,
+    example: "",
   });
   const levels = [level("4", 2, 0), level("8", 11, 24), level("9", 30, 0)];
   const tip = findTips(map, { game, levels }).find((t) => t.id === "same:Canton");

@@ -18,7 +18,9 @@ const COLUMNS = {
   lng: /^((stop_|geo_?)?(lng|lon|long|longitud\w*)|lange(ngrad)?|laenge(ngrad)?|lengtegraad|x)( ?[_([].*)?$/,
   both: /^(coord\w*|koordinat\w*|geo_?point\w*|gps|position|location|lat ?[,/;] ?(lng|lon|long))$/,
   wkt: /^(wkt|geometry|geom)$/,
-  name: /^(name|title|label|stop_name|station(sname)?|stop|haltestelle|bahnhof|bezeichnung|nom|gare|arret|halte|naam|nombre|nome|estacion|parada|fermata)$/,
+  name: /^(name|title|label|bezeichnung|nom|naam|nombre|nome)$/,
+  station:
+    /^(stop_name|station(s?name)?|stop|haltestelle|bahnhof|gare|arret|halte|estacion|parada|fermata)$/,
   tier: /^tier$/,
 };
 const ADDRESS =
@@ -147,12 +149,16 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
   const header = rows.shift()!.cells.map((cell) => cell.trim());
   const keys = header.map(headerKey);
   const column = (what: keyof typeof COLUMNS) => keys.findIndex((key) => COLUMNS[what].test(key));
+  const named = column("name");
+  // Such a column names stations: what else is in the table is about them.
+  const areStations = named < 0 && column("station") >= 0;
+  const nameColumn = areStations ? column("station") : named;
   const [lat, lng, both, wkt, tier] = (["lat", "lng", "both", "wkt", "tier"] as const).map(column);
   if ((lat < 0 || lng < 0) && both < 0 && wkt < 0) {
     const entries = readNames(
       header,
       rows,
-      column("name"),
+      nameColumn,
       keys.map((key) => ADDRESS.test(key)),
     );
     if (entries.length) return { ok: true, kind: "names", entries };
@@ -166,8 +172,8 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
   const isText = (cell?: string) => Boolean(cell?.trim()) && readDegrees(cell!) === null;
   // Else the first column that mostly has texts in it.
   const name =
-    column("name") >= 0
-      ? column("name")
+    nameColumn >= 0
+      ? nameColumn
       : header.findIndex((_, c) => !places.includes(c) && isMost(rows, (r) => isText(r.cells[c])));
 
   const skipped = skipList("row");
@@ -235,7 +241,7 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
     ok: true,
     kind: "folders",
     format: "csv",
-    folders: [{ name: folderName, features }],
+    folders: [{ name: folderName, features, ...(areStations && { areStations }) }],
     skipped: skipped.list,
     ...(wasSwapped && { wasSwapped }),
   };

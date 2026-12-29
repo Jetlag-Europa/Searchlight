@@ -9,7 +9,13 @@ import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/m
 import { normalizeMatchName } from "@/lib/creator/names";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit } from "@/lib/creator/presets";
-import { isOutOfReach, type Split, splitOf } from "@/lib/creator/split";
+import {
+  isOutOfReach,
+  SAME_REGIONS_SHARE,
+  sameGroupsShare,
+  type Split,
+  splitOf,
+} from "@/lib/creator/split";
 import {
   type CreatorAction,
   type CreatorDoc,
@@ -23,8 +29,6 @@ import { openPanel } from "@/lib/creator/state/store";
 const MOST_PLACES = 200;
 const KEPT_PLACES = 100;
 const SAME_PLACE_METERS = 300;
-/** Share of zones two sets of regions put in the same groups before they ask the same thing. */
-const SAME_REGIONS_SHARE = 0.8;
 /** A radar this large compared to the map's diagonal nearly always says yes. */
 const WIDEST_RADAR_SHARE = 0.75;
 
@@ -210,25 +214,6 @@ function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] 
   return tips;
 }
 
-/** The share of zones two sets of regions put in the same groups. */
-function sameGroupsShare(a: Split, b: Split): number {
-  const pairs = new Map<string, number>();
-  for (const [uid, answer] of a.answerOf) {
-    const pair = `${answer}|${b.answerOf.get(uid)}`;
-    pairs.set(pair, (pairs.get(pair) ?? 0) + 1);
-  }
-  // Each region of either set counts with the other set's region it shares most zones with.
-  const share = (side: 0 | 1) => {
-    const most = new Map<string, number>();
-    for (const [pair, count] of pairs) {
-      const key = pair.split("|")[side];
-      most.set(key, Math.max(most.get(key) ?? 0, count));
-    }
-    return [...most.values()].reduce((sum, n) => sum + n, 0) / a.total;
-  };
-  return Math.min(share(0), share(1));
-}
-
 function sameRegionTips(doc: CreatorDoc, layers: Layer[]): Tip[] {
   const sets = layers
     .filter((l) => l.family === "polygons" && l.enabledFor.includes("matching"))
@@ -237,7 +222,12 @@ function sameRegionTips(doc: CreatorDoc, layers: Layer[]): Tip[] {
       return split && split.verdict !== "same" ? [{ layer, split }] : [];
     });
   return sets.flatMap(({ layer, split }, i) => {
-    const twin = sets.slice(0, i).find((o) => sameGroupsShare(o.split, split) > SAME_REGIONS_SHARE);
+    const twin = sets.slice(0, i).find((other) => {
+      const answers = [...split.answerOf].map(
+        ([uid, answer]) => [answer, other.split.answerOf.get(uid)] as const,
+      );
+      return sameGroupsShare(answers) > SAME_REGIONS_SHARE;
+    });
     if (!twin) return [];
     return [
       {

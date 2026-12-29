@@ -26,9 +26,9 @@ export function useRegionLevels(wanted = true): RegionLevel[] {
   return levels;
 }
 
-/** What a set of regions doesn't cover: "24 zones outside". */
-export const zonesOutside = ({ outside }: RegionLevel) =>
-  `${count(outside, "zone", "zones")} outside`;
+/** What a set of regions is, and what it leaves out: "such as Trafford, 24 zones outside". */
+export const aboutRegions = ({ example, outside }: RegionLevel) =>
+  `such as ${example}${outside > 0 ? `, ${count(outside, "zone", "zones")} outside` : ""}`;
 
 /** Which regions to ask about: districts, quarters, towns. */
 export function RegionLevels({ layer }: { layer: Layer }) {
@@ -57,13 +57,13 @@ export function RegionLevels({ layer }: { layer: Layer }) {
         onChange={change}
         options={free.map((l) => ({ value: l.key, name: l.name, count: l.count }))}
       />
-      {free
-        .filter((l) => l.outside > 0)
-        .map((l) => (
-          <p key={l.key} className="pt-2 text-xs text-muted-foreground">
-            {l.name}: {zonesOutside(l)}
-          </p>
+      <ul className="grid gap-0.5 pt-2 text-xs text-muted-foreground">
+        {free.map((l) => (
+          <li key={l.key}>
+            <b className="font-medium text-foreground/90">{l.name}</b>, {aboutRegions(l)}
+          </li>
         ))}
+      </ul>
     </Section>
   );
 }

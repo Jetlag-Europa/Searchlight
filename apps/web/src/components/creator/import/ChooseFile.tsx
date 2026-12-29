@@ -1,8 +1,13 @@
+import { useStore } from "@nanostores/react";
 import { FolderOpen } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { openImport, openPasted } from "@/components/creator/import/flow";
-import type { ImportState } from "@/components/creator/import/importState";
+import {
+  $leftImport,
+  continueImport,
+  type ImportState,
+} from "@/components/creator/import/importState";
 import { Button } from "@/components/ui/button";
 
 const ACCEPT = ".kml,.kmz,.geojson,.json,.csv,.tsv,.txt";
@@ -12,6 +17,7 @@ const PASTE = "or paste a Google My Maps link, or names or addresses, one per li
 /** Asks for a file, a link or a list, and says what was wrong with the last one. */
 export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose" }>) {
   const input = useRef<HTMLInputElement>(null);
+  const left = useStore($leftImport);
   const [text, setText] = useState("");
   return (
     <div className="space-y-4 px-5 pb-5">
@@ -29,6 +35,13 @@ export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose
             </Button>
           )}
         </div>
+      )}
+      {left && (
+        <Button className="w-full [@media(pointer:coarse)]:h-11" onClick={continueImport}>
+          <span className="truncate">
+            Continue with {left.step === "review" ? left.name : "your list"}
+          </span>
+        </Button>
       )}
       <button
         type="button"

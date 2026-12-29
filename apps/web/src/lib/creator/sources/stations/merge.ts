@@ -34,14 +34,24 @@ export interface MergedStation {
   lineModes: Set<StationTypeId>;
 }
 
+/** Both directions of a stop, and its poles around a crossing. */
 const SAME_NAME_METERS = 300;
+/** From the main hall of a large station to its metro: Taipei's are 190 m apart, Châtelet's 500. */
 const SAME_BIG_STATION_METERS = 600;
+/** With names that are only alike, as "Boston North Station" and "North Station". */
 const ALIKE_METERS = 300;
+/** And with names that share just some words, or start alike like two stops of one line. */
+const NEARLY_ALIKE_METERS = ALIKE_METERS / 2;
 /** A metro stop of the timetable is the metro station this close, whatever it is called there. */
 const OTHER_SOURCE_METERS = 200;
+/** Trams and buses stop closer together, so there only the same pole is the same stop. */
 const OTHER_SOURCE_STOP_METERS = 60;
 /** Two stations this close are one to players: the train's and the metro's. */
 const SAME_SPOT_METERS = 80;
+/** Shorter beginnings of words say nothing: "Bel" is not "Belleville". */
+const LONG_WORD = 4;
+/** What two names share has to be more than an abbreviation, such as "St". */
+const FEWEST_SHARED_LETTERS = 3;
 
 /** Whether names say that two big stations are one: "Boston North Station" and "North Station". */
 function areAlike(a: Member, b: Member, meters: number): boolean {
@@ -50,17 +60,23 @@ function areAlike(a: Member, b: Member, meters: number): boolean {
   // 京阪山科 is the station of another company at 山科.
   if (
     long.words.length === 1 &&
-    meters < ALIKE_METERS / 2 &&
+    meters < NEARLY_ALIKE_METERS &&
     long.words[0].endsWith(short.words[0])
   )
     return short.words[0].length > 1;
   const shared = short.words.filter((w) =>
     long.words.some(
-      (x) => x === w || (w.length > 3 && x.startsWith(w)) || (x.length > 3 && w.startsWith(x)),
+      (x) =>
+        x === w ||
+        (w.length >= LONG_WORD && x.startsWith(w)) ||
+        (x.length >= LONG_WORD && w.startsWith(x)),
     ),
   );
-  if (shared.join("").length > 2 && shared.length === short.words.length) return true;
-  return meters < ALIKE_METERS / 2 && shared.length >= 2 && shared.length * 2 >= long.words.length;
+  if (shared.join("").length >= FEWEST_SHARED_LETTERS && shared.length === short.words.length)
+    return true;
+  return (
+    meters < NEARLY_ALIKE_METERS && shared.length >= 2 && shared.length * 2 >= long.words.length
+  );
 }
 
 /** How far apart two stations with names that are alike may be and still be one. */
@@ -71,7 +87,7 @@ function alikeReach(a: Member, b: Member): number {
   const [short, long] = [a, b].map((m) => m.words.join(" ")).sort((x, y) => x.length - y.length);
   const areNeighbours =
     a.source === b.source && long.startsWith(short) && a.modes.some((m) => b.modes.includes(m));
-  return areNeighbours ? ALIKE_METERS / 2 : ALIKE_METERS;
+  return areNeighbours ? NEARLY_ALIKE_METERS : ALIKE_METERS;
 }
 
 /** Neighbouring stations of an interchange share it as well, so it says little by itself. */

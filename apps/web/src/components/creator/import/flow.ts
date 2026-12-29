@@ -1,6 +1,6 @@
 import { $import, closeImport, type ImportState } from "@/components/creator/import/importState";
 import { openNames } from "@/components/creator/import/nameLookup";
-import { dispatchWithUndo } from "@/components/creator/notify";
+import { dispatchWithUndo, withdrawUndo } from "@/components/creator/notify";
 import { changeArea, startMap } from "@/lib/creator/build/build";
 import { sizeOf } from "@/lib/creator/build/settings";
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
@@ -49,6 +49,8 @@ export interface Review {
   strays: Stray[];
   /** The kinds of strays that are to be used all the same. */
   kept: StrayKind[];
+  /** Something was chosen by hand, which closing it by mistake shouldn't lose. */
+  isChanged?: boolean;
   /** Once it is known. */
   where?: Whereabouts;
 }
@@ -57,6 +59,7 @@ const fail = (error: string, link?: string) => $import.set({ step: "choose", err
 
 /** Opens the files, or asks for some, and shows what each part of them is. */
 export function openImport(files?: readonly File[]): void {
+  withdrawUndo();
   if (files?.length) void read(files);
   else $import.set({ step: "choose" });
 }
@@ -199,7 +202,7 @@ function changeReview(change: (state: Review) => Partial<Pick<Review, "all" | "k
       ? { ...row, use: before.use, question: before.question, kinds: before.kinds }
       : row;
   });
-  $import.set({ ...next, rows });
+  $import.set({ ...next, rows, isChanged: true });
 }
 
 export const keepStrays = (kind: StrayKind, keep: boolean) =>
@@ -250,7 +253,7 @@ export function changeRow(id: string, patch: RowPatch): void {
   const state = $import.get();
   if (state?.step !== "review") return;
   const rows = state.rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
-  $import.set({ ...state, rows });
+  $import.set({ ...state, rows, isChanged: true });
 }
 
 /** Splits a folder into the kinds of thing in it, or keeps it together. */
@@ -261,7 +264,7 @@ export function splitFolder(name: string, isSplit: boolean): void {
   const first = state.rows.findIndex((r) => r.folder === name);
   const rows = state.rows.filter((r) => r.folder !== name);
   rows.splice(first, 0, ...rowsFor(folder, state.context, isSplit));
-  $import.set({ ...state, rows });
+  $import.set({ ...state, rows, isChanged: true });
 }
 
 const NOTHING = "Nothing in this file can be put on a map.";

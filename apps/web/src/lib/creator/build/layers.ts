@@ -7,6 +7,7 @@ import { kindsThatSuit } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
+import { sideOf } from "@/lib/creator/sources/areaShape";
 import { loadLines } from "@/lib/creator/sources/lines";
 import { isPlaceCategory, type LoadedPlaces, loadPlaces } from "@/lib/creator/sources/places";
 import { loadRegions } from "@/lib/creator/sources/regions";
@@ -64,6 +65,17 @@ function itemsFor(
   const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
   const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, { marginKm });
   return places.then((found) => found.get(category.id));
+}
+
+/** Whether these are worth a question nobody asked for. */
+async function suitDraft(
+  downloads: Downloads,
+  { id, source }: Category,
+  items: readonly Place[],
+  ctx: FetchContext,
+): Promise<boolean> {
+  if ("load" in source) return source.draftWhen?.(items, sideOf(ctx.playArea)) ?? true;
+  return !("tags" in source) || !(await allPlaces(downloads, ctx)).unsuited.has(id);
 }
 
 /** Up to here, regions are checked and mended so that none overlap, which makes the game faster. */
@@ -128,6 +140,9 @@ export async function loadWanted(
     vertexCount: sumFeatureVertices(items),
   };
   if (layerWith(key)) return layer;
+  if (draft && !(await suitDraft(downloads, category, items, ctx))) {
+    return { ...layer, enabledFor: [] };
+  }
   const enabledFor = kindsThatSuit($doc.get(), layer);
   // Someone who asks for it gets it, whatever it is worth.
   return enabledFor.length > 0 || draft ? { ...layer, enabledFor } : layer;

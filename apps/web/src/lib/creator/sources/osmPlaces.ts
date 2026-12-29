@@ -5,7 +5,6 @@ import {
   askQlever,
   optionalTags,
   osmFilterToSparqlPatterns,
-  osmKeyIri,
   osmRef,
   parseWktPoint,
   type SparqlRow,
@@ -15,10 +14,9 @@ import {
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { type LngLat, metersBetween } from "@/lib/creator/sources/grid";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { overpassFilters, sparqlFilters, type TagValues } from "@/lib/creator/sources/osmTags";
 import { COMMON_TAGS } from "@/lib/creator/sources/placeRule";
 import type { FoundPlace, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
-
-type TagValues = Record<string, readonly string[]>;
 
 function mergedTags(rules: readonly PlaceRule[]): TagValues {
   const merged: Record<string, string[]> = {};
@@ -30,17 +28,10 @@ function mergedTags(rules: readonly PlaceRule[]): TagValues {
   return merged;
 }
 
-const literal = (value: string) => value.replace(/[.*+?^${}()|[\]]/g, "\\\\$&");
-
 function overpassQuery(rules: readonly PlaceRule[], box: Bounds): string {
-  const filters = [
-    ...Object.entries(mergedTags(rules)).map(
-      ([key, values]) => `["${key}"~"^(${values.map(literal).join("|")})$"]`,
-    ),
-    ...rules.flatMap((r) => r.filter ?? []),
-  ];
+  const filters = [...overpassFilters(mergedTags(rules)), ...rules.flatMap((r) => r.filter ?? [])];
   const within = overpassBox(box);
-  return `(${filters.map((f) => `nwr${f}["name"](${within});`).join("")});out tags bb;`;
+  return `(${filters.map((f) => `nwr${f}[name](${within});`).join("")});out tags bb;`;
 }
 
 /** The box around a shape is larger than the shape, usually by about this much. */
@@ -92,10 +83,7 @@ const tagsRead = (rules: readonly PlaceRule[]) => [
 
 function sparqlQuery(rules: readonly PlaceRule[], wkt: string): string {
   const kinds = [
-    ...Object.entries(mergedTags(rules)).map(([key, values]) => {
-      const list = values.map((v) => JSON.stringify(v)).join(" ");
-      return `{ VALUES ?value { ${list} } ?s ${osmKeyIri(key)} ?value . BIND("${key}" AS ?key) }`;
-    }),
+    ...sparqlFilters(mergedTags(rules)),
     ...rules.flatMap((r) => (r.filter ? `{ ${osmFilterToSparqlPatterns(r.filter)} }` : [])),
   ];
   const { variables, patterns } = optionalTags(tagsRead(rules));

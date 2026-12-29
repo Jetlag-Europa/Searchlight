@@ -6,7 +6,7 @@ import { layerIcon } from "@/components/creator/icons";
 import { openImport } from "@/components/creator/import/flow";
 import { NearestPlace } from "@/components/creator/panel/NearestPlace";
 import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
-import { useRegionLevels, zonesOutside } from "@/components/creator/panel/RegionLevels";
+import { aboutRegions, useRegionLevels } from "@/components/creator/panel/RegionLevels";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { countPlaces, knownCount, loadLayer } from "@/lib/creator/build/build";
 import { CATALOGUE, categoryOf, CUSTOM_PREFIX, searchCategories } from "@/lib/creator/catalogue";
@@ -41,7 +41,7 @@ export function AddPanel() {
         name: l.name,
         group: "Borders" as const,
         count: l.count,
-        note: l.outside > 0 ? zonesOutside(l) : undefined,
+        note: aboutRegions(l),
       })),
     ...(query.trim() ? searchCategories(query) : CATALOGUE).map((c) => ({
       ...c,

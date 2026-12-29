@@ -134,6 +134,8 @@ function press(e: KeyboardEvent): boolean | void {
   }
   if (isPlacing()) {
     if (e.key in ARROWS || e.key === "Enter") $byKeyboard.set(true);
+    // On to the next pin.
+    if (e.key in ARROWS && $ui.get().tool.id !== "move") select(NOTHING_SELECTED);
     if (e.key in ARROWS) return moveAim(ARROWS[e.key], e.shiftKey ? 50 : 10);
     // With the card of the last pin open, Enter is for its name.
     const isAiming = $ui.get().tool.id === "move" || !hasSelection($ui.get().selection);

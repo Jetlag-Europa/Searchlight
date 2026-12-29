@@ -1,4 +1,9 @@
-import type { Bounds, PlayAreaFeatureCollection, PlayAreaGeometry } from "@searchlight/shared";
+import type {
+  Bounds,
+  PlayAreaFeatureCollection,
+  PlayAreaGeometry,
+  Position,
+} from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
@@ -84,6 +89,34 @@ export function boundsToShow(
   ) as Bounds;
   const areaOf = (box: Bounds) => turf.area(turf.bboxPolygon(box));
   return areaOf(whole) > 2 * areaOf(main) ? main : whole;
+}
+
+/**
+ * The play area without the islands that `boundsToShow` leaves out and that have no station;
+ * null when there are none.
+ */
+export function withoutFarIslands(
+  playArea: PlayAreaFeatureCollection,
+  stations: readonly { lng: number; lat: number; enabled: boolean }[],
+): PlayAreaFeatureCollection | null {
+  const shown = boundsToShow(playArea, stations);
+  const whole = tryPlayAreaBounds(playArea);
+  if (!shown || !whole || shown.every((side, i) => side === whole[i])) return null;
+  const zones = stations.filter((s) => s.enabled);
+  const [west, south, east, north] = shown;
+  const isKept = (coordinates: Position[][]) => {
+    const shape = { type: "Polygon" as const, coordinates };
+    const [w, s, e, n] = turf.bbox(shape);
+    const isNear = w < east && e > west && s < north && n > south;
+    return isNear || zones.some((z) => pointInArea([z.lng, z.lat], shape));
+  };
+  const features = playArea.features.flatMap((feature) => {
+    const { geometry: g } = feature;
+    const kept = (g.type === "Polygon" ? [g.coordinates] : g.coordinates).filter(isKept);
+    if (kept.length === 0) return [];
+    return [{ ...feature, geometry: { type: "MultiPolygon" as const, coordinates: kept } }];
+  });
+  return features.length > 0 ? { ...playArea, features } : null;
 }
 
 function roundRing(coords: number[][]): [number, number][] {

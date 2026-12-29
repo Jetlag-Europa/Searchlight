@@ -12,6 +12,7 @@ import {
 } from "@/lib/creator/qlever";
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { overpassFilters, sparqlFilters, type TagValues } from "@/lib/creator/sources/osmTags";
 import type { Line, StationData, Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
 
@@ -59,6 +60,15 @@ const STOP_TAGS = [
   "wikidata",
 ] as const;
 const ROUTE_TAGS = [...USE_TAGS, "route", "ref", "name"] as const;
+
+/** What counts as a stop, by the tags above. */
+const STATIONS = {
+  railway: ["station", "halt", "tram_stop"],
+  amenity: ["ferry_terminal"],
+  aerialway: ["station"],
+} satisfies Partial<Record<(typeof STOP_TAGS)[number], string[]>>;
+const BUS_STATIONS = { amenity: ["bus_station"] };
+const BUS_STOPS = { highway: ["bus_stop"], ...BUS_STATIONS };
 
 type Tags<Key extends string> = Partial<Record<Key, string>>;
 type StopTags = Tags<(typeof STOP_TAGS)[number]>;
@@ -155,11 +165,17 @@ const MOST_LETTERS = 20;
 
 // ── Overpass ───────────────────────────────────────────────────────────────
 
+/** Everything with a name and one of these tags. */
+const named = (tags: TagValues, within: string) =>
+  overpassFilters(tags)
+    .map((filter) => `nwr${filter}[name]${within};`)
+    .join("");
+
 /** Cities, all stations, then every route followed by its stops. */
 function stationsQuery(box: Bounds): string {
   const within = `(${overpassBox(box)})`;
   const routes = Object.keys(ROUTE_MODES).join("|");
-  return `(node[place=city][name]${within};nwr[railway~"^(station|halt|tram_stop)$"][name]${within};nwr[amenity=ferry_terminal][name]${within};nwr[aerialway=station][name]${within};);out center tags;rel[type=route][route~"^(${routes})$"]${within}->.r;foreach.r->.x(.x out tags;node(r.x)${within};out skel qt;);`;
+  return `(node[place=city][name]${within};${named(STATIONS, within)});out center tags;rel[type=route][route~"^(${routes})$"]${within}->.r;foreach.r->.x(.x out tags;node(r.x)${within};out skel qt;);`;
 }
 
 function readStops(elements: OverpassElement[]): Stop[] {
@@ -192,11 +208,11 @@ function readAll(elements: OverpassElement[]): StationData {
 
 // ── QLever ─────────────────────────────────────────────────────────────────
 
-async function askStops(what: string, area: string, signal: AbortSignal) {
+async function askStops(what: readonly string[], area: string, signal: AbortSignal) {
   const { variables, patterns } = optionalTags(STOP_TAGS);
   const rows = await askQlever(
     `SELECT DISTINCT ?s ${variables} (geof:centroid(?wkt) AS ?at) WHERE {
-${what} ?s osmkey:name [] . ${touching(area)}
+${what.join("\nUNION ")} ?s osmkey:name [] . ${touching(area)}
 ${patterns} }`,
     signal,
   );
@@ -213,12 +229,7 @@ async function fromQlever(ctx: FetchContext, signal: AbortSignal): Promise<Stati
   const area = areaWkt(ctx.playArea, FOR_PLACES);
   const { variables, patterns } = optionalTags(ROUTE_TAGS, "?r");
   const [mapped, calls] = await Promise.all([
-    askStops(
-      `{ VALUES ?kind { "station" "halt" "tram_stop" } ?s osmkey:railway ?kind } UNION { ?s osmkey:amenity "ferry_terminal" }
-UNION { ?s osmkey:aerialway "station" } UNION { ?s osmkey:place "city" ; a osm:node }`,
-      area,
-      signal,
-    ),
+    askStops([...sparqlFilters(STATIONS), `{ ?s osmkey:place "city" ; a osm:node }`], area, signal),
     askQlever(
       `SELECT DISTINCT ?r ${variables} ?wkt WHERE { VALUES ?route { ${Object.keys(ROUTE_MODES)
         .map((r) => `"${r}"`)
@@ -257,22 +268,17 @@ export const openStreetMap = {
       (signal) => fromQlever(ctx, signal),
       ctx.signal,
     ),
-  loadBuses: (ctx: FetchContext) => askBuses(ctx, true),
-  loadBusStations: (ctx: FetchContext) => askBuses(ctx, false),
+  loadBuses: (ctx: FetchContext) => askBuses(ctx, BUS_STOPS),
+  loadBusStations: (ctx: FetchContext) => askBuses(ctx, BUS_STATIONS),
 };
 
-const askBuses = (ctx: FetchContext, withStops: boolean): Promise<Stop[]> =>
+const askBuses = (ctx: FetchContext, tags: TagValues): Promise<Stop[]> =>
   firstAnswer(
     async (signal) => {
-      const within = `[name](${overpassBox(areaBox(ctx.playArea))});`;
-      const stops = withStops ? `node[highway=bus_stop]${within}` : "";
-      const query = `(${stops}nwr[amenity=bus_station]${within});out center tags;`;
-      return readStops(await askOverpass(query, signal));
+      const within = `(${overpassBox(areaBox(ctx.playArea))})`;
+      return readStops(await askOverpass(`(${named(tags, within)});out center tags;`, signal));
     },
-    async (signal) => {
-      const stops = withStops ? ` UNION { ?s osmkey:highway "bus_stop" }` : "";
-      const what = `{ ?s osmkey:amenity "bus_station" }${stops}`;
-      return readRows(await askStops(what, areaWkt(ctx.playArea, FOR_PLACES), signal));
-    },
+    async (signal) =>
+      readRows(await askStops(sparqlFilters(tags), areaWkt(ctx.playArea, FOR_PLACES), signal)),
     ctx.signal,
   );

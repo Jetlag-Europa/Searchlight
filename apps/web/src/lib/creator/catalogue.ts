@@ -8,7 +8,7 @@ import { loadRailStations } from "@/lib/creator/sources/lines";
 import { PLACE_NAMES } from "@/lib/creator/sources/placeNames";
 import { type CommonPlace, placeRule } from "@/lib/creator/sources/placeRule";
 import type { Category } from "@/lib/creator/sources/types";
-import { loadWater } from "@/lib/creator/sources/water";
+import { isLakeland, loadWater } from "@/lib/creator/sources/water";
 
 const SAME_OR_CLOSER: readonly FeatureEnabledFor[] = ["matching", "measuring"];
 const ALL_KINDS: readonly FeatureEnabledFor[] = ["matching", "measuring", "tentacle"];
@@ -27,6 +27,18 @@ const knownOr =
 
 const BOOK_BOX =
   /croque|bo[iî]te [aà] li(v|b)res|bücherschrank|book ?(box|exchange|swap)|free library/i;
+const heightOf = ({ ele }: { ele?: string }) => parseFloat(ele ?? "") || 0;
+/** What is called a mountain without being known, at least in the British Isles. */
+const MOUNTAIN_METERS = 300;
+/**
+ * Mountains in a first draft: some that people know, not lost among mosses and gardens as in
+ * Manchester, and high enough above the lowest ones to be seen, unlike Berlin's.
+ */
+const FEWEST_KNOWN = 3;
+const KNOWN_SHARE = 0.15;
+/** So many are enough, however many others there are, as around Kyoto. */
+const MANY_KNOWN = 10;
+const LEAST_RISE_METERS = 150;
 /** Larger ones are landscapes, not somewhere to go for a walk. */
 const LARGEST_PARK_M2 = 5e7;
 const NATIONAL_PARK = /national|国定|國家|国立|特別地域/i;
@@ -332,7 +344,19 @@ export const CATALOGUE: readonly Category[] = [
     source: placeRule({
       tags: { natural: ["peak", "volcano"] },
       reads: ["ele"],
-      bonus: ({ tags }) => Math.min(8, (parseFloat(tags.ele ?? "") || 0) / 400),
+      // Mappers note every knoll: the others have an article or are as high as a mountain.
+      judge: ({ tags }) => (tags.wikidata || heightOf(tags) >= MOUNTAIN_METERS ? "yes" : "extra"),
+      bonus: ({ tags }) => Math.min(8, heightOf(tags) / 400),
+      draftWhen: (peaks) => {
+        const known = peaks.filter((p) => p.tags.wikidata);
+        const heights = peaks.map((p) => heightOf(p.tags)).filter((height) => height > 0);
+        const rise = Math.max(0, ...known.map((p) => heightOf(p.tags))) - Math.min(...heights);
+        return (
+          known.length >=
+            Math.min(MANY_KNOWN, Math.max(FEWEST_KNOWN, peaks.length * KNOWN_SHARE)) &&
+          rise >= LEAST_RISE_METERS
+        );
+      },
       sameWithinMeters: 400,
     }),
   },
@@ -359,7 +383,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["lake", "pond", "reservoir"],
     kmlGroup: "Borders",
-    source: { load: loadWater },
+    source: { load: loadWater, draftWhen: isLakeland },
   },
   {
     id: "landmass",

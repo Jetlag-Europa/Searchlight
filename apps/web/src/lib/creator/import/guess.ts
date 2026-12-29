@@ -101,7 +101,10 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
   return families.flatMap((list): ImportRow[] => {
     const [{ family }] = list;
     const styleUrl = usualStyle(list);
-    const use = useFor(isNamed ? folder.name : "", list, file);
+    const use =
+      folder.areStations && family === "points"
+        ? "stations"
+        : useFor(isNamed ? folder.name : "", list, file);
     const about = (name: string, style?: string): Pick<ImportRow, "question" | "kinds"> => {
       const setting = file.settings?.questions.find((q) => q.name === name);
       return setting
@@ -170,8 +173,8 @@ export function contextOf(
   return {
     points,
     hasStations: folders.some(
-      ({ name, features }) =>
-        STATION_NAME.test(name) && features.some((f) => f.family === "points"),
+      ({ name, areStations, features }) =>
+        (areStations || STATION_NAME.test(name)) && features.some((f) => f.family === "points"),
     ),
     hasArea: folders.some((f) => AREA_NAME.test(f.name) && enclosedArea(f.features[0])),
     isNamedAfterFile,

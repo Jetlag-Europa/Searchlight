@@ -24,11 +24,16 @@ const fromPolygons = (polygons: Position[][][]): Area | null =>
       ? { type: "Polygon", coordinates: polygons[0] }
       : { type: "MultiPolygon", coordinates: polygons };
 
-export const areaOf = (playArea: PlayAreaFeatureCollection): Area =>
-  fromPolygons(playArea.features.flatMap((f) => polygonsOf(f.geometry as Area))) ?? {
+const origins = new WeakMap<Area, PlayAreaFeatureCollection>();
+
+export function areaOf(playArea: PlayAreaFeatureCollection): Area {
+  const area = fromPolygons(playArea.features.flatMap((f) => polygonsOf(f.geometry as Area))) ?? {
     type: "MultiPolygon",
     coordinates: [],
   };
+  origins.set(area, playArea);
+  return area;
+}
 
 export const playAreaFrom = (area: Area, name: string): PlayAreaFeatureCollection => ({
   type: "FeatureCollection",
@@ -40,6 +45,10 @@ export const playAreaFrom = (area: Area, name: string): PlayAreaFeatureCollectio
     },
   ],
 });
+
+/** The play area an area was taken from, for which much is worked out already, or a new one. */
+export const originOf = (area: Area): PlayAreaFeatureCollection =>
+  origins.get(area) ?? playAreaFrom(area, "");
 
 export const areaKm2 = (area: Area) => turf.area(area) / 1e6;
 
@@ -169,21 +178,23 @@ export function renameArea(
   const wanted = normalizeMatchName(base);
   const withMore = (main: string, count: number) =>
     count > 0 ? `${main} + ${count} ${noun}${count === 1 ? "" : "s"}` : main;
-  const isGone = before.some((town) => !now.includes(town));
-  const isNew = now.some((town) => !before.includes(town));
 
   // The one it is named after, in whatever language. None for a canton or a drawn shape.
   const main =
     before.find((t) => normalizeMatchName(t.name) === wanted) ??
     (before.length === 1 ? before[0] : undefined);
   if (main && now.includes(main)) return withMore(base, now.length - 1);
-  if (!main && !isGone) {
-    return withMore(base, Number(MORE.exec(name)?.[1] ?? 0) + now.length - before.length);
+  if (!now.length) return base;
+  // A canton is still that canton with most of its towns, whichever came or went.
+  const kept = before.filter((town) => now.includes(town)).length;
+  const isSame = kept === before.length || (now.length > 1 && kept > before.length / 2);
+  if (!main && isSame) {
+    const count = Number(MORE.exec(name)?.[1] ?? 0) + now.length - before.length;
+    return withMore(base, count);
   }
-  // A canton without some of its towns is still that canton, but not with others instead.
-  const isLess = !main && !isNew && base === name && now.length > 1;
-  if (!now.length || isLess) return base;
   const largest = now.reduce((a, b) => (b.areaKm2 > a.areaKm2 ? b : a));
-  const lead = now.find((t) => wanted.startsWith(normalizeMatchName(t.name))) ?? largest;
+  // "Greater Manchester" is about Manchester, even if Warrington is larger.
+  const lead =
+    now.find((t) => ` ${wanted} `.includes(` ${normalizeMatchName(t.name)} `)) ?? largest;
   return withMore(lead.name, now.length - 1);
 }

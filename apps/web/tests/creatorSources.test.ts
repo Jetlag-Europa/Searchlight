@@ -6,8 +6,15 @@ import { categoryOf } from "@/lib/creator/catalogue";
 import { landInBox } from "@/lib/creator/geometry/land";
 import { coreName } from "@/lib/creator/names";
 import { withoutSea } from "@/lib/creator/sources/coast";
-import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/sources/geocode";
+import {
+  type Fame,
+  type FoundPlace,
+  isClearlyMeant,
+  rankPlaces,
+  suggestPlaces,
+} from "@/lib/creator/sources/geocode";
 import { assembleLines, loadLines } from "@/lib/creator/sources/lines";
+import { overpassFilters, sparqlFilters } from "@/lib/creator/sources/osmTags";
 import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { placeRule } from "@/lib/creator/sources/placeRule";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
@@ -20,9 +27,9 @@ import {
   type RegionSet,
 } from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
-import { namesOnMap } from "@/lib/creator/sources/stations/names";
+import { namesOnMap, withoutPlatforms } from "@/lib/creator/sources/stations/names";
 import { lineNames } from "@/lib/creator/sources/stations/osm";
-import type { LineRule, PlaceSource } from "@/lib/creator/sources/types";
+import type { LineRule, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
 import photonCities from "./fixtures/photon-cities.json";
@@ -184,6 +191,42 @@ it("counts a famous nature reserve that everyone calls a park, but no car park",
   expect(shown(found.get("park"))).toEqual(["Parc du Mont-Royal"]);
 });
 
+it.each([
+  // In Manchester a few hills are known among dozens of mosses and gardens.
+  ["a few known hills among many", [3, 270], [40, 200], false],
+  ["known hills no higher than a mound, as in Berlin", [12, 100], [10, 50], false],
+  ["Zürich's", [5, 700], [4, 520], true],
+])("drafts mountains or not: %s", (_, [known, high], [others, low], isDrafted) => {
+  const peak = (ele: number, wikidata?: string) => ({
+    ...{ ref: `${ele}`, name: "Hill", lng: 8, lat: 47, area: 0, wikipedias: 0 },
+    tags: { ele: String(ele), ...(wikidata && { wikidata }) },
+  });
+  const { draftWhen } = categoryOf("mountain")!.source as PlaceRule;
+  const peaks = [
+    ...Array.from({ length: known }, () => peak(high, "Q1")),
+    ...Array.from({ length: others }, () => peak(low)),
+  ];
+  expect(draftWhen!(peaks)).toBe(isDrafted);
+});
+
+it("looks for the same tags with both services", () => {
+  const tags = {
+    railway: ["station", "halt"],
+    amenity: ["ferry_terminal"],
+    "garden:type": ["a.b"],
+  };
+  expect(overpassFilters(tags)).toEqual([
+    '[railway~"^(station|halt)$"]',
+    "[amenity=ferry_terminal]",
+    '["garden:type"="a.b"]',
+  ]);
+  expect(sparqlFilters(tags).map((s) => /VALUES \?value \{ (.*?) \}/.exec(s)?.[1])).toEqual([
+    '"station" "halt"',
+    '"ferry_terminal"',
+    '"a.b"',
+  ]);
+});
+
 it("only lets rules read tags that are asked for", () => {
   placeRule({
     tags: { shop: ["bakery"] },
@@ -260,6 +303,17 @@ const NAMES: [town: string, names: string[], shown: string][] = [
   ["London", ["Paddington (H&C Line)-Underground"], "Paddington (H&C Line)-Underground"],
   ["Zürich", ["ETH"], "ETH"],
   ["Boston", ["U Street"], "U Street"],
+  ["Kraków", ["Kraków Główny"], "Kraków Główny"],
+  ["Kraków", ["Kraków Główny", "Główny"], "Kraków Główny"],
+  ["Kraków", ["TAURON Arena Kraków"], "TAURON Arena Kraków"],
+  ["Praha", ["Hlavní nádraží", "Praha hlavní nádraží"], "Praha hlavní nádraží"],
+  ["Warszawa", ["Warszawa Centralna", "Centralna"], "Warszawa Centralna"],
+  ["Zagreb", ["Zagreb Glavni kolodvor", "Glavni kolodvor"], "Zagreb Glavni kolodvor"],
+  ["Amsterdam", ["Centraal Station", "Amsterdam Centraal"], "Amsterdam Centraal"],
+  ["Berlin", ["Hauptbahnhof", "Berlin Hauptbahnhof"], "Berlin Hauptbahnhof"],
+  ["Hamilton", ["GLOVER at HIGHWAY 8"], "Glover at Highway 8"],
+  ["Montevideo", ["COCA COLA"], "Coca Cola"],
+  ["Nairobi", ["KFS/CID"], "KFS/CID"],
   // Words a source adds.
   ["London", ["Bond Street Underground Station"], "Bond Street"],
   ["London", ["Poplar DLR Station"], "Poplar"],
@@ -293,6 +347,44 @@ const NAMES: [town: string, names: string[], shown: string][] = [
 it.each(NAMES)("on a map of %s, %j is %s", async (town, [name, ...others], shown) => {
   const stops = [{ name, others, isHeavy: true }];
   expect(await namesOnMap(stops, [town], fetchContext().signal)).toEqual([shown]);
+});
+
+it("takes the platforms of a stop for one, whichever way a source numbers them", () => {
+  const clean = (...names: string[]) =>
+    withoutPlatforms(names.map((name) => ({ name }))).map((s) => s.name);
+  const krakow = Array.from({ length: 12 }, (_, i) => `Stop${"abcdefghijkl"[i]} 0${i % 3}`);
+  expect(
+    clean("Białucha 01", "Białucha 02", "Brama nr 4 01", "Wieczysta 04-91", ...krakow).slice(0, 4),
+  ).toEqual([...["Białucha", "Białucha", "Brama nr 4", "Wieczysta"]]);
+  // One by itself is a name.
+  expect(clean("Bunker 01", "Calle 26", "Terminal 2", "Bay 50th Street")).toEqual([
+    ...["Bunker 01", "Calle 26", "Terminal 2", "Bay 50th Street"],
+  ]);
+  expect(
+    clean(
+      "Kilbirnie - Stop A",
+      "Eastbound Davie St @ Burrard St",
+      "Dunbar Loop @ Bay 1",
+      "BTS เซนต์หลุยส์;BTS Saint Louis",
+      "Eastgate Terminal Platform 1",
+      "St Georges Tce Stand 1 -  Cat Id 31",
+      "Bracken Road (near 29)",
+      "Quirinas 4398_Espelhada",
+      "München Hbf Gleis 27-36, Starnberger Bahnhof",
+      "Quai de la Gare",
+    ),
+  ).toEqual([
+    "Kilbirnie",
+    "Davie St @ Burrard St",
+    "Dunbar Loop",
+    "BTS เซนต์หลุยส์",
+    "Eastgate Terminal",
+    "St Georges Tce",
+    "Bracken Road",
+    "Quirinas 4398",
+    "München Hbf, Starnberger Bahnhof",
+    "Quai de la Gare",
+  ]);
 });
 
 it("drops the town where most stations have it, unless another stop has that name", async () => {
@@ -528,10 +620,12 @@ it("offers the sets that cover the area, named as in the country", async () => {
   ]);
   const enge = station("a", "Enge", 8.51, 47.38);
   const altstetten = station("b", "Altstetten", 8.58, 47.38);
-  expect(await sets([enge, altstetten])).toEqual([
-    ["Kreis", 2, 0],
-    ["Quartier", 3, 0],
+  // For these zones both are the same question, so the finer one will do, or the one on the map.
+  expect(await sets([enge, altstetten])).toEqual([["Quartier", 3, 0]]);
+  const onMap = await findRegionSets(fetchContext({ stations: async () => [enge, altstetten] }), [
+    "9",
   ]);
+  expect(onMap).toMatchObject([{ name: "Kreis", example: "Kreis 1", answers: [0, 1] }]);
   // Most zones would be in no quarter, which makes it the same question again.
   const others = Array.from({ length: 4 }, (_, i) => ({ ...altstetten, uid: `${i}` }));
   expect(await sets([enge, ...others])).toEqual([["Kreis", 2, 0]]);
@@ -580,7 +674,9 @@ it.each([
 });
 
 it("drafts with sets of about a dozen regions that leave no zone out", () => {
-  const set = (id: string, count: number, outside = 0, largest = 0.5) => ({
+  const set = (id: string, count: number, outside = 0, largest = 0.5): RegionSet => ({
+    example: "",
+    answers: [],
     id,
     name: id,
     count,
@@ -763,6 +859,19 @@ it("puts the city people mean first, not a village or canton of the same name", 
   ).toEqual(expect.objectContaining({ name: "Switzerland", where: "" }));
 });
 
+it("lists a city and its municipality once, but not two towns of the same name", () => {
+  const ranked = rankPlaces("medellin", [
+    found(1, "Medellín", "city", "district", 0.12, "CO"),
+    found(2, "Medellín", "city", "city", 0.25, "CO"),
+    {
+      ...found(3, "Medellín", "city", "city", 0.1, "CO"),
+      at: [40, 40],
+      extent: [39.9, 40.1, 40.1, 39.9],
+    },
+  ]);
+  expect(ranked.map(({ suggestion: p }) => p.id).sort()).toEqual(["R1", "R3"]);
+});
+
 const photon = (...places: ReturnType<typeof found>[]) => ({
   features: places.map(({ at, ...properties }) => ({ properties, geometry: { coordinates: at } })),
 });
@@ -780,6 +889,26 @@ const NOMINATIM_ANSWER = [
     boundingbox: ["47", "47.1", "8", "8.1"],
   },
 ];
+
+/** Counted in December 2026 for Springfield, Perth, Porto, Santiago and Guadalajara, else a guess. */
+it.each<[name: string, isClear: boolean, first: Fame, second: Fame]>([
+  ["Springfield", false, { country: "US", languages: 138 }, { country: "US", languages: 91 }],
+  ["Portland", false, { country: "US", languages: 150 }, { country: "US", languages: 95 }],
+  ["Perth", true, { country: "AU", languages: 178 }, { country: "GB", languages: 70 }],
+  ["Porto", true, { country: "PT", languages: 144 }, { country: "ES", languages: 34 }],
+  ["Santiago", true, { country: "CL", languages: 277 }, { country: "BR", languages: 36 }],
+  ["Birmingham", true, { country: "GB", languages: 190 }, { country: "US", languages: 130 }],
+  ["Córdoba", false, { country: "ES", languages: 135 }, { country: "AR", languages: 125 }],
+  // What is mapped in Mexico is the municipality, which hardly anybody writes about.
+  [
+    "Guadalajara",
+    false,
+    { country: "ES", languages: 87, people: 87_000 },
+    { country: "MX", languages: 12, people: 1_385_000 },
+  ],
+])("knows whether everybody means the first %s: %s", (_, isClear, first, second) => {
+  expect(isClearlyMeant(first, [second])).toBe(isClear);
+});
 
 it("says when a place is clearly meant, and puts the best known of two cities first", async () => {
   const spain = found(1, "Valencia", "city", "city", 0.2, "ES");

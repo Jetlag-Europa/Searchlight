@@ -1,4 +1,10 @@
-import type { GeoJsonGeometry, PlayAreaFeatureCollection, Position } from "@searchlight/shared";
+import type {
+  GeoJsonGeometry,
+  LineStringGeometry,
+  MultiLineStringGeometry,
+  PlayAreaFeatureCollection,
+  Position,
+} from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
@@ -112,3 +118,14 @@ export async function loadWater(
   });
   return assembleLines(shores, ctx, toleranceMeters);
 }
+
+/** Shores this long compared to the area's side are part of the landscape, not a pond in a park. */
+const LEAST_SHORE = 0.5;
+
+/** Water worth a question nobody asked for. */
+export const isLakeland = (shores: readonly Place[], side: number): boolean =>
+  shores.reduce((sum, { geometry }) => {
+    const shore = geometry as LineStringGeometry | MultiLineStringGeometry;
+    return sum + turf.length(turf.feature(shore), { units: "meters" });
+  }, 0) >=
+  side * LEAST_SHORE;

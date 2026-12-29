@@ -36,11 +36,31 @@ body {
     border: 1px solid hsl(var(--border) / 0.8);
     font-size: 13px;
   }
+  /* Not shown, but it has to run: a toast closes when it ends. Always, also
+       with the pointer over the toast or the window in the background. */
   .Toastify__progress-bar--wrp {
-    display: none;
+    opacity: 0;
+  }
+  .Toastify__progress-bar {
+    animation-play-state: running !important;
   }
   .Toastify__close-button {
     color: hsl(var(--muted-foreground));
+  }
+
+  /* Beside the + button above the panel, where it hides no controls. */
+  @media (width < 768px) {
+    .Toastify__toast-container {
+      top: auto;
+      right: 72px;
+      bottom: var(--toast-bottom, 12px);
+      left: 12px;
+      width: auto;
+      padding: 0;
+    }
+    .Toastify__toast {
+      border-radius: var(--toastify-toast-bd-radius);
+    }
   }
 }
 
