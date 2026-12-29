@@ -160,7 +160,8 @@ export function useAreaPointer(map: L.Map): void {
       } else if (shape.id === "circle") {
         if (!handleAt(point)) change({ shape: { ...shape, center: at } });
       } else if (isDrawing(shape)) {
-        addCorner(at, handleAt(point)?.at === shape.corners[0]);
+        const handle = handleAt(point);
+        addCorner(at, handle !== undefined && handle.at === shape.corners[0]);
       }
     };
     const onDoubleClick = (e: L.LeafletMouseEvent) => {

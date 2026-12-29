@@ -156,6 +156,27 @@ test.describe("desktop", () => {
     await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
   });
 
+  test("draws an area with the mouse", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Draw it" }).click();
+    const said = page.getByRole("region", { name: "Map" }).getByRole("status");
+    const corners = [
+      { x: 700, y: 300 },
+      { x: 900, y: 300 },
+      { x: 900, y: 500 },
+    ];
+    for (const [i, { x, y }] of corners.entries()) {
+      await page.mouse.click(x, y);
+      await expect(said).toContainText(`${i + 1} corner`);
+      // Any faster would be a double click.
+      await page.waitForTimeout(400);
+    }
+    await page.mouse.click(corners[0].x, corners[0].y);
+    await expect(said).toHaveText("Shape closed");
+    await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
+  });
+
   test("offers a way on when there is no outline", async ({ page }) => {
     await mockServices(page);
     let isOut = true;

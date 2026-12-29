@@ -5,7 +5,7 @@ import { useRef } from "react";
 import { FinishButton } from "@/components/creator/finish/FinishButton";
 import { Readiness } from "@/components/creator/finish/Readiness";
 import { AddPanel } from "@/components/creator/panel/AddPanel";
-import { MapMenu, MapName, PanelHeader } from "@/components/creator/panel/PanelHeader";
+import { MapMenu, MapName, PanelHeader, Trouble } from "@/components/creator/panel/PanelHeader";
 import { LinkRow, ScrollArea, Segments } from "@/components/creator/panel/parts";
 import { QuestionPanel } from "@/components/creator/panel/QuestionPanel";
 import { QuestionsSection } from "@/components/creator/panel/QuestionsSection";
@@ -134,11 +134,12 @@ function PhonePanel() {
     <Sheet
       hidden={busyOnMap}
       top={
-        <div className="flex items-center gap-2 px-4 pb-3 pt-1">
+        <div className="flex flex-wrap items-center gap-x-2 px-4 pb-3 pt-1">
           <MapName className="-ml-1.5 h-11 min-w-0 flex-1 px-1.5 text-lg" />
           <Readiness compact />
           <MapMenu />
           <FinishButton />
+          <Trouble />
         </div>
       }
     >

@@ -93,6 +93,17 @@ const SAVE_TEXT = {
   failed: "Not saved",
 };
 
+/** Only what someone has to know, where there is no room for the rest. */
+export function Trouble() {
+  const isFine = useStore($saveState) !== "failed";
+  if (useOnline() && isFine) return null;
+  return (
+    <div className="-ml-1.5 w-full">
+      <Status />
+    </div>
+  );
+}
+
 function Status() {
   const build = useBuild();
   const saveState = useStore($saveState);

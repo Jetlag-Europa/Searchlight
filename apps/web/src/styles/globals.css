@@ -58,6 +58,10 @@ body {
       width: auto;
       padding: 0;
     }
+    &:has([data-vaul-drawer]) .Toastify__toast-container {
+      top: 12px;
+      bottom: auto;
+    }
     .Toastify__toast {
       border-radius: var(--toastify-toast-bd-radius);
     }

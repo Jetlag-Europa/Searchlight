@@ -263,6 +263,9 @@ export async function findRegionSets(
     const counts = items.map((_, i) => answers.filter((answer) => answer === i).length);
     const most = Math.max(...counts);
     const sizes = most > 0 ? counts : items.map((i) => areaOf(i.geometry as Shape));
+    // Coarser regions that fill gaps are called something else.
+    const own = new Set((await loadMapped(id, ctx)).items.map((i) => i.uid));
+    const ownSizes = sizes.map((size, i) => (own.has(items[i].uid) ? size : -1));
     return [
       {
         id,
@@ -270,7 +273,7 @@ export async function findRegionSets(
         count: items.length,
         outside,
         largest: most / (zones.length || 1),
-        example: names[sizes.indexOf(Math.max(...sizes))],
+        example: names[ownSizes.indexOf(Math.max(...ownSizes))],
         answers,
       },
     ];
