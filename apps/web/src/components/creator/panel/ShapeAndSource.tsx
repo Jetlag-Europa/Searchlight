@@ -31,7 +31,7 @@ export function ShapeAndSource({ layer }: { layer: Layer }) {
         className="flex min-h-11 w-full items-center gap-2.5 px-3.5 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:px-4"
       >
         <Layers className="size-4" aria-hidden />
-        Shape and source
+        {layer.family === "points" ? "Where they come from" : "Detail and source"}
         <ChevronDown
           aria-hidden
           className={cn(
@@ -157,13 +157,13 @@ function Source({ layer }: { layer: Layer }) {
       {layer.family === "points" && (
         <div>
           <div className="flex items-baseline justify-between">
-            <h3 className="font-medium">Also around the play area</h3>
+            <h3 className="font-medium">Look further than the play area</h3>
             <span className="tabular-nums text-muted-foreground">
               {margin ? showDistance(margin, "kilometers") : "No"}
             </span>
           </div>
           <StepSlider
-            aria-label="Also around the play area"
+            aria-label="Look further than the play area"
             aria-valuetext={margin ? showDistance(margin, "kilometers") : "No"}
             steps={MARGIN_STEPS}
             value={margin}
@@ -187,7 +187,7 @@ function Source({ layer }: { layer: Layer }) {
         disabled={busy || !query.trim()}
         onClick={changed ? reload : () => getAgain(layer)}
       >
-        <RefreshCw aria-hidden className={cn(busy && "animate-spin")} /> Get again
+        <RefreshCw aria-hidden className={cn(busy && "animate-spin")} /> Download again
       </Button>
       <p className="text-xs text-muted-foreground">
         From OpenStreetMap: <code className="break-all">{source.key}</code>

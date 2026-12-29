@@ -7,22 +7,39 @@ import { Chip, Count } from "@/components/creator/panel/parts";
 import { findStations, setStationMode } from "@/lib/creator/build/build";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { MODE_GROUPS, type ModeGroup, stationsByGroup, wouldAdd } from "@/lib/creator/modes";
+import type { StationRules } from "@/lib/creator/state/curate";
+import type { Station } from "@/lib/creator/state/doc";
 import { $ui, useDoc } from "@/lib/creator/state/store";
+
+/** What each kind of transport not chosen would add. Takes a moment, so it follows the rest. */
+function useWouldAdd(stations: Station[], stationRules: StationRules) {
+  const settled = useDeferredValue(
+    useMemo(() => ({ stations, stationRules }), [stations, stationRules]),
+  );
+  return useMemo(() => {
+    const byGroup = stationsByGroup(settled);
+    const adding = MODE_GROUPS.map((group) => ({
+      group,
+      adds: byGroup.has(group) ? undefined : wouldAdd(settled, group),
+    }));
+    // Buses are the only ones that don't come with the first download.
+    return adding.filter(({ group, adds }) =>
+      adds === null ? group.name === "Bus" : adds?.length !== 0,
+    );
+  }, [settled]);
+}
 
 /** Chosen kinds of transport with their stations, then the ones to add with what they would bring. */
 export function ModeChips() {
-  const stations = useDeferredValue(useDoc((doc) => doc.stations));
-  const stationRules = useDeferredValue(useDoc((doc) => doc.stationRules));
+  const stations = useDoc((doc) => doc.stations);
+  const stationRules = useDoc((doc) => doc.stationRules);
   const job = useStore($jobs).stations;
   const isFinding = job !== undefined && isOpen(job);
-  const chips = useMemo(() => {
-    const byGroup = stationsByGroup({ stations, stationRules });
-    const off = MODE_GROUPS.filter((g) => !byGroup.has(g))
-      .map((group) => ({ group, adds: wouldAdd({ stations, stationRules }, group) }))
-      // Buses are the only ones that don't come with the first download.
-      .filter(({ group, adds }) => (adds ? adds.length > 0 : group.name === "Bus"));
-    return { on: [...byGroup].map(([group, own]) => ({ group, count: own.length })), off };
-  }, [stations, stationRules]);
+  const byGroup = useMemo(
+    () => stationsByGroup({ stations, stationRules }),
+    [stations, stationRules],
+  );
+  const others = useWouldAdd(stations, stationRules);
 
   useEffect(() => () => $ui.setKey("ghosts", []), []);
 
@@ -49,32 +66,34 @@ export function ModeChips() {
 
   return (
     <div role="group" aria-label="Kinds of transport" className="flex flex-wrap gap-1.5 pt-2">
-      {chips.on.map(({ group, count }) => {
+      {[...byGroup].map(([group, own]) => {
         const Icon = MODE_ICONS[group.modes[0]];
         return (
           <Chip key={group.name} on aria-pressed onClick={() => toggle(group, false)}>
             <Icon aria-hidden />
             {group.name}
-            <Count>{count}</Count>
+            <Count>{own.length}</Count>
           </Chip>
         );
       })}
-      {chips.off.map(({ group, adds }) => (
-        <Chip
-          key={group.name}
-          dashed
-          aria-pressed={false}
-          onClick={() => toggle(group, true)}
-          onPointerEnter={() => $ui.setKey("ghosts", adds ?? [])}
-          onPointerLeave={() => $ui.setKey("ghosts", [])}
-          onFocus={() => $ui.setKey("ghosts", adds ?? [])}
-          onBlur={() => $ui.setKey("ghosts", [])}
-        >
-          <Plus aria-hidden />
-          {group.name}
-          {adds && <Count>{adds.length}</Count>}
-        </Chip>
-      ))}
+      {others
+        .filter(({ group }) => !byGroup.has(group))
+        .map(({ group, adds }) => (
+          <Chip
+            key={group.name}
+            dashed
+            aria-pressed={false}
+            onClick={() => toggle(group, true)}
+            onPointerEnter={() => $ui.setKey("ghosts", adds ?? [])}
+            onPointerLeave={() => $ui.setKey("ghosts", [])}
+            onFocus={() => $ui.setKey("ghosts", adds ?? [])}
+            onBlur={() => $ui.setKey("ghosts", [])}
+          >
+            <Plus aria-hidden />
+            {group.name}
+            {adds && <Count>{adds.length}</Count>}
+          </Chip>
+        ))}
     </div>
   );
 }

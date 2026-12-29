@@ -149,14 +149,28 @@ export function PointerLayer(props: Props) {
       const over = named && findItem(doc, named);
       if (over) labels.pill(over.item.name, ...drawAgain(over, false), HOVER_COLOR);
       // Elsewhere the card beside it has the name.
-      const open = only && isPhone() && !drag && findItem(doc, only);
+      const open = only && isPhone() && !drag && tool.id !== "move" && findItem(doc, only);
       if (open) {
         const x = screenX(view, worldX(open.at[0]));
         labels.pill(open.item.name, x, screenY(view, worldY(open.at[1])) + 27, SELECTED_COLOR);
       }
       if (lasso) drawLasso(ctx, lasso);
     },
-    [doc, me, markedShapes, colorOf, focused, colors, icons, pointedAt, named, only, drag, lasso],
+    [
+      doc,
+      me,
+      markedShapes,
+      colorOf,
+      focused,
+      colors,
+      icons,
+      pointedAt,
+      named,
+      only,
+      drag,
+      tool,
+      lasso,
+    ],
   );
 
   const drawAim = useCallback<Draw>(
@@ -168,9 +182,12 @@ export function PointerLayer(props: Props) {
       }
       if (!aim) return;
       const moving = tool.id === "move" ? only : null;
+      const from = moving && findItem(doc, moving);
       const known = spotAt(spots, view, aim);
       const x = known ? screenX(view, worldX(known.lng)) : aim.x;
       const y = known ? screenY(view, worldY(known.lat)) : aim.y;
+      if (from)
+        drawWay(ctx, screenX(view, worldX(from.at[0])), screenY(view, worldY(from.at[1])), x, y);
       if (tool.id === "station" || (moving && !moving.layerId)) {
         const station = doc.stations.find((s) => s.uid === (known?.uid ?? moving?.uid));
         drawAimedZone(ctx, view, x, y, doc, station);
@@ -181,7 +198,8 @@ export function PointerLayer(props: Props) {
         const icon = layer && icons.get(layerIcon(layer));
         drawIconPin(ctx, x, y, layer?.color ?? SELECTED_COLOR, icon);
       }
-      if (known) new Labels(ctx).pill(known.name, x, y + 27, SELECTED_COLOR);
+      const name = known?.name ?? from?.item.name;
+      if (name) new Labels(ctx).pill(name, x, y + 27, SELECTED_COLOR);
     },
     [aim, tool, only, spots, found, doc, icons],
   );
@@ -191,6 +209,24 @@ export function PointerLayer(props: Props) {
       <CanvasLayer draw={drawAim} zIndex={5} />
     </>
   );
+}
+
+/** From where something was to where it goes. */
+function drawWay(
+  ctx: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(fromX, fromY);
+  ctx.lineTo(toX, toY);
+  ctx.setLineDash([4, 5]);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#475569";
+  ctx.stroke();
+  ctx.setLineDash([]);
 }
 
 function drawAimedZone(

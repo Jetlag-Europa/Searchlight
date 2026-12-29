@@ -13,6 +13,7 @@ import {
   sideOf,
 } from "@/lib/creator/sources/areaShape";
 import { COUNTRIES, OWN_REGIONS } from "@/lib/creator/sources/countries";
+import type { LngLat } from "@/lib/creator/sources/grid";
 import {
   askRegions,
   type ListedRegion,
@@ -24,7 +25,7 @@ import {
   townSet,
 } from "@/lib/creator/sources/osmRegions";
 import { fromParts } from "@/lib/creator/sources/parts";
-import { fillGaps, zonesOutside } from "@/lib/creator/sources/regionGaps";
+import { fillGaps, withDistinctNames, zonesOutside } from "@/lib/creator/sources/regionGaps";
 import {
   countyLevel,
   regionWord,
@@ -133,7 +134,10 @@ const loadFitted = (id: RegionSetId, ctx: FetchContext) =>
       .filter((other) => other < level && other > COUNTRY)
       .sort((a, b) => b - a)
       .map((other) => async () => (await loadMapped(String(other), ctx)).items);
-    const items = await fillGaps(mapped.items, ctx.playArea, zones, coarser);
+    const filled = await fillGaps(mapped.items, ctx.playArea, zones, coarser);
+    // Eleven wards among a dozen towns would make a question about towns.
+    if (filled.length > 2 * mapped.items.length) return mapped;
+    const items = await withDistinctNames(filled, coarser);
     const covered = items.reduce((sum, i) => sum + areaOf(i.geometry as Shape), 0);
     return { items, covered: covered / sideOf(ctx.playArea) ** 2 };
   });
@@ -185,6 +189,10 @@ const OVERLAPS = 1.03;
 /** Less than this can't hold all stations, however much of the area is sea. */
 const LEAST_REACH = 0.1;
 
+/** Zones that would have two answers. */
+const countInTwo = (zones: readonly LngLat[], regions: readonly Place[]) =>
+  zones.filter((z) => regions.filter((r) => zonesOutside([z], [r]).length === 0).length > 1).length;
+
 const countryOf = (listed: readonly ListedRegion[]) =>
   listed
     .find((r) => r.iso)
@@ -198,6 +206,8 @@ const countryOf = (listed: readonly ListedRegion[]) =>
 export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
   const listed = await listRegions(ctx.playArea, ctx.signal);
   const country = countryOf(listed);
+  // "CA-QC" and "CA", as Québec has words of its own.
+  const codes = [...listed.flatMap((region) => region.iso ?? []), country ?? ""];
   const total = sideOf(ctx.playArea) ** 2;
   const zones = await zonesOf(ctx);
   const byLevel = Map.groupBy(listed, (r) => r.level);
@@ -213,7 +223,9 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
     const missed = zonesIn.get(-1)?.length ?? 0;
     const outside = missed > zones.length * FEW ? missed : 0;
     if (zones.length > 0 ? outside > zones.length * MOST_OUTSIDE : covered < COVERS) return [];
-    const name = regionWord(id.replace(TOWNS, ""), country, types);
+    if (zones.length > 0 && countInTwo(zones, items) > zones.length * FEW) return [];
+    const names = items.map((i) => i.name);
+    const name = regionWord(id.replace(TOWNS, ""), codes, { names, types });
     zonesIn.delete(-1);
     const largest =
       Math.max(0, ...[...zonesIn.values()].map((z) => z.length)) / (zones.length || 1);
@@ -230,7 +242,7 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
       const types = regions.flatMap((r) => r.type ?? []);
       if (regions.length <= MOST_CHECKED) return check(String(level), types);
       if (regions.length > MOST_REGIONS) return [];
-      const name = regionWord(String(level), country, types);
+      const name = regionWord(String(level), codes, { types });
       return [{ id: String(level), name, count: regions.length, outside: 0, largest: 0 }];
     });
   const own = (COUNTRIES[country ?? ""]?.sets ?? [])
@@ -256,7 +268,7 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
 }
 
 /** Nearly everyone giving the same answer isn't worth a question. */
-const isUseful = ({ count, largest }: RegionSet) => count >= 3 && largest <= 0.8;
+const isUseful = ({ count, largest }: RegionSet) => count >= 3 && largest <= 0.75;
 
 /**
  * The sets worth having in a first draft: `most` at most, those with about a dozen regions

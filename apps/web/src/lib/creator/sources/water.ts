@@ -14,6 +14,7 @@ import {
 import { assembleLines } from "@/lib/creator/sources/lines";
 import { firstAnswer } from "@/lib/creator/sources/net";
 import { fromParts } from "@/lib/creator/sources/parts";
+import { PLACE_NAMES } from "@/lib/creator/sources/placeNames";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 
@@ -92,7 +93,11 @@ export async function loadWater(
   const waters = await fromParts(playArea, askPart, (water) => water.ref);
   const smallestIsland = (5 * toleranceMeters) ** 2;
   const shores = waters.flatMap(({ ref, name, nameEn, kind, shape }) => {
-    if (FLOWING.test(kind) || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) {
+    if (
+      FLOWING.test(kind) ||
+      PLACE_NAMES.water.doubtful.test(name) ||
+      (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")
+    ) {
       return [];
     }
     if (turf.area(shape) < smallest) return [];

@@ -37,7 +37,7 @@ export interface StationRules {
   modes: StationTypeId[];
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
-  /** Spacing never leaves out train, S-Bahn or metro stations; otherwise just the busiest stay. */
+  /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
   keepRail: boolean;
   /** Chosen by the app for the area, so it may choose again when that changes. */
   auto?: boolean;
@@ -83,11 +83,11 @@ export function curateStations(
   if (respace && rules.spacing > 0) {
     // One taken out by hand keeps its place, or the next best would turn up there.
     const index = stations.flatMap((_, i) => (reasons[i] && reasons[i] !== "user" ? [] : [i]));
-    const hubs = rules.keepRail ? null : hubsOf(index.map((i) => stations[i]));
+    const hubs = hubsOf(index.map((i) => stations[i]));
     const thinned = thinStationsBySpacing(
       index.map((i) => {
         const s = stations[i];
-        const keep = s.custom || s.pinned || (hubs ? hubs.has(s) : isHeavy(s));
+        const keep = s.custom || s.pinned || hubs.has(s) || (rules.keepRail && isHeavy(s));
         return { ...s, enabled: true, custom: keep };
       }),
       rules.spacing,

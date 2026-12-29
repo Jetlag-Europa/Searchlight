@@ -39,7 +39,7 @@ export function SizeChoices({ uids }: { uids: readonly string[] }) {
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <div className="min-w-0 flex-1">
         <Segments
           label="Zone size"

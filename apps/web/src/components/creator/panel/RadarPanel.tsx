@@ -1,8 +1,8 @@
 import type { DistanceUnit } from "@searchlight/shared";
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
-import { ProblemBubble, SwitchRow } from "@/components/creator/panel/fields";
+import { Problem, SwitchRow } from "@/components/creator/panel/fields";
 import { Chip, Section, SubPanel } from "@/components/creator/panel/parts";
 import { checkDistance, RADAR_SIZES, RADAR_STEPS, showDistance } from "@/lib/creator/distance";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
@@ -70,37 +70,40 @@ export function RadarPanel() {
 }
 
 function OtherSize({ unit, onAdd }: { unit: DistanceUnit; onAdd: (size: number) => void }) {
+  const id = useId();
   const [text, setText] = useState("");
-  const [problem, setProblem] = useState<{ text: string; at: HTMLElement } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const add = (at: HTMLElement) => {
+  const add = () => {
     const checked = checkDistance(text, unit, RADAR_SIZES);
-    if ("problem" in checked) return setProblem({ text: checked.problem, at });
+    if ("problem" in checked) return setProblem(checked.problem);
     onAdd(checked.value);
     setText("");
   };
 
   return (
     <form
+      className="contents"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) add(e.currentTarget);
+        if (text.trim()) add();
       }}
     >
       <input
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setProblem(null);
+        }}
         aria-label="Another size"
+        aria-invalid={problem !== null}
+        aria-describedby={problem ? id : undefined}
         placeholder="Other"
         inputMode="decimal"
         enterKeyHint="done"
-        className="h-7 w-20 rounded-full border border-dashed border-input bg-transparent px-2.5 text-xs outline-none placeholder:text-muted-foreground focus:border-solid focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 max-md:h-11 max-md:text-base"
+        className="h-7 w-20 rounded-full border border-dashed border-input bg-transparent px-2.5 text-xs outline-none placeholder:text-muted-foreground focus:border-solid focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 aria-[invalid=true]:border-solid aria-[invalid=true]:border-red-400 max-md:h-11 max-md:text-base"
       />
-      {problem && (
-        <ProblemBubble at={problem.at} onClose={() => setProblem(null)}>
-          {problem.text}
-        </ProblemBubble>
-      )}
+      {problem && <Problem id={id}>{problem}</Problem>}
     </form>
   );
 }

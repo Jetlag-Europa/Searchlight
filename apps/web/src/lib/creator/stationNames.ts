@@ -1,4 +1,11 @@
-import { allNamesOf, coreName, coreNamesOf, normalizeMatchName } from "@/lib/creator/names";
+import {
+  allNamesOf,
+  coreName,
+  coreNamesOf,
+  type Named,
+  normalizeMatchName,
+  withoutGeneric,
+} from "@/lib/creator/names";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
 export interface StationNameMatches {
@@ -9,7 +16,7 @@ export interface StationNameMatches {
 }
 
 /** "1. Peel", "• Peel" or "[x] Peel" → "Peel" */
-const withoutBullet = (line: string) =>
+export const withoutBullet = (line: string) =>
   line.replace(/^\s*(?:\d{1,3}[.)]\s+|[-–—*•·▪◦]\s*|\[.?\]\s*)/u, "").trim();
 
 /** Letters to change, add, leave out or swap to get from one to the other; `most` + 1 when more. */
@@ -37,22 +44,26 @@ function isTypo(typed: string, name: string): boolean {
   return most > 0 && typos(typed, name, most) <= most;
 }
 
+interface Candidate<S> {
+  station: S;
+  /** Its names as they are compared: the one shown, the others, and what they come down to. */
+  name: string;
+  others: Set<string>;
+  cores: string[];
+}
+
 /**
- * Finds pasted station names (one per line, or separated by commas) among the
- * loaded stations, by any of their names. "Swinton" finds "Swinton (Manchester)"
- * and "Zurich HB" finds "Zürich Hauptbahnhof", but "Bolton" only suggests
- * "Bolton-upon-Dearne": lists often name stations outside the play area, which
- * aren't loaded. A likely typo is only suggested, too.
+ * Looks for stations by any of their names. `find` finds "Swinton (Manchester)" for "Swinton"
+ * and "Zürich Hauptbahnhof" for "Zurich HB", but for "Bolton" only `suggest` has
+ * "Bolton-upon-Dearne": lists often name stations outside the play area, which aren't
+ * loaded. A likely typo is only suggested, too.
  */
-export function matchStationNames(
-  text: string,
-  stations: readonly CreatorPointItem[],
-): StationNameMatches {
-  const candidates = stations.map((station) => {
+export function stationFinder<S extends CreatorPointItem>(stations: readonly S[]) {
+  const candidates = stations.map((station): Candidate<S> => {
     const [name, ...others] = allNamesOf(station).map(normalizeMatchName);
     return { station, name, others: new Set(others), cores: [...coreNamesOf(station)] };
   });
-  const find = (name: string) => {
+  const find = (name: string): Candidate<S>[] => {
     const wanted = normalizeMatchName(name);
     const same = candidates.filter((c) => c.name === wanted);
     if (same.length > 0) return same;
@@ -62,13 +73,17 @@ export function matchStationNames(
     const core = coreName(name);
     return core ? candidates.filter((c) => c.cores.includes(core)) : [];
   };
-  const suggest = (name: string) => {
+  const suggest = (name: string): Candidate<S>[] => {
     const wanted = coreName(name);
     if (!wanted) return [];
     const partly = candidates.filter((c) =>
       c.cores.some((core) => core === wanted || core.startsWith(`${wanted} `)),
     );
     if (partly.length > 0) return partly;
+    // "Porter Sq" is the station "Porter".
+    const base = withoutGeneric(wanted);
+    const called = base ? candidates.filter((c) => c.cores.includes(base)) : [];
+    if (called.length > 0) return called;
     const plain = normalizeMatchName(name);
     return candidates.filter(
       (c) =>
@@ -78,6 +93,39 @@ export function matchStationNames(
     );
   };
 
+  return { find, suggest };
+}
+
+const knownCores = new WeakMap<Named, string[]>();
+function coresOf(item: Named): string[] {
+  let cores = knownCores.get(item);
+  if (!cores) knownCores.set(item, (cores = [...coreNamesOf(item)]));
+  return cores;
+}
+
+/** Shorter, it would be in most names. */
+const SHORTEST_CORE = 3;
+
+/** The items with this in one of their names, however it is written: "porter sq" is in "Porter Square". */
+export function searchNames<T extends Named>(items: readonly T[], query: string): readonly T[] {
+  const typed = normalizeMatchName(query);
+  if (!typed) return items;
+  const core = coreName(query);
+  const found = items.filter(
+    (item) =>
+      allNamesOf(item).some((name) => normalizeMatchName(name).includes(typed)) ||
+      (core.length >= SHORTEST_CORE && coresOf(item).some((c) => c.includes(core))),
+  );
+  const base = found.length === 0 && withoutGeneric(core);
+  return base ? items.filter((item) => coresOf(item).includes(base)) : found;
+}
+
+/** Finds pasted station names, one per line or separated by commas, among the loaded stations. */
+export function matchStationNames(
+  text: string,
+  stations: readonly CreatorPointItem[],
+): StationNameMatches {
+  const { find, suggest } = stationFinder(stations);
   // Some names contain a comma ("Dübendorf, Ringwiesen"), so try the whole line first.
   const names = text
     .split(/[\n;\t]/)

@@ -3,14 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { saveMap, saveMapNow } from "@/lib/creator/state/savedMaps";
 import { $isElsewhere, $saveState, startSaving } from "@/lib/creator/state/saving";
-import { dispatch, openDoc } from "@/lib/creator/state/store";
+import { dispatch, openDoc, undo } from "@/lib/creator/state/store";
 
 import { zurich } from "./helpers/creatorFixtures";
 
 vi.mock("@/lib/creator/state/savedMaps", () => ({ saveMap: vi.fn(), saveMapNow: vi.fn() }));
 
 /** What the browser keeps, answering as late as a big map takes. */
-let kept: { rev?: string; name?: string };
+let kept: { rev?: string; name?: string; redos?: number };
 const SLOW_MS = 2000;
 const rename = (name: string) => dispatch({ type: "set", patch: { name } });
 let stop: () => void;
@@ -20,9 +20,9 @@ beforeEach(() => {
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("document", new EventTarget());
   kept = {};
-  vi.mocked(saveMap).mockImplementation(async ({ doc }, rev, lastRev) => {
+  vi.mocked(saveMap).mockImplementation(async ({ doc, future }, rev, lastRev) => {
     const isElsewhere = kept.rev !== undefined && kept.rev !== lastRev;
-    if (!isElsewhere) kept = { rev, name: doc.name };
+    if (!isElsewhere) kept = { rev, name: doc.name, redos: future.length };
     await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
     return isElsewhere ? "elsewhere" : "saved";
   });
@@ -46,6 +46,14 @@ it("doesn't take its own slow save for another tab's", async () => {
   }
   await vi.advanceTimersByTimeAsync(3 * SLOW_MS);
   expect([$isElsewhere.get(), $saveState.get(), kept.name]).toEqual([false, "saved", "d"]);
+});
+
+it("saves the step to redo when a change is undone before it was saved", async () => {
+  await vi.advanceTimersByTimeAsync(3 * SLOW_MS);
+  rename("a");
+  undo();
+  await vi.advanceTimersByTimeAsync(2 * SLOW_MS);
+  expect(kept).toMatchObject({ name: "", redos: 1 });
 });
 
 it("goes on after saving at once in the middle of a slow save", async () => {

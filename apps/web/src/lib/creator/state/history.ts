@@ -35,12 +35,16 @@ export function apply(
   if (silent) {
     // Also in the steps to go back to: undoing a rename must not lose the places
     // that arrived after it. Steps with another play area are another map.
+    let isNew = false;
     const arrive = <T extends Step>(step: T): T => {
       if (step.doc.playArea !== area) return step;
       const doc = reduce(step.doc, action);
-      return doc === step.doc ? step : { ...step, doc };
+      if (doc === step.doc) return step;
+      isNew = true;
+      return { ...step, doc };
     };
-    return { ...arrive(h), past: h.past.map(arrive), future: h.future.map(arrive) };
+    const next = { ...arrive(h), past: h.past.map(arrive), future: h.future.map(arrive) };
+    return isNew ? next : h;
   }
   const doc = reduce(h.doc, action);
   if (doc === h.doc) return h;

@@ -3,6 +3,7 @@ import type { MultiPolygon, Polygon } from "geojson";
 
 import type { LayerSource } from "@/lib/creator/assemble";
 import { type Downloads } from "@/lib/creator/build/downloads";
+import { kindsThatSuit } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
@@ -92,27 +93,32 @@ async function withoutOverlaps(items: Place[]): Promise<{ items: Place[]; noOver
 /** The layer from a source, or null when the play area has nothing of the kind. */
 export async function loadWanted(
   downloads: Downloads,
-  { name, ...source }: Download,
+  { name, key, toleranceMeters, marginKm, draft }: Download,
   ctx: FetchContext,
 ): Promise<Layer | null> {
-  const category = categoryOf(source.key);
-  if (!category) throw new Error(`Unknown source ${source.key}`);
+  const source: LayerSource = {
+    key,
+    ...(toleranceMeters !== undefined && { toleranceMeters }),
+    ...(marginKm !== undefined && { marginKm }),
+  };
+  const category = categoryOf(key);
+  if (!category) throw new Error(`Unknown source ${key}`);
   const found = await itemsFor(downloads, category, ctx, source);
   if (found.length === 0) return null;
   const { items, noOverlaps } =
     category.family === "polygons"
       ? await withoutOverlaps(found)
       : { items: found, noOverlaps: false };
+  // Which kinds of question suit depends on the zones.
+  await ctx.stations().catch(() => []);
   const { size, layers } = $doc.get();
   const sets = layers.filter((l) => l.source && isRegions(l.source.key)).length;
-  return {
+  const layer: Layer = {
     id: crypto.randomUUID(),
     name,
     family: category.family,
     enabledFor: kindsFor(category, countOf(items) || items.length, size),
-    color: isRegions(source.key)
-      ? REGION_POLY_PALETTE[sets % REGION_POLY_PALETTE.length]
-      : category.color,
+    color: isRegions(key) ? REGION_POLY_PALETTE[sets % REGION_POLY_PALETTE.length] : category.color,
     ...(category.icon && { icon: category.icon }),
     ...(category.limit && { limit: category.limit }),
     kmlGroup: category.kmlGroup,
@@ -121,6 +127,10 @@ export async function loadWanted(
     items,
     vertexCount: sumFeatureVertices(items),
   };
+  if (layerWith(key)) return layer;
+  const enabledFor = kindsThatSuit($doc.get(), layer);
+  // Someone who asks for it gets it, whatever it is worth.
+  return enabledFor.length > 0 || draft ? { ...layer, enabledFor } : layer;
 }
 
 export const layerWith = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);

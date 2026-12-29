@@ -2,7 +2,7 @@ import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 import { expect, it, vi } from "vitest";
 
 import { addToMap, mapFromFile, readRows } from "@/lib/creator/import/apply";
-import { farPins, looksSwapped } from "@/lib/creator/import/doubts";
+import { looksSwapped, straysIn } from "@/lib/creator/import/doubts";
 import { contextOf, guessRows as guess, type ImportRow } from "@/lib/creator/import/guess";
 import { circleOf } from "@/lib/creator/import/outlines";
 import type { ImportedFolder, ImportedRawFeature } from "@/lib/creator/import/parsed";
@@ -122,9 +122,18 @@ it("reads stations from circles alone, and draws the area along the regions they
 
 it("doubts pins far from all others, and swapped coordinates", () => {
   const pins = [pin("A", 8.5, 47.3), pin("B", 8.6, 47.4), pin("C", 8.7, 47.3), pin("D", 8.4, 47.4)];
-  expect(farPins([folder("Stops", ...pins)]).size).toBe(0);
-  const far = farPins([folder("Stops", ...pins, pin("Null Island", 0, 0))]);
-  expect([...far].map((f) => f.name)).toEqual(["Null Island"]);
+  expect(straysIn([folder("Stops", ...pins)])).toEqual([]);
+  const strays = straysIn([
+    folder("Stops", ...pins, pin("Null Island", 0, 0), pin("Swapped", 47.3, 8.5)),
+  ]);
+  expect(strays.map((s) => [s.feature.name, s.isTurned])).toEqual([
+    ["Null Island", false],
+    ["Swapped", true],
+  ]);
+  // Two parts of one map, and a pair with nothing in it to go by.
+  const south = [pin("E", 9, 41), pin("F", 9.1, 41), pin("G", 9, 41.1)];
+  expect(straysIn([folder("Stops", ...pins, ...south)])).toEqual([]);
+  expect(straysIn([folder("Stops", pins[0], pin("Null Island", 0, 0))])).toHaveLength(1);
   const isInMap = ([lng]: Position) => lng > 8 && lng < 9;
   expect(looksSwapped([[47.3, 8.5]], isInMap)).toBe(true);
   expect(looksSwapped([[8.5, 47.3]], isInMap)).toBe(false);

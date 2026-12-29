@@ -3,6 +3,7 @@ import { type GameDefinition, validateGameDefinition } from "@searchlight/shared
 import { readCsv } from "@/lib/creator/import/csv";
 import { readGeoJson } from "@/lib/creator/import/geojson";
 import { readKml } from "@/lib/creator/import/kml";
+import { readLines } from "@/lib/creator/import/nameList";
 import type { ParsedImportFile } from "@/lib/creator/import/parsed";
 import { extractKmlFromKmz, isZipBytes } from "@/lib/creator/kmz";
 
@@ -46,7 +47,15 @@ export function readText(text: string, fileName: string): ParsedImportFile {
   if (start.startsWith("<")) return readKml(start);
   const name = withoutExtension(fileName);
   if (start.startsWith("{")) return readJson(start, name);
-  return /\.(csv|tsv|txt)$/i.test(fileName) ? readCsv(text, name) : UNKNOWN;
+  if (/\.(csv|tsv)$/i.test(fileName)) return readCsv(text, name);
+  if (!/\.txt$/i.test(fileName)) return UNKNOWN;
+  const table = readCsv(text, name);
+  // A list with commas looks like a table, too, but not one that says what its columns are.
+  if (table.ok && (table.kind !== "names" || table.entries.some((e) => e.address))) return table;
+  const entries = readLines(text);
+  return entries.length
+    ? { ok: true, kind: "names", entries }
+    : { ok: false, error: "There are no names in this text." };
 }
 
 export async function readFile(file: File): Promise<ParsedImportFile> {

@@ -3,7 +3,6 @@ import type { Bounds } from "@searchlight/shared";
 import type { StationTypeId } from "@/lib/creator/presets";
 import { areaBox } from "@/lib/creator/sources/areaShape";
 import { ask, SourceError } from "@/lib/creator/sources/net";
-import { cleanStopName } from "@/lib/creator/sources/stations/names";
 import type { Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
 
@@ -79,7 +78,7 @@ async function stopsFromTimetables(
     return [
       {
         ref: `transitous:${stopId}`,
-        name: cleanStopName(name.trim()),
+        name: name.trim(),
         lng: lon,
         lat,
         modes: known,

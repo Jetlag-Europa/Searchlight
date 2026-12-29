@@ -2,6 +2,7 @@ import { useStore } from "@nanostores/react";
 import { type PointerEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { coversMap } from "@/components/creator/map/covered";
+import { usePageFocus } from "@/components/creator/panel/usePageFocus";
 import { $ui, type CreatorUi } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ export function Sheet({
   );
 
   useLayoutEffect(() => coversMap(ref.current), []);
+  usePageFocus(ref);
 
   const start = (e: PointerEvent) => {
     if (!ref.current || (e.target as Element).closest("input, a, button:not([data-grip])")) return;
@@ -73,11 +75,12 @@ export function Sheet({
   return (
     <section
       ref={ref}
+      tabIndex={-1}
       aria-label="Your map"
       inert={hidden}
       style={{ height: HEIGHT[sheet] }}
       className={cn(
-        "absolute inset-x-0 bottom-0 z-[1005] flex flex-col overflow-hidden rounded-t-[20px] border-t border-input bg-background shadow-[0_-10px_30px_rgba(2,8,23,0.4)] transition-[height,transform] duration-300 ease-out motion-reduce:transition-none",
+        "absolute inset-x-0 bottom-0 z-[1005] flex flex-col overflow-hidden rounded-t-[20px] outline-none border-t border-input bg-background shadow-[0_-10px_30px_rgba(2,8,23,0.4)] transition-[height,transform] duration-300 ease-out motion-reduce:transition-none",
         hidden && "translate-y-full",
       )}
     >

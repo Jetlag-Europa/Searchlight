@@ -20,6 +20,11 @@ vi.mock("@/maps/geo-utils/geometryClient", async () => {
 const grid = Array.from({ length: 40 }, (_, i) =>
   station(`s${i}`, `Stop ${i}`, 8.51 + (i % 8) * 0.012, 47.36 + Math.floor(i / 8) * 0.012),
 );
+/** Ten of them with another one 230 m away. */
+const pairs = [
+  ...grid,
+  ...grid.slice(0, 10).map((s) => station(`n${s.uid}`, `Near ${s.uid}`, s.lng + 0.003, s.lat)),
+];
 const museums = (extra: Partial<Layer> = {}) =>
   layer("Museum", [poi("A", 8.52, 47.36), poi("B", 8.55, 47.38), poi("C", 8.58, 47.41)], extra);
 const region = (name: string, w: number, e: number) =>
@@ -73,7 +78,7 @@ it("has nothing to say about a good map", async () => {
 
 it.each<[string, Partial<CreatorDoc>]>([
   ["zones-outside", { stations: [...grid, station("x", "Far", 9, 47.36)] }],
-  ["zones-crowded", { radius: 2000 }],
+  ["zones-crowded", { stations: pairs }],
   ["zones-doubles", { stations: [...grid, station("x", "Stop 3", 8.5461, 47.3601)] }],
   ["single:Zoo", { layers: [layer("Zoo", [poi("Zoo", 8.52, 47.36)])] }],
   ["none:Zoo", { layers: [layer("Zoo", [poi("Zoo", 8.52, 47.36, false)])] }],
@@ -291,4 +296,14 @@ it("offers finer regions only when every zone is in one", async () => {
   const levels = [level("4", 2, 0), level("8", 11, 24), level("9", 30, 0)];
   const tip = findTips(map, { game, levels }).find((t) => t.id === "same:Canton");
   expect(tip?.fix?.label).toBe("Use 9");
+});
+
+it("says how much of the area zones cover when that is nearly all of it", async () => {
+  const [tip] = await tipsFor(doc({ radius: 2000 }));
+  expect(tip).toMatchObject({
+    level: "problem",
+    text: expect.stringMatching(/^40 zones cover \d+% of/),
+    // Spaced out, hardly any would be left.
+    fix: { label: expect.stringMatching(/^Make them smaller/) },
+  });
 });

@@ -4,8 +4,8 @@ const COMMON_WORDS: Record<string, string> = {
   3: "Region",
   4: "Province",
   5: "Region",
-  6: "County",
-  7: "District",
+  6: "District",
+  7: "Subdistrict",
   8: "Municipality",
   9: "Borough",
   10: "Neighborhood",
@@ -16,18 +16,54 @@ const COMMON_WORDS: Record<string, string> = {
   neighbourhood: "Neighborhood",
 };
 
-/** The word for one region of a set, such as "Kreis". */
-export function regionWord(id: string, country: string | undefined, types: string[]): string {
-  const local = country && COUNTRIES[country]?.words?.[id];
-  if (local) return local;
-  // "metropolitan_district", when most regions say so themselves.
-  const counts = new Map<string, number>();
-  for (const type of types) counts.set(type, (counts.get(type) ?? 0) + 1);
-  const [type, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ["", 0];
-  if (count * 2 > types.length && /^[a-z_ ]+$/i.test(type)) {
-    return type.replace(/_/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
-  }
-  return COMMON_WORDS[id] ?? "Region";
+/** Words regions have in their names: "Fushimi Ward", "Comuna 3", "Bezirk Aarau". */
+const IN_NAMES = new Set(
+  [
+    ...Object.values(COMMON_WORDS),
+    ...Object.values(COUNTRIES).flatMap((rules) => Object.values(rules?.words ?? {})),
+    ...["Constituency", "Prefecture", "Oblast", "Raion", "Stadtteil", "Freguesia", "Subcounty"],
+  ].filter((word) => word !== "City"),
+);
+
+/** The most common one, if this share of all has it. */
+function mostCommon(all: readonly string[], share: number): string | undefined {
+  const [[value, same] = ["", []]] = [...Map.groupBy(all, (v) => v)].sort(
+    (a, b) => b[1].length - a[1].length,
+  );
+  return same.length > all.length * share ? value : undefined;
+}
+
+const capitalized = (text: string) =>
+  text.replace(/_/g, " ").replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase());
+
+interface Named {
+  names?: readonly string[];
+  /** What each calls itself in its tags: "metropolitan_district". */
+  types?: readonly string[];
+}
+
+/**
+ * The word for one region of a set, such as "Kreis": the one in their own names, else what
+ * the country calls them, else what their tags say. `places` are its codes: "CA-QC", "CA".
+ */
+export function regionWord(
+  id: string,
+  places: readonly string[],
+  { names = [], types = [] }: Named = {},
+): string {
+  const own = names.map((name) => {
+    const words = name.split(" ").map(capitalized);
+    return [words[0], words.at(-1)!].find((word) => IN_NAMES.has(word)) ?? "";
+  });
+  const local = places.flatMap((place) => COUNTRIES[place]?.words?.[id] ?? []);
+  const tagged = mostCommon(types, 0.5);
+  return (
+    mostCommon(own, 0.6) ||
+    local[0] ||
+    (tagged && /^[a-z_ ]+$/i.test(tagged) && capitalized(tagged)) ||
+    COMMON_WORDS[id] ||
+    "Region"
+  );
 }
 
 export const townLevel = (country = ""): number => COUNTRIES[country]?.towns ?? 8;

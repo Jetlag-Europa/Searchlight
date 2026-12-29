@@ -1,10 +1,9 @@
 import type { DistanceUnit } from "@searchlight/shared";
-import { type ComponentProps, useRef, useState } from "react";
+import { type ComponentProps, useId, useRef, useState } from "react";
 
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { checkDistance, showDistance } from "@/lib/creator/distance";
+import { checkDistance, type Limits, showDistance } from "@/lib/creator/distance";
 import { cn } from "@/lib/utils";
 
 const INPUT =
@@ -25,6 +24,7 @@ export function TextField({
   ComponentProps<"input">,
   "value" | "defaultValue" | "onBlur" | "onKeyDown"
 >) {
+  const id = useId();
   const [refused, setRefused] = useState<Refused | null>(null);
   // Undo may have changed the value since.
   const problem = refused?.value === value ? refused : null;
@@ -36,13 +36,14 @@ export function TextField({
         spellCheck={false}
         autoComplete="off"
         aria-invalid={problem !== null}
+        aria-describedby={problem ? id : undefined}
         className={cn(INPUT, className)}
         onBlur={(e) => {
           const input = e.currentTarget;
           const text = input.value.trim();
           const reason = text && text !== value && onSave(text);
           if (!reason) input.value = value;
-          setRefused(reason ? { value, reason, at: input, isTold: false } : null);
+          setRefused(reason ? { value, reason } : null);
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -53,11 +54,7 @@ export function TextField({
         }}
         {...props}
       />
-      {problem && !problem.isTold && (
-        <ProblemBubble at={problem.at} onClose={() => setRefused({ ...problem, isTold: true })}>
-          {problem.reason}
-        </ProblemBubble>
-      )}
+      {problem && <Problem id={id}>{problem.reason}</Problem>}
     </>
   );
 }
@@ -66,52 +63,36 @@ interface Refused {
   /** What the field had, and still has. */
   value: string;
   reason: string;
-  at: HTMLInputElement;
-  isTold: boolean;
 }
 
-/** Says under a field why its text wasn't used, until the next click. */
-export function ProblemBubble({
-  at,
-  onClose,
-  children,
-}: {
-  at: HTMLElement;
-  onClose: () => void;
-  children: string;
-}) {
-  return (
-    <Popover open onOpenChange={onClose}>
-      <PopoverAnchor virtualRef={{ current: at }} />
-      <PopoverContent
-        align="end"
-        className="w-auto max-w-64 px-3 py-2 text-xs"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-      >
-        <p role="alert">{children}</p>
-      </PopoverContent>
-    </Popover>
-  );
-}
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
+/** Says why a field's text can't be used, on a line of its own: what it is in has to wrap. */
+export const Problem = ({ id, children }: { id: string; children: string }) => (
+  <p ref={reveal} id={id} role="alert" className="basis-full text-right text-xs text-red-400">
+    {children}
+  </p>
+);
 
 /** A size that can be typed: "600", "1.5 km". Null when it stands for several. */
 export function SizeField({
   value,
   unit,
+  limits,
   onSave,
   className,
   ...props
 }: {
   value: number | null;
   unit: DistanceUnit;
+  limits?: Limits;
   onSave: (value: number) => void;
 } & Omit<ComponentProps<typeof TextField>, "value" | "onSave">) {
   return (
     <TextField
       value={value === null ? "Mixed" : showDistance(value, unit)}
       onSave={(text) => {
-        const checked = checkDistance(text, unit);
+        const checked = checkDistance(text, unit, limits);
         if ("problem" in checked) return checked.problem;
         onSave(checked.value);
       }}
@@ -154,6 +135,7 @@ export function StepSlider({
         : above;
   return (
     <Slider
+      className="min-w-0 flex-1"
       max={steps.length - 1}
       value={[nearest]}
       onPointerDown={() => (burst.current = { id: ++bursts, isDrag: true, lastAt: 0 })}

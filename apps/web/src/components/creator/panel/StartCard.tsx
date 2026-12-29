@@ -31,7 +31,7 @@ export function StartCard() {
           <ChevronLeft className="size-4 text-muted-foreground" aria-hidden /> Map Creator
         </a>
       )}
-      <main
+      <div
         ref={isMobile ? coversMap : undefined}
         className={cn(
           "absolute z-[1005] flex flex-col",
@@ -85,7 +85,7 @@ export function StartCard() {
           )}
         </div>
         <RecentMaps />
-      </main>
+      </div>
     </>
   );
 }

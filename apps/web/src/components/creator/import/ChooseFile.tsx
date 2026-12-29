@@ -1,16 +1,18 @@
 import { FolderOpen } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { type ImportState, openImport, openMyMapsLink } from "@/components/creator/import/flow";
+import { openImport, openPasted } from "@/components/creator/import/flow";
+import type { ImportState } from "@/components/creator/import/importState";
 import { Button } from "@/components/ui/button";
-import { RawInput } from "@/components/ui/input";
 
-const ACCEPT = ".kml,.kmz,.geojson,.json,.csv,.tsv";
+const ACCEPT = ".kml,.kmz,.geojson,.json,.csv,.tsv,.txt";
 
-/** Asks for a file or a link, and says what was wrong with the last one. */
+const PASTE = "or paste a Google My Maps link, or names or addresses, one per line";
+
+/** Asks for a file, a link or a list, and says what was wrong with the last one. */
 export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose" }>) {
   const input = useRef<HTMLInputElement>(null);
-  const [address, setAddress] = useState("");
+  const [text, setText] = useState("");
   return (
     <div className="space-y-4 px-5 pb-5">
       {error && (
@@ -36,7 +38,7 @@ export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose
         <FolderOpen className="mb-1 size-6 text-muted-foreground" />
         <span className="text-sm font-semibold">Choose a file</span>
         <span className="text-xs text-muted-foreground">
-          My Maps (KML, KMZ), GeoJSON, CSV or a Searchlight game
+          My Maps (KML, KMZ), GeoJSON, a table, a list of names or a Searchlight game
         </span>
       </button>
       <input
@@ -49,25 +51,24 @@ export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose
         onChange={(e) => openImport([...(e.currentTarget.files ?? [])])}
       />
       <form
-        className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void openMyMapsLink(address);
+          void openPasted(text);
         }}
       >
-        <RawInput
-          type="url"
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder="or paste a Google My Maps link"
-          aria-label="Google My Maps link"
-          className="h-10 [@media(pointer:coarse)]:h-11"
+        <textarea
+          rows={3}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={PASTE}
+          aria-label={PASTE}
+          className="block w-full resize-y rounded-lg border border-input bg-background/60 p-2.5 text-[13px] outline-none placeholder:text-muted-foreground focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 max-md:text-base"
         />
         <Button
           type="submit"
           variant="outline"
-          disabled={!address.trim()}
-          className="[@media(pointer:coarse)]:h-11"
+          disabled={!text.trim()}
+          className="mt-2 w-full [@media(pointer:coarse)]:h-11"
         >
           Open
         </Button>

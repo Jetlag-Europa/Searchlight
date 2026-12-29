@@ -10,6 +10,7 @@ import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { layerIcon, MODE_ICONS } from "@/components/creator/icons";
 import { $map, $naming, focusMap, showSpot } from "@/components/creator/map/mapState";
 import type { SearchIn } from "@/components/creator/map/spots";
+import { useReturnFocus } from "@/components/creator/useReturnFocus";
 import {
   Command,
   CommandEmpty,
@@ -75,6 +76,7 @@ function CommandBar() {
   const stations = isDrawing ? [] : find(entries.stations, query);
   const places = isDrawing ? [] : find(entries.places, query);
   const questions = isDrawing ? [] : find(entries.questions, query);
+  const returnFocus = useReturnFocus();
   const afterwards = useRef<(() => void) | null>(null);
   /** `focus`: where the focus goes once the bar is gone, instead of back to where it was. */
   const run =
@@ -92,7 +94,7 @@ function CommandBar() {
         closeIcon={false}
         overlayClassName="bg-black/30"
         onCloseAutoFocus={(e) => {
-          if (!afterwards.current) return;
+          if (!afterwards.current) return returnFocus(e);
           e.preventDefault();
           afterwards.current();
         }}

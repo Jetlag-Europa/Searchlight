@@ -43,6 +43,8 @@ export const SIZE_DEFAULTS: Record<GameScale, SizeDefaults> = {
 /** What pins put on the map are called until they get a name. */
 export const NEW_STATION = "New station";
 export const NEW_PLACE = "New place";
+/** Whether a pin placed by hand still waits for its name. */
+export const isUnnamed = ({ name }: { name: string }) => name === NEW_STATION || name === NEW_PLACE;
 
 /** "Graz (Copy)", then "Graz (Copy 2)" */
 export function copyName(name: string): string {

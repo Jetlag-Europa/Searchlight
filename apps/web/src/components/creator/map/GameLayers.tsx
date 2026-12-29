@@ -98,6 +98,7 @@ export function GameLayers() {
         faint={faint}
         removed={removed}
         selection={selection}
+        isMoving={tool.id === "move"}
         icons={pictures}
       />
       <PointerLayer

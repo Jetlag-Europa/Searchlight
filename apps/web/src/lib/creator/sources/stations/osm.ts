@@ -38,6 +38,8 @@ const USE_TAGS = [
   "opening_date",
   "start_date",
   "usage",
+  "access",
+  "opening_hours",
   "station",
 ] as const;
 const STOP_TAGS = [
@@ -103,10 +105,15 @@ const isInUse = (tags: Tags<(typeof USE_TAGS)[number]>) =>
   !/construction|proposed|planned/.test(tags.state ?? "") &&
   !isLater(tags.opening_date) &&
   !isLater(tags.start_date) &&
+  !/^(no|private)$/.test(tags.access ?? "") &&
+  !/^(closed|off)$/i.test(tags.opening_hours ?? "") &&
   !/miniature/.test(tags.usage ?? tags.station ?? "");
 
+/** "Embakasi (former station)" */
+const CLOSED = /\((former|closed|disused|abandoned|proposed)[^)]*\)/i;
+
 function toStop(ref: string, tags: StopTags, lng: number, lat: number): Stop[] {
-  if (!tags.name || !isInUse(tags)) return [];
+  if (!tags.name || CLOSED.test(tags.name) || !isInUse(tags)) return [];
   const modes = modesOf(tags);
   const names = NAME_TAGS.flatMap((key) => tags[key]?.split(";") ?? []);
   return [

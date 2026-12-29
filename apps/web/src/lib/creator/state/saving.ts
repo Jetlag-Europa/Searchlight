@@ -24,8 +24,9 @@ interface Notice {
   rev: string;
 }
 
+// Not only the map: undoing a change that wasn't saved yet gives the saved one, with a step to redo.
 const needsSaving = (h: History) =>
-  h.doc !== saved.history?.doc && h.doc.playArea !== null && !$isElsewhere.get();
+  h !== saved.history && h.doc.playArea !== null && !$isElsewhere.get();
 
 function wasSaved(history: History, rev: string): void {
   saved = { history, rev };
@@ -43,7 +44,7 @@ async function save(): Promise<void> {
   const [rev, before] = [crypto.randomUUID(), saved];
   const result = await saveMap(history, rev, saved.rev);
   isSaving = false;
-  const isLatest = $history.get().doc === history.doc;
+  const isLatest = $history.get() === history;
   // Unless meanwhile it was saved at once, or another map was opened.
   if (saved === before) {
     if (result === "elsewhere") $isElsewhere.set(true);

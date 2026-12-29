@@ -47,7 +47,7 @@ export function JobRow({ jobKey, job }: { jobKey: string; job: Job }) {
           {!online ? (
             <span className="shrink-0 text-xs">Waiting for the internet</span>
           ) : seconds > 0 ? (
-            <span className="shrink-0 text-xs tabular-nums">Map data is busy · {seconds} s</span>
+            <span className="shrink-0 text-xs tabular-nums">Busy, trying again in {seconds} s</span>
           ) : (
             <i aria-hidden className={`${SHIMMER} h-2 w-16`} />
           )}

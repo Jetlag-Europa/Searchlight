@@ -3,6 +3,7 @@ import type { FeatureEnabledFor } from "@searchlight/shared";
 import { KIND_ICONS } from "@/components/creator/icons";
 import { rowColor } from "@/components/creator/import/FilePreview";
 import { changeRow, splitFolder } from "@/components/creator/import/flow";
+import { QUESTION_NAMES } from "@/components/creator/import/QuestionNames";
 import { questionText } from "@/components/creator/panel/questionTexts";
 import { RawInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -105,7 +106,7 @@ function QuestionField({ row: { id, question, label } }: { row: ImportRow }) {
   return (
     <RawInput
       value={question}
-      list="question-names"
+      list={QUESTION_NAMES}
       data-missing={!question.trim() || undefined}
       placeholder="Of what?"
       aria-label={`What ${label} is`}

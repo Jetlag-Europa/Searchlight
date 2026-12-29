@@ -3,6 +3,7 @@ import type { Position } from "@searchlight/shared";
 import { familyOf } from "@/lib/creator/geometry/shapes";
 import { normalizeAnyGeometry, validPosition } from "@/lib/creator/import/geometry";
 import { isMost } from "@/lib/creator/import/groups";
+import type { ListEntry } from "@/lib/creator/import/nameList";
 import { isPlaceholder } from "@/lib/creator/import/names";
 import {
   type ImportedRawFeature,
@@ -20,6 +21,8 @@ const COLUMNS = {
   name: /^(name|title|label|stop_name|station(sname)?|stop|haltestelle|bahnhof|bezeichnung|nom|gare|arret|halte|naam|nombre|nome|estacion|parada|fermata)$/,
   tier: /^tier$/,
 };
+const ADDRESS =
+  /^(address|adress[ea]?|direccion|indirizzo|endereco|street|strasse|rue|straat|calle|via|house ?n\w*|hausn\w*|city|town|stadt|ort|gemeinde|ville|stad|ciudad|citta|plz|zip( ?code)?|post(al)? ?code|postcode)$/;
 
 /** The separator the header has most of, outside quotes. */
 function separatorOf(text: string): string {
@@ -112,6 +115,29 @@ const headerKey = (header: string) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
+/** The names and addresses in a table without coordinates. */
+function readNames(
+  header: string[],
+  rows: readonly Row[],
+  nameColumn: number,
+  isAddress: readonly boolean[],
+): ListEntry[] {
+  // Without headers to go by, the first line is a name as well.
+  const hasHeader = nameColumn >= 0 || isAddress.includes(true);
+  const lines = hasHeader ? rows.map((r) => r.cells) : [header, ...rows.map((r) => r.cells)];
+  const hasLetters = (cell = "") => /\p{L}/u.test(cell);
+  const name =
+    nameColumn >= 0
+      ? nameColumn
+      : header.findIndex((_, c) => !isAddress[c] && isMost(lines, (l) => hasLetters(l[c])));
+  return lines.flatMap((cells): ListEntry[] => {
+    const address = cells.filter((cell, c) => isAddress[c] && cell.trim()).join(", ");
+    const own = decodeImportedText(cells[name] ?? "");
+    if (!hasLetters(own)) return address ? [{ name: address }] : [];
+    return [{ name: own, ...(address && { address }) }];
+  });
+}
+
 export function readCsv(text: string, folderName: string): ParsedImportFile {
   const clean = text.replace(/^\uFEFF/, "").trimEnd();
   const rows = readRows(clean, separatorOf(clean));
@@ -123,10 +149,17 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
   const column = (what: keyof typeof COLUMNS) => keys.findIndex((key) => COLUMNS[what].test(key));
   const [lat, lng, both, wkt, tier] = (["lat", "lng", "both", "wkt", "tier"] as const).map(column);
   if ((lat < 0 || lng < 0) && both < 0 && wkt < 0) {
+    const entries = readNames(
+      header,
+      rows,
+      column("name"),
+      keys.map((key) => ADDRESS.test(key)),
+    );
+    if (entries.length) return { ok: true, kind: "names", entries };
     const has = header.filter(Boolean).slice(0, 6).join(", ");
     return {
       ok: false,
-      error: `This table needs columns called “latitude” and “longitude”. It has: ${has}.`,
+      error: `This table needs columns with names, or called “latitude” and “longitude”. It has: ${has}.`,
     };
   }
   const places = [lat, lng, both, wkt, tier];
@@ -181,6 +214,7 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
       }),
     );
     features.push({
+      line: row.line,
       name: own || `Point ${features.length + 1}`,
       ...(isPlaceholder(own) && { unnamed: true }),
       tier: decodeImportedText(row.cells[tier] ?? "") || undefined,

@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { LassoSelect, Pentagon, SlidersHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { FinishButton } from "@/components/creator/finish/FinishButton";
 import { Readiness } from "@/components/creator/finish/Readiness";
@@ -13,6 +13,7 @@ import { RadarPanel } from "@/components/creator/panel/RadarPanel";
 import { SettingsPanel } from "@/components/creator/panel/SettingsPanel";
 import { Sheet } from "@/components/creator/panel/Sheet";
 import { StationsPanel } from "@/components/creator/panel/StationsPanel";
+import { usePageFocus } from "@/components/creator/panel/usePageFocus";
 import { ZonesSection } from "@/components/creator/panel/ZonesSection";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
@@ -30,12 +31,16 @@ export function Panel() {
 
 function DesktopPanel() {
   const page = usePage();
+  const ref = useRef<HTMLElement>(null);
+  usePageFocus(ref);
   return (
     <section
+      ref={ref}
+      tabIndex={-1}
       aria-label="Your map"
       className={cn(
         FLOATING,
-        "absolute inset-y-3 left-3 z-[1005] flex w-[348px] flex-col overflow-hidden duration-300 animate-in fade-in-0 slide-in-from-left-6 motion-reduce:animate-none",
+        "absolute inset-y-3 left-3 z-[1005] flex w-[348px] flex-col overflow-hidden outline-none duration-300 animate-in fade-in-0 slide-in-from-left-6 motion-reduce:animate-none",
       )}
     >
       {page ?? (
@@ -105,6 +110,7 @@ function SettingsRow() {
     <LinkRow
       icon={<SlidersHorizontal aria-hidden />}
       detail={`${SIZE_DEFAULTS[size].label} game · ${unit === "miles" ? "miles" : "meters"}`}
+      data-opens="settings"
       onClick={() => openPanel({ id: "settings" })}
       className="border-b"
     >

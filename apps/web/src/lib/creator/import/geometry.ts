@@ -11,13 +11,14 @@ export function validPosition(raw: unknown): Position | null {
   return Math.abs(lng) <= 180 && Math.abs(lat) <= 90 ? [round6(lng), round6(lat)] : null;
 }
 
-/** The usable positions, without repeating one right away. */
+/** The usable positions, without repeating one right away. Corners at 0, 0 are never meant. */
 function cleanPath(coords: unknown): Position[] {
   if (!Array.isArray(coords)) return [];
   const path: Position[] = [];
   for (const raw of coords) {
     const at = validPosition(raw);
-    if (at && !(path.length && posEqual(at, path[path.length - 1]))) path.push(at);
+    if (at && !posEqual(at, [0, 0]) && !(path.length && posEqual(at, path[path.length - 1])))
+      path.push(at);
   }
   return path;
 }

@@ -58,6 +58,8 @@ export const shownNow = () => ({
 export const $byKeyboard = atom(false);
 
 export const isPhone = () => window.innerWidth < MOBILE_BREAKPOINT;
+/** Whether typing brings up a keyboard that covers half the screen. */
+export const hasTouchKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
 export const isStill = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const MOST_COVERED = 0.65;

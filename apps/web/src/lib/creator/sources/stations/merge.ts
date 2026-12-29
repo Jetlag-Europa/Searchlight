@@ -1,6 +1,8 @@
 import { coreName, coreNamesOf, normalizeMatchName } from "@/lib/creator/names";
 import type { StationTypeId } from "@/lib/creator/presets";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
+import { mapInSlices } from "@/lib/creator/sources/slices";
+import { withoutStart } from "@/lib/creator/sources/stations/names";
 import type { Line, Stop } from "@/lib/creator/sources/stations/source";
 
 /** The most important first: a train station with a tram stop is a train station. */
@@ -77,10 +79,10 @@ const haveSameItem = (a: Member, b: Member) =>
   a.wikidata !== undefined && a.wikidata === b.wikidata;
 
 /** Light rail for one source is a tram for another. */
-const stopAlike = (a: Member, b: Member) =>
-  a.modes.some(
-    (mode) => b.modes.includes(mode) || (mode === "suburban" && b.modes.includes("tram")),
-  );
+const stopAlike = (a: Member, b: Member) => {
+  const kindsOf = ({ modes }: Member) => modes.map((m) => (m === "suburban" ? "tram" : m));
+  return a.modes.some((m) => b.modes.includes(m)) || kindsOf(a).some((m) => kindsOf(b).includes(m));
+};
 
 /** Whether two stops are one station: by their names, by where they are alone, or not at all. */
 function sameness(a: Member, b: Member): "name" | "place" | null {
@@ -100,29 +102,35 @@ function sameness(a: Member, b: Member): "name" | "place" | null {
 }
 
 /** One entry per station from the stops of all sources, the most trusted source first. */
-export function mergeStops(sources: readonly (readonly Stop[])[]): MergedStation[] {
-  const members = sources
-    .flatMap((stops, source) =>
-      stops.map((stop): Member => {
-        return {
-          ...stop,
-          cores: coreNamesOf(stop),
-          words: coreName(stop.name).split(" "),
-          heavy: stop.modes.some((mode) => MODE_PRIORITY[mode] >= MODE_PRIORITY.metro),
-          source,
-        };
-      }),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.heavy) - Number(a.heavy) ||
-        a.source - b.source ||
-        (b.importance ?? 0) - (a.importance ?? 0) ||
-        a.name.length - b.name.length,
-    );
+export async function mergeStops(
+  sources: readonly (readonly Stop[])[],
+  /** Some sources put their name before that of a station. */
+  towns: readonly string[],
+  signal: AbortSignal,
+): Promise<MergedStation[]> {
+  const withoutTown = withoutStart(towns, " ");
+  const stops = sources.flatMap((own, source) => own.map((stop) => ({ stop, source })));
+  const members = await mapInSlices(
+    stops,
+    signal,
+    ({ stop, source }): Member => ({
+      ...stop,
+      cores: coreNamesOf(stop).add(coreName(withoutTown(stop.name))),
+      words: coreName(stop.name).split(" "),
+      heavy: stop.modes.some((mode) => MODE_PRIORITY[mode] >= MODE_PRIORITY.metro),
+      source,
+    }),
+  );
+  members.sort(
+    (a, b) =>
+      Number(b.heavy) - Number(a.heavy) ||
+      a.source - b.source ||
+      (b.importance ?? 0) - (a.importance ?? 0) ||
+      a.name.length - b.name.length,
+  );
   const merged: MergedStation[] = [];
   const nearby = new Grid<MergedStation>(SAME_BIG_STATION_METERS);
-  for (const stop of members) {
+  await mapInSlices(members, signal, (stop) => {
     let twin: MergedStation | undefined;
     let least = Infinity;
     for (const station of nearby.near(stop)) {
@@ -144,7 +152,7 @@ export function mergeStops(sources: readonly (readonly Stop[])[]): MergedStation
       merged.push(station);
       nearby.add(stop, station);
     }
-  }
+  });
   return merged;
 }
 
@@ -153,12 +161,16 @@ const LINE_REACH_METERS = 250;
 const OTHER_MODE_METERS = 100;
 
 /** Notes on each station which lines stop there: each stop counts for the nearest station. */
-export function addLines(stations: readonly MergedStation[], lines: readonly Line[]): void {
+export async function addLines(
+  stations: readonly MergedStation[],
+  lines: readonly Line[],
+  signal: AbortSignal,
+): Promise<void> {
   const nearby = new Grid<{ stop: Member; station: MergedStation }>(LINE_REACH_METERS);
   for (const station of stations) {
     for (const stop of station.members) nearby.add(stop, { stop, station });
   }
-  for (const { names, mode, stops } of lines) {
+  await mapInSlices(lines, signal, ({ names, mode, stops }) => {
     for (const at of stops) {
       let nearest = LINE_REACH_METERS;
       let served: MergedStation | undefined;
@@ -173,7 +185,7 @@ export function addLines(stations: readonly MergedStation[], lines: readonly Lin
       for (const name of names) served?.lines.add(name);
       served?.lineModes.add(mode);
     }
-  }
+  });
 }
 
 /** What stops at a station, as its lines, timetables and tags don't always agree. */

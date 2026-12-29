@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { zoneCoverage } from "@/components/creator/panel/coverage";
 import { kindsFor, questionText } from "@/components/creator/panel/questionTexts";
 import { newDoc } from "@/lib/creator/build/settings";
+import { zoneCoverage } from "@/lib/creator/coverage";
 import { assembleGame, radiusOf } from "@/lib/creator/derive";
 import { checkDistance, readDistance, showArea, showDistance } from "@/lib/creator/distance";
 import { usualForSize } from "@/lib/creator/gameSize";
@@ -207,7 +207,7 @@ describe("how the stations were chosen", () => {
 
   it("says which kinds the spacing leaves alone", () => {
     expect(choice({})).toEqual({
-      how: "all train stations, tram stops at least 600 m apart",
+      how: "all train stations, tram stops at least 600 m apart, but always the busiest",
       used: 2,
       found: 3,
     });

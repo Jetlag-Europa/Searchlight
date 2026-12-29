@@ -136,7 +136,7 @@ it("explains what is wrong with a file", () => {
     const res = readText(text, name);
     return res.ok ? null : res.error;
   };
-  expect(errorOf("name,city\nA,B")).toContain("It has: name, city.");
+  expect(errorOf("no,price\n1,2")).toContain("It has: no, price.");
   expect(errorOf('name,lat,lng\nFirst,47.37,8.54\n"Second,47.38,8.55\nThird,47.39,8.56')).toBe(
     'A quote (") that starts on line 3 never ends.',
   );
@@ -176,7 +176,7 @@ it("JSON import rejects non-numeric coordinates, bow-tie play areas and explains
   const parse = (value: object) => readText(JSON.stringify(value), "a.json");
   expect(parse(feature("Bogus", { type: "Point", coordinates: [null, ""] })).ok).toBe(false);
   const bowtie = parse(
-    feature("Bowtie", { type: "Polygon", coordinates: [pts("0,0 1,1 1,0 0,1 0,0")] }),
+    feature("Bowtie", { type: "Polygon", coordinates: [pts("8,0 9,1 9,0 8,1 8,0")] }),
   );
   expect(areaOfAll(folder(bowtie).features)).toBeNull();
   const badGame = parse({

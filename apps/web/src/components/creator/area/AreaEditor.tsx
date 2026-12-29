@@ -36,6 +36,7 @@ import {
   leaveArea,
   onceSheetRests,
   showWholeArea,
+  townNameOf,
 } from "@/components/creator/area/finishArea";
 import { readShapes } from "@/components/creator/area/readShapes";
 import { ShapeControls } from "@/components/creator/area/ShapeControls";
@@ -78,6 +79,7 @@ export function AreaEditor() {
   useStartEditing();
   useSheetSize(shape);
   useAreaKeys();
+  useEarlyName();
 
   if (!isMobile) {
     return (
@@ -119,6 +121,19 @@ function useStartEditing() {
     showWholeArea();
     return () => startEditing(null);
   }, []);
+}
+
+const NAME_AFTER_MS = 600;
+
+/** Looks up what a new map will be called while its area is still being drawn. */
+function useEarlyName() {
+  const area = useStore($result);
+  const isNew = useDoc((doc) => doc.playArea === null);
+  useEffect(() => {
+    if (!isNew || !area) return;
+    const timer = setTimeout(() => void townNameOf(area), NAME_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [isNew, area]);
 }
 
 /** Leaves phones as much of the map as there can be: only a shape's settings need room. */
@@ -186,7 +201,7 @@ function PhoneHeader() {
       <IconButton label="Redo" disabled={!future.length} onClick={redoArea}>
         <Redo2 />
       </IconButton>
-      <Button onClick={finishArea} disabled={!useStore($result)} className="ml-1 h-11">
+      <Button onClick={() => void finishArea()} disabled={!useStore($result)} className="ml-1 h-11">
         Done
       </Button>
     </header>
@@ -200,7 +215,7 @@ function FinishButtons() {
       <Button variant="ghost" onClick={leaveArea} className="px-3.5 text-muted-foreground">
         Cancel
       </Button>
-      <Button onClick={finishArea} disabled={!area}>
+      <Button onClick={() => void finishArea()} disabled={!area}>
         Done
       </Button>
     </>

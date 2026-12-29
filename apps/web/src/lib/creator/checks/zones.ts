@@ -1,6 +1,8 @@
 import { setStationMode } from "@/lib/creator/build/build";
 import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
+import { zoneCoverage } from "@/lib/creator/coverage";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
+import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { MODE_GROUPS, stopsOf, wouldAdd } from "@/lib/creator/modes";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
 import { thinStationsBySpacing } from "@/lib/creator/spacing";
@@ -9,6 +11,8 @@ import { openPanel } from "@/lib/creator/state/store";
 
 const FEWEST_ZONES = 30;
 const MOST_ZONES = 500;
+/** Share of the play area in a zone, above which nowhere is out of play. Of 22 played maps, none has more. */
+const MOST_COVERED = 0.85;
 /** Share of zones that may have another one closer than their own size. Of 22 played maps, one has more. */
 const CROWDED_SHARE = 0.25;
 
@@ -68,27 +72,32 @@ export function spaceOut(doc: CreatorDoc, meters: number): CreatorAction {
   return { type: "all", actions };
 }
 
-/**
- * Spaces the stations out by as little as makes the map fine, from `meters` on.
- * Says how many that takes out; without a fix when it takes out none.
- */
-function spaceOutTip(
-  doc: CreatorDoc,
-  meters: number,
-  isFine: (after: CreatorDoc) => boolean,
-  tip: Omit<Tip, "fix">,
-): Tip {
-  let action = spaceOut(doc, meters);
-  let after = reduce(doc, action);
-  while (!isFine(after)) {
+/** Spaces the stations out by as little as makes the map fine, from `meters` on; `left` stay. */
+function spacedOut(doc: CreatorDoc, meters: number, isFine: (after: CreatorDoc) => boolean) {
+  for (;;) {
+    const action = spaceOut(doc, meters);
+    const after = reduce(doc, action);
+    if (isFine(after)) return { action, left: onCount(after) };
     meters = Math.ceil((meters * 1.25) / 50) * 50;
-    action = spaceOut(doc, meters);
-    after = reduce(doc, action);
   }
-  const fewer = onCount(doc) - onCount(after);
-  if (fewer <= 0) return tip;
+}
+
+/** Says how many stations that takes out; none when it takes out none. */
+function spaceOutFix(doc: CreatorDoc, { action, left }: ReturnType<typeof spacedOut>): Fix | null {
+  const fewer = onCount(doc) - left;
+  if (fewer <= 0) return null;
   const done = `${count(fewer, "station", "stations")} removed`;
-  return { ...tip, fix: { label: `Space them out (−${fewer})`, action, done } };
+  return { label: `Space them out (−${fewer})`, action, done };
+}
+
+/** Smaller zones, down to where they no longer cover nearly everything; none when other sizes do that. */
+function shrinkZones(doc: CreatorDoc): Fix | null {
+  const radius = ZONE_STEPS[doc.unit].findLast(
+    (step) => step < doc.radius && zoneCoverage({ ...doc, radius: step }) <= MOST_COVERED,
+  );
+  if (!radius) return null;
+  const label = `Make them smaller (${showDistance(radius, doc.unit)})`;
+  return { label, action: { type: "set", patch: { radius } } };
 }
 
 /** Stations closer to another one than their own zone reaches. */
@@ -145,26 +154,36 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
   const area = doc.playArea;
 
   const crowded = crowdedIn(doc);
-  if (zones > MOST_ZONES) {
+  const covered = zones > FEWEST_ZONES ? zoneCoverage(doc) : 0;
+  const isEverywhere = covered > MOST_COVERED;
+  if (zones > MOST_ZONES || isEverywhere) {
     const extra = doc.extraZones.length;
     const start = Math.max(doc.stationRules.spacing, 100);
-    add(
-      spaceOutTip(doc, start, (after) => onCount(after) + extra <= MOST_ZONES || !onCount(after), {
-        id: "zones-many",
-        level: "tip",
-        text: `${zones.toLocaleString("en")} hiding zones is a lot`,
-      }),
-    );
+    const isFine = (after: CreatorDoc) =>
+      onCount(after) <= 1 ||
+      (onCount(after) + extra <= MOST_ZONES && zoneCoverage(after) <= MOST_COVERED);
+    const total = zones.toLocaleString("en");
+    const spaced = spacedOut(doc, start, isFine);
+    // Few huge zones left would be no better.
+    const smaller = isEverywhere && spaced.left < FEWEST_ZONES ? shrinkZones(doc) : null;
+    add({
+      id: "zones-many",
+      level: isEverywhere ? "problem" : "tip",
+      text: isEverywhere
+        ? `${total} zones cover ${Math.round(covered * 100)}% of the area`
+        : `${total} hiding zones is a lot`,
+      fix: smaller ?? spaceOutFix(doc, spaced) ?? undefined,
+    });
   } else if (isCrowded(doc, crowded) && stations.length > FEWEST_ZONES) {
     const meters = convertDistanceUnit(doc.radius, doc.unit, "meters");
-    add(
-      spaceOutTip(doc, meters, (after) => !isCrowded(after), {
-        id: "zones-crowded",
-        level: "tip",
-        text: "Many zones cover each other",
-        shows: { uids: crowded },
-      }),
-    );
+    const spaced = spacedOut(doc, meters, (after) => !isCrowded(after));
+    add({
+      id: "zones-crowded",
+      level: "tip",
+      text: "Many zones cover each other",
+      fix: spaceOutFix(doc, spaced) ?? undefined,
+      shows: { uids: crowded },
+    });
   } else if (zones < FEWEST_ZONES) {
     add({
       id: "zones-few",

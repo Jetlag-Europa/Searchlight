@@ -12,6 +12,7 @@ import { CATALOGUE } from "@/lib/creator/catalogue";
 import { questionCount } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
+import { convertDistanceUnit } from "@/lib/creator/presets";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 
@@ -56,18 +57,25 @@ export function QuestionsSection() {
         <Chip
           dashed
           className="ml-auto max-md:w-full max-md:justify-center"
+          data-opens="add"
           onClick={() => openPanel({ id: "add" })}
         >
           <Plus aria-hidden /> Add
         </Chip>
       </div>
       <RadarRow />
-      <ToggleRow icon={<Thermometer />} setting="thermometer">
-        Thermometer
-      </ToggleRow>
-      <ToggleRow icon={<CaseSensitive />} setting="stationNameLength">
-        Station name length
-      </ToggleRow>
+      <ToggleRow
+        icon={<Thermometer />}
+        setting="thermometer"
+        name="Thermometer"
+        question="I moved. Am I closer to you now?"
+      />
+      <ToggleRow
+        icon={<CaseSensitive />}
+        setting="stationNameLength"
+        name="Station name length"
+        question="Is your station's name as long as mine?"
+      />
       {failed.length > 1 && <FailedJobs keys={failed} />}
       {rows.length > 0 && <QuestionsLegend />}
       <ul>
@@ -88,8 +96,16 @@ function radarText(radars: CreatorDoc["radars"], unit: DistanceUnit): string {
   return [...texts, ...(more > 0 ? [`+${more}`] : [])].join(" · ");
 }
 
+/** What is asked, as players say it. */
+const NameAndQuestion = ({ name, question }: { name: string; question: string }) => (
+  <span className="min-w-0">
+    <span className="block">{name}</span>
+    <span className="block truncate text-xs font-normal text-muted-foreground">{question}</span>
+  </span>
+);
+
 const ROW =
-  "flex min-h-10 w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium max-md:min-h-12 max-md:px-4";
+  "flex min-h-11 w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium max-md:min-h-12 max-md:px-4";
 
 function RadarRow() {
   const radars = useDoc((doc) => doc.radars);
@@ -97,14 +113,18 @@ function RadarRow() {
   return (
     <button
       type="button"
+      data-opens="radar"
       onClick={() => openPanel({ id: "radar" })}
       className={`${ROW} outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
     >
       <IconTile>
         <Radar aria-hidden />
       </IconTile>
-      Radar
-      <span className="ml-auto truncate text-xs font-normal tabular-nums text-muted-foreground">
+      <NameAndQuestion
+        name="Radar"
+        question={`Are you within ${showDistance(unit === "miles" ? 1 : convertDistanceUnit(1, "kilometers", unit), unit)} of me?`}
+      />
+      <span className="ml-auto shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
         {radarText(radars, unit)}
       </span>
     </button>
@@ -114,18 +134,21 @@ function RadarRow() {
 function ToggleRow({
   icon,
   setting,
-  children,
+  name,
+  question,
 }: {
   icon: ReactNode;
   setting: "thermometer" | "stationNameLength";
-  children: string;
+  name: string;
+  question: string;
 }) {
   const on = useDoc((doc) => doc[setting]);
   return (
     <label className={`${ROW} cursor-pointer`}>
       <IconTile>{icon}</IconTile>
-      {children}
+      <NameAndQuestion name={name} question={question} />
       <Switch
+        aria-label={name}
         className="ml-auto"
         checked={on}
         onCheckedChange={(value) => dispatch({ type: "set", patch: { [setting]: value } })}

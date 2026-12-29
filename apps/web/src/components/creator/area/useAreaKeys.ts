@@ -40,7 +40,8 @@ function press(e: KeyboardEvent): boolean | void {
 export function useAreaKeys(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTypingIn(document.activeElement)) return;
+      // Where it was pressed: a field that Enter saves has lost the focus by now.
+      if (e.defaultPrevented || isTypingIn(e.target as Element)) return;
       if (press(e) !== false) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);

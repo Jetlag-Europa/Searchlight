@@ -30,7 +30,7 @@ const SOURCES: readonly PlaceSource[] = [openStreetMap];
 // ── Judging ────────────────────────────────────────────────────────────────
 
 const GONE =
-  /\((historical|closed|demolished|defunct)\)|^(ehemalige[rs]?|former|voormalige?|ancien(ne)?) /i;
+  /\((historical|closed|demolished|defunct|former)[^)]*\)|^(ehemalige[rs]?|former|voormalige?|ancien(ne)?) /i;
 
 /** As the rules want it: `tags` is empty when the source has none. */
 interface Rated extends OsmPlace {
@@ -41,10 +41,12 @@ interface Rated extends OsmPlace {
 const rulesFor = (place: Rated, { judge, bonus, twinOf }: PlaceRule) =>
   place.isTagged ? { judge, bonus, twinOf } : {};
 
-const isOpen = ({ name, tags }: Rated) =>
+const isOpen = ({ name, tags, wikidata }: Rated) =>
   !/^(private|no)$/.test(tags.access ?? "") &&
   tags.disused !== "yes" &&
   tags.abandoned !== "yes" &&
+  // A famous museum closed for renovation is still the nearest one.
+  (wikidata || !/^(closed|off)$/i.test(tags.opening_hours ?? "")) &&
   !GONE.test(name);
 
 const NAMELESS = new Set(

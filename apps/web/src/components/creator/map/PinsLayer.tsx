@@ -56,6 +56,8 @@ interface Props {
   /** Left out by hand. */
   removed: readonly Station[];
   selection: Selection;
+  /** What is selected gets another place: where it was, it only shows faintly. */
+  isMoving: boolean;
   icons: IconPictures;
 }
 
@@ -70,6 +72,7 @@ export function PinsLayer({
   faint,
   removed,
   selection,
+  isMoving,
   icons,
 }: Props) {
   const drag = useStore($drag);
@@ -124,6 +127,10 @@ export function PinsLayer({
             : onScreen(view, place.x, place.y);
           if (x === null) continue;
           const isChosen = chosen.has(place.uid);
+          if (isChosen && isMoving) {
+            drawHollow(ctx, x, y, radius);
+            continue;
+          }
           if (isPin) {
             if (isChosen) drawHalo(ctx, x, y, radius);
             const color = isChosen ? SELECTED_COLOR : colors.ofPlace(layer, place.uid);
@@ -151,8 +158,10 @@ export function PinsLayer({
         const { look } = dot;
         const radius = look.radius * size;
         ctx.globalAlpha = arrived * opacity;
-        if (chosen.has(dot.uid)) drawSelected(ctx, x, top);
-        else {
+        if (chosen.has(dot.uid)) {
+          if (isMoving) drawHollow(ctx, x, top, radius);
+          else drawSelected(ctx, x, top);
+        } else {
           const color = colors.ofStation?.(dot.uid) ?? look.color;
           drawDot(ctx, x, top, { ...look, color, radius, ring: 2 * size });
         }
@@ -174,7 +183,20 @@ export function PinsLayer({
       for (const name of placeNames) name();
       return arrivals.isMoving(now) || others.isMoving(now);
     },
-    [dots, arrivals, questions, focused, shapes, colors, faint, removed, selection, drag, others],
+    [
+      dots,
+      arrivals,
+      questions,
+      focused,
+      shapes,
+      colors,
+      faint,
+      removed,
+      selection,
+      isMoving,
+      drag,
+      others,
+    ],
   );
   return <CanvasLayer draw={draw} zIndex={3} isHeavy={dots.length > CROWD} />;
 }

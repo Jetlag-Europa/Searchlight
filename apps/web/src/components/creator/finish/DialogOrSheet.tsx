@@ -2,12 +2,19 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { IconButton } from "@/components/creator/panel/parts";
+import { useReturnFocus } from "@/components/creator/useReturnFocus";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 const TITLE = "font-poppins text-xl font-semibold tracking-normal";
+
+/** Not the close button, whose tooltip would open too, nor a field, which brings the keyboard. */
+function focusItself(e: Event): void {
+  e.preventDefault();
+  (e.currentTarget as HTMLElement).focus();
+}
 
 /** A dialog in the middle of the map, or a sheet from the bottom on phones. */
 export function DialogOrSheet({
@@ -25,6 +32,7 @@ export function DialogOrSheet({
   const onOpenChange = (open: boolean) => {
     if (!open) onClose?.();
   };
+  const returnFocus = useReturnFocus();
   if (useIsMobile()) {
     return (
       <Drawer
@@ -35,8 +43,10 @@ export function DialogOrSheet({
       >
         <DrawerContent
           aria-describedby={undefined}
+          onOpenAutoFocus={focusItself}
+          onCloseAutoFocus={returnFocus}
           overlayClassName="bg-black/50"
-          className="max-h-[92dvh] rounded-t-[20px]"
+          className="max-h-[92dvh] rounded-t-[20px] outline-none"
         >
           <DrawerTitle className={cn(TITLE, "px-5 pb-3 pt-4 leading-tight")}>{title}</DrawerTitle>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
@@ -51,11 +61,8 @@ export function DialogOrSheet({
       <DialogContent
         aria-describedby={undefined}
         closeIcon={false}
-        // Not on the close button: its tooltip would open too.
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          (e.currentTarget as HTMLElement).focus();
-        }}
+        onOpenAutoFocus={focusItself}
+        onCloseAutoFocus={returnFocus}
         overlayClassName="bg-black/50"
         className={cn(
           "flex max-h-[calc(100dvh-2rem)] max-w-[520px] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-2xl outline-none sm:rounded-2xl",

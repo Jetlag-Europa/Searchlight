@@ -42,8 +42,9 @@ well known. Nominatim is only asked when the user presses a button, as its rules
 
 **A category**: an entry in `CATALOGUE`. Its `source` is one of
 
-- `{ tags }`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps ranking.
-  Other tags they look at go in `reads`: they see no others.
+- `placeRule({ tags })`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps
+  ranking. Other tags they look at go in `reads`; reading any other one is a type error.
+  What names give away is in `sources/placeNames.ts`: add words there to judge a kind better.
 - `{ ways, as }`: lines by a tag filter, all as one or each by its name.
 - `{ routes }`: transit lines.
 - `{ load }`: anything else, as a function.
@@ -62,7 +63,7 @@ gaps is filled up with coarser regions (`sources/regionGaps.ts`), and a first dr
 that leaves zones out.
 
 **What is special about a country's regions**: an entry in `sources/countries.ts`: what they are
-called, which level towns are, and official regions that OpenStreetMap lacks, such as UK wards.
+called (words in their own names come first), which level towns are, and official regions that OpenStreetMap lacks, such as UK wards.
 
 **A tip**: a function in `checks/` that returns a `Tip`, called from `findTips`. Give it a `fix`
 where one click can do it.

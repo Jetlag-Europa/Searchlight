@@ -75,6 +75,69 @@ test.describe("desktop", () => {
     await page.getByRole("button", { name: "Redo" }).click();
     expect(await savedCasino(page)).toEqual(moved);
   });
+
+  test("gives the focus back after dialogs", async ({ page }) => {
+    await buildZug(page);
+    const isBack = async (name: string | RegExp, key = "Enter") => {
+      const button = page.getByRole("button", { name }).first();
+      await button.focus();
+      await page.keyboard.press(key);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    };
+    await isBack("Finish");
+    await isBack("Search or do anything");
+    await isBack("Finish", "Control+k");
+    await isBack(/Almost ready|Ready to play/);
+  });
+
+  test("leaves out the bad rows of a table, and says which", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Open a file" }).click();
+    const csv = [
+      "name,latitude,longitude",
+      "Zug,47.1737,8.515",
+      "Casino,47.1623,8.5152",
+      "Oberwil,47.1477,8.5099",
+      "Nowhere,0,0",
+      "Broken,95,8.5",
+    ].join("\n");
+    await page
+      .getByLabel("Files to open")
+      .setInputFiles({ name: "odd.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Nowhere (line 5)");
+    await expect(dialog).toContainText("outside the world (line 6)");
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(await savedCasino(page)).toEqual(CASINO);
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByRole("dialog")).toContainText(/3\s*hiding zones/);
+  });
+
+  test("keeps what was edited when the play area changes", async ({ page }) => {
+    await buildZug(page);
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Casino");
+    await page.getByRole("option", { name: "Casino" }).click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill("Kasino");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(name).toBeHidden();
+
+    await page.getByRole("button", { name: /^Play area/ }).click();
+    await page.getByRole("checkbox", { name: "Baar" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Hiding zones 9/ })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Casino");
+    await expect(page.getByRole("option", { name: "Kasino" })).toBeVisible();
+    await page.getByRole("combobox").fill("Baar");
+    await expect(page.getByRole("option", { name: "Baar" }).first()).toBeVisible();
+  });
 });
 
 test.describe("phone", () => {

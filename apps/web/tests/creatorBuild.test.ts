@@ -69,6 +69,14 @@ it("picks a size, radius and radars that suit the area", () => {
   });
 });
 
+it("keeps a well-known terminus next to a busier station", () => {
+  const line = row("rail", 30, 47.36).map((s) => ({ ...s, importance: 1 }));
+  const terminus = { ...line[5], uid: "terminus", importance: 0, wikipedias: 30 };
+  const rules = { modes: ["rail" as const], spacing: 5000, keepRail: false };
+  const kept = curateStations([...line, terminus], rules, zurich()).filter((s) => s.enabled);
+  expect(kept.map((s) => s.uid)).toContain("terminus");
+});
+
 it("adds buses only when there are too few zones, and spaces them out when there are too many", () => {
   const trams = row("tram", 200, 47.352);
   expect(zones(trams)).toMatchObject({
@@ -282,6 +290,16 @@ it("doesn't say there are no train stations when the stations didn't load", asyn
   retryJob("stations");
   await until(() => stateOf("rail_station") === "none");
   expect([stateOf("stations"), stateOf("rail_station")]).toEqual(["done", "none"]);
+});
+
+it("drafts no question nearly everyone answers alike, but adds it when asked to", async () => {
+  // One of the two is far from everything.
+  const [near] = museums;
+  const far = osmNode(4, 8.5995, 47.4195, { tourism: "museum", name: "Far Museum" });
+  answers(() => [near, { ...far, lon: 8.59995, lat: 47.41999 }]);
+  startMap("Zurich", zurich());
+  await vi.waitFor(() => expect(stateOf("museum")).toBe("done"));
+  expect($doc.get().layers.find((l) => l.name === "Museum")?.enabledFor).toEqual(["measuring"]);
 });
 
 it("is ready without the borders of a whole country, which come when they come", async () => {

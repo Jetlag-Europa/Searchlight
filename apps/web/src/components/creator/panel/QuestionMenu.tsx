@@ -32,7 +32,7 @@ export function QuestionMenu({ layer, className }: { layer: Layer; className?: s
       <DropdownMenuContent align="end">
         {isDownloaded(layer) && (
           <DropdownMenuItem onSelect={() => getAgain(layer)}>
-            <RefreshCw /> Get again
+            <RefreshCw /> Download again
           </DropdownMenuItem>
         )}
         <DropdownMenuItem

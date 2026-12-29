@@ -5,7 +5,9 @@ import { type GameScale, inferLayerColor, inferLayerIcon } from "@/lib/creator/p
 import { COASTLINE, loadLandmasses } from "@/lib/creator/sources/coast";
 import { customRule } from "@/lib/creator/sources/customPlaces";
 import { loadRailStations } from "@/lib/creator/sources/lines";
-import type { Category, OsmPlace } from "@/lib/creator/sources/types";
+import { PLACE_NAMES } from "@/lib/creator/sources/placeNames";
+import { type CommonPlace, placeRule } from "@/lib/creator/sources/placeRule";
+import type { Category } from "@/lib/creator/sources/types";
 import { loadWater } from "@/lib/creator/sources/water";
 
 const SAME_OR_CLOSER: readonly FeatureEnabledFor[] = ["matching", "measuring"];
@@ -19,24 +21,15 @@ const NEVER: readonly GameScale[] = [];
 
 /** An extra unless it is well known or large enough to be the real thing. */
 const knownOr =
-  (isReal: (place: OsmPlace) => boolean = () => false) =>
-  (place: OsmPlace) =>
+  (isReal: (place: CommonPlace) => boolean = () => false) =>
+  (place: CommonPlace) =>
     place.tags.wikidata || isReal(place) ? "yes" : "extra";
 
-const HOSPITAL_NAME =
-  /hosp|h[oô]pital|kliniek|klinik|spital|ziekenhuis|病院|krankenhaus|ospedale|sjukhus|sykehus|nemocnice|infirmary|szpital|醫院|医院|병원|больниц|госпит|νοσοκομ|hastane|โรงพยาบาล|bệnh viện|مستشفى|בית חולים/i;
-const NOT_HOSPITAL =
-  /hospi(ce|z)\b|動物|animal|veterin|tierklinik|out-?patient|consulting|group practice|(health|medical|wellbeing) cent(re|er)|\bCLSC\b|consultas externas/i;
-const MUSEUM_NAME =
-  /mus(e|é|ée|eo|eu)|muz[eé]|müze|múze|μουσε|музе|博物|美術|美术|資料館|記念館|紀念館|歴史館|gallery|galer|박물관|미술관|พิพิธ|bảo tàng|متحف|מוזיאון/i;
-const NOT_MUSEUM = /\b(club|shop|store)\b|\bmodel (rail|train)|modell?(eisen)?bahn|modelspoor/i;
-/** Those of schools and hospitals aren't open to everyone. */
-const CLOSED_LIBRARY =
-  /(elementary|primary|middle|high|secondary) (school|&)|hospital library|corrections|prison|(?<!hoch)schulb(ibliothek|ücherei)|國小|國中|高中|小学校|中学校|高校/i;
-const LIBRARY_NAME =
-  /librar(y|ies)|bib(li|l[ií])|büche|medi[aá]t|médiat|knihovn|kirjasto|raamat|kütüphan|könyvt|книг|библ|βιβλ|도서|図書|图书|圖書|مكتب|ספרי|ห้องสมุด|thư viện/i;
 const BOOK_BOX =
   /croque|bo[iî]te [aà] li(v|b)res|bücherschrank|book ?(box|exchange|swap)|free library/i;
+/** Larger ones are landscapes, not somewhere to go for a walk. */
+const LARGEST_PARK_M2 = 5e7;
+const NATIONAL_PARK = /national|国定|國家|国立|特別地域/i;
 const PETTING_ZOO =
   /streichelzoo|petting|kinderbauernhof|kinderboerderij|ferme (p[eé]dagogique|p[eé]da)|city farm|gehege\b|voli[eè]re/i;
 
@@ -58,7 +51,7 @@ export const CATALOGUE: readonly Category[] = [
     limit: 100,
     keywords: ["gallery", "exhibition"],
     kmlGroup: "Places of Interest",
-    source: {
+    source: placeRule({
       tags: { tourism: ["museum", "gallery", "attraction"] },
       reads: ["museum"],
       judge: ({ name, tags, area, wikipedias }) => {
@@ -67,13 +60,13 @@ export const CATALOGUE: readonly Category[] = [
           (tags.tourism === "gallery" && wikipedias >= 3) ||
           (tags.tourism === "attraction" && tags.museum);
         if (!isMuseum) return "no";
-        if (tags.wikidata) return "yes";
-        const isKnown = MUSEUM_NAME.test(name) || tags.website || tags.opening_hours || area > 0;
-        return isKnown && !NOT_MUSEUM.test(name) ? "yes" : "extra";
+        const { real, doubtful } = PLACE_NAMES.museum;
+        const isKnown = real.test(name) || tags.website || tags.opening_hours || area > 0;
+        return tags.wikidata || (isKnown && !doubtful.test(name)) ? "yes" : "extra";
       },
       bonus: ({ tags }) => (tags.tourism === "gallery" ? -4 : 0),
       sameWithinMeters: 200,
-    },
+    }),
   },
   {
     id: "library",
@@ -88,16 +81,16 @@ export const CATALOGUE: readonly Category[] = [
     limit: 200,
     keywords: ["books"],
     kmlGroup: "Public Amenities",
-    source: {
+    source: placeRule({
       tags: { amenity: ["library"] },
-      judge: ({ name, tags, area }) =>
-        BOOK_BOX.test(name)
-          ? "no"
-          : tags.wikidata || (!CLOSED_LIBRARY.test(name) && (LIBRARY_NAME.test(name) || area > 300))
-            ? "yes"
-            : "extra",
+      judge: ({ name, tags, area }) => {
+        if (BOOK_BOX.test(name)) return "no";
+        const { real, doubtful } = PLACE_NAMES.library;
+        const isKnown = real.test(name) || (tags.website && area > 300);
+        return tags.wikidata || (isKnown && !doubtful.test(name)) ? "yes" : "extra";
+      },
       sameWithinMeters: 150,
-    },
+    }),
   },
   {
     id: "cinema",
@@ -112,13 +105,16 @@ export const CATALOGUE: readonly Category[] = [
     limit: 150,
     keywords: ["movie theater", "film"],
     kmlGroup: "Places of Interest",
-    source: {
+    source: placeRule({
       tags: { amenity: ["cinema"] },
       reads: ["brand"],
-      judge: ({ name }) => (/\bsex|erotic/i.test(name) ? "no" : "yes"),
+      judge: ({ name, tags }) => {
+        if (/\bsex|erotic/i.test(name)) return "no";
+        return tags.wikidata || !PLACE_NAMES.cinema.doubtful.test(name) ? "yes" : "extra";
+      },
       bonus: ({ tags }) => (tags.brand ? 4 : 0),
       sameWithinMeters: 200,
-    },
+    }),
   },
   {
     id: "hospital",
@@ -133,19 +129,18 @@ export const CATALOGUE: readonly Category[] = [
     limit: 150,
     keywords: ["medical", "emergency"],
     kmlGroup: "Public Amenities",
-    source: {
+    source: placeRule({
       tags: { amenity: ["hospital"] },
       reads: ["healthcare", "emergency"],
-      judge: ({ name, tags, area }) =>
-        (tags.healthcare ?? "hospital") === "hospital" &&
-        (tags.emergency === "yes" ||
-          tags.wikidata ||
-          (!NOT_HOSPITAL.test(name) && (HOSPITAL_NAME.test(name) || area > 8000)))
-          ? "yes"
-          : "extra",
+      judge: ({ name, tags, area }) => {
+        const { real, doubtful, never } = PLACE_NAMES.hospital;
+        if ((tags.healthcare ?? "hospital") !== "hospital" || never.test(name)) return "extra";
+        const isSure = tags.emergency === "yes" || tags.wikidata || area > 8000;
+        return isSure || (real.test(name) && !doubtful.test(name)) ? "yes" : "extra";
+      },
       bonus: ({ tags }) => (tags.emergency === "yes" ? 16 : 0),
       sameWithinMeters: 500,
-    },
+    }),
   },
   {
     id: "park",
@@ -159,13 +154,27 @@ export const CATALOGUE: readonly Category[] = [
     limit: 150,
     keywords: ["garden", "green"],
     kmlGroup: "Nature & Leisure",
-    source: {
-      tags: { leisure: ["park", "garden"] },
-      judge: ({ tags, wikipedias }) => (tags.leisure === "park" || wikipedias >= 2 ? "yes" : "no"),
+    source: placeRule({
+      tags: {
+        leisure: ["park", "garden", "nature_reserve", "common"],
+        landuse: ["recreation_ground"],
+      },
+      judge: ({ name, tags, area, wikipedias }) => {
+        const { real, doubtful, never } = PLACE_NAMES.park;
+        const isCalledPark = real.test(name);
+        // Some that everyone calls a park are tagged as something else: Parc du Mont-Royal.
+        const isPark =
+          tags.leisure === "park" ||
+          (tags.leisure === "garden" && wikipedias >= 2) ||
+          (isCalledPark && !NATIONAL_PARK.test(name) && area > 20_000 && area < LARGEST_PARK_M2);
+        if (!isPark || never.test(name)) return "no";
+        if (tags.wikidata || (isCalledPark && area > 1500)) return "yes";
+        return area > 5000 && !doubtful.test(name) ? "yes" : "extra";
+      },
       // Parks are chosen mostly by how big they are.
       bonus: ({ area }) => 25 * Math.log10(1 + area / 1000),
       sameWithinMeters: 400,
-    },
+    }),
   },
   {
     id: "zoo",
@@ -179,7 +188,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["animals", "city farm", "petting zoo"],
     kmlGroup: "Places of Interest",
-    source: {
+    source: placeRule({
       tags: { tourism: ["zoo"] },
       reads: ["zoo"],
       judge: (place) =>
@@ -189,7 +198,7 @@ export const CATALOGUE: readonly Category[] = [
           ? "extra"
           : knownOr(({ area }) => area > 30_000)(place),
       sameWithinMeters: 500,
-    },
+    }),
   },
   {
     id: "aquarium",
@@ -203,12 +212,12 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["fish", "sea life"],
     kmlGroup: "Places of Interest",
-    source: {
+    source: placeRule({
       tags: { tourism: ["aquarium"] },
       // A museum's seal tank is tagged as one, too.
-      judge: knownOr(({ tags, area }) => Boolean(tags.website) || area > 1000),
+      judge: knownOr(({ area }) => area > 1000),
       sameWithinMeters: 300,
-    },
+    }),
   },
   {
     id: "theme_park",
@@ -222,13 +231,15 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["amusement park", "rides"],
     kmlGroup: "Places of Interest",
-    source: {
+    source: placeRule({
       tags: { tourism: ["theme_park"] },
       reads: ["garden:type"],
       judge: (place) =>
-        place.tags["garden:type"] ? "extra" : knownOr(({ area }) => area > 50_000)(place),
+        place.tags["garden:type"] || PLACE_NAMES.theme_park.doubtful.test(place.name)
+          ? "extra"
+          : knownOr(({ area }) => area > 50_000)(place),
       sameWithinMeters: 500,
-    },
+    }),
   },
   {
     id: "golf_course",
@@ -242,18 +253,18 @@ export const CATALOGUE: readonly Category[] = [
     limit: 150,
     keywords: ["sport"],
     kmlGroup: "Nature & Leisure",
-    source: {
+    source: placeRule({
       tags: { leisure: ["golf_course"] },
       reads: ["golf"],
       judge: ({ name, tags, area }) =>
         tags.golf === "driving_range" ||
-        /driving range|practice|indoor|simulator|mini.?golf|pitch ?(&|and) ?putt/i.test(name) ||
+        (area < 200_000 && PLACE_NAMES.golf_course.doubtful.test(name)) ||
         (area > 0 && area < 30_000)
           ? "extra"
           : "yes",
       bonus: ({ area }) => (area > 200_000 ? 10 : 0),
       sameWithinMeters: 800,
-    },
+    }),
   },
   {
     id: "consulate",
@@ -267,20 +278,20 @@ export const CATALOGUE: readonly Category[] = [
     limit: 200,
     keywords: ["embassy", "diplomatic"],
     kmlGroup: "Public Amenities",
-    source: {
+    source: placeRule({
       tags: { diplomatic: ["consulate", "embassy"] },
       reads: ["embassy", "consulate", "country"],
       judge: ({ name, tags }) =>
         /^(mission|delegation|residence|trade)/.test(tags.embassy ?? "") ||
         /consular_office|honorary/.test(tags.consulate ?? "") ||
-        /\bvisa\b|residen[cz]|\bmission\b|honor(ary|ar)|honorair/i.test(name)
+        PLACE_NAMES.consulate.doubtful.test(name)
           ? "extra"
           : "yes",
       bonus: ({ tags }) =>
         tags.diplomatic === "embassy" ? 14 : tags.consulate === "consulate_general" ? 10 : 4,
       sameWithinMeters: 150,
       twinOf: ({ tags }) => tags.country && `${tags.diplomatic} of ${tags.country}`,
-    },
+    }),
   },
   {
     id: "airport",
@@ -293,18 +304,18 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["plane", "flight"],
     kmlGroup: "Public Amenities",
-    source: {
+    source: placeRule({
       tags: { aeroway: ["aerodrome"] },
       reads: ["iata", "aerodrome:type"],
-      judge: ({ name, tags }) =>
-        !tags.iata ||
-        /military|private|gliding/.test(tags["aerodrome:type"] ?? "") ||
-        /heliport|seaplane/i.test(name)
-          ? "no"
-          : "yes",
+      judge: ({ name, tags }) => {
+        if (!tags.iata || /military|private|gliding/.test(tags["aerodrome:type"] ?? ""))
+          return "no";
+        const { real, doubtful } = PLACE_NAMES.airport;
+        return real.test(name) && !doubtful.test(name) ? "yes" : "extra";
+      },
       bonus: ({ tags }) => (/international|regional/.test(tags["aerodrome:type"] ?? "") ? 10 : 0),
       sameWithinMeters: 3000,
-    },
+    }),
   },
   {
     id: "mountain",
@@ -318,12 +329,12 @@ export const CATALOGUE: readonly Category[] = [
     limit: 75,
     keywords: ["peak", "hill", "summit", "volcano"],
     kmlGroup: "Nature & Leisure",
-    source: {
+    source: placeRule({
       tags: { natural: ["peak", "volcano"] },
       reads: ["ele"],
-      bonus: ({ tags }) => Math.min(8, (parseFloat(tags.ele) || 0) / 400),
+      bonus: ({ tags }) => Math.min(8, (parseFloat(tags.ele ?? "") || 0) / 400),
       sameWithinMeters: 400,
-    },
+    }),
   },
   {
     id: "rail_station",
@@ -474,11 +485,11 @@ export const CATALOGUE: readonly Category[] = [
       icon: "stadium",
       color: "#F9A825",
       keywords: ["football", "arena", "sport"],
-      source: {
+      source: placeRule({
         tags: { leisure: ["stadium"] },
         judge: knownOr(({ area }) => area > 15_000),
         sameWithinMeters: 400,
-      },
+      }),
     },
     {
       id: "castle",
@@ -487,11 +498,11 @@ export const CATALOGUE: readonly Category[] = [
       color: "#A52714",
       limit: 75,
       keywords: ["fort", "palace", "ruin"],
-      source: {
+      source: placeRule({
         tags: { historic: ["castle", "fort"] },
         judge: knownOr(),
         sameWithinMeters: 300,
-      },
+      }),
     },
     {
       id: "theatre",
@@ -500,7 +511,7 @@ export const CATALOGUE: readonly Category[] = [
       color: "#9C27B0",
       limit: 50,
       keywords: ["theater", "opera", "stage"],
-      source: { tags: { amenity: ["theatre"] }, sameWithinMeters: 150 },
+      source: placeRule({ tags: { amenity: ["theatre"] }, sameWithinMeters: 150 }),
     },
     {
       id: "place_of_worship",
@@ -509,11 +520,11 @@ export const CATALOGUE: readonly Category[] = [
       color: "#3949AB",
       limit: 50,
       keywords: ["church", "mosque", "synagogue", "temple", "cathedral"],
-      source: {
+      source: placeRule({
         tags: { amenity: ["place_of_worship"] },
         judge: knownOr(),
         sameWithinMeters: 150,
-      },
+      }),
     },
     {
       id: "university",
@@ -522,11 +533,11 @@ export const CATALOGUE: readonly Category[] = [
       color: "#FFD600",
       limit: 30,
       keywords: ["college", "campus"],
-      source: {
+      source: placeRule({
         tags: { amenity: ["university"] },
         judge: knownOr(({ area }) => area > 20_000),
         sameWithinMeters: 600,
-      },
+      }),
     },
     {
       id: "tower",
@@ -534,12 +545,12 @@ export const CATALOGUE: readonly Category[] = [
       icon: "star",
       color: "#E65100",
       keywords: ["observation", "tv tower"],
-      source: {
+      source: placeRule({
         tags: { man_made: ["tower"] },
         reads: ["tourism"],
         judge: ({ tags }) => (tags.wikidata || tags.tourism ? "yes" : "no"),
         sameWithinMeters: 150,
-      },
+      }),
     },
     {
       id: "monument",
@@ -548,11 +559,11 @@ export const CATALOGUE: readonly Category[] = [
       color: "#4E342E",
       limit: 50,
       keywords: ["memorial", "statue"],
-      source: {
+      source: placeRule({
         tags: { historic: ["monument"] },
         judge: knownOr(),
         sameWithinMeters: 150,
-      },
+      }),
     },
     {
       id: "town_hall",
@@ -560,7 +571,7 @@ export const CATALOGUE: readonly Category[] = [
       icon: "pin",
       color: "#01579B",
       keywords: ["city hall", "government"],
-      source: { tags: { amenity: ["townhall"] }, sameWithinMeters: 300 },
+      source: placeRule({ tags: { amenity: ["townhall"] }, sameWithinMeters: 300 }),
     },
     {
       id: "water_park",
@@ -568,7 +579,7 @@ export const CATALOGUE: readonly Category[] = [
       icon: "aquarium",
       color: "#0891b2",
       keywords: ["swimming pool", "slides"],
-      source: { tags: { leisure: ["water_park"] }, sameWithinMeters: 400 },
+      source: placeRule({ tags: { leisure: ["water_park"] }, sameWithinMeters: 400 }),
     },
     {
       id: "nature_reserve",
@@ -578,11 +589,11 @@ export const CATALOGUE: readonly Category[] = [
       color: "#558B2F",
       limit: 75,
       keywords: ["protected area", "forest"],
-      source: {
+      source: placeRule({
         tags: { leisure: ["nature_reserve"] },
         bonus: ({ area }) => 25 * Math.log10(1 + area / 1000),
         sameWithinMeters: 600,
-      },
+      }),
     },
     {
       id: "viewpoint",
@@ -592,7 +603,7 @@ export const CATALOGUE: readonly Category[] = [
       color: "#F9A825",
       limit: 50,
       keywords: ["view", "lookout"],
-      source: { tags: { tourism: ["viewpoint"] }, sameWithinMeters: 200 },
+      source: placeRule({ tags: { tourism: ["viewpoint"] }, sameWithinMeters: 200 }),
     },
     {
       id: "beach",
@@ -601,7 +612,7 @@ export const CATALOGUE: readonly Category[] = [
       icon: "pin",
       color: "#FFD600",
       keywords: ["swimming", "sand"],
-      source: { tags: { natural: ["beach"] }, sameWithinMeters: 300 },
+      source: placeRule({ tags: { natural: ["beach"] }, sameWithinMeters: 300 }),
     },
     {
       id: "windmill",
@@ -610,14 +621,14 @@ export const CATALOGUE: readonly Category[] = [
       color: "#0F9D58",
       limit: 75,
       keywords: ["mill"],
-      source: { tags: { man_made: ["windmill"] }, sameWithinMeters: 100 },
+      source: placeRule({ tags: { man_made: ["windmill"] }, sameWithinMeters: 100 }),
     },
     {
       id: "lighthouse",
       name: "Lighthouse",
       icon: "star",
       color: "#FF5252",
-      source: { tags: { man_made: ["lighthouse"] }, sameWithinMeters: 200 },
+      source: placeRule({ tags: { man_made: ["lighthouse"] }, sameWithinMeters: 200 }),
     },
   ]),
 ];

@@ -28,8 +28,8 @@ type Results =
   | { state: "found"; query: string; places: PlaceSuggestion[]; thorough: boolean }
   | { state: "failed" };
 
-/** Finds a place while typing and shows its outline on the map; Enter starts there. */
-export function PlaceSearch() {
+/** Finds a place while typing and shows its outline on the map; Enter chooses it: a map starts there. */
+export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMap }) {
   const [text, setText] = useState("");
   /** Asked for with Enter or a button, as opposed to while typing. */
   const [asked, setAsked] = useState<{ query: string } | null>(null);
@@ -48,7 +48,7 @@ export function PlaceSearch() {
     setStarting(place.id);
     setProblem(null);
     try {
-      startMap(
+      onChoose(
         place.name,
         outlines[place.id] ?? (await loadOutline(place, new AbortController().signal)),
       );

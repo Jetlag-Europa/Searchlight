@@ -13,6 +13,7 @@ import {
 } from "@/lib/creator/areaOps";
 import { changeArea, startMap, type Town } from "@/lib/creator/build/build";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
+import { mainTownIn } from "@/lib/creator/sources/mainTown";
 import { $doc, openPanel } from "@/lib/creator/state/store";
 
 const NEW_MAP = "My map";
@@ -49,16 +50,32 @@ function nameFor(area: Area, before: PlayAreaFeatureCollection): string {
   return name;
 }
 
+const townNames = new WeakMap<Area, Promise<string | null>>();
+
+/** What to call a map of this area. Ask early: the answer is kept. */
+export function townNameOf(area: Area): Promise<string | null> {
+  let name = townNames.get(area);
+  if (!name) {
+    name = mainTownIn(playAreaFrom(area, ""));
+    townNames.set(area, name);
+  }
+  return name;
+}
+
 /** Gives the map the changed area. */
-export function finishArea(): void {
+export async function finishArea(): Promise<void> {
   const area = $result.get();
   if (!area) return;
+  const isNew = $doc.get().playArea === null;
+  const name = (isNew && (await townNameOf(area))) || NEW_MAP;
+  // Left or changed in the meantime.
+  if ($result.get() !== area) return;
   const { past } = $editing.get();
   leaveArea();
   onceSheetRests(() => showWholeArea(area));
   if (!past.length) return;
   const { playArea, stations } = $doc.get();
-  if (!playArea) return startMap(NEW_MAP, playAreaFrom(simplifyArea(area), NEW_MAP));
+  if (!playArea) return startMap(name, playAreaFrom(simplifyArea(area), name));
 
   changeArea(playAreaFrom(simplifyArea(area), nameFor(area, playArea)));
   const isOn = new Set($doc.get().stations.flatMap((s) => (s.enabled ? s.uid : [])));

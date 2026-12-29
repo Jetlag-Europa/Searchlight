@@ -11,6 +11,7 @@ export async function readShapes(file: File): Promise<{ name: string; area: Area
     const { name, map } = parsed.definition;
     return map.playArea.features.length ? [{ name, area: areaOf(map.playArea) }] : [];
   }
+  if (parsed.kind === "names") return [];
   return parsed.folders.flatMap(({ name, features }) => {
     const playArea = playAreaFrom(features.flatMap((f) => enclosedArea(f) ?? []));
     return playArea ? [{ name, area: areaOf(playArea) }] : [];

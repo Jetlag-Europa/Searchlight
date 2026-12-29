@@ -52,6 +52,7 @@ export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }
         <div className="flex h-7 items-center gap-[3px] max-md:h-11">
           <button
             type="button"
+            data-opens={layer.id}
             onClick={() => openPanel({ id: "question", layerId: layer.id })}
             className={cn(
               "flex min-w-0 flex-1 items-baseline gap-1.5 text-left font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",

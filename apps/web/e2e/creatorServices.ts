@@ -15,12 +15,19 @@ const ZUG = {
   ring: "8.48 47.12,8.55 47.12,8.55 47.185,8.48 47.185,8.48 47.12",
 };
 
+/** The town north of it. */
+const BAAR = {
+  id: 1683150,
+  ring: "8.48 47.185,8.55 47.185,8.55 47.23,8.48 47.23,8.48 47.185",
+};
+
 const STATIONS: [name: string, lat: number, lng: number, mode?: string][] = [
   ["Zug", 47.1737, 8.515],
   ["Zug Casino", 47.1623, 8.5152],
   ["Zug Fridbach", 47.1566, 8.5123],
   ["Zug Oberwil", 47.1477, 8.5099],
   ["Zug Chollermüli", 47.1802, 8.4866],
+  ["Baar", 47.1953, 8.5231],
   ["Zug Schutzengel", 47.1737, 8.5072],
   ["Schönegg", 47.1513, 8.5212, "FUNICULAR"],
   ["Zugerberg", 47.1441, 8.5328, "FUNICULAR"],
@@ -37,11 +44,18 @@ const PLACES: [key: string, value: string, name: string, lat: number, lng: numbe
 type Row = Record<string, string>;
 
 const osm = (ref: string) => `<https://www.openstreetmap.org/${ref}>`;
-const outline = `"POLYGON((${ZUG.ring}))"`;
+const polygon = (ring: string) => `"POLYGON((${ring}))"`;
 
 /** The rows for one of the Creator's questions to QLever. */
 function rowsFor(query: string): Row[] {
-  if (query.includes(`osmrel:${ZUG.id}`)) return [{ wkt: outline }];
+  if (query.includes(`osmrel:${ZUG.id}`)) return [{ wkt: polygon(ZUG.ring) }];
+  // The towns around, for the area editor.
+  if (query.includes("?level >= 4")) {
+    return [
+      { s: osm(`relation/${ZUG.id}`), name: `"Zug"`, level: "8", wkt: polygon(ZUG.ring) },
+      { s: osm(`relation/${BAAR.id}`), name: `"Baar"`, level: "8", wkt: polygon(BAAR.ring) },
+    ];
+  }
   if (query.includes("?key ?value")) {
     return PLACES.map(([key, value, name, lat, lng], i) => ({
       s: osm(`node/${i + 1}`),

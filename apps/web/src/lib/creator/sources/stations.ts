@@ -2,6 +2,7 @@ import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { round6 } from "@/lib/creator/geometry/positions";
 import { normalizeMatchName } from "@/lib/creator/names";
 import { fromParts } from "@/lib/creator/sources/parts";
+import { mapInSlices } from "@/lib/creator/sources/slices";
 import {
   addLines,
   type MergedStation,
@@ -9,11 +10,13 @@ import {
   MODE_PRIORITY,
   modesOf,
 } from "@/lib/creator/sources/stations/merge";
-import { cleanStopName, withoutTown } from "@/lib/creator/sources/stations/names";
+import { namesOnMap } from "@/lib/creator/sources/stations/names";
 import { openStreetMap } from "@/lib/creator/sources/stations/osm";
 import type { StationData, StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import { timetables } from "@/lib/creator/sources/stations/timetables";
 import type { FetchContext } from "@/lib/creator/sources/types";
+import { askStationWikipedias } from "@/lib/creator/sources/wikipedias";
+import { isHeavy } from "@/lib/creator/spacing";
 import type { Station } from "@/lib/creator/state/doc";
 
 /** Where stations come from, those with the best names and places first. */
@@ -83,7 +86,7 @@ function toStation(
   return {
     uid: `st-${best.ref}`,
     osmId: best.ref,
-    name: cleanStopName(english || best.name),
+    name: english || best.name,
     lng: round6(best.lng),
     lat: round6(best.lat),
     enabled: true,
@@ -123,20 +126,36 @@ export async function loadStations(ctx: FetchContext, withBuses: boolean): Promi
   const inside = [...data.map((d) => d.stops), buses].map((stops) =>
     stops.filter((s) => pointInPlayAreaMask(s.lng, s.lat, ctx.playArea)),
   );
-  const merged = mergeStops(inside);
+  const towns = townsOf(ctx, data);
+  const merged = await mergeStops(inside, towns, ctx.signal);
   const lines = data.flatMap((d) => d.lines ?? []);
-  addLines(merged, lines);
+  await addLines(merged, lines, ctx.signal);
   // A station that no line or timetable has is a museum railway's or closed, if they have the others.
   const scheduled = merged.filter((m) => m.members.some((s) => s.isScheduled)).length;
   const linesKnown = lines.length > 0 || scheduled > merged.length / 2;
   // Only timetables have the lines of buses.
   const busesKnown = buses.some((stop) => stop.isScheduled);
-  const stations = merged.map((m) => toStation(m, ctx.englishNames, linesKnown, busesKnown));
-  const names = withoutTown(
-    stations.map((s) => s.name),
-    townsOf(ctx, data),
+  const stations = await mapInSlices(merged, ctx.signal, (m) =>
+    toStation(m, ctx.englishNames, linesKnown, busesKnown),
   );
-  return stations
-    .map((s, i) => ({ ...s, name: names[i], altNames: altNamesOf(merged[i], names[i]) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const stops = merged.map(({ members }, i) => ({
+    name: stations[i].name,
+    others: members.flatMap((m) => [m.name, ...(m.altNames ?? [])]),
+    isHeavy: isHeavy(stations[i]),
+  }));
+  const names = await namesOnMap(stops, towns, ctx.signal);
+  const itemsOf = ({ members }: MergedStation) =>
+    members.flatMap((m) => /Q\d+/.exec(m.wikidata ?? "")?.[0] ?? []);
+  const served = merged.filter((_, i) => !stations[i].unserved);
+  const wikipedias = await askStationWikipedias(
+    [...new Set(served.flatMap(itemsOf))].sort(),
+    ctx.signal,
+  );
+  const named = await mapInSlices([...stations.entries()], ctx.signal, ([i, station]) => ({
+    ...station,
+    wikipedias: Math.max(0, ...itemsOf(merged[i]).map((item) => wikipedias.get(item) ?? 0)),
+    name: names[i],
+    altNames: altNamesOf(merged[i], names[i]),
+  }));
+  return named.sort((a, b) => byNumber.compare(a.name, b.name));
 }

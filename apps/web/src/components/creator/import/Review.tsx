@@ -5,10 +5,10 @@ import { KIND_ICONS } from "@/components/creator/icons";
 import { FilePreview } from "@/components/creator/import/FilePreview";
 import { finishImport, type Review as ReviewState } from "@/components/creator/import/flow";
 import { Problems } from "@/components/creator/import/Problems";
+import { QuestionNames } from "@/components/creator/import/QuestionNames";
 import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
 import { KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
-import { CATALOGUE } from "@/lib/creator/catalogue";
 import { regionsAsArea } from "@/lib/creator/import/apply";
 import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
 import { ROOT_FOLDER } from "@/lib/creator/import/parsed";
@@ -29,7 +29,7 @@ export function Review(state: ReviewState) {
   const isMap = hasArea && hasStations;
   const finish = (how: "add" | "new") => () => {
     if (unsure) list.current?.querySelector<HTMLInputElement>("[data-missing]")?.focus();
-    else finishImport(how);
+    else void finishImport(how);
   };
   const buttons = [
     <Button
@@ -78,11 +78,7 @@ export function Review(state: ReviewState) {
         </ul>
         <FilePreview folders={state.folders} rows={rows} pointedAt={pointedAt} />
       </div>
-      <datalist id="question-names">
-        {CATALOGUE.map((c) => (
-          <option key={c.id} value={c.name} />
-        ))}
-      </datalist>
+      <QuestionNames />
       <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3 max-md:mt-3 max-md:[&_button]:h-11 max-md:[&_button]:flex-1">
         <p className="mr-auto basis-60 text-xs text-muted-foreground md:flex-1">
           {used.length === 0 && "Everything is left out."}

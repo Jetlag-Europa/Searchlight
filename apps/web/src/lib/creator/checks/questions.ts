@@ -9,7 +9,7 @@ import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/m
 import { normalizeMatchName } from "@/lib/creator/names";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit } from "@/lib/creator/presets";
-import { type Split, splitOf } from "@/lib/creator/split";
+import { isOutOfReach, type Split, splitOf } from "@/lib/creator/split";
 import {
   type CreatorAction,
   type CreatorDoc,
@@ -23,8 +23,6 @@ import { openPanel } from "@/lib/creator/state/store";
 const MOST_PLACES = 200;
 const KEPT_PLACES = 100;
 const SAME_PLACE_METERS = 300;
-/** Share of zones with a place in reach below which "Which is closest?" is seldom worth asking. */
-const FEW_IN_REACH = 0.15;
 /** Share of zones two sets of regions put in the same groups before they ask the same thing. */
 const SAME_REGIONS_SHARE = 0.8;
 /** A radar this large compared to the map's diagonal nearly always says yes. */
@@ -44,16 +42,6 @@ function doublesOf(places: Place[]): string[] {
     byName.set(normalizeMatchName(p.name), [...same, at]);
     return [];
   });
-}
-
-/** Zones with a place in reach of "Which is closest?". */
-function zonesInReach(doc: CreatorDoc, places: Place[], split: Split): number {
-  const reach = doc.size === "large" ? 25_000 : 2_000;
-  const at = new Map(places.map((p) => [p.uid, p.geometry.coordinates as Position]));
-  return doc.stations.filter((s) => {
-    const nearest = at.get(split.answerOf.get(s.uid) ?? "");
-    return nearest && turf.distance(nearest, [s.lng, s.lat], { units: "meters" }) <= reach;
-  }).length;
 }
 
 const list = (names: string[]) => new Intl.ListFormat("en").format(names);
@@ -119,14 +107,9 @@ const outsideTip = ({ playArea }: CreatorDoc, layers: Layer[]) =>
 /** Questions whose places are out of reach of "Which is closest?" for most zones. */
 function farTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
   if (doc.size === "small") return null;
-  const far = layers.filter((layer) => {
-    if (!layer.enabledFor.includes("tentacle")) return false;
-    const split = splitOf(doc, layer);
-    const places = layer.items.filter((p) => p.enabled);
-    return (
-      split && places.length > 1 && zonesInReach(doc, places, split) < split.total * FEW_IN_REACH
-    );
-  });
+  const far = layers.filter(
+    (layer) => layer.enabledFor.includes("tentacle") && isOutOfReach(doc, layer),
+  );
   if (!far.length) return null;
   return {
     id: "far",
@@ -215,7 +198,10 @@ function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] 
   }
   const tips: Tip[] = [];
   const split = splitOf(doc, layer);
-  if (family === "points" && on.length > MOST_PLACES) tips.push(manyTip(doc, layer, on.length));
+  // The distance to the nearest one is easy to tell however many there are.
+  const isChosen = enabledFor.some((kind) => kind !== "measuring");
+  if (family === "points" && isChosen && on.length > MOST_PLACES)
+    tips.push(manyTip(doc, layer, on.length));
   // With a single place, or no zone in any region, the game checker says so.
   if (split && on.length > 1 && split.groups[0].uid !== null && enabledFor.includes("matching")) {
     const same = sameAnswerTip(doc, layer, split, levels);

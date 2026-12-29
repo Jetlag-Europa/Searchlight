@@ -10,11 +10,11 @@ import {
 } from "@/components/creator/area/areaState";
 import { showWholeArea } from "@/components/creator/area/finishArea";
 import { SpotFinder } from "@/components/creator/map/SpotFinder";
-import { StepSlider, TextField } from "@/components/creator/panel/fields";
+import { SizeField, StepSlider } from "@/components/creator/panel/fields";
 import { Chip, Segments } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import type { AreaMode } from "@/lib/creator/areaOps";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { type Limits, showDistance } from "@/lib/creator/distance";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import { useDoc } from "@/lib/creator/state/store";
 
@@ -26,6 +26,9 @@ const TITLES: Record<NewShape["id"], string> = {
 };
 /** Kilometers, or miles on a map in miles. */
 const STEPS = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100, 150, 200];
+
+/** From a neighborhood to a country, in meters. */
+const REACHES: Limits = [100, 2_000_000];
 
 /** What the new shape is and what it does to the area. */
 export function ShapeControls({ shape }: { shape: NewShape }) {
@@ -107,26 +110,22 @@ function Distance({
   const save = (value: number, group?: string) =>
     onChange(convertDistanceUnit(value, unit, "kilometers"), group);
   const value = convertDistanceUnit(km, "kilometers", unit);
-  const text = showDistance(value, unit);
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3 [&>:first-child]:w-auto [&>:first-child]:flex-1">
       <StepSlider
         steps={STEPS}
         value={value}
         onChange={save}
         aria-label="Distance"
-        aria-valuetext={text}
+        aria-valuetext={showDistance(value, unit)}
       />
-      <TextField
+      <SizeField
         aria-label="Distance"
-        value={text}
-        onFocus={(e) => e.currentTarget.select()}
-        onSave={(entered) => {
-          const typed = readDistance(entered, unit);
-          if (typed) save(Math.min(typed, 2000));
-        }}
-        inputMode="decimal"
-        className="w-[4.5rem] shrink-0 px-1.5 py-1 text-right font-semibold tabular-nums"
+        value={value}
+        unit={unit}
+        limits={REACHES}
+        onSave={save}
+        className="shrink-0"
       />
     </div>
   );

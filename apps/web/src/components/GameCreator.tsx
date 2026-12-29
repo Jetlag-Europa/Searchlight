@@ -25,7 +25,9 @@ import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
 export function GameCreator() {
   const started = useDoc((doc) => doc.playArea !== null);
   const { panel } = useStore($ui, { keys: ["panel"] });
+  const name = useDoc((doc) => doc.name);
   const [ready, setReady] = useState(false);
+  const isStarting = ready && !started && panel.id !== "area";
 
   useEffect(() => {
     const stopSaving = startSaving();
@@ -47,10 +49,11 @@ export function GameCreator() {
 
   return (
     <TooltipProvider delayDuration={400}>
-      <div className="fixed inset-0 overflow-hidden bg-background text-foreground">
+      <main className="fixed inset-0 overflow-hidden bg-background text-foreground">
+        {!isStarting && <h1 className="sr-only">{name || "Map Creator"}</h1>}
         <CreatorMap />
         {panel.id === "area" && <AreaEditor />}
-        {ready && !started && panel.id !== "area" && <StartCard />}
+        {isStarting && <StartCard />}
         {started && panel.id !== "area" && (
           <>
             <Panel />
@@ -64,7 +67,7 @@ export function GameCreator() {
         <FinishDialog />
         <ImportReview />
         <ChangedElsewhere />
-      </div>
+      </main>
     </TooltipProvider>
   );
 }

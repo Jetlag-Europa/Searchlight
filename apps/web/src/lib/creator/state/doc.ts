@@ -69,6 +69,8 @@ export interface CreatorDoc {
  */
 export interface Download extends LayerSource {
   name: string;
+  /** Nobody asked for it: only added when it suits the map. */
+  draft?: true;
   /** There are none in this play area; a larger one may have some. */
   none?: boolean;
 }

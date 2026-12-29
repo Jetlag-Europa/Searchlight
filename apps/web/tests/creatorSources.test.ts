@@ -9,9 +9,10 @@ import { withoutSea } from "@/lib/creator/sources/coast";
 import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { assembleLines, loadLines } from "@/lib/creator/sources/lines";
 import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
+import { placeRule } from "@/lib/creator/sources/placeRule";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
-import { fillGaps } from "@/lib/creator/sources/regionGaps";
-import { withoutSharedStart } from "@/lib/creator/sources/regionNames";
+import { fillGaps, withDistinctNames } from "@/lib/creator/sources/regionGaps";
+import { regionWord, withoutSharedStart } from "@/lib/creator/sources/regionNames";
 import {
   draftSets,
   findRegionSets,
@@ -19,7 +20,7 @@ import {
   type RegionSet,
 } from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
-import { cleanStopName, withoutTown } from "@/lib/creator/sources/stations/names";
+import { namesOnMap } from "@/lib/creator/sources/stations/names";
 import { lineNames } from "@/lib/creator/sources/stations/osm";
 import type { LineRule, PlaceSource } from "@/lib/creator/sources/types";
 import type { Place, Station } from "@/lib/creator/state/doc";
@@ -143,6 +144,15 @@ it("takes places from several sources, and does without one that fails", async (
 });
 
 it.each([
+  ["cinema", { name: "Chamwas Video Show" }, true],
+  ["cinema", { name: "Kino International" }, false],
+  ["hospital", { name: "アルマジロ動物病院" }, true],
+  ["hospital", { name: "Clinique Dentaire Cartier" }, true],
+  ["hospital", { name: "Hôpital Notre-Dame" }, false],
+  ["hospital", { name: "Taipei Veterans General Hospital", emergency: "yes" }, false],
+  ["park", { name: "Dreiecksplatz" }, true],
+  ["park", { name: "Parc La Fontaine", wikidata: "Q1" }, false],
+  ["library", { name: "Little Library" }, true],
   ["museum", { name: "Museum" }, true],
   ["museum", { name: "Bay State Model Railroad Museum", website: "x" }, true],
   ["museum", { name: "Phillips School" }, true],
@@ -151,12 +161,40 @@ it.each([
   ["hospital", { name: "Bolton Hospice" }, true],
   ["hospital", { name: "臺北市立聯合醫院" }, false],
 ])("has %s %j as an extra: %s", async (id, tags, isExtra) => {
-  const kind = { museum: "tourism", library: "amenity", hospital: "amenity" }[id]!;
+  const kind = { museum: "tourism", park: "leisure" }[id] ?? "amenity";
   stubServices({
     overpass: () => ({ elements: [osmNode(1, 8.54, 47.37, { [kind]: id, ...tags })] }),
   });
   const [place] = (await loadPlaces(categories(id), fetchContext())).get(id);
   expect(Boolean(place.extra)).toBe(isExtra);
+});
+
+it("counts a famous nature reserve that everyone calls a park, but no car park", async () => {
+  const reserve = { leisure: "nature_reserve" };
+  stubServices({
+    overpass: () => ({
+      elements: [
+        osmArea(1, 8.55, 47.38, 0.01, { ...reserve, name: "Parc du Mont-Royal", wikidata: "Q1" }),
+        osmArea(2, 8.52, 47.38, 0.01, { ...reserve, name: "Some marsh", wikidata: "Q2" }),
+        osmArea(3, 8.58, 47.38, 0.01, { leisure: "park", name: "RCMRD CAR PARKING" }),
+      ],
+    }),
+  });
+  const found = await loadPlaces(categories("park"), fetchContext());
+  expect(shown(found.get("park"))).toEqual(["Parc du Mont-Royal"]);
+});
+
+it("only lets rules read tags that are asked for", () => {
+  placeRule({
+    tags: { shop: ["bakery"] },
+    reads: ["organic"],
+    judge: ({ tags }) => {
+      // @ts-expect-error QLever would never send it.
+      const { colour } = tags;
+      return !colour && tags.shop && tags.organic && tags.wikidata ? "yes" : "no";
+    },
+    sameWithinMeters: 100,
+  });
 });
 
 // ── Stations ───────────────────────────────────────────────────────────────
@@ -177,31 +215,93 @@ it.each([
   expect(coreName(a)).toBe(coreName(b));
 });
 
-it("drops the town from stop names, unless that leaves nothing to go by", () => {
-  expect(
-    withoutTown(
-      ["Zürich, Kreuzplatz", "Zürich Binz", "Zürich HB", "Zürich Seebach", "Seebach", "Zürich"],
-      ["Zürich"],
-    ),
-  ).toEqual(["Kreuzplatz", "Binz", "Zürich HB", "Zürich Seebach", "Seebach", "Zürich"]);
-  expect(withoutTown(["London Bridge", "London Fields"], ["London"])).toEqual([
-    "London Bridge",
-    "London Fields",
-  ]);
+/** A stop's name and what else it is called → what the map shows. */
+const NAMES: [town: string, names: string[], shown: string][] = [
+  // Words that belong to the name.
+  [
+    "London",
+    ["Battersea Power Station", "Battersea Power Station Underground Station"],
+    "Battersea Power Station",
+  ],
+  ["Boston", ["Boston Landing", "Boston Landing"], "Boston Landing"],
+  ["Boston", ["Boston University East", "BU East"], "Boston University East"],
+  ["Boston", ["North Station", "Boston North Station"], "North Station"],
+  ["Boston", ["South Station"], "South Station"],
+  ["New York", ["Pennsylvania Station"], "Pennsylvania Station"],
+  ["Washington", ["Union Station"], "Union Station"],
+  ["London", ["London Bridge", "London Bridge Underground Station"], "London Bridge"],
+  ["London", ["London Fields"], "London Fields"],
+  ["London", ["London City Airport", "London City Airport DLR Station"], "London City Airport"],
+  ["London", ["London Fenchurch Street"], "London Fenchurch Street"],
+  ["Manchester", ["Manchester Oxford Road"], "Manchester Oxford Road"],
+  ["Paris", ["Paris Montparnasse", "Gare Montparnasse"], "Paris Montparnasse"],
+  ["Paris", ["Gare de Lyon", "Paris Gare de Lyon"], "Gare de Lyon"],
+  ["Taipei", ["Taipei Main Station", "台北車站"], "Taipei Main Station"],
+  ["Taipei", ["Taipei Arena"], "Taipei Arena"],
+  ["Taipei", ["Taipei City Hall"], "Taipei City Hall"],
+  ["Taipei", ["Taipei 101/World Trade Center"], "Taipei 101/World Trade Center"],
+  ["Tokyo", ["Tokyo Teleport"], "Tokyo Teleport"],
+  ["Kyoto", ["Kyoto Shiyakusho-mae", "京都市役所前"], "Kyoto Shiyakusho-mae"],
+  ["Barcelona", ["Barcelona - Sants", "Sants"], "Barcelona - Sants"],
+  ["Barcelona", ["Barcelona Sants", "Sants Estació", "Sants"], "Sants"],
+  ["İstanbul", ["İstanbul Havalimanı"], "İstanbul Havalimanı"],
+  ["Hamilton", ["Hamilton GO Centre"], "Hamilton GO Centre"],
+  ["Zürich", ["Zürich HB", "Zürich Hauptbahnhof"], "Zürich HB"],
+  ["Zürich", ["Zürich Flughafen", "Flughafen"], "Zürich Flughafen"],
+  ["Belgium", ["Rue de la Station"], "Rue de la Station"],
+  ["Switzerland", ["Erlach, Brücke"], "Erlach, Brücke"],
+  ["Switzerland", ["Station de départ"], "Station de départ"],
+  ["Hong Kong", ["Main Street, USA"], "Main Street, USA"],
+  ["Manchester", ["Bury, Bolton Street"], "Bury, Bolton Street"],
+  ["Tokyo", ["Kamiya Water Bus Station"], "Kamiya Water Bus Station"],
+  ["Taiwan", ["Sugar Train High Speed Rail Station"], "Sugar Train High Speed Rail Station"],
+  ["Nairobi", ["Nairobi Central Railway Station"], "Nairobi Central"],
+  ["London", ["Bank", "Monument"], "Bank"],
+  ["London", ["Paddington (H&C Line)-Underground"], "Paddington (H&C Line)-Underground"],
+  ["Zürich", ["ETH"], "ETH"],
+  ["Boston", ["U Street"], "U Street"],
+  // Words a source adds.
+  ["London", ["Bond Street Underground Station"], "Bond Street"],
+  ["London", ["Poplar DLR Station"], "Poplar"],
+  ["London", ["London King's Cross", "King's Cross"], "King's Cross"],
+  ["London", ["London Liverpool Street", "Liverpool Street"], "Liverpool Street"],
+  ["Boston", ["Back Bay Station", "Back Bay"], "Back Bay"],
+  ["Montréal", ["STATION ACADIE", "Acadie"], "Acadie"],
+  ["Montréal", ["Station Lionel-Groulx", "Lionel-Groulx"], "Lionel-Groulx"],
+  ["Berlin", ["S+U Zoologischer Garten Bhf (Berlin)"], "Zoologischer Garten"],
+  ["Berlin", ["U Bülowstr. (Berlin)"], "Bülowstr."],
+  ["Berlin", ["Berlin Südkreuz", "S Südkreuz Bhf (Berlin)"], "Südkreuz"],
+  ["Berlin", ["S Anhalter Bahnhof"], "Anhalter Bahnhof"],
+  ["Zürich", ["Zürich, Kreuzplatz"], "Kreuzplatz"],
+  ["Zürich", ["Zürich, ETH/Universitätsspital"], "ETH/Universitätsspital"],
+  ["Amsterdam", ["Amsterdam, Haarlemmerplein"], "Haarlemmerplein"],
+  ["Amsterdam", ["Station RAI", "Amsterdam RAI"], "RAI"],
+  ["Milano", ["Duomo M1 M3"], "Duomo"],
+  ["Zurich", ["Zürich, Kreuzplatz"], "Kreuzplatz"],
+  ["Milano", ["Milano Lambrate", "Stazione Lambrate M2", "Lambrate"], "Lambrate"],
+  ["Helsinki", ["Kampin metroasema", "Kampin"], "Kampin"],
+  ["Nairobi", ["Donholm Railway Station"], "Donholm"],
+  ["Hong Kong", ["Admiralty MTR Station"], "Admiralty"],
+  ["Melbourne", ["Stop 14: Burnley Station", "Burnley"], "Burnley"],
+  ["Melbourne", ["Stop D11: Waterfront City, Docklands"], "Waterfront City, Docklands"],
+  ["東京", ["大展望台駅"], "大展望台"],
+  ["京都市", ["五条(京都府)"], "五条"],
+  ["İstanbul", ["İSTANBUL(BAKIRKÖY)"], "İstanbul(Bakırköy)"],
+  ["Tokyo", ["TOKYO SKYTREE"], "Tokyo Skytree"],
+];
+
+it.each(NAMES)("on a map of %s, %j is %s", async (town, [name, ...others], shown) => {
+  const stops = [{ name, others, isHeavy: true }];
+  expect(await namesOnMap(stops, [town], fetchContext().signal)).toEqual([shown]);
 });
 
-it.each([
-  ["U Bülowstr. (Berlin)", "Bülowstr."],
-  ["U Street", "U Street"],
-  ["STATION ACADIE", "Acadie"],
-  ["Back Bay Station", "Back Bay"],
-  ["North Station", "North Station"],
-  ["Taipei Main Station", "Taipei Main Station"],
-  ["五条(京都府)", "五条"],
-  ["İSTANBUL(BAKIRKÖY)", "İstanbul(Bakırköy)"],
-  ["ETH", "ETH"],
-])("shows %s as %s", (name, shown) => {
-  expect(cleanStopName(name)).toBe(shown);
+it("drops the town where most stations have it, unless another stop has that name", async () => {
+  const stops = ["Enge", "Binz", "Oerlikon", "HB", "Seebach"]
+    .map((name) => ({ name: `Zürich ${name}`, others: [], isHeavy: true }))
+    .concat(["Seebach", "Zürich"].map((name) => ({ name, others: [], isHeavy: false })));
+  expect(await namesOnMap(stops, ["Zürich"], fetchContext().signal)).toEqual([
+    ...["Enge", "Binz", "Oerlikon", "Zürich HB", "Zürich Seebach", "Seebach", "Zürich"],
+  ]);
 });
 
 it("reads line names from routes", () => {
@@ -333,6 +433,10 @@ it("knows a station by any of its names, and tells metros from trains", async ()
         tagged(4, 8.56, { name: "Shut" }),
         tagged(5, 8.57, { name: "Planned", construction: "yes" }),
         tagged(6, 8.58, { name: "Later", opening_date: "2099-01-01" }),
+        tagged(9, 8.53, { name: "Closed", access: "no" }),
+        tagged(10, 8.53, { name: "Embakasi (former station)" }),
+        // Light rail here, a tram for the timetable.
+        tagged(11, 8.595, { name: "BU East", station: "light_rail" }),
         // One interchange, but two names on the signs.
         tagged(7, 8.505, { name: "Park Street", station: "subway", wikidata: "Q2" }),
         tagged(8, 8.51, { name: "Boylston", station: "subway", wikidata: "Q2" }),
@@ -341,6 +445,7 @@ it("knows a station by any of its names, and tells metros from trains", async ()
     other: () => [
       timetable("Kampin metroasema", 8.521, 47.3805, ["REGIONAL_RAIL"], 0.01),
       timetable("臺北", 8.54, 47.3801, ["LONG_DISTANCE"], 0.1),
+      timetable("Boston University East", 8.5953, 47.38, ["TRAM"]),
       timetable("Park Street", 8.505, 47.38, ["SUBWAY"]),
       timetable("Boylston", 8.51, 47.38, ["SUBWAY"]),
     ],
@@ -348,6 +453,7 @@ it("knows a station by any of its names, and tells metros from trains", async ()
   const stations = await loadStations(fetchContext({ englishNames: true }), false);
   expect(stations.map((s) => [s.name, s.modes?.join(), s.unserved])).toEqual([
     ["Boylston", "metro", undefined],
+    ["BU East", "tram", undefined],
     ["Kamppi", "metro", undefined],
     ["Park Street", "metro", undefined],
     ["Shut", "rail", true],
@@ -442,6 +548,35 @@ it("gives zones without a region the town around them, or the rest of it", async
   const filled = await fillGaps([region("Enge", 8.5, 8.53)], zurich(), zones, [towns, unused]);
   expect(filled.map((r) => r.name)).toEqual(["Enge", "Rest of Zurich", "Uster"]);
   expect(turf.bbox(filled[1].geometry as never)[0]).toBeCloseTo(8.53);
+});
+
+it("tells regions of one name apart by what they are in, and joins the parts of one", async () => {
+  const region = (name: string, w: number, e: number): Place => {
+    const [{ geometry }] = areaOf(box(w, 47.35, e, 47.42)).features;
+    return { uid: `${name}${w}`, ref: `${w}`, name, geometry, enabled: true };
+  };
+  const cities = async () => [region("Taipei", 8.5, 8.55), region("Keelung", 8.55, 8.6)];
+  const districts = [
+    ...[8.5, 8.52, 8.56].map((w) => region("Zhongshan", w, w + 0.01)),
+    region("Da'an", 8.54, 8.55),
+  ];
+  expect((await withDistinctNames(districts, [cities])).map((r) => r.name)).toEqual([
+    "Zhongshan (Taipei)",
+    "Zhongshan (Keelung)",
+    "Da'an",
+  ]);
+});
+
+it.each([
+  ["7", ["JP"], ["Uji", "Kumiyama"], "Municipality"],
+  ["6", ["HK"], ["Sha Tin District", "Islands District"], "District"],
+  ["5", ["AR"], ["Comuna 1", "Comuna 2"], "Comuna"],
+  ["6", ["KE"], ["Langata", "Makadara subcounty"], "Subcounty"],
+  ["10", ["CA-QC", "CA"], ["LaSalle", "Anjou"], "Borough"],
+  ["10", ["CA-ON", "CA"], ["Ainslie Wood", "Albion"], "Neighborhood"],
+  ["8", ["XX"], ["Fushimi Ward", "Kita Ward"], "Ward"],
+])("calls level %s in %j a %4$s", (level, places, names, word) => {
+  expect(regionWord(level, places, { names })).toBe(word);
 });
 
 it("drafts with sets of about a dozen regions that leave no zone out", () => {

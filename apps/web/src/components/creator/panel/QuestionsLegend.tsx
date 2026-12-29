@@ -16,9 +16,9 @@ const NAMES: Record<FeatureEnabledFor, string> = {
   tentacle: "Which",
 };
 const EXAMPLES: Record<FeatureEnabledFor, string> = {
-  matching: "Same nearest museum as me?",
-  measuring: "Closer to a museum than me?",
-  tentacle: "Which museum is closest to you?",
+  matching: "Is your nearest museum the same as mine?",
+  measuring: "Are you closer to a museum than I am?",
+  tentacle: "Which museum are you closest to?",
 };
 
 const SEEN = "creator-questions-explained";
@@ -32,7 +32,7 @@ export function QuestionsLegend() {
   };
   return (
     <>
-      <div className="flex items-center px-3.5 text-[10.5px] text-muted-foreground max-md:px-4">
+      <div className="flex items-center px-3.5 text-xs text-muted-foreground max-md:px-4">
         <IconButton
           label="What do these mean?"
           aria-expanded={open}
@@ -49,6 +49,7 @@ export function QuestionsLegend() {
       </div>
       {open && (
         <div className="mx-3.5 mb-2 grid gap-2 rounded-lg border bg-secondary/40 p-3 text-xs max-md:mx-4 max-md:text-[13px]">
+          <p className="font-semibold">What seekers can ask the hider</p>
           <ul className="grid gap-1.5">
             {KINDS.map((kind) => {
               const Icon = KIND_ICONS[kind];
@@ -67,7 +68,8 @@ export function QuestionsLegend() {
                 <i key={width} className="rounded-[1px] bg-sky-500" style={{ flexGrow: width }} />
               ))}
             </i>
-            One block per answer, as wide as its zones. Many even blocks are best.
+            Each block is an answer, as wide as its share of the zones. Many even blocks narrow it
+            down best.
           </div>
           <Button
             size="sm"

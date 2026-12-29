@@ -61,8 +61,9 @@ export function toUsual(
 }
 
 /** Least and most, in meters. */
-type Limits = readonly [min: number, max: number];
+export type Limits = readonly [min: number, max: number];
 export const ZONE_SIZES: Limits = [50, 50_000];
+export const SPACINGS: Limits = [0, 50_000];
 export const RADAR_SIZES: Limits = [50, 500_000];
 
 /** A typed distance in the map's unit, or why it can't be used. */

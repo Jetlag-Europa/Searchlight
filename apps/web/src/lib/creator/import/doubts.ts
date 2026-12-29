@@ -27,18 +27,48 @@ export function looksSwapped(
 
 /** Pins closer together than this many kilometers may all belong to one map. */
 const NEAR_KM = 200;
+/** Many places far from the others are no mistake. */
+const MOST_FAR = 1 / 3;
 
-/** The few pins that are much further away than all others, such as those at 0, 0. */
-export function farPins(folders: readonly ImportedFolder[]): Set<ImportedRawFeature> {
-  const pins = folders.flatMap(({ features }) =>
-    features.flatMap((feature) =>
-      feature.geometry.type === "Point" ? [{ feature, at: feature.geometry.coordinates }] : [],
-    ),
-  );
-  if (pins.length < 4) return new Set();
-  const middle = middleOf(pins.map(({ at }) => at));
-  const distances = pins.map(({ at }) => turf.distance(middle, at, { units: "kilometers" }));
+/** Where programs put what they have no coordinates for. */
+const isNullIsland = ([lng, lat]: Position) => Math.abs(lng) < 0.001 && Math.abs(lat) < 0.001;
+
+/** Tells the places where nearly all are from a few much further away; `null` without such. */
+export function mainGroup(all: readonly Position[]): ((at: Position) => boolean) | null {
+  const real = all.filter((at) => !isNullIsland(at));
+  if (!real.length) return null;
+  const middle = middleOf(real);
+  const kmTo = (at: Position) => turf.distance(middle, at, { units: "kilometers" });
+  const distances = real.map(kmTo);
   const limit = Math.max(NEAR_KM, median(distances) * 20);
-  const far = pins.filter((_, i) => distances[i] > limit);
-  return new Set(far.length * 4 <= pins.length ? far.map(({ feature }) => feature) : []);
+  const far = distances.filter((km) => km > limit).length;
+  if (far === 0 && real.length === all.length) return null;
+  return far > real.length * MOST_FAR
+    ? (at) => !isNullIsland(at)
+    : (at) => !isNullIsland(at) && kmTo(at) <= limit;
+}
+
+/** Something in a file that is far away from everything else. */
+export interface Stray {
+  feature: ImportedRawFeature;
+  /** With latitude and longitude switched it would be where the others are. */
+  isTurned: boolean;
+}
+
+/** The few things in a file that can hardly belong to its map, such as pins at 0, 0. */
+export function straysIn(folders: readonly ImportedFolder[]): Stray[] {
+  const all = folders.flatMap(({ features }) =>
+    features.map((feature) => ({
+      feature,
+      at: middleOf(turf.coordAll(feature.geometry) as Position[]),
+    })),
+  );
+  const isNear = mainGroup(all.map(({ at }) => at));
+  if (!isNear) return [];
+  return all
+    .filter(({ at }) => !isNear(at))
+    .map(({ feature, at: [lng, lat] }) => ({
+      feature,
+      isTurned: Math.abs(lng) <= 90 && isNear([lat, lng]),
+    }));
 }

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { matchStationNames } from "@/lib/creator/stationNames";
+import { matchStationNames, searchNames } from "@/lib/creator/stationNames";
 
 const NAMES = [
   "Bury",
@@ -79,4 +79,19 @@ it("suggests the likely one for a typo, but not another short name", () => {
     notFound: ["Berg"],
     unsure: [{ name: "Kasuku Cetner", options: ["Kasuku Center"] }],
   });
+});
+
+it("finds a station by a longer or shorter form of its name", () => {
+  const list = ["Porter", "Harvard Square", "Government Center", "Park Street"].map((name) => ({
+    ...stations[0],
+    uid: name,
+    name,
+  }));
+  expect(match("Porter Sq", list).unsure).toEqual([{ name: "Porter Sq", options: ["Porter"] }]);
+  const search = (text: string) => searchNames(list, text).map((s) => s.name);
+  expect(search("Porter Square")).toEqual(["Porter"]);
+  expect(search("harvard sq")).toEqual(["Harvard Square"]);
+  expect(search("Government Centre")).toEqual(["Government Center"]);
+  expect(search("par")).toEqual(["Park Street"]);
+  expect(search("Foo St")).toEqual([]);
 });

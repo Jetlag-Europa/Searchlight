@@ -1,20 +1,23 @@
+import type { DistanceUnit } from "@searchlight/shared";
 import { useDeferredValue, useMemo, useState } from "react";
 
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
-import { StepSlider, SwitchRow } from "@/components/creator/panel/fields";
+import { SizeField, StepSlider, SwitchRow } from "@/components/creator/panel/fields";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
 import { Button } from "@/components/ui/button";
 import { count } from "@/lib/creator/checks/tip";
 import { spaceOut } from "@/lib/creator/checks/zones";
-import { showDistance } from "@/lib/creator/distance";
+import { showDistance, SPACINGS, ZONE_STEPS } from "@/lib/creator/distance";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import { reduce } from "@/lib/creator/state/doc";
 import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 
-const STEPS = [
-  0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000,
+/** In meters, but round in the map's unit. */
+const stepsIn = (unit: DistanceUnit) => [
+  0,
+  ...ZONE_STEPS[unit].map((step) => convertDistanceUnit(step, unit, "meters")),
 ];
 const LABEL = "Least distance between stations";
 
@@ -27,7 +30,7 @@ const useSpacingText = (meters: number) => {
 const useIsRuled = () => useDoc((doc) => doc.stations.some((s) => !s.custom));
 
 function useStationChoice() {
-  const stations = useDeferredValue(useDoc((doc) => doc.stations));
+  const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
   const unit = useDoc((doc) => doc.unit);
   return useMemo(
@@ -50,6 +53,7 @@ export function StationChoiceLine() {
   return (
     <button
       type="button"
+      data-opens="choice"
       onClick={() => openPanel({ id: "stations", choice: true })}
       className="-mx-1.5 mt-1.5 block rounded-md px-1.5 py-1 text-left text-xs tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
     >
@@ -58,7 +62,7 @@ export function StationChoiceLine() {
           {used.toLocaleString("en")} of {found.toLocaleString("en")} stations: {how}
         </>
       ) : (
-        `${others.toLocaleString("en")} more found, offered at least ${apart} apart`
+        `${others.toLocaleString("en")} more found here, to add at least ${apart} apart`
       )}
     </button>
   );
@@ -68,7 +72,10 @@ export function StationChoiceLine() {
 function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
   const { how, used, found } = useStationChoice();
   const { spacing, keepRail } = useDoc((doc) => doc.stationRules);
+  const unit = useDoc((doc) => doc.unit);
   const text = useSpacingText(spacing);
+  const setSpacing = (meters: number, group?: string) =>
+    dispatch({ type: "stations/rules", patch: { spacing: meters } }, { group });
   return (
     <Disclosure
       isOpen={isOpen}
@@ -82,24 +89,28 @@ function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
       }
     >
       <ModeChips />
-      <div className="mt-3 flex items-baseline justify-between">
-        <h3>Least distance apart</h3>
-        <span className="font-semibold tabular-nums">{text}</span>
+      <div className="mt-3 flex min-h-10 flex-wrap items-center gap-x-3">
+        <span className="shrink-0">At least apart</span>
+        <StepSlider
+          aria-label={LABEL}
+          aria-valuetext={text}
+          steps={stepsIn(unit)}
+          value={spacing}
+          onChange={setSpacing}
+        />
+        <SizeField
+          aria-label={`${LABEL}, typed`}
+          value={convertDistanceUnit(spacing, "meters", unit)}
+          unit={unit}
+          limits={SPACINGS}
+          onSave={(value) => setSpacing(convertDistanceUnit(value, unit, "meters"))}
+        />
       </div>
-      <StepSlider
-        aria-label={LABEL}
-        aria-valuetext={text}
-        steps={STEPS}
-        value={spacing}
-        onChange={(value, group) =>
-          dispatch({ type: "stations/rules", patch: { spacing: value } }, { group })
-        }
-      />
       <SwitchRow
         checked={keepRail}
         onCheckedChange={(on) => dispatch({ type: "stations/rules", patch: { keepRail: on } })}
       >
-        Always keep train and metro
+        Keep every train and metro station
       </SwitchRow>
     </Disclosure>
   );
@@ -109,6 +120,7 @@ const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** Stations of a game or a file were chosen by somebody: they only go when asked to. */
 function SpaceOutOnce() {
+  const unit = useDoc((doc) => doc.unit);
   const [spacing, setSpacing] = useState(0);
   const text = useSpacingText(spacing);
   const settled = useDeferredValue(spacing);
@@ -119,14 +131,18 @@ function SpaceOutOnce() {
     return settled ? used(stations) - used(reduce(doc, spaceOut(doc, settled)).stations) : 0;
   }, [stations, settled]);
   return (
-    <Disclosure title="Spacing" value={text}>
-      <StepSlider
-        aria-label={LABEL}
-        aria-valuetext={text}
-        steps={STEPS}
-        value={spacing}
-        onChange={setSpacing}
-      />
+    <Disclosure title="Space them out" value={spacing ? `${text} apart` : null}>
+      <div className="flex items-center gap-3">
+        <span className="shrink-0">At least apart</span>
+        <StepSlider
+          aria-label={LABEL}
+          aria-valuetext={text}
+          steps={stepsIn(unit)}
+          value={spacing}
+          onChange={setSpacing}
+        />
+        <span className="shrink-0 font-semibold tabular-nums">{text}</span>
+      </div>
       <Button
         size="sm"
         variant="secondary"
@@ -139,7 +155,7 @@ function SpaceOutOnce() {
           )
         }
       >
-        Space them out{fewer > 0 && ` (−${fewer})`}
+        {fewer > 0 ? `Remove ${count(fewer, "station", "stations")}` : "None are closer"}
       </Button>
     </Disclosure>
   );

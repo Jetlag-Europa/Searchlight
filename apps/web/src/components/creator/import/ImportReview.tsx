@@ -3,7 +3,8 @@ import { FolderOpen, LoaderCircle } from "lucide-react";
 
 import { DialogOrSheet } from "@/components/creator/finish/DialogOrSheet";
 import { ChooseFile } from "@/components/creator/import/ChooseFile";
-import { $import, closeImport, type ImportState } from "@/components/creator/import/flow";
+import { $import, closeImport, type ImportState } from "@/components/creator/import/importState";
+import { NameList } from "@/components/creator/import/NameList";
 import { Review } from "@/components/creator/import/Review";
 import { useFileDrop } from "@/components/creator/import/useFileDrop";
 
@@ -33,6 +34,13 @@ function ImportDialog({ state }: { state: ImportState }) {
     return (
       <DialogOrSheet title={state.name} onClose={closeImport} className="max-w-[980px]">
         <Review {...state} />
+      </DialogOrSheet>
+    );
+  }
+  if (state.step === "names") {
+    return (
+      <DialogOrSheet title="Open a list" onClose={closeImport} className="max-w-[560px]">
+        <NameList {...state} />
       </DialogOrSheet>
     );
   }

@@ -24,6 +24,8 @@ export interface CreatorPointItem extends Curated {
   modePriority?: number;
   /** Source importance score (e.g. Transitous GTFS importance) used as tie-breaker when thinning. */
   importance?: number;
+  /** In how many languages Wikipedia has it, as people know a terminus with few trains, too. */
+  wikipedias?: number;
   /** Every kind of transport that stops here, the most important first. */
   modes?: StationTypeId[];
   /** Lines that stop here, such as "S3" or "Tram 4". */
@@ -86,7 +88,7 @@ export interface PlaceRule {
   tags: Record<string, readonly string[]>;
   /** A tag filter such as `["shop"="bakery"]["wheelchair"="yes"]`, instead of `tags`. */
   filter?: string;
-  /** Other tags `judge`, `bonus` and `twinOf` look at: they only see those listed. */
+  /** Other tags `judge`, `bonus` and `twinOf` look at; `placeRule` lets them read no others. */
   reads?: readonly string[];
   /** Whether it is the real thing, listed as an extra (off unless switched on), or neither. */
   judge?: (place: OsmPlace) => "yes" | "extra" | "no";

@@ -83,7 +83,10 @@ function thinned(
   if (count(onlyRail) > most) rules = { ...rules, keepRail: false };
   // The limit is for stations no spacing takes out, such as those added by hand.
   while (count(rules) > most && rules.spacing < WIDEST_SPACING_METERS) {
-    rules = { ...rules, spacing: Math.round((rules.spacing * 1.15) / 50) * 50 };
+    rules = {
+      ...rules,
+      spacing: rules.spacing + Math.max(50, Math.round(rules.spacing / 500) * 50),
+    };
   }
   return rules;
 }
@@ -110,6 +113,11 @@ export function chooseStations(
     if (zonesWith(stations, rules, area) >= target.least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };
     rules = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
+  }
+  // A small town: stops may be closer, until their zones begin to cover each other.
+  const closest = SIZE_DEFAULTS[size].radius;
+  while (rules.spacing > closest && zonesWith(stations, rules, area) < target.least) {
+    rules = { ...rules, spacing: Math.max(closest, rules.spacing - 50) };
   }
   return { rules: thinned(rules, stations, area, target), needsBuses: false };
 }

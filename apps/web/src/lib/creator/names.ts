@@ -51,6 +51,20 @@ const SHORT_FORMS: Record<string, string> = {
   of: "",
 };
 
+/** "Stop 14: Burnley Station", as in Melbourne. */
+export const STOP_NUMBER = /^Stop [A-Z]?\d+[A-Z]?: /;
+const GENERIC = new Set(Object.values(SHORT_FORMS).filter(Boolean));
+
+/** "porter sq" → "porter": some say more than the name they mean; null when there is nothing to drop. */
+export function withoutGeneric(core: string): string | null {
+  const words = core.split(" ");
+  while (words.length > 1 && GENERIC.has(words.at(-1)!)) words.pop();
+  const rest = words.join(" ");
+  return rest === core ? null : rest;
+}
+
+/** "Duomo M1 M3", as in Milan. */
+export const METRO_LINES = /(?<=.)( M\d+)+$/;
 /** "S Ostkreuz", "U Alexanderplatz" */
 export const LINE_TYPE = /^(S\+U|S|U)\s+(?=\p{Lu})/u;
 
@@ -62,7 +76,9 @@ export function coreName(name: string): string {
   const plain = name
     .normalize("NFKC")
     .replace(/\([^)]*\)/g, " ")
+    .replace(STOP_NUMBER, "")
     .replace(LINE_TYPE, "")
+    .replace(METRO_LINES, "")
     .trim();
   const japanese = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶケ・]+/u.exec(
     plain,

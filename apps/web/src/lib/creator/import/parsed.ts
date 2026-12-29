@@ -1,11 +1,14 @@
 import type { GameDefinition, GeoJsonGeometry } from "@searchlight/shared";
 
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
+import type { ListEntry } from "@/lib/creator/import/nameList";
 import type { KmlSettings } from "@/lib/creator/kmlSettings";
 
 /** One pin, line or shape of a file. */
 export interface ImportedRawFeature {
   name: string;
+  /** Where it starts in a table, from 1. */
+  line?: number;
   /** The file gives no name, so `name` is a numbered placeholder. */
   unnamed?: true;
   tier?: string;
@@ -54,6 +57,8 @@ export interface ParsedFolders {
 export type ParsedImportFile =
   | ParsedFolders
   | { ok: true; kind: "game-definition"; definition: GameDefinition }
+  /** Without coordinates: where the things are has to be found out. */
+  | { ok: true; kind: "names"; entries: ListEntry[] }
   | { ok: false; error: string };
 
 /** Collects what is skipped, by reason. */
@@ -69,10 +74,17 @@ export function skipList(what: Skipped["what"]) {
 
 const MOST_SHOWN = 6;
 
+const someOf = (places: readonly string[]) =>
+  places.slice(0, MOST_SHOWN).join(", ") + (places.length > MOST_SHOWN ? "…" : "");
+
+/** "Null Island (line 7), Depot" */
+export const describePlaces = (features: readonly ImportedRawFeature[]): string =>
+  someOf(features.map(({ name, line }) => (line ? `${name} (line ${line})` : name)));
+
 /** "3 rows without coordinates (lines 4, 9, 12)" */
 export function describeSkipped({ what, reason, where }: Skipped): string {
   const count = where.length;
-  const places = where.slice(0, MOST_SHOWN).join(", ") + (count > MOST_SHOWN ? "…" : "");
+  const places = someOf(where);
   const label = what === "row" ? `${count === 1 ? "line" : "lines"} ${places}` : places;
   return `${count} ${what}${count === 1 ? "" : "s"} ${reason} (${label})`;
 }

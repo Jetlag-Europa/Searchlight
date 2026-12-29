@@ -12,8 +12,8 @@ export function NormalSize() {
   const radius = useDoc((doc) => doc.radius);
   const unit = useDoc((doc) => doc.unit);
   return (
-    <div className="flex min-h-10 items-center justify-between">
-      Normal size
+    <div className="flex min-h-10 flex-wrap items-center justify-between">
+      Every zone, unless set below
       <SizeField
         aria-label="Normal zone size"
         value={radius}
@@ -34,7 +34,7 @@ export function SizesByTransport() {
   return [...stationsByGroup({ stations, stationRules })].map(([group, own]) => {
     const Icon = MODE_ICONS[group.modes[0]];
     return (
-      <div key={group.name} className="flex min-h-10 items-center gap-2">
+      <div key={group.name} className="flex min-h-10 flex-wrap items-center gap-x-2">
         <Icon className="size-4 text-muted-foreground" aria-hidden />
         {group.name}
         <Count>{own.length}</Count>
@@ -63,7 +63,7 @@ export function SizeNames() {
     <div className="mt-2 border-t pt-2">
       <h3 className="text-xs text-muted-foreground">Only at some stations</h3>
       {names.map((name) => (
-        <div key={name} className="flex min-h-10 items-center gap-2">
+        <div key={name} className="flex min-h-10 flex-wrap items-center gap-x-2">
           <TextField
             aria-label="Name of the size"
             value={name}

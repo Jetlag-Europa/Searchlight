@@ -2,13 +2,13 @@ import { useStore } from "@nanostores/react";
 import { ChevronRight } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 
-import { zoneCoverage } from "@/components/creator/panel/coverage";
 import { SizeField, StepSlider } from "@/components/creator/panel/fields";
 import { FailedJob } from "@/components/creator/panel/JobRow";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
 import { Count, Section } from "@/components/creator/panel/parts";
 import { StationChoiceLine } from "@/components/creator/panel/StationChoice";
 import { Tooltip } from "@/components/ui/tooltip";
+import { zoneCoverage } from "@/lib/creator/coverage";
 import { zoneCount } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
@@ -23,6 +23,7 @@ export function ZonesSection() {
       <div className="flex items-center gap-2">
         <button
           type="button"
+          data-opens="stations"
           onClick={() => openPanel({ id: "stations" })}
           className="group -ml-1.5 flex h-7 items-center gap-2 rounded-md px-1.5 text-[13px] font-semibold outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:h-11"
         >
@@ -56,7 +57,7 @@ function Coverage() {
   if (!share) return null;
   return (
     <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-      {share < 0.01 ? "under 1" : Math.round(share * 100)}% of the area
+      {share < 0.01 ? "under 1" : Math.round(share * 100)}% of the area covered
     </span>
   );
 }
@@ -67,7 +68,7 @@ function ZoneSize() {
   const save = (value: number, group?: string) =>
     dispatch({ type: "set", patch: { radius: value } }, { group });
   return (
-    <div className="mt-2 flex items-center gap-3 text-[13px]">
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 text-[13px]">
       <Tooltip label="From the station to the edge">
         <span className="shrink-0 text-muted-foreground">Zone size</span>
       </Tooltip>

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { CuratedList } from "@/components/creator/panel/CuratedList";
+import { count } from "@/lib/creator/checks/tip";
 import type { Split } from "@/lib/creator/split";
 import type { Layer, Place } from "@/lib/creator/state/doc";
 import { dispatch } from "@/lib/creator/state/store";
@@ -53,7 +54,10 @@ export function PlaceList({ layer, split }: { layer: Layer; split: Split | null 
           />
         )
       }
-      after={(p) => answers.get(p.uid)?.count}
+      after={(p) => {
+        const zones = answers.get(p.uid)?.count;
+        return zones !== undefined && count(zones, "zone", "zones");
+      }}
     />
   );
 }

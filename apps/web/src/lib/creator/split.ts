@@ -1,3 +1,4 @@
+import { metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
 import { pointInArea, ringBbox } from "@/maps/geo-utils/ringRuns";
 
@@ -165,4 +166,21 @@ export function splitOf(doc: Pick<CreatorDoc, "stations">, layer: Layer): Split 
   let split = byStations.get(doc.stations);
   if (split === undefined) byStations.set(doc.stations, (split = divide(layer, doc.stations)));
   return split;
+}
+
+/** Share of zones with a place in reach below which "Which is closest?" is seldom worth asking. */
+const FEW_IN_REACH = 0.15;
+
+/** Whether nearly all zones are too far from a place to ask "Which is closest?". */
+export function isOutOfReach(doc: Pick<CreatorDoc, "stations" | "size">, layer: Layer): boolean {
+  const split = splitOf(doc, layer);
+  const places = layer.items.filter((p) => p.enabled);
+  if (!split || places.length < 2) return false;
+  const reach = doc.size === "large" ? 25_000 : 2_000;
+  const at = new Map(places.map((p) => [p.uid, p.geometry.coordinates as [number, number]]));
+  const inReach = doc.stations.filter((s) => {
+    const nearest = at.get(split.answerOf.get(s.uid) ?? "");
+    return nearest && metersBetween({ lng: nearest[0], lat: nearest[1] }, s) <= reach;
+  });
+  return inReach.length < split.total * FEW_IN_REACH;
 }

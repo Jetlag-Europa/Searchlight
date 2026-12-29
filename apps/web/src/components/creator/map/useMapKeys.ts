@@ -6,6 +6,7 @@ import {
   hasSelection,
   itemsWhere,
   moveAction,
+  onlySelected,
   removal,
   selectedKinds,
 } from "@/components/creator/map/items";
@@ -21,6 +22,7 @@ import {
 } from "@/components/creator/map/mapState";
 import { dropPin, isPlacing, moveAim, startPlacing } from "@/components/creator/map/placing";
 import { dispatchWithUndo } from "@/components/creator/notify";
+import { isUnnamed } from "@/lib/creator/state/defaults";
 import {
   $doc,
   $letterKeys,
@@ -111,6 +113,13 @@ const LETTERS: Record<string, () => void> = {
 const isOnControl = (e: KeyboardEvent) =>
   (e.target as Element).closest("button, a, [role]") !== null;
 
+/** Whether the card of a pin without a name is open: letters are for its name then. */
+function isNaming(): boolean {
+  const ref = onlySelected($ui.get().selection);
+  const found = ref && findItem($doc.get(), ref);
+  return Boolean(found && isUnnamed(found.item));
+}
+
 /** What a key does on the map; false when nothing. */
 function press(e: KeyboardEvent): boolean | void {
   if (e.altKey && e.key in ARROWS) return nudge(ARROWS[e.key], e.shiftKey ? 100 : 10);
@@ -118,6 +127,11 @@ function press(e: KeyboardEvent): boolean | void {
     return e.key.toLowerCase() === "a" && !e.shiftKey ? selectVisible() : false;
   }
   if (e.altKey) return false;
+  if (e.key.length === 1 && isNaming()) {
+    // The letter goes to the field that gets the focus now.
+    $naming.set({});
+    return false;
+  }
   if (isPlacing()) {
     if (e.key in ARROWS || e.key === "Enter") $byKeyboard.set(true);
     if (e.key in ARROWS) return moveAim(ARROWS[e.key], e.shiftKey ? 50 : 10);
@@ -150,7 +164,8 @@ export function useMapKeys(): void {
     const onKey = (e: KeyboardEvent) => {
       const { panel, dialog } = $ui.get();
       if (e.defaultPrevented || dialog || panel.id === "area" || !$doc.get().playArea) return;
-      if (isTypingIn(document.activeElement)) return;
+      // Where it was pressed: a field that Enter saves has lost the focus by now.
+      if (isTypingIn(e.target as Element)) return;
       if ((e.target as Element).closest?.("[role=dialog], [role=menu], [role=listbox]")) return;
       if (press(e) !== false) e.preventDefault();
     };

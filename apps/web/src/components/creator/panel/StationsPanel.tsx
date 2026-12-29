@@ -22,12 +22,12 @@ export function StationsPanel({ showChoice }: { showChoice?: boolean }) {
   return (
     <SubPanel title="Stations">
       <StationChoice isOpen={showChoice} />
-      <Disclosure title="Sizes" value={sizes > 1 ? `${sizes} sizes` : "All the same"}>
+      <Disclosure title="Zone sizes" value={sizes > 1 ? `${sizes} sizes` : "All the same"}>
         <NormalSize />
         <SizesByTransport />
         <SizeNames />
       </Disclosure>
-      <Disclosure title="Keep only a list">
+      <Disclosure title="Keep only stations from a list">
         <KeepOnly />
       </Disclosure>
       <StationList />

@@ -26,6 +26,7 @@ import {
   simplifyArea,
 } from "@/lib/creator/areaOps";
 import { boundsToShow } from "@/lib/creator/playArea";
+import { mainTownIn } from "@/lib/creator/sources/mainTown";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
@@ -288,6 +289,33 @@ describe("finding an address", () => {
         bounds: [8.53, 47.36, 8.55, 47.38],
       },
     ]);
+  });
+});
+
+describe("naming a drawn area", () => {
+  const area = areaOf(box(8.5, 47.3, 8.6, 47.4));
+  const town = (name: string, osm_value: string, lng: number, width: number) => ({
+    geometry: { coordinates: [lng, 47.35] },
+    properties: { name, osm_value, extent: [lng, 47.36, lng + width, 47.35] },
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("takes the main town in it, not the nearest or one outside", async () => {
+    const features = [
+      town("Dorf", "village", 8.55, 0.1),
+      town("Kleinstadt", "town", 8.56, 0.01),
+      town("Grossstadt", "town", 8.51, 0.05),
+      town("Nachbar", "city", 8.7, 0.2),
+    ];
+    stubFetch({ features });
+    expect(await mainTownIn(area)).toBe("Grossstadt");
+    stubFetch({ features: features.slice(3) });
+    expect(await mainTownIn(areaOf(box(8.5, 47.31, 8.6, 47.4)))).toBe("Nachbar");
+  });
+
+  it("goes without when nobody answers", async () => {
+    stubFetch(new Response("", { status: 503 }));
+    expect(await mainTownIn(areaOf(box(8.5, 47.32, 8.6, 47.4)))).toBeNull();
   });
 });
 

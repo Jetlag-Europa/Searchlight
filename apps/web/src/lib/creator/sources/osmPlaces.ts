@@ -15,6 +15,7 @@ import {
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { type LngLat, metersBetween } from "@/lib/creator/sources/grid";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { COMMON_TAGS } from "@/lib/creator/sources/placeRule";
 import type { FoundPlace, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
 
 type TagValues = Record<string, readonly string[]>;
@@ -85,18 +86,6 @@ function fromOverpass(elements: OverpassElement[], rules: readonly PlaceRule[]):
   });
 }
 
-/** Tags of every place: its names, and whether it is open, well known and where. */
-const COMMON_TAGS = [
-  "name",
-  "name:en",
-  "access",
-  "disused",
-  "abandoned",
-  "branch",
-  "addr:street",
-  "website",
-  "opening_hours",
-];
 const tagsRead = (rules: readonly PlaceRule[]) => [
   ...new Set([...COMMON_TAGS, ...rules.flatMap((r) => r.reads ?? [])]),
 ];

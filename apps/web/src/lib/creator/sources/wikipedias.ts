@@ -23,6 +23,23 @@ export async function askWikipedias(
   }
 }
 
+const PATIENCE_MS = 3000;
+
+/** The same for stations, which nobody waits long for: none when it isn't known soon. */
+export async function askStationWikipedias(
+  items: string[],
+  signal: AbortSignal,
+): Promise<Map<string, number>> {
+  if (items.length === 0) return new Map();
+  const patience = AbortSignal.any([signal, AbortSignal.timeout(PATIENCE_MS)]);
+  try {
+    return await wikipediasFromQlever(items, patience);
+  } catch {
+    signal.throwIfAborted();
+    return new Map();
+  }
+}
+
 async function wikipediasFromQlever(items: string[], signal: AbortSignal) {
   const rows = await askQlever(
     `SELECT ?item ?count WHERE { VALUES ?item { ${items.map((q) => `wd:${q}`).join(" ")} } ?item wikibase:sitelinks ?count }`,

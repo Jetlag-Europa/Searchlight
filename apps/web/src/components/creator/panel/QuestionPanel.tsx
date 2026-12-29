@@ -53,7 +53,7 @@ function Question({ layer }: { layer: Layer }) {
           <div className="mb-2.5 flex items-baseline justify-between gap-2 text-[13px]">
             <h3 className="font-semibold">{VERDICTS[split.verdict]}</h3>
             <span className="text-xs tabular-nums text-muted-foreground">
-              biggest group {split.groups[0].count} of {split.total}
+              most common answer: {split.groups[0].count} of {split.total} zones
             </span>
           </div>
           <SplitBar split={split} className="h-[26px] rounded-md" />

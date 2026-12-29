@@ -2,8 +2,10 @@ import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { newDoc } from "@/lib/creator/build/settings";
+import { areaKm2 } from "@/lib/creator/derive";
 import { type Shape, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
+import { mainGroup } from "@/lib/creator/import/doubts";
 import { usualStyle } from "@/lib/creator/import/groups";
 import { type ImportRow, kindsOf, type Use } from "@/lib/creator/import/guess";
 import { placesFrom } from "@/lib/creator/import/items";
@@ -23,6 +25,8 @@ import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** Kilometers around the outermost stations when a file has no play area. */
 const MARGIN_KM = 1;
+/** Pins spread over more than a large country aren't those of one map. */
+const MOST_AROUND_KM2 = 1_000_000;
 
 export interface FileContent {
   name: string;
@@ -162,7 +166,12 @@ export function readRows(
     const spots = stations.stations.length
       ? stations.stations.map((s): Position => [s.lng, s.lat])
       : rows.flatMap((r) => r.features.flatMap((f) => turf.coordAll(f.geometry) as Position[]));
-    return buildSurroundingPlayArea(spots, MARGIN_KM, name);
+    const around = buildSurroundingPlayArea(
+      spots.filter(mainGroup(spots) ?? (() => true)),
+      MARGIN_KM,
+      name,
+    );
+    return around && areaKm2(around) <= MOST_AROUND_KM2 ? around : null;
   };
   return {
     name,

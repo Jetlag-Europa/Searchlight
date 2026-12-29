@@ -6,10 +6,12 @@ import type { LayerSource } from "@/lib/creator/assemble";
 import { type Downloads, downloadsFor, followOpenMap } from "@/lib/creator/build/downloads";
 import { allPlaces, countOf, isRegions, layerWith, loadWanted } from "@/lib/creator/build/layers";
 import { chooseStations, newDoc } from "@/lib/creator/build/settings";
+import { hasRoomFor } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
+import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers } from "@/lib/creator/sources/net";
 import { countryAt, loadOutline } from "@/lib/creator/sources/outlines";
@@ -58,11 +60,14 @@ type LayerOptions = Omit<LayerSource, "key">;
 
 const CATALOGUE_ORDER = CATALOGUE.map((c) => c.id);
 
+const suits = (layer: Layer) => layer.enabledFor.length > 0 && hasRoomFor($doc.get(), layer);
+
 /** Downloads a question and puts it on the map in the order of the list. */
 const runWanted = (downloads: Downloads, wanted: Download) =>
   downloads.run(wanted.key, async (signal) => {
     const layer = await loadWanted(downloads, wanted, downloads.context({ signal }));
     if (!layer || (countOf(layer.items) === 0 && !layerWith(wanted.key))) return "none";
+    if (wanted.draft && !suits(layer)) return "done";
     const regions = Object.keys(downloads.jobs).filter(isRegions);
     downloads.deliver({ type: "layer/fetched", layer, order: [...regions, ...CATALOGUE_ORDER] });
     return "done";
@@ -164,7 +169,7 @@ async function regionSetName(downloads: Downloads, key: string): Promise<string 
   }
 }
 
-const DRAFT_REGION_SETS: Record<GameScale, number> = { small: 1, medium: 2, large: 3 };
+const DRAFT_REGION_SETS: Record<GameScale, number> = { small: 1, medium: 2, large: 2 };
 
 const asWanted = ({ id, name }: RegionSet): Download => ({ key: REGIONS_PREFIX + id, name });
 
@@ -204,14 +209,10 @@ const isEdited = (layer: Layer) => layer.items.some((p) => p.nameEdited || p.pin
 
 // ── Whole maps ─────────────────────────────────────────────────────────────
 
-/** Countries where signs aren't in Latin letters: English names are easier to play with. */
-const OTHER_SCRIPTS =
-  /^(AE|AM|BG|BH|BY|CN|DZ|EG|GE|GR|HK|IL|IQ|IR|JO|JP|KH|KR|KW|KZ|LA|LB|LK|MA|MK|MM|MN|MO|NP|OM|QA|RU|SA|SY|TH|TN|TW|UA)$/;
-
 /** Miles and English names where people use those. */
 async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<void> {
   const country = await countryAt(downloads.area, downloads.signal).catch(() => undefined);
-  if (country === "US" && doc.unit !== "miles") {
+  if (COUNTRIES[country ?? ""]?.miles && doc.unit !== "miles") {
     const { radius, radars } = newDoc(doc.name, downloads.area, "miles");
     downloads.deliver({
       type: "all",
@@ -257,7 +258,8 @@ async function runDownloads(doc: CreatorDoc): Promise<void> {
   downloads.announce(wanted);
   const { signal } = downloads;
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
-  if (isWanted(STATIONS) && doc.stations.length === 0) await adaptToCountry(downloads, doc);
+  const isNew = isWanted(REGIONS) && !doc.layers.some((l) => l.source);
+  if (isNew) await adaptToCountry(downloads, doc);
   if (signal.aborted) return;
   const questions = wanted.filter((w) => categoryOf(w.key));
   const isLate = ({ key }: Download) => Boolean(downloads.jobs[key].isLate);
@@ -268,7 +270,8 @@ async function runDownloads(doc: CreatorDoc): Promise<void> {
   ]);
   // The services answer only so much a minute.
   if (signal.aborted) return;
-  for (const w of questions.filter(isLate)) void runWanted(downloads, w);
+  // One after the other, so that the first in the list have a place in My Maps.
+  for (const w of questions.filter(isLate)) await runWanted(downloads, w);
 }
 
 const seen = new WeakSet<PlayAreaFeatureCollection>();
@@ -290,14 +293,26 @@ export function keepDownloading(): () => void {
   };
 }
 
-/** Starts a new map from an outline: picks the size, then downloads a complete draft. */
-export function startMap(name: string, playArea: PlayAreaFeatureCollection): void {
+/**
+ * Starts a new map from an outline: picks the size, then downloads a complete draft. What
+ * it starts with, such as from a list, takes the place of what would be downloaded.
+ */
+export function startMap(
+  name: string,
+  playArea: PlayAreaFeatureCollection,
+  { stations = [], layers = [] }: Partial<Pick<CreatorDoc, "stations" | "layers">> = {},
+): void {
   // A copy, as picking the same place again is another map.
   const doc = newDoc(name, { ...playArea }, "meters");
-  const drafted = CATALOGUE.filter((c) => c.draftIn.includes(doc.size)).map(
-    ({ id, name }): Download => ({ key: id, name }),
-  );
-  openDoc({ ...doc, downloads: [STATIONS, REGIONS, ...drafted] });
+  const drafted = CATALOGUE.filter(
+    (c) => c.draftIn.includes(doc.size) && !layers.some((l) => l.name === c.name),
+  ).map(({ id, name }): Download => ({ key: id, name, draft: true }));
+  openDoc({
+    ...doc,
+    stations,
+    layers,
+    downloads: [...(stations.length ? [] : [STATIONS]), REGIONS, ...drafted],
+  });
 }
 
 /** Changes the play area of the current map and downloads what is missing. */

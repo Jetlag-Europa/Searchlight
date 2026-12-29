@@ -13,6 +13,8 @@ export interface OwnRegions {
 }
 
 export interface CountryRules {
+  /** People there use miles. */
+  miles?: true;
   /** The admin level of towns, 8 nearly everywhere. */
   towns?: number;
   /** The one of counties, 6 nearly everywhere; provinces where those say nothing to people. */
@@ -27,8 +29,19 @@ export interface CountryRules {
 
 const UK_WARDS: OwnRegions = { id: "ward", widest: 60_000, load: loadUkWards };
 
-/** What is special about the regions of a country, by its two letters. */
+/** Countries where signs aren't in Latin letters: English names are easier to play with. */
+export const OTHER_SCRIPTS =
+  /^(AE|AM|BG|BH|BY|CN|DZ|EG|GE|GR|HK|IL|IQ|IR|JO|JP|KH|KR|KW|KZ|LA|LB|LK|MA|MK|MM|MN|MO|NP|OM|QA|RU|SA|SY|TH|TN|TW|UA)$/;
+
+/** What is special about a country, by its two letters, or about a part of it ("CA-QC"). */
 export const COUNTRIES: Record<string, CountryRules | undefined> = {
+  AR: { words: { 4: "Province", 5: "Comuna", 8: "Municipality", 9: "Barrio" } },
+  CO: { words: { 4: "Department", 6: "Municipality", 8: "Locality", 9: "Zone", 10: "Barrio" } },
+  FI: {
+    words: { 6: "Region", 8: "Municipality", 9: "District", 10: "Neighborhood", 11: "Suburb" },
+  },
+  HK: { words: { 5: "Region", 6: "District" } },
+  KE: { words: { 4: "County", 5: "Subcounty", 6: "Subcounty", 7: "Division", 8: "Location" } },
   AT: {
     counties: 4,
     words: { 4: "State", 6: "Bezirk", 8: "Municipality", 9: "Bezirk", 10: "Cadastral Area" },
@@ -46,6 +59,7 @@ export const COUNTRIES: Record<string, CountryRules | undefined> = {
   CA: {
     words: { 4: "Province", 6: "Region", 8: "Municipality", 9: "Borough", 10: "Neighborhood" },
   },
+  "CA-QC": { words: { 8: "Municipality", 10: "Borough" } },
   CH: {
     counties: 4,
     words: { 4: "Canton", 6: "Bezirk", 8: "Municipality", 9: "Kreis", 10: "Quartier" },
@@ -110,7 +124,7 @@ export const COUNTRIES: Record<string, CountryRules | undefined> = {
   JP: {
     towns: 7,
     counties: 4,
-    words: { 4: "Prefecture", 7: "Ward", 8: "Ward", 9: "Neighborhood", 10: "Block" },
+    words: { 4: "Prefecture", 7: "Municipality", 8: "Ward", 9: "Neighborhood", 10: "Block" },
   },
   LU: { words: { 6: "Canton", 8: "Commune", 9: "Section", 10: "Quartier" } },
   MX: { towns: 6 },
@@ -126,7 +140,7 @@ export const COUNTRIES: Record<string, CountryRules | undefined> = {
     },
   },
   NO: { towns: 7, counties: 4, words: { 4: "County", 7: "Municipality", 9: "Bydel" } },
-  NZ: { towns: 6 },
+  NZ: { towns: 6, words: { 4: "Region", 6: "District", 8: "Community", 10: "Suburb" } },
   PL: {
     towns: 7,
     words: {
@@ -147,6 +161,7 @@ export const COUNTRIES: Record<string, CountryRules | undefined> = {
   TR: { words: { 4: "Province", 6: "District", 8: "Neighborhood" } },
   TW: { words: { 4: "County", 7: "District", 8: "Township", 9: "Village" } },
   US: {
+    miles: true,
     words: { 4: "State", 6: "County", 7: "Borough", 8: "City", 9: "Ward", 10: "Neighborhood" },
   },
 };

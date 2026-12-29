@@ -2,23 +2,23 @@ import { Plus, X } from "lucide-react";
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { TextField } from "@/components/creator/panel/fields";
-import { Count, IconButton, Segments } from "@/components/creator/panel/parts";
+import { Chip, Count, IconButton, Segments } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { VirtualRows } from "@/components/creator/panel/VirtualRows";
-import { normalizeMatchName } from "@/lib/creator/names";
 import type { Curated, OffReason } from "@/lib/creator/state/curate";
 import { $ui } from "@/lib/creator/state/store";
+import { searchNames } from "@/lib/creator/stationNames";
 
 type ListedReason = Exclude<OffReason, "mode">;
 
 /** Why items are left out, those most worth a look first. Other kinds of transport aren't listed. */
 const REASONS: Record<ListedReason, string> = {
   user: "Removed",
-  extra: "Looks odd",
+  extra: "Doubtful",
   unserved: "Nothing stops here",
-  spacing: "Too close",
-  limit: "Less known",
-  area: "Outside",
+  spacing: "Too close to another",
+  limit: "Less known than the ones used",
+  area: "Outside the play area",
 };
 /** A heading among the left out: why the ones below it are. */
 interface ReasonHeading {
@@ -32,6 +32,15 @@ const SEARCH_FROM = 8;
 interface Item extends Curated {
   uid: string;
   name: string;
+}
+
+/** The item leaves the list, and the focus would go with it. */
+function focusNeighbor(button: HTMLElement): void {
+  const row = button.closest("li");
+  const next = [row?.nextElementSibling, row?.previousElementSibling].find((li) =>
+    li?.querySelector("[data-switch]"),
+  );
+  next?.querySelector<HTMLElement>("[data-switch]")?.focus();
 }
 
 /** Everything a question or the hiding zones could use: search it, rename it, take it out, bring it back. */
@@ -58,12 +67,10 @@ export function CuratedList<T extends Item>({
 }) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"in" | "out">("in");
-  const wanted = useDeferredValue(normalizeMatchName(query));
+  const wanted = useDeferredValue(query);
 
   const { used, leftOut, leftOutCount } = useMemo(() => {
-    const found = wanted
-      ? items.filter((item) => normalizeMatchName(item.name).includes(wanted))
-      : items;
+    const found = searchNames(items, wanted);
     const reasons = (Object.keys(REASONS) as ListedReason[])
       .map((off) => ({ off, uid: `why-${off}`, items: found.filter((item) => item.off === off) }))
       .filter((r) => r.items.length > 0);
@@ -77,6 +84,9 @@ export function CuratedList<T extends Item>({
     };
   }, [items, wanted]);
   const shown: readonly (T | ReasonHeading)[] = tab === "in" ? used : leftOut;
+
+  /** On the other tab. */
+  const elsewhere = tab === "in" ? leftOutCount : used.length;
 
   useEffect(() => {
     $ui.setKey("showRemoved", tab === "out");
@@ -135,7 +145,11 @@ export function CuratedList<T extends Item>({
                   <IconButton
                     label="Remove"
                     aria-label={`Remove ${item.name}`}
-                    onClick={() => onSwitch(item, false)}
+                    data-switch
+                    onClick={(e) => {
+                      focusNeighbor(e.currentTarget);
+                      onSwitch(item, false);
+                    }}
                     className="-mx-1 size-7 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100"
                   >
                     <X />
@@ -144,7 +158,11 @@ export function CuratedList<T extends Item>({
                   <IconButton
                     label={item.off === "area" ? "Outside the play area" : "Add to the game"}
                     aria-label={`Add ${item.name}`}
-                    onClick={() => onSwitch(item, true)}
+                    data-switch
+                    onClick={(e) => {
+                      focusNeighbor(e.currentTarget);
+                      onSwitch(item, true);
+                    }}
                     aria-disabled={item.off === "area"}
                     className="size-7 aria-disabled:pointer-events-none aria-disabled:opacity-35"
                   >
@@ -161,9 +179,16 @@ export function CuratedList<T extends Item>({
           }
         </VirtualRows>
         {shown.length === 0 && (
-          <p className="px-3.5 py-6 text-center text-[13px] text-muted-foreground">
-            {query ? `Nothing called “${query.trim()}”` : `No ${noun}`}
-          </p>
+          <div className="grid justify-items-center gap-2 px-3.5 py-6 text-center text-[13px] text-muted-foreground">
+            {query
+              ? `Nothing called “${query.trim()}” ${tab === "in" ? "in the game" : "left out"}`
+              : `No ${noun}`}
+            {query && elsewhere > 0 && (
+              <Chip onClick={() => setTab(tab === "in" ? "out" : "in")}>
+                {tab === "in" ? `${elsewhere} left out` : `${elsewhere} in the game`}
+              </Chip>
+            )}
+          </div>
         )}
       </div>
     </div>
