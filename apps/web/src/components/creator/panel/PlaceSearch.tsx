@@ -49,6 +49,14 @@ export function PlaceSearch({
   /** Enter was pressed, but several places could be meant. */
   const [isUnclear, setUnclear] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
+  /** The place that is being started; none any more once another was chosen or this was left. */
+  const opening = useRef<{ id: string; stop: AbortController } | null>(null);
+  const stopStarting = () => {
+    opening.current?.stop.abort();
+    opening.current = null;
+    setStarting(null);
+  };
+  useEffect(() => stopStarting, []);
   /** The place whose outline couldn't be had. */
   const [failed, setFailed] = useState<PlaceSuggestion | null>(null);
   const results = useSuggestions(text.trim(), asked);
@@ -75,17 +83,21 @@ export function PlaceSearch({
   }, [results]);
 
   const start = async (place: PlaceSuggestion) => {
+    if (opening.current?.id === place.id) return;
+    stopStarting();
+    const own = { id: place.id, stop: new AbortController() };
+    opening.current = own;
     setStarting(place.id);
     setFailed(null);
     try {
-      onChoose(
-        place.name,
-        outlines[place.id] ?? (await loadOutline(place, new AbortController().signal)),
-      );
+      const outline = outlines[place.id] ?? (await loadOutline(place, own.stop.signal));
+      if (opening.current !== own) return;
+      onChoose(place.name, outline);
     } catch {
+      if (opening.current !== own) return;
       setFailed(place);
     }
-    setStarting(null);
+    stopStarting();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -116,6 +128,7 @@ export function PlaceSearch({
         value={text}
         onChange={(next) => {
           setText(next);
+          stopStarting();
           setFailed(null);
           setWaiting(false);
           setUnclear(false);

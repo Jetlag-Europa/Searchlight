@@ -3,6 +3,7 @@ import { type ComponentProps, useEffect } from "react";
 
 import { onceSheetRests } from "@/components/creator/area/finishArea";
 import { openImport } from "@/components/creator/import/flow";
+import { $import } from "@/components/creator/import/importState";
 import { coversMap } from "@/components/creator/map/covered";
 import { showSpot } from "@/components/creator/map/mapState";
 import { GamePicker } from "@/components/creator/panel/GamePicker";
@@ -11,7 +12,7 @@ import { RecentMaps } from "@/components/creator/panel/RecentMaps";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
-import type { PlaceSuggestion } from "@/lib/creator/build/build";
+import { type PlaceSuggestion, startMap } from "@/lib/creator/build/build";
 import { $ui, openPanel, usePanel } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,11 @@ function draw(around?: PlaceSuggestion): void {
   const [lng, lat] = around.at;
   onceSheetRests(() => showSpot({ lng, lat, bounds: around.bounds }));
 }
+
+/** The place is left when a file was opened before its outline came. */
+const startUnlessImporting: typeof startMap = (...map) => {
+  if (!$import.get()) startMap(...map);
+};
 
 const leaveGames = () => openPanel({ id: "home" });
 
@@ -73,7 +79,7 @@ export function StartCard() {
               <h1 className="mb-[18px] font-poppins text-[28px] font-semibold leading-tight tracking-[-0.02em] max-md:mb-3.5 max-md:text-[22px]">
                 Where are you playing?
               </h1>
-              <PlaceSearch onDraw={draw} />
+              <PlaceSearch onChoose={startUnlessImporting} onDraw={draw} />
               <div className={cn("mt-3.5 grid grid-cols-3 gap-2 border-t pt-4", UNLESS_SEARCHING)}>
                 <Way onClick={() => draw()}>
                   <Pentagon aria-hidden /> Draw area

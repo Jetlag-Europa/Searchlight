@@ -225,19 +225,45 @@ async function loadMetro(
   return outline;
 }
 
-const outlines = new Map<string, Promise<PlayAreaFeatureCollection>>();
+interface SharedOutline {
+  outline: Promise<PlayAreaFeatureCollection>;
+  /** How many still wait for it. */
+  waiting: number;
+  stop: AbortController;
+}
 
-/** The outline of a place. Remembered, also so that the same place is the same map. */
-export function loadOutline(
+const outlines = new Map<string, SharedOutline>();
+
+/**
+ * The outline of a place. Remembered, also so that the same place is the same map. Several can
+ * wait for one download, which stops when all of them gave up.
+ */
+export async function loadOutline(
   place: PlaceSuggestion,
   signal: AbortSignal,
 ): Promise<PlayAreaFeatureCollection> {
-  const known = outlines.get(place.id);
-  if (known) return known;
-  const outline = place.id.endsWith(AROUND)
-    ? loadMetro(place, signal)
-    : lookUpOutline(place, signal);
-  outlines.set(place.id, outline);
-  outline.catch(() => outlines.delete(place.id));
-  return outline;
+  signal.throwIfAborted();
+  let shared = outlines.get(place.id);
+  if (!shared) {
+    const stop = new AbortController();
+    const load = place.id.endsWith(AROUND) ? loadMetro : lookUpOutline;
+    shared = { outline: load(place, stop.signal), waiting: 0, stop };
+    outlines.set(place.id, shared);
+  }
+  const givenUp = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  shared.waiting++;
+  try {
+    return await Promise.race([shared.outline, givenUp]);
+  } catch (err) {
+    const isUnused = !signal.aborted || shared.waiting === 1;
+    if (isUnused && outlines.get(place.id) === shared) {
+      outlines.delete(place.id);
+      shared.stop.abort();
+    }
+    throw err;
+  } finally {
+    shared.waiting--;
+  }
 }

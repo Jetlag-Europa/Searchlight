@@ -1149,6 +1149,29 @@ it("gets an outline without its needless points from QLever, or from Overpass wh
   expect(calls.some((c) => c.url.includes("nominatim"))).toBe(false);
 });
 
+it("goes on with an outline as long as someone waits for it", async () => {
+  const place = { id: "R73", name: "Town", where: "", kind: "City", country: "CH" };
+  const load = (signal: AbortSignal) => loadOutline({ ...place, at: [8.55, 47.38] }, signal);
+  const border = box(8.5, 47.35, 8.6, 47.42).map((p) => p.join(" "));
+  const isBorder = (query: string) => query.includes("osmrel:73 ");
+  const calls = stubServices({
+    qlever: (query) =>
+      qlever(isBorder(query) ? { wkt: `POLYGON((${border.join(",")}))` } : { s: "node/0" }),
+  });
+  const [first, second, third] = [1, 2, 3].map(() => new AbortController());
+  // The only one gives up, and another starts right away.
+  const left = load(first.signal);
+  first.abort();
+  const pointedAt = load(second.signal);
+  await expect(left).rejects.toThrow("aborted");
+  const chosen = load(third.signal);
+  second.abort();
+  await expect(pointedAt).rejects.toThrow("aborted");
+  expect((await chosen).features).toHaveLength(1);
+  expect(await load(third.signal)).toBe(await chosen);
+  expect(calls.filter((c) => isBorder(c.query))).toHaveLength(1);
+});
+
 it("leaves out parts of a place across an ocean, but not its islands", () => {
   const shape = (...boxes: number[][]): MultiPolygonGeometry => ({
     type: "MultiPolygon",

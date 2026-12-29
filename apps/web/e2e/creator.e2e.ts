@@ -141,35 +141,34 @@ test.describe("desktop", () => {
     await mockServices(page);
     await page.goto("/create");
     await page.getByRole("button", { name: "Open a file" }).click();
-    const feature = (name: string, type: string, coordinates: unknown) => ({
-      type: "Feature",
-      properties: { name },
-      geometry: { type, coordinates },
-    });
-    const line = [
-      [8.5, 47.1],
-      [8.6, 47.2],
-      [8.5, 47.1],
-    ];
-    const open = (name: string, features: object[]) =>
+    const placemark = (name: string, geometry: string) =>
+      `<Folder><name>${name}</name><Placemark><name>${name}</name>${geometry}</Placemark></Folder>`;
+    // There and back again.
+    const corners = "<coordinates>8.5,47.1 8.55,47.15 8.6,47.2 8.5,47.1</coordinates>";
+    const area = placemark(
+      "Play area",
+      `<Polygon><outerBoundaryIs><LinearRing>${corners}</LinearRing></outerBoundaryIs></Polygon>`,
+    );
+    const pin = `<Point><coordinates>${CASINO.join()}</coordinates></Point>`;
+    const open = (...folders: string[]) =>
       page.getByLabel("Files to open").setInputFiles({
-        name,
-        mimeType: "application/geo+json",
-        buffer: Buffer.from(JSON.stringify({ type: "FeatureCollection", features })),
+        name: "map.kml",
+        mimeType: "application/vnd.google-earth.kml+xml",
+        buffer: Buffer.from(`<kml><Document>${folders.join("")}</Document></kml>`),
       });
-    await open("Play area.geojson", [
-      feature("Edge", "LineString", line),
-      feature("Zug", "Point", CASINO),
-    ]);
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("Not usable as play area, encloses nothing: Edge");
-    await expect(dialog).toContainText("The play area can't be used: it will go around the pins.");
-    await expect(dialog.getByRole("button", { name: "Open", exact: true })).toBeEnabled();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    const button = dialog.getByRole("button", { name: "Open", exact: true });
+    const problem = "Not usable as play area, encloses nothing: Play area";
+
+    await open(area);
+    await expect(dialog).toContainText(problem);
+    await expect(button).toBeDisabled();
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Open a file" }).click();
-    await open("Play area.geojson", [feature("Edge", "LineString", line)]);
-    await expect(dialog).toContainText("encloses nothing: Edge");
-    await expect(dialog.getByRole("button", { name: "Open", exact: true })).toBeDisabled();
+    await open(area, placemark("Stations", pin));
+    await expect(dialog).toContainText(problem);
+    await expect(dialog).toContainText("The play area can't be used: it will go around the pins.");
+    await expect(button).toBeEnabled();
   });
 
   test("draws an area with the keyboard", async ({ page }) => {
@@ -215,6 +214,44 @@ test.describe("desktop", () => {
     await page.mouse.dblclick(700, 500);
     await expect(page.getByText(/Drag the corners/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
+  });
+
+  test("opens the place chosen once, whatever is pointed at or clicked meanwhile", async ({
+    page,
+  }) => {
+    await mockServices(page);
+    await page.route("https://qlever.dev/**", async (route) => {
+      const query = new URLSearchParams(route.request().postData() ?? "").get("query");
+      // An outline.
+      if (query?.includes(" geo:hasGeometry/geo:asWKT ?wkt }"))
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      await route.fallback();
+    });
+    await page.goto("/create");
+    const search = page.getByPlaceholder("City, region or country");
+    await search.fill("Zug");
+    const zug = page.getByRole("option", { name: /^Zug Switzerland/ });
+    const around = page.getByRole("option", { name: /^Zug and around/ });
+    // Long enough for the outline to be asked for by pointing at it.
+    await zug.hover();
+    await page.waitForTimeout(400);
+    await zug.dblclick();
+    await around.hover();
+    await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("New map");
+    await page.getByRole("option", { name: "New map" }).click();
+    const recent = page.getByRole("region", { name: "Recent maps" });
+    await expect(recent).toContainText("Zug");
+    await expect(recent.getByRole("button", { name: /more$/ })).toBeHidden();
+
+    // Typing on leaves the place that was chosen.
+    await search.fill("Zug");
+    await around.click();
+    await search.fill("Zu");
+    await page.waitForTimeout(2500);
+    await expect(search).toHaveValue("Zu");
+    await expect(page.getByText("Couldn't get the outline")).toBeHidden();
   });
 
   test("offers a way on when there is no outline", async ({ page }) => {
