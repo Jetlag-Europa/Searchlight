@@ -62,7 +62,7 @@ function CommandBar() {
   const { tryIt } = useTryIt();
   const entries = useMapEntries(doc);
   const actions = useMemo(
-    () => actionsFor(doc, () => void tryIt()).map((a) => entry([`${a.name} ${a.words ?? ""}`], a)),
+    () => actionsFor(doc, () => void tryIt()).map((a) => entry([a.name, a.words ?? ""], a)),
     // `tryIt` only wraps calls that are always the same.
     [doc],
   );

@@ -8,13 +8,13 @@ import {
   retryJob,
   retryMissing,
 } from "@/lib/creator/build/build";
-import { missingQuestions } from "@/lib/creator/build/missing";
+import { type Missing, missingQuestions } from "@/lib/creator/build/missing";
 import { islandsTip } from "@/lib/creator/checks/islands";
 import { issueTips } from "@/lib/creator/checks/issues";
 import { nowhereTip } from "@/lib/creator/checks/place";
 import { questionTips } from "@/lib/creator/checks/questions";
 import { namingTips } from "@/lib/creator/checks/sameness";
-import type { Tip } from "@/lib/creator/checks/tip";
+import { count, type Tip } from "@/lib/creator/checks/tip";
 import { zoneTips } from "@/lib/creator/checks/zones";
 import type { CheckReply, CheckRequest } from "@/lib/creator/creatorCheck.worker";
 import { type AssembledGame, assembleGame } from "@/lib/creator/derive";
@@ -56,10 +56,29 @@ function lackingTips(jobs: Record<string, Job>): Tip[] {
   }));
 }
 
+/** Questions as they were for a smaller area give wrong answers in the rest of a larger one. */
+function outdatedTip(ids: readonly string[], missing: readonly Missing[]): Tip {
+  const isOne = ids.length === 1;
+  const what = isOne
+    ? missing.find((m) => m.layerId === ids[0])!.name
+    : count(ids.length, "question", "questions");
+  return {
+    id: "outdated",
+    level: "problem",
+    text: `${what} ${isOne ? "is" : "are"} still for the area before`,
+    isWrong: true,
+    fix: {
+      label: isOne ? "Leave it out" : "Leave them out",
+      action: { type: "all", actions: ids.map((id) => ({ type: "layer/remove", id })) },
+      done: `${what} left out`,
+    },
+  };
+}
+
 /** What the map lacks because a service didn't answer: zones, and questions. */
 function failedTips(doc: CreatorDoc, jobs: Record<string, Job>): Tip[] {
   const missing = missingQuestions(doc, jobs);
-  const old = missing.filter((m) => m.layerId).length;
+  const old = missing.flatMap((m) => m.layerId ?? []);
   const tip = (id: string, what: string, note: string | false): Tip => ({
     id,
     level: "problem",
@@ -67,16 +86,19 @@ function failedTips(doc: CreatorDoc, jobs: Record<string, Job>): Tip[] {
     ...(note && { note }),
     fix: { label: "Try again", action: retryMissing },
   });
-  const isOld = "What is on the map is still for the area before";
-  const areOld = `${old} of them ${old === 1 ? "is" : "are"} still for the area before`;
   const questions = missing.length === 1 ? missing[0].name : `${missing.length} questions`;
   return [
     ...(jobs.stations?.state === "failed"
-      ? [tip("failed:stations", "The stations", doc.stations.length > 0 && isOld)]
+      ? [
+          tip(
+            "failed:stations",
+            "The stations",
+            doc.stations.length > 0 && "Those on the map are still for the area before",
+          ),
+        ]
       : []),
-    ...(missing.length > 0
-      ? [tip("failed:questions", questions, old > 0 && (old < missing.length ? areOld : isOld))]
-      : []),
+    ...(missing.length > 0 ? [tip("failed:questions", questions, false)] : []),
+    ...(old.length > 0 ? [outdatedTip(old, missing)] : []),
   ];
 }
 
@@ -230,8 +252,11 @@ onMount($allTips, () => {
   let lastDoc: CreatorDoc | null = null;
   const later = () => {
     // Another map's tips would be wrong at once.
-    if ($doc.get().mapId !== lastDoc?.mapId) $allTips.set(null);
-    lastDoc = $doc.get();
+    const doc = $doc.get();
+    const hasZones = doc.stations.some((s) => s.enabled);
+    const isObsolete = hasZones && $allTips.get()?.some((t) => t.id === "zones-none");
+    if (doc.mapId !== lastDoc?.mapId || isObsolete) $allTips.set(null);
+    lastDoc = doc;
     clearTimeout(timer);
     timer = setTimeout(() => void check(), CHECK_DELAY_MS + 4 * took);
   };

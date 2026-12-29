@@ -357,9 +357,11 @@ it("tells which questions are still for the area before, and what a map does wit
     park: { name: "Park", state: "done", lacking: ["Wikipedia"] },
   });
   expect(tips.map((t) => [t.text, t.note])).toEqual([
-    ["2 questions didn't load", "1 of them is still for the area before"],
+    ["2 questions didn't load", undefined],
+    ["Museum is still for the area before", undefined],
     ["Wikipedia didn't load", "Something may be missing or out of date"],
   ]);
+  expect((await applied(old, tips[1].fix!)).layers).toEqual([]);
   // Not while it is on its way.
   expect(await tipsFor(old, { museum: { name: "Museum", state: "loading" } })).toEqual([]);
 });

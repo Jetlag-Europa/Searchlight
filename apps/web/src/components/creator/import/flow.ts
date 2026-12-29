@@ -60,7 +60,7 @@ const fail = (error: string, link?: string) => $import.set({ step: "choose", err
 /** Opens the files, or asks for some, and shows what each part of them is. */
 export function openImport(files?: readonly File[]): void {
   withdrawUndo();
-  if (files?.length) void read(files);
+  if (files?.length) read(files).catch(() => fail("This file can't be read."));
   else $import.set({ step: "choose" });
 }
 
@@ -88,6 +88,9 @@ async function read(files: readonly File[]): Promise<void> {
   const read = await Promise.all(files.map(readOne));
   // Closed meanwhile, or another file was opened.
   if ($import.get() !== reading) return;
+
+  const game = read.find(({ result }) => result.ok && result.kind === "game-definition");
+  if (game && read.length > 1) return fail(`${game.name} is a game. Open it on its own.`);
 
   const parsed: ParsedFolders[] = [];
   const folders: ImportedFolder[] = [];

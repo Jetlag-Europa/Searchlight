@@ -40,6 +40,7 @@ it("writes the rules for players", () => {
     "  – 800 m at all tram stops",
     "",
     "Questions",
+    "• Only the places on the map count",
     "• Radar: 500 m, 1 km",
     "• Thermometer",
     "• Same region: Kreis",
@@ -49,7 +50,7 @@ it("writes the rules for players", () => {
     "• Which is closest: Museum",
   ]);
   const stations = doc.stations.map((s, i) => (i ? s : { ...s, pinned: true }));
-  expect(rulesText({ ...doc, stations })).toContain("always the busiest, with changes by hand\n");
+  expect(rulesText({ ...doc, stations })).toContain("• Only the 2 stations on the map count\n");
   // Not a whole kind of transport: each station by name.
   const [hb, enge] = doc.stations;
   const zoo = station("c", "Zoo", 8.57, 47.38, { modes: ["tram"] });

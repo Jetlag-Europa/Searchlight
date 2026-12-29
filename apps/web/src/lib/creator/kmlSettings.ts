@@ -45,7 +45,12 @@ export function readSettings(text: string | undefined): KmlSettings | undefined 
   if (!text) return undefined;
   try {
     const settings = JSON.parse(text) as KmlSettings;
-    return settings.rules.radius > 0 && settings.questions.length >= 0 ? settings : undefined;
+    const { rules, questions } = settings;
+    const isUsable =
+      rules.radius > 0 &&
+      typeof rules.tiers === "object" &&
+      questions.every((q) => typeof q.name === "string" && Array.isArray(q.enabledFor));
+    return isUsable ? settings : undefined;
   } catch {
     return undefined;
   }

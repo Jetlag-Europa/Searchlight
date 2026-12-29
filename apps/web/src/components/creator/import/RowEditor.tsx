@@ -77,6 +77,7 @@ export function RowEditor({
           options={options}
           onValueChange={(next: Use) => changeRow(id, { use: next })}
           trigger={{
+            "aria-label": `Use ${label} as`,
             placeholder: "Choose",
             className: "h-9 w-[116px] shrink-0 text-[13px] [@media(pointer:coarse)]:h-11",
           }}

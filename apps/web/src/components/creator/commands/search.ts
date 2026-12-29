@@ -24,17 +24,19 @@ export function find<T>(entries: readonly Entry<T>[], query: string): T[] {
   const words = wanted.split(" ").map((word) => ` ${word}`);
   const starting: T[] = [];
   const inside: T[] = [];
-  /** "add station" in "Add a station". */
+  /** "add station" in "Add a station", then where it takes the other names. */
   const scattered: T[] = [];
+  const mixed: T[] = [];
   for (const { text, item } of entries) {
     if (text.startsWith(wanted)) starting.push(item);
     else if (text.includes(` ${wanted}`)) inside.push(item);
     else if (words.length > 1 && words.every((word) => ` ${text}`.includes(word))) {
-      scattered.push(item);
+      const [name] = text.split(" | ");
+      (words.every((word) => ` ${name}`.includes(word)) ? scattered : mixed).push(item);
     }
     if (starting.length >= MOST_FOUND) break;
   }
-  return [...starting, ...inside, ...scattered].slice(0, MOST_FOUND);
+  return [...starting, ...inside, ...scattered, ...mixed].slice(0, MOST_FOUND);
 }
 
 /** What is on the map, to search; made once per opening, however many letters are typed. */

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, expect, it, vi } from "vitest";
 
 import { changeRow, openImport, type Review } from "@/components/creator/import/flow";
@@ -53,4 +55,16 @@ it.each([
 ])("knows from its name what %s is a list of", async (name, as) => {
   openImport([new File(["Rokin\nVijzelgracht"], name)]);
   await vi.waitFor(() => expect($import.get()).toMatchObject({ step: "names", as }));
+});
+
+it("opens a game only on its own, and leaves nothing out unnoticed", async () => {
+  const game = readFileSync("tests/fixtures/games/south-limburg-2026.game.json", "utf8");
+  const files = [new File([CSV], "stops.csv"), new File([game], "a.game.json")];
+  openImport(files);
+  await vi.waitFor(() =>
+    expect($import.get()).toEqual({
+      step: "choose",
+      error: "a.game.json is a game. Open it on its own.",
+    }),
+  );
 });

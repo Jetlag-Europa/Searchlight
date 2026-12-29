@@ -104,7 +104,7 @@ const StillBuilding = ({ open }: { open: number }) => (
   <div role="status" className="flex items-center gap-3 rounded-xl border px-3 py-2 text-sm">
     <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
     <span className="flex-1">
-      {open} more {open === 1 ? "question" : "questions"} on the way
+      {open === 1 ? "One question is" : `${open} questions are`} still loading
     </span>
     <Button
       variant="ghost"

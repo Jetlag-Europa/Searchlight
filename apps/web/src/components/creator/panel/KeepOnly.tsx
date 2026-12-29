@@ -5,7 +5,7 @@ import { Chip } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { count } from "@/lib/creator/checks/tip";
 import { $doc } from "@/lib/creator/state/store";
-import { matchStationNames, type StationNameMatches } from "@/lib/creator/stationNames";
+import { matchStationNames, stationFinder, type StationNameMatches } from "@/lib/creator/stationNames";
 
 /** Keeps just the stations on a pasted list, such as those a ticket is valid for. */
 export function KeepOnly() {
@@ -36,10 +36,9 @@ export function KeepOnly() {
   };
 
   const settle = (from: string, name: string, kept: ReadonlySet<string>) => {
-    const uids = $doc
-      .get()
-      .stations.filter((s) => s.name === name)
-      .map((s) => s.uid);
+    const uids = stationFinder($doc.get().stations)
+      .find(name)
+      .map((c) => c.station.uid);
     if (kept.size === 0) keepOnly(new Set(uids));
     else dispatchWithUndo({ type: "stations/on", uids, on: true }, `${name} added`);
     setMatches(

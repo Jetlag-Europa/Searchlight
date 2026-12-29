@@ -79,7 +79,8 @@ function stationsThatCount(doc: CreatorDoc): string | null {
   if (!count) return null;
   const { how } = stationChoice(doc);
   const byHand = doc.stations.some((s) => s.custom || s.pinned || s.removed);
-  const why = isRuled(doc) && how ? `: ${how}${byHand ? ", with changes by hand" : ""}` : "";
+  // With changes by hand, "all train stations" may no longer be true.
+  const why = isRuled(doc) && how && !byHand ? `: ${how}` : "";
   const only = count === 1 ? "station" : `${count.toLocaleString("en")} stations`;
   return `• Only the ${only} on the map ${count === 1 ? "counts" : "count"}${why}`;
 }
@@ -112,6 +113,9 @@ function textWith(doc: CreatorDoc, most: number): string {
     ),
     "",
     "Questions",
+    doc.layers.some((l) => l.family === "points" && playedKinds(l).length > 0)
+      ? "• Only the places on the map count"
+      : null,
     line("Radar", radars),
     doc.thermometer ? "• Thermometer" : null,
     line("Same region", subjects("matching", true)),
