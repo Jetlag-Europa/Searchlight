@@ -5,6 +5,7 @@ import { assembleGame } from "@/lib/creator/derive";
 import { asNewGame } from "@/lib/creator/exportActions";
 import { addGame, type AddResult, updateGame } from "@/lib/creator/publish";
 import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
+import { idsAfter } from "@/lib/creator/state/publishedIds";
 import { record } from "@/lib/creator/state/saving";
 
 export type Question = Exclude<AddResult, { kind: "done" }>;
@@ -46,9 +47,10 @@ async function upload(
       return false;
     }
     const { gameId, gameKey, revision, revisionId } = result.game;
+    const ids = idsAfter(doc, game.definition);
     await record(mapId, {
       type: "published",
-      game: { gameId, gameName: doc.name, revisionId, before: { ...doc, replaces: null } },
+      game: { gameId, gameName: doc.name, revisionId, ids, before: { ...doc, replaces: null } },
       gameKey,
       renamed,
       preserved: { ...preserved, revision },

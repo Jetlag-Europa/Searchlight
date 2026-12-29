@@ -25,6 +25,7 @@ import {
   mergeDownload,
   type StationRules,
 } from "@/lib/creator/state/curate";
+import type { PublishedIds } from "@/lib/creator/state/publishedIds";
 
 export type Station = CreatorPointItem;
 export type Place = CreatorGeoFeatureItem;
@@ -97,6 +98,8 @@ export type NewDownload = Download & { ifHas?: readonly string[] };
 export interface ReplacedGame extends CreatorReplaceTarget {
   /** The map as it was opened, to tell what updating the game changes. */
   before?: CreatorDoc;
+  /** What its zones and places are called there: sessions keep zones that are off by their ids. */
+  ids?: PublishedIds;
 }
 
 /** Settings that are just replaced. */

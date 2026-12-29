@@ -81,6 +81,8 @@ export interface CreatorDraftInput {
   /** Server/visibility/map metadata preserved when editing an existing .game.json. */
   preservedMetadata?: PreservedGameMetadata | null;
   layers: readonly CreatorGeometryLayer[];
+  /** Ids that no zone, or place of a layer (by its id), without one of its own may get. */
+  takenIds?: { zones: readonly (string | number)[]; places: Map<string, (string | number)[]> };
 }
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -179,6 +181,16 @@ function uniqueId(name: string, fallback: string, seen: Set<string>): string {
   return candidate;
 }
 
+/** So that nobody else gets the id of an item that is switched off, or gone. */
+function reserve(
+  ids: Set<string>,
+  items: readonly { originalId?: string | number }[],
+  taken: readonly (string | number)[] = [],
+): void {
+  for (const { originalId } of items) if (originalId !== undefined) ids.add(String(originalId));
+  for (const id of taken) ids.add(String(id));
+}
+
 /**
  * Assembles a canonical, schema-valid Searchlight GameDefinition from the
  * Map Creator's state. Only enabled stations and enabled features in selected
@@ -222,6 +234,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
       stationResolvedOriginalIds.set(station, station.originalId);
     }
   }
+  reserve(zoneIds, draft.stations, draft.takenIds?.zones);
 
   for (const station of draft.stations) {
     if (!station.enabled) continue;
@@ -300,6 +313,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
         preservedItemIds.set(item, item.originalId);
       }
     }
+    reserve(itemIds, geoLayer.items, draft.takenIds?.places.get(geoLayer.id));
     features.push({
       name: layerName,
       enabledFor: allowedKinds,

@@ -10,6 +10,7 @@ import { type CompiledGame, compileGameDefinition } from "@/game-definition/comp
 import { assembleGameDefinition, playedKinds, validateCreatorLayers } from "@/lib/creator/assemble";
 import { kindOf, kindTierOf } from "@/lib/creator/modes";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
+import { withPublishedIds } from "@/lib/creator/state/publishedIds";
 import { $doc } from "@/lib/creator/state/store";
 
 export type AssembledGame =
@@ -24,6 +25,7 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
   }
   const nameErrors = validateCreatorLayers(doc.layers);
   if (nameErrors.length > 0) return { ok: false, errors: nameErrors };
+  const { stations, layers, takenIds } = withPublishedIds(doc);
   const definition = assembleGameDefinition({
     name: doc.name,
     id: doc.customId,
@@ -35,10 +37,11 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     thermometer: doc.thermometer,
     stationNameLength: doc.stationNameLength,
     playArea: doc.playArea,
-    stations: doc.stations.map((s) => ({ ...s, tier: tierOf(doc, s) })),
+    stations: stations.map((s) => ({ ...s, tier: tierOf(doc, s) })),
     extraHidingZones: doc.extraZones,
     preservedMetadata: doc.preserved,
-    layers: doc.layers,
+    layers,
+    takenIds,
   });
   const validation = validateGameDefinition(definition);
   if (!validation.valid) {
