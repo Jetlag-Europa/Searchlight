@@ -266,6 +266,10 @@ describe("selecting on the map", () => {
     const left = togglePin(withTrains, both, { uid: "a" });
     expect(left).toEqual({ stations: ["b"], places: { trains: [] } });
     expect(togglePin(withTrains, left, { uid: "a" }).stations).toEqual(["b", "a"]);
+    // A place somewhere else is a pin of its own.
+    const by: [number, number] = [0.01, 0];
+    const apart = reduce(withTrains, { type: "places/edit", id: "trains", uids: [place], patch: { by } }); // prettier-ignore
+    expect(togglePin(apart, both, { uid: "a" }).places).toEqual({ trains: [place] });
   });
 
   it("adds, toggles and counts", () => {

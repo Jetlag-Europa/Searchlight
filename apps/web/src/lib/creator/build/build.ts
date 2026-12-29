@@ -170,12 +170,12 @@ export async function loadLayer(
           { type: "layer/fetched", layer },
         ];
         dispatch({ type: "all", actions });
-        // It may have been edited or forgotten about since, as when this is tried again much later.
         const id = layerWith(key)?.id;
         // Only one who still looks at the old question goes on to the new one.
         if (id && panel.id === "question" && panel.layerId === replaces) {
           openPanel({ id: "question", layerId: id });
         }
+        // It may have been edited or forgotten about since, as when this is tried again much later.
         $exchanged.set({ gone: old.name, instead: lastLayerWith(key, downloads)?.name ?? name });
       }
       // Steps that have it anyway get it like any other.

@@ -180,33 +180,39 @@ export function itemAt(
   return nearest && ofOnePin(doc, ui, nearest);
 }
 
+/** The place of a train station in the question about them, where it is drawn on the station. */
+function placeOn(doc: CreatorDoc, station: Station): Required<ItemRef> | null {
+  const trains = railQuestion(doc);
+  if (!trains) return null;
+  const place = { uid: railPlaceOf(station.uid), layerId: trains.id };
+  const found = findItem(doc, place);
+  if (!found?.item.enabled) return null;
+  return station.lng === found.at[0] && station.lat === found.at[1] ? place : null;
+}
+
 /**
- * A train station and its place in the question about train stations look like one pin where they
- * are drawn on each other. It is the station, unless just the place is selected or its question
- * is looked at.
+ * A train station and its place on it look like one pin. It is the station, unless just the
+ * place is selected or its question is looked at.
  */
 function ofOnePin(doc: CreatorDoc, ui: Shown & { selection: Selection }, ref: ItemRef): ItemRef {
   const trains = railQuestion(doc);
   if (!trains || focusedLayer(doc, ui) === trains) return ref;
   if (ref.layerId && ref.layerId !== trains.id) return ref;
   const station = doc.stations.find((s) => (ref.layerId ? railPlaceOf(s.uid) : s.uid) === ref.uid);
-  if (!station || !isShownStation(station, ui)) return ref;
-  const place = { uid: railPlaceOf(station.uid), layerId: trains.id };
-  const found = findItem(doc, place);
-  if (!found?.item.enabled) return ref;
-  if (station.lng !== found.at[0] || station.lat !== found.at[1]) return ref;
+  const place = station && isShownStation(station, ui) && placeOn(doc, station);
+  if (!place) return ref;
   const { selection } = ui;
   const isJustPlace = isSelected(selection, place) && !isSelected(selection, station);
   return isJustPlace ? place : { uid: station.uid };
 }
 
-/** Adds the pin to what is selected or takes it out, a train station with its place. */
+/** Adds the pin to what is selected or takes it out, a train station with its place on it. */
 export function togglePin(doc: CreatorDoc, selection: Selection, ref: ItemRef): Selection {
   const next = toggleSelected(selection, ref);
-  const trains = railQuestion(doc);
-  if (ref.layerId || !trains || !isSelected(selection, ref)) return next;
-  const place = { uid: railPlaceOf(ref.uid), layerId: trains.id };
-  return isSelected(next, place) ? toggleSelected(next, place) : next;
+  if (ref.layerId || !isSelected(selection, ref)) return next;
+  const station = doc.stations.find((s) => s.uid === ref.uid);
+  const place = station && placeOn(doc, station);
+  return place && isSelected(next, place) ? toggleSelected(next, place) : next;
 }
 
 // ── Changes ────────────────────────────────────────────────────────────────
