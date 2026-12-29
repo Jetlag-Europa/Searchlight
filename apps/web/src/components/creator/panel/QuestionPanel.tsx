@@ -36,12 +36,14 @@ function Question({ layer }: { layer: Layer }) {
       title={
         <>
           <StylePicker layer={layer} />
-          <TextField
-            aria-label="Name of the question"
-            value={layer.name}
-            onSave={(name) => rename(layer, name)}
-            className="-ml-1 h-8 w-full truncate px-1 max-md:h-11"
-          />
+          <span className="min-w-0 flex-1 py-1 [&_p]:pb-1 [&_p]:text-left [&_p]:font-sans [&_p]:font-normal">
+            <TextField
+              aria-label="Name of the question"
+              value={layer.name}
+              onSave={(name) => rename(layer, name)}
+              className="-ml-1 h-8 w-full truncate px-1 max-md:h-11"
+            />
+          </span>
         </>
       }
       actions={<QuestionMenu layer={layer} />}
@@ -92,8 +94,8 @@ function Question({ layer }: { layer: Layer }) {
 }
 
 /** Names tell questions apart, so an unusable one is turned down and a taken one gets a number. */
-function rename({ id }: Layer, name: string): void {
-  if (!layerSlugOf(name)) return;
+function rename({ id }: Layer, name: string): string | void {
+  if (!layerSlugOf(name)) return "Add a letter from a to z or a digit";
   const free = freeLayerName($doc.get().layers, name, id);
   dispatch({ type: "layer/edit", id, patch: { name: free } });
 }
