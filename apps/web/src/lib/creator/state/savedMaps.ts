@@ -5,7 +5,7 @@ import { zoneCount } from "@/lib/creator/derive";
 import { readLegacyDraft } from "@/lib/creator/handoff";
 import { idbStore } from "@/lib/creator/idb";
 import { outlinePath } from "@/lib/creator/outlinePath";
-import type { CreatorDoc } from "@/lib/creator/state/doc";
+import { type CreatorDoc, isToCome } from "@/lib/creator/state/doc";
 import { docFromLegacyDraft } from "@/lib/creator/state/fromGame";
 import { type History, newHistory } from "@/lib/creator/state/history";
 
@@ -67,7 +67,7 @@ const listed = (doc: CreatorDoc): SavedMap => ({
   savedAt: Date.now(),
   zones: zoneCount(doc),
   unit: doc.unit,
-  unfinished: doc.downloads?.some((d) => !d.none),
+  unfinished: doc.downloads?.some(isToCome),
   ...(doc.playArea && {
     areaKm2: areaKm2(areaOf(doc.playArea)),
     outline: outlinePath(doc.playArea),

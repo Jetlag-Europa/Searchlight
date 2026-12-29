@@ -6,8 +6,8 @@ import { isWide } from "@/lib/creator/sources/areaShape";
 import { sleep, SourceError } from "@/lib/creator/sources/net";
 import type { LoadedPlaces } from "@/lib/creator/sources/places";
 import type { FetchContext } from "@/lib/creator/sources/types";
-import type { CreatorAction, Download, Station } from "@/lib/creator/state/doc";
-import { $doc, dispatch } from "@/lib/creator/state/store";
+import type { CreatorAction, CreatorDoc, NewDownload, Station } from "@/lib/creator/state/doc";
+import { $doc, dispatch, stepsWith } from "@/lib/creator/state/store";
 
 type Work = (ctx: FetchContext) => Promise<"done" | "none">;
 
@@ -36,20 +36,24 @@ export class Downloads {
     return $doc.get().playArea === this.area;
   }
 
+  /** The map with this area, also when another one is on screen by now. */
+  get doc(): CreatorDoc | undefined {
+    return stepsWith(this.area)[0];
+  }
+
   get signal(): AbortSignal {
     return this.controller.signal;
   }
 
   context(changes: Partial<FetchContext> = {}): FetchContext {
-    const { englishNames } = $doc.get();
     return {
       playArea: this.area,
-      englishNames,
+      englishNames: this.doc?.englishNames ?? false,
       signal: this.signal,
       stations: async (): Promise<readonly Station[]> => {
         await this.stationsReady;
         if (this.jobs.stations?.state === "failed") throw new Error(NEEDS_STATIONS);
-        return this.isCurrent ? $doc.get().stations : [];
+        return this.doc?.stations ?? [];
       },
       lacks: () => {},
       ...changes,
@@ -66,8 +70,7 @@ export class Downloads {
   }
 
   /** Lists downloads to come, in place of the one with the key `instead` if given. */
-  announce(downloads: readonly Download[], instead?: string): void {
-    this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
+  announce(downloads: readonly NewDownload[], instead?: string): void {
     const added = downloads.map(({ key, name }): [string, Job] => [
       key,
       { name, state: "waiting", ...(this.isLate(key) && { isLate: true }) },
@@ -77,6 +80,7 @@ export class Downloads {
     if (at < 0) jobs.push(...added);
     else jobs.splice(at, 1, ...added);
     this.jobs = Object.fromEntries(jobs);
+    this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
     this.show();
   }
 
@@ -139,8 +143,13 @@ export class Downloads {
     this.show();
   }
 
+  /** Shows those the map on screen waits for: not one for a question that was removed. */
   show(): void {
-    if (this.isCurrent) $jobs.set(this.jobs);
+    if (!this.isCurrent) return;
+    const listed = new Set($doc.get().downloads?.map((d) => d.key));
+    const isShown = ([key, job]: [string, Job]) =>
+      listed.has(key) || !(isOpen(job) || job.state === "failed");
+    $jobs.set(Object.fromEntries(Object.entries(this.jobs).filter(isShown)));
   }
 
   private update(key: string, change: Omit<Job, "name" | "isLate">): void {
@@ -172,14 +181,16 @@ export function downloadsFor(area: PlayAreaFeatureCollection): Downloads {
 
 /** Shows the downloads of the play area on screen, and pauses those of a map that was closed. */
 export function followOpenMap(): () => void {
-  let { mapId, playArea } = $doc.get();
+  let { mapId, playArea, downloads: listed } = $doc.get();
   return $doc.listen((doc) => {
-    if (doc.mapId === mapId && doc.playArea === playArea) return;
+    if (doc.mapId === mapId && doc.playArea === playArea && doc.downloads === listed) return;
     if (doc.mapId !== mapId) {
       for (const downloads of active) if (downloads.area !== doc.playArea) downloads.cancel();
       active.clear();
     }
-    ({ mapId, playArea } = doc);
-    $jobs.set((playArea && known.get(playArea)?.jobs) || {});
+    ({ mapId, playArea, downloads: listed } = doc);
+    const downloads = playArea && known.get(playArea);
+    if (downloads) downloads.show();
+    else $jobs.set({});
   });
 }

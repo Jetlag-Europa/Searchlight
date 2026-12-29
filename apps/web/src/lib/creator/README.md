@@ -23,14 +23,17 @@ the components are in `src/components/creator`.
    to download (`doc.downloads`). The list is saved with the map, so it goes on after a reload.
 3. `keepDownloading`, started with the page, runs what the open map waits for. `Downloads`
    (one per play area) tries again when a service is busy and reports to `$jobs`.
-4. Each result goes through `dispatch`. `state/curate.ts` then decides what is in the game:
-   nothing is deleted, only switched off with a reason, and changes made by hand win.
+4. Each result goes through `dispatch`, to every step of the history that has the play area it
+   was for. A question removed meanwhile is no longer in the `downloads` of that step, so it only
+   comes back when that is undone. `state/curate.ts` then decides what is in the game: nothing is
+   deleted, only switched off with a reason, and changes made by hand win.
 5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
 
-`changeArea` does the same for a changed area. Until a question arrives for the new area it is
-`isOutdated`; `$missing` (`build/missing.ts`) lists those that failed, for the panel, the tips
-and Finish alike. `sources/parts.ts` sees to it that only the
-added part is asked for; the answers for the rest are kept by the browser for a day
+`changeArea` does the same for a changed area.
+
+Until a question arrives for the new area it is `isOutdated`; `$missing` (`build/missing.ts`)
+lists those that failed, for the panel, the tips and Finish alike. `sources/parts.ts` sees to it
+that only the added part is asked for; the answers for the rest are kept by the browser for a day
 (`sources/net.ts`).
 
 ## Services

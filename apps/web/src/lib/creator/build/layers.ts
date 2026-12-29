@@ -13,7 +13,7 @@ import { isPlaceCategory, type LoadedPlaces, loadPlaces } from "@/lib/creator/so
 import { loadRegions } from "@/lib/creator/sources/regions";
 import type { Category, FetchContext } from "@/lib/creator/sources/types";
 import type { Download, Layer, Place } from "@/lib/creator/state/doc";
-import { $doc } from "@/lib/creator/state/store";
+import { $doc, stepsWith } from "@/lib/creator/state/store";
 
 export type LayerOptions = Omit<LayerSource, "key">;
 
@@ -111,7 +111,8 @@ export async function loadWanted(
     category.family === "polygons" ? await mend(found) : { items: found, noOverlaps: false };
   // Which kinds of question suit depends on the zones.
   await ctx.stations().catch(() => []);
-  const { size, layers } = $doc.get();
+  const doc = downloads.doc ?? $doc.get();
+  const { size, layers } = doc;
   const sets = layers.filter((l) => l.source && isRegions(l.source.key)).length;
   const layer: Layer = {
     id: crypto.randomUUID(),
@@ -127,13 +128,18 @@ export async function loadWanted(
     items,
     vertexCount: sumFeatureVertices(items),
   };
-  if (layerWith(key)) return layer;
+  if (layerWith(key, doc)) return layer;
   if (draft && !(await suitDraft(downloads, category, items, ctx))) {
     return { ...layer, enabledFor: [] };
   }
-  const enabledFor = kindsThatSuit($doc.get(), layer);
+  const enabledFor = kindsThatSuit(doc, layer);
   // Someone who asks for it gets it, whatever it is worth.
   return enabledFor.length > 0 || draft ? { ...layer, enabledFor } : layer;
 }
 
-export const layerWith = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);
+/** The question about it, also when it is only in a step to undo, as when it was just removed. */
+export const lastLayerWith = (key: string, { area }: Downloads) =>
+  stepsWith(area).flatMap((doc) => layerWith(key, doc) ?? [])[0];
+
+export const layerWith = (key: string, { layers } = $doc.get()) =>
+  layers.find((l) => l.source?.key === key);

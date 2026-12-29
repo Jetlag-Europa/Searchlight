@@ -23,6 +23,14 @@ export const undoesArea = () => {
 export const $canUndo = computed($stepCount, (count) => count > 0);
 export const $canRedo = computed($history, (h) => h.future.length > 0);
 
+/** The map in every step with this play area, the one on screen or closest to it first. */
+export function stepsWith(area: PlayAreaFeatureCollection): CreatorDoc[] {
+  const { doc, past, future } = $history.get();
+  return [doc, ...past.map((step) => step.doc).reverse(), ...future.map((step) => step.doc)].filter(
+    (d) => d.playArea === area,
+  );
+}
+
 /** The only way to change the map. */
 export function dispatch(action: CreatorAction, options?: history.StepOptions): void {
   $history.set(history.apply($history.get(), action, options));

@@ -13,6 +13,7 @@ import {
   allPlaces,
   countOf,
   isRegions,
+  lastLayerWith,
   type LayerOptions,
   layerWith,
   loadWanted,
@@ -44,10 +45,13 @@ import {
   type CreatorAction,
   type CreatorDoc,
   type Download,
+  isToCome,
   type Layer,
+  type NewDownload,
   reduce,
+  REGIONS_KEY,
 } from "@/lib/creator/state/doc";
-import { $doc, dispatch, openDoc } from "@/lib/creator/state/store";
+import { $doc, dispatch, openDoc, stepsWith } from "@/lib/creator/state/store";
 
 export { loadOutline, type PlaceSuggestion, suggestPlaces };
 
@@ -82,7 +86,7 @@ export async function loadTowns(
     }));
     return towns.sort((a, b) => a.name.localeCompare(b.name));
   };
-  const { inside, around } = await loadRegionsAround(ctx, level, regionsOnMap().map(idOf));
+  const { inside, around } = await loadRegionsAround(ctx, level, regionsIn(map).map(idOf));
   let isDone = false;
   void inside.then(toTowns).then(
     (towns) => !isDone && towns.length > 0 && onFirst?.(towns),
@@ -97,32 +101,37 @@ export async function loadTowns(
 
 const CATALOGUE_ORDER = CATALOGUE.map((c) => c.id);
 
-const suits = (layer: Layer) => layer.enabledFor.length > 0 && hasRoomFor($doc.get(), layer);
+const suits = (layer: Layer, doc: CreatorDoc) =>
+  layer.enabledFor.length > 0 && hasRoomFor(doc, layer);
 
 /** Downloads a question and puts it on the map in the order of the list. */
 const runWanted = (downloads: Downloads, wanted: Download) =>
   downloads.run(wanted.key, async (ctx) => {
     const layer = await loadWanted(downloads, wanted, ctx);
-    if (!layer || (countOf(layer.items) === 0 && !layerWith(wanted.key))) return "none";
-    if (wanted.draft && !suits(layer)) return "done";
+    const isOnMap = lastLayerWith(wanted.key, downloads) !== undefined;
+    if (!layer || (countOf(layer.items) === 0 && !isOnMap)) return "none";
+    if (wanted.draft && !suits(layer, downloads.doc ?? $doc.get())) return "done";
     const regions = Object.keys(downloads.jobs).filter(isRegions);
-    downloads.deliver({ type: "layer/fetched", layer, order: [...regions, ...CATALOGUE_ORDER] });
+    const order = [...regions, ...CATALOGUE_ORDER];
+    downloads.deliver({ type: "layer/fetched", layer, order, ifWanted: true });
     return "done";
   });
 
 /**
- * Adds or refreshes the question from a source key (see `LayerSource`). Resolves to
- * its layer's id, or null when there is nothing of the kind or it can't be had.
+ * Adds or refreshes the question from a source key (see `LayerSource`), in place of the one
+ * with the id `replaces` if given. Resolves to its layer's id, or null when there is nothing
+ * of the kind, it can't be had, or the question to refresh or replace was removed meanwhile.
  */
 export async function loadLayer(
   key: string,
-  { silent, ...options }: LayerOptions & { silent?: boolean } = {},
+  { replaces, ...options }: LayerOptions & { replaces?: string } = {},
 ): Promise<string | null> {
   const { playArea } = $doc.get();
   const category = categoryOf(key);
   if (!playArea || !category) return null;
   const downloads = downloadsFor(playArea);
   const before = layerWith(key);
+  const replaced = $doc.get().layers.find((l) => l.id === replaces);
   if (before && options.toleranceMeters === undefined && options.marginKm === undefined) {
     // "Get again" wants what is new.
     await forgetAnswers();
@@ -131,17 +140,23 @@ export async function loadLayer(
   }
   const name =
     before?.name ?? (isRegions(key) ? await regionSetName(downloads, key) : null) ?? category.name;
-  const wanted: Download = { ...before?.source, ...options, key, name };
-  downloads.announce([wanted]);
+  const wanted: Download = { ...before?.source, ...options, key, name, replaces };
+  // Not where the question was removed in the time that took.
+  const old = before ?? replaced;
+  downloads.announce([{ ...wanted, ...(old?.source && { ifHas: [old.source.key] }) }]);
   await downloads.run(key, async (ctx) => {
     const layer = await loadWanted(downloads, wanted, ctx);
     if (!layer) return "none";
-    const action: CreatorAction = { type: "layer/fetched", layer };
-    if (silent || !downloads.isCurrent) downloads.deliver(action);
-    else dispatch(action);
+    const action: CreatorAction = { type: "layer/fetched", layer, ifWanted: true };
+    const doc = $doc.get();
+    const isWanted = layerWith(key) || doc.downloads?.some((d) => d.key === key);
+    // Removed meanwhile, or for the area before: it is there when that is undone.
+    if (downloads.isCurrent && isWanted) dispatch(action);
+    else downloads.deliver(action);
     return "done";
   });
-  return downloads.jobs[key]?.state === "done" ? (layerWith(key)?.id ?? null) : null;
+  const isThere = downloads.isCurrent && downloads.jobs[key]?.state === "done";
+  return isThere ? (layerWith(key)?.id ?? null) : null;
 }
 
 /** How far outside the play area the nearest place is looked for, in kilometers. */
@@ -196,7 +211,10 @@ export interface RegionLevel {
 export async function findRegionLevels(
   playArea: PlayAreaFeatureCollection,
 ): Promise<RegionLevel[]> {
-  const sets = await findRegionSets(downloadsFor(playArea).context(), regionsOnMap().map(idOf));
+  const sets = await findRegionSets(
+    downloadsFor(playArea).context(),
+    regionsIn($doc.get()).map(idOf),
+  );
   return sets.map(({ id, name, count, outside, example }) => ({
     key: REGIONS_PREFIX + id,
     ...{ name, count, outside, example },
@@ -218,45 +236,60 @@ const asWanted = ({ id, name }: RegionSet): Download => ({ key: REGIONS_PREFIX +
 
 /** Finds out which sets of regions there are and downloads those chosen, in place of the job "regions". */
 const runRegions = (downloads: Downloads) =>
-  downloads.run("regions", async (ctx) => {
-    const sets = await findRegionSets(ctx, regionsOnMap().map(idOf));
+  downloads.run(REGIONS_KEY, async (ctx) => {
+    const sets = await findRegionSets(ctx, regionsBefore(downloads).map(idOf));
     const chosen = chooseRegions(downloads, sets);
     if (chosen.length === 0) return "none";
-    downloads.announce(chosen, "regions");
     await Promise.all(chosen.map((wanted) => runWanted(downloads, wanted)));
     return "done";
   });
 
 /** The questions about regions, with where they are from. */
-const regionsOnMap = () =>
-  $doc
-    .get()
-    .layers.flatMap(({ source, ...layer }) =>
-      source && isRegions(source.key) ? [{ ...layer, source }] : [],
-    );
+const regionsIn = ({ layers }: CreatorDoc) =>
+  layers.flatMap(({ source, ...layer }) =>
+    source && isRegions(source.key) ? [{ ...layer, source }] : [],
+  );
 const idOf = ({ source }: { source: LayerSource }) => source.key.slice(REGIONS_PREFIX.length);
 
+/** One question for each set, also those only in steps to undo, as when it was just removed. */
+function regionsBefore({ area }: Downloads) {
+  const all = stepsWith(area).flatMap(regionsIn);
+  return all.filter((layer, i) => all.findIndex((l) => idOf(l) === idOf(layer)) === i);
+}
+
 /**
- * The sets that suit a new map; or those the map has. Only one that can't cover the new area
+ * Lists the sets that suit a new map; or those the map has. Only one that can't cover the new area
  * makes room for another, unless it was edited.
  */
 function chooseRegions(downloads: Downloads, sets: RegionSet[]): Download[] {
-  const before = regionsOnMap();
-  if (before.length === 0) return draftSets(sets, DRAFT_REGION_SETS[$doc.get().size]).map(asWanted);
+  const before = regionsBefore(downloads);
+  if (before.length === 0) {
+    const { size } = downloads.doc ?? $doc.get();
+    const drafted = draftSets(sets, DRAFT_REGION_SETS[size]).map(asWanted);
+    if (drafted.length > 0) downloads.announce(drafted, REGIONS_KEY);
+    return drafted;
+  }
   const stays = (layer: (typeof before)[number]) =>
     sets.some((set) => set.id === idOf(layer)) || isEdited(layer);
   const kept = before.filter(stays);
   const gone = before.filter((layer) => !stays(layer));
-  for (const { id } of gone) downloads.deliver({ type: "layer/remove", id });
   const others = sets.filter((set) => !before.some((layer) => idOf(layer) === set.id));
   const instead = draftSets(others, gone.length);
-  if (gone.length > 0) {
-    $replaced.set({ gone: gone.map((l) => l.name), instead: instead.map((s) => s.name) });
-  }
-  return [
-    ...instead.map(asWanted),
-    ...kept.map(({ source, name }): Download => ({ ...source, name })),
+  const chosen: NewDownload[] = [
+    ...instead.map((set) => ({ ...asWanted(set), ifHas: gone.map((l) => l.source.key) })),
+    ...kept.map(({ source, name }) => ({ ...source, name, ifHas: [source.key] })),
   ];
+  if (chosen.length > 0) downloads.announce(chosen, REGIONS_KEY);
+  const isGone = (layer: (typeof before)[number]) => gone.some((l) => idOf(l) === idOf(layer));
+  const goneHere = downloads.isCurrent ? regionsIn($doc.get()).filter(isGone) : [];
+  if (goneHere.length > 0) {
+    $replaced.set({ gone: goneHere.map((l) => l.name), instead: instead.map((s) => s.name) });
+  }
+  const everywhere = stepsWith(downloads.area).flatMap(regionsIn).filter(isGone);
+  for (const id of new Set(everywhere.map((l) => l.id))) {
+    downloads.deliver({ type: "layer/remove", id });
+  }
+  return chosen;
 }
 
 const isEdited = (layer: Pick<Layer, "items">) =>
@@ -284,14 +317,15 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
 
 /** Downloads the stations, and chooses which of them are zones unless the user did. */
 function runStations(downloads: Downloads): Promise<void> {
-  const ready = downloads.run("stations", async (ctx) => {
-    const { size, stationRules, unit } = $doc.get();
+  const ready = downloads.run(STATIONS.key, async (ctx) => {
+    const doc = () => downloads.doc ?? $doc.get();
+    const { size, stationRules, unit } = doc();
     let buses = !stationRules.auto && stationRules.modes.includes("bus");
     for (;;) {
       const stations = await loadStations(ctx, buses);
       const actions: CreatorAction[] = [{ type: "stations/fetched", stations }];
       // Unless they were changed meanwhile.
-      const isAuto = $doc.get().stationRules.auto;
+      const isAuto = doc().stationRules.auto;
       const choice = isAuto && chooseStations(stations, size, downloads.area, buses, unit);
       if (choice) actions.unshift({ type: "stations/rules", patch: choice.rules });
       downloads.deliver({ type: "all", actions });
@@ -304,13 +338,14 @@ function runStations(downloads: Downloads): Promise<void> {
 }
 
 const STATIONS: Download = { key: "stations", name: "Stations" };
-const REGIONS: Download = { key: "regions", name: "Regions" };
+const REGIONS: Download = { key: REGIONS_KEY, name: "Regions" };
 
-/** Downloads all that a map waits for: a new one, one with another play area, or one opened again. */
-async function runDownloads(doc: CreatorDoc): Promise<void> {
-  const wanted = doc.downloads?.filter((d) => !d.none) ?? [];
-  if (!doc.playArea || wanted.length === 0) return;
-  const downloads = downloadsFor(doc.playArea);
+/** Downloads what a map waits for: a new one, one with another play area, or one opened again. */
+async function runDownloads(
+  downloads: Downloads,
+  doc: CreatorDoc,
+  wanted: readonly Download[],
+): Promise<void> {
   downloads.announce(wanted);
   const { signal } = downloads;
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
@@ -330,8 +365,6 @@ async function runDownloads(doc: CreatorDoc): Promise<void> {
   for (const w of questions.filter(isLate)) await runWanted(downloads, w);
 }
 
-const seen = new WeakSet<PlayAreaFeatureCollection>();
-
 /**
  * Downloads what the open map waits for, whichever is opened, as long as the Creator is on
  * screen. Returns how to stop.
@@ -339,9 +372,11 @@ const seen = new WeakSet<PlayAreaFeatureCollection>();
 export function keepDownloading(): () => void {
   const stopFollowing = followOpenMap();
   const stop = $doc.subscribe((doc) => {
-    if (!doc.playArea || seen.has(doc.playArea)) return;
-    seen.add(doc.playArea);
-    void runDownloads(doc);
+    if (!doc.playArea || !doc.downloads?.some(isToCome)) return;
+    const downloads = downloadsFor(doc.playArea);
+    // Also what comes back with a step that is undone after the page was closed.
+    const wanted = doc.downloads.filter((d) => isToCome(d) && !downloads.jobs[d.key]);
+    if (wanted.length > 0) void runDownloads(downloads, doc, wanted);
   });
   return () => {
     stop();
@@ -413,9 +448,9 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
 
 /** Downloads the stations there are, of which the rules choose: none of a loaded game's area. */
 export async function findStations(): Promise<void> {
-  const { playArea } = $doc.get();
-  if (!playArea) return;
-  const downloads = downloadsFor(playArea);
+  const doc = $doc.get();
+  if (!doc.playArea) return;
+  const downloads = downloadsFor(doc.playArea);
   downloads.announce([STATIONS]);
   await runStations(downloads);
 }
@@ -446,7 +481,7 @@ export async function setEnglishNames(on: boolean): Promise<void> {
         source && categoryOf(source.key)
           ? [
               loadWanted(downloads, { ...source, name }, ctx).then(
-                (layer) => layer && ({ type: "layer/fetched", layer } as const),
+                (layer) => layer && ({ type: "layer/fetched", layer, ifWanted: true } as const),
               ),
             ]
           : [],
@@ -469,7 +504,7 @@ export function retryJob(key: string): void {
   const layer = layerWith(key);
   if (!layer?.source) return;
   const wanted: Download = { ...layer.source, name: layer.name };
-  downloads.announce([wanted]);
+  downloads.announce([{ ...wanted, ifHas: [key] }]);
   void runWanted(downloads, wanted);
 }
 

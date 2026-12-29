@@ -184,10 +184,7 @@ function sameAnswerTip(
     fix: finer
       ? {
           label: `Use ${finer.name}`,
-          action: () =>
-            loadLayer(finer.key).then((loaded) =>
-              loaded ? { type: "layer/remove", id: layer.id } : null,
-            ),
+          action: () => loadLayer(finer.key, { replaces: layer.id }).then(() => null),
         }
       : distanceOnly(layer),
   };

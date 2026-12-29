@@ -126,10 +126,13 @@ function Source({ layer }: { layer: Layer }) {
 
   const reload = async () => {
     setBusy(true);
-    const id = await loadLayer(key, { ...source, marginKm: margin || undefined });
+    const id = await loadLayer(key, {
+      ...source,
+      marginKm: margin || undefined,
+      replaces: key === source.key ? undefined : layer.id,
+    });
     setBusy(false);
     if (!id || id === layer.id) return;
-    dispatch({ type: "layer/remove", id: layer.id });
     openPanel({ id: "question", layerId: id });
   };
 
