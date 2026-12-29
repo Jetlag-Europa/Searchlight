@@ -2,8 +2,10 @@ import type { Bounds } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { normalizeMatchName } from "@/lib/creator/names";
+import { askQlever, osmRef } from "@/lib/creator/qlever";
+import { askPhoton, type NominatimPlace, searchNominatim } from "@/lib/creator/sources/geocoders";
 import { metersBetween } from "@/lib/creator/sources/grid";
-import { ask, sleep } from "@/lib/creator/sources/net";
+import { askWikipedias } from "@/lib/creator/sources/wikipedias";
 
 /** A place chosen in the search. */
 export interface PlaceSuggestion {
@@ -14,19 +16,17 @@ export interface PlaceSuggestion {
   /** "City", "Region", "Country"… */
   kind: string;
   bounds?: Bounds;
-  /** A city mapped as a point, without an outline. */
-  at?: [lng: number, lat: number];
+  /** Its middle, as mapped. */
+  at: [lng: number, lat: number];
   /** Its two letters, such as "CH". */
   country?: string;
   /** On the first one: it is clearly the place meant, rather than one of several of that name. */
   isClear?: boolean;
 }
 
-export const PHOTON_URL = "https://photon.komoot.io";
-export const NOMINATIM_URL = "https://nominatim.openstreetmap.org";
 const MOST_SUGGESTIONS = 6;
 
-// ── Photon, made for asking while typing ───────────────────────────────────
+// ── Asking while typing ────────────────────────────────────────────────────
 
 export interface PhotonPlace {
   osm_type: string;
@@ -48,7 +48,7 @@ export interface FoundPlace extends PhotonPlace {
   at: [lng: number, lat: number];
 }
 
-async function askPhoton(
+async function findNamed(
   query: string,
   lang: "default" | "en",
   signal: AbortSignal,
@@ -57,18 +57,8 @@ async function askPhoton(
   for (const layer of ["city", "district", "county", "state", "country"]) {
     params.append("layer", layer);
   }
-  interface Answer {
-    features: { properties: PhotonPlace; geometry: { coordinates: [number, number] } }[];
-  }
-  const places = await ask(`${PHOTON_URL}/api/?${params}`, {
-    signal,
-    timeoutMs: 5000,
-    read: (text) =>
-      (JSON.parse(text) as Answer).features.map((f) => ({
-        ...f.properties,
-        at: f.geometry.coordinates,
-      })),
-  });
+  const found = await askPhoton<PhotonPlace>("api/", params, signal);
+  const places = found.map((f) => ({ ...f.properties, at: f.geometry.coordinates }));
   // Relations have an outline; of points, only cities are worth looking for one.
   return places.filter(
     (p) =>
@@ -124,9 +114,8 @@ interface Ranked {
   score: number;
   /** 2: called what was typed; 1: its name starts like that. */
   match: number;
-  at: [lng: number, lat: number];
-  /** Large enough on the map to be there as a point and as an area. */
-  isMappedTwice: boolean;
+  /** A large city's id as a point, when it is on the map as an area too. */
+  pointId?: string;
 }
 
 /** Near enough to be the likelier of two otherwise equal ones. */
@@ -182,12 +171,12 @@ export function rankPlaces(
           where: [place.state, country].filter((w) => w && w !== name).join(", "),
           kind: kindOf(city),
           country: place.countrycode,
-          ...(bounds ? { bounds } : { at: place.at }),
+          at: place.at,
+          ...(bounds && { bounds }),
         },
         score,
         match,
-        at: place.at,
-        isMappedTwice: Boolean(point),
+        ...(point && { pointId: `N${point.osm_id}` }),
         isDouble: !bounds && places.some((area) => isPointOf(place, area)),
       };
     })
@@ -209,45 +198,66 @@ function isSameBox(a: Bounds | undefined, b: Bounds | undefined): boolean {
 }
 
 /** Others that may as well be meant: also cities of this name, and not much smaller. */
-const rivals = ([best, ...others]: readonly Ranked[]): Ranked[] =>
+const rivalsOf = ([best, ...others]: readonly Ranked[]): Ranked[] =>
   others.filter(
-    ({ suggestion: other, match, isMappedTwice }) =>
+    ({ suggestion: other, match, pointId }) =>
+      match === 2 &&
       match === best.match &&
       other.kind === best.suggestion.kind &&
-      (isMappedTwice || boxKm2(other.bounds) > boxKm2(best.suggestion.bounds) / 3),
+      (pointId || boxKm2(other.bounds) > boxKm2(best.suggestion.bounds) / 3),
   );
 
-// ── Nominatim, which may only be asked after a pause ───────────────────────
+const REF_TYPES: Record<string, string> = { N: "node", R: "relation" };
+const refOf = (id: string) => `${REF_TYPES[id[0]]}/${id.slice(1)}`;
 
-const PAUSE_MS = 500;
-
-export interface NominatimPlace {
-  osm_type: string;
-  osm_id: number;
-  lat: string;
-  lon: string;
-  name: string;
-  display_name: string;
-  addresstype?: string;
-  /** From 0 to 1, by Wikipedia. */
-  importance?: number;
-  /** South, north, west, east. */
-  boundingbox: [string, string, string, string];
-  geojson?: { type: string };
-  address?: { country_code?: string };
+/** In how many languages Wikipedia has each of these cities; none for those it can't tell. */
+async function countWikipedias(
+  cities: readonly Ranked[],
+  signal: AbortSignal,
+): Promise<(number | undefined)[]> {
+  const idsOf = ({ suggestion, pointId }: Ranked) => [suggestion.id, ...(pointId ? [pointId] : [])];
+  const refs = cities.flatMap(idsOf).map((id) => `<https://www.openstreetmap.org/${refOf(id)}>`);
+  const rows = await askQlever(
+    `SELECT ?s ?item WHERE { VALUES ?s { ${refs.join(" ")} } ?s osmtag:wikidata ?item }`,
+    signal,
+    { timeoutMs: DECIDE_MS },
+  );
+  const items = new Map(rows.map((r) => [osmRef(r.s), r.item?.split("/").pop() ?? ""]));
+  const counts = await askWikipedias([...new Set(items.values())], signal);
+  return cities.map((city) => {
+    const known = idsOf(city).flatMap((id) => counts.get(items.get(refOf(id)) ?? "") ?? []);
+    return known.length > 0 ? Math.max(...known) : undefined;
+  });
 }
 
-export const readNominatim = (text: string) => JSON.parse(text) as NominatimPlace[];
+const DECIDE_MS = 2000;
+/** So much better known that hardly anybody means the other one. */
+const CLEAR_LEAD = 1.5;
 
-async function askNominatim(query: string, signal: AbortSignal): Promise<NominatimPlace[]> {
-  await sleep(PAUSE_MS, signal);
-  const params = new URLSearchParams({
-    q: query,
-    format: "jsonv2",
-    limit: "10",
-    "accept-language": "en",
-  });
-  return ask(`${NOMINATIM_URL}/search?${params}`, { signal, timeoutMs: 5000, read: readNominatim });
+/** Puts the best known of several cities of one name first. */
+async function decideRivals(
+  ranked: readonly Ranked[],
+  signal: AbortSignal,
+): Promise<PlaceSuggestion[]> {
+  const inOrder = ranked.map((r) => r.suggestion);
+  const cities = [ranked[0], ...rivalsOf(ranked)];
+  if (cities.length === 1) return [{ ...inOrder[0], isClear: true }, ...inOrder.slice(1)];
+  let counts: (number | undefined)[] = [];
+  try {
+    counts = await countWikipedias(
+      cities,
+      AbortSignal.any([signal, AbortSignal.timeout(DECIDE_MS)]),
+    );
+  } catch {
+    signal.throwIfAborted();
+  }
+  // Without knowing about the first, the others can't be said to be better known.
+  if (counts[0] === undefined) return inOrder;
+  const [first, second] = cities
+    .map(({ suggestion }, i) => ({ suggestion, count: counts[i] ?? 0 }))
+    .sort((a, b) => b.count - a.count);
+  const isClear = counts.every((c) => c !== undefined) && first.count > second.count * CLEAR_LEAD;
+  return [{ ...first.suggestion, isClear }, ...inOrder.filter((s) => s !== first.suggestion)];
 }
 
 const toSuggestion = (p: NominatimPlace): PlaceSuggestion => {
@@ -258,47 +268,11 @@ const toSuggestion = (p: NominatimPlace): PlaceSuggestion => {
     name: p.name,
     where: p.display_name.split(", ").slice(1).slice(-2).join(", "),
     kind: kind[0].toUpperCase() + kind.slice(1).replace(/_/g, " "),
+    at: [Number(p.lon), Number(p.lat)],
     bounds: [west, south, east, north],
+    country: p.address?.country_code?.toUpperCase(),
   };
 };
-
-const SAME_CITY_METERS = 30_000;
-/** So much more important that hardly anybody means the other one. */
-const CLEAR_LEAD = 0.08;
-
-/** Puts the most important of several cities of one name first. */
-async function decideRivals(
-  query: string,
-  ranked: Ranked[],
-  signal: AbortSignal,
-): Promise<PlaceSuggestion[]> {
-  const [best] = ranked;
-  const others = rivals(ranked);
-  const inOrder = ranked.map((r) => r.suggestion);
-  if (others.length === 0) return [{ ...best.suggestion, isClear: true }, ...inOrder.slice(1)];
-  try {
-    const known = await askNominatim(query, signal);
-    const importanceOf = ({ at: [lng, lat] }: Ranked) =>
-      Math.max(
-        0,
-        ...known
-          .filter(
-            (k) => metersBetween({ lng, lat }, { lng: +k.lon, lat: +k.lat }) < SAME_CITY_METERS,
-          )
-          .map((k) => k.importance ?? 0),
-      );
-    const [first, second] = [best, ...others]
-      .map((r) => ({ suggestion: r.suggestion, importance: importanceOf(r) }))
-      .sort((a, b) => b.importance - a.importance);
-    return [
-      { ...first.suggestion, isClear: first.importance > second.importance + CLEAR_LEAD },
-      ...inOrder.filter((s) => s !== first.suggestion),
-    ];
-  } catch {
-    signal.throwIfAborted();
-    return inOrder;
-  }
-}
 
 // ── Together ───────────────────────────────────────────────────────────────
 
@@ -315,11 +289,11 @@ const metroOf = (city: PlaceSuggestion): PlaceSuggestion => ({
 
 /** Photon with English names, and also with local ones when that is how it was typed. */
 async function findByName(query: string, signal: AbortSignal): Promise<FoundPlace[]> {
-  const english = await askPhoton(query, "en", signal);
+  const english = await findNamed(query, "en", signal);
   const typed = normalizeMatchName(query.split(",")[0]);
   const isFound = english.some((p, i) => i < 3 && normalizeMatchName(p.name).startsWith(typed));
   if (isFound && /^[\x20-\x7e]*$/.test(query)) return english;
-  const local = await askPhoton(query, "default", signal);
+  const local = await findNamed(query, "default", signal);
   const idOf = (p: PhotonPlace) => `${p.osm_type}${p.osm_id}`;
   const englishNames = new Map(english.map((p) => [idOf(p), p.name]));
   const known = new Set(local.map(idOf));
@@ -329,29 +303,31 @@ async function findByName(query: string, signal: AbortSignal): Promise<FoundPlac
   ];
 }
 
+export interface SuggestOptions {
+  /** Prefers places near here among otherwise equal ones. */
+  near?: [number, number];
+  /** Asked for by hand, with Enter or a button: may ask a service that allows nothing else. */
+  thorough?: boolean;
+  signal: AbortSignal;
+}
+
 /** Places matching what was typed so far. Rejects when the search is down. */
 export async function suggestPlaces(
   query: string,
-  { near, signal }: { near?: [number, number]; signal: AbortSignal },
+  { near, thorough, signal }: SuggestOptions,
 ): Promise<PlaceSuggestion[]> {
   if (normalizeMatchName(query).length < 2) return [];
   let found: PlaceSuggestion[] = [];
-  let failure: unknown;
   try {
     const ranked = rankPlaces(query, await findByName(query, signal), near);
-    if (ranked.length > 0) found = await decideRivals(query, ranked, signal);
+    if (ranked.length > 0) found = await decideRivals(ranked, signal);
   } catch (err) {
     signal.throwIfAborted();
-    failure = err;
+    if (!thorough) throw err;
   }
-  if (found.length === 0) {
-    try {
-      const places = await askNominatim(query, signal);
-      found = places.filter((p) => p.osm_type === "relation").map(toSuggestion);
-    } catch (err) {
-      signal.throwIfAborted();
-      throw failure ?? err;
-    }
+  if (found.length === 0 && thorough) {
+    const places = await searchNominatim(query, { "accept-language": "en" }, signal);
+    found = places.filter((p) => p.osm_type === "relation").map(toSuggestion);
   }
   const [best, ...others] = found.slice(0, MOST_SUGGESTIONS);
   if (!best) return [];

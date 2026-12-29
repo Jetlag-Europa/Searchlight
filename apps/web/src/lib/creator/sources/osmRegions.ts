@@ -127,7 +127,8 @@ function selectorsOf(which: Which): { sparql: string; ql: string[] } {
   };
 }
 
-const LARGEST_TOWN_M2 = 2e9;
+/** Cape Town has 2,461 km². */
+const LARGEST_TOWN_M2 = 3e9;
 
 /**
  * Towns among regions of their level and above: a county made of towns is none, but Munich

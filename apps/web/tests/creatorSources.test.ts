@@ -5,7 +5,7 @@ import { categoryOf } from "@/lib/creator/catalogue";
 import { landInBox } from "@/lib/creator/geometry/land";
 import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { assembleLines } from "@/lib/creator/sources/lines";
-import { joinShapes, withoutFarParts } from "@/lib/creator/sources/outlines";
+import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
 import { withoutSharedStart } from "@/lib/creator/sources/regionNames";
 import { draftSets, findRegionSets, loadRegions } from "@/lib/creator/sources/regions";
@@ -443,39 +443,104 @@ const photon = (...places: ReturnType<typeof found>[]) => ({
   features: places.map(({ at, ...properties }) => ({ properties, geometry: { coordinates: at } })),
 });
 
-it("says when a place is clearly meant, and decides between two cities by importance", async () => {
-  const known = (name: string, lon: number, importance: number) => ({
+const suggest = (query: string, thorough?: boolean) =>
+  suggestPlaces(query, { signal: new AbortController().signal, thorough });
+const NOMINATIM_ANSWER = [
+  {
     osm_type: "relation",
-    osm_id: 1,
-    name,
-    display_name: name,
+    osm_id: 9,
+    name: "Hidden",
+    display_name: "Hidden, Austria",
     lat: "47",
-    lon: String(lon),
-    importance,
+    lon: "8",
     boundingbox: ["47", "47.1", "8", "8.1"],
-  });
+  },
+];
+
+it("says when a place is clearly meant, and puts the best known of two cities first", async () => {
   const spain = found(1, "Valencia", "city", "city", 0.2, "ES");
-  const at: [number, number] = [20, 47];
   const venezuela = {
     ...found(2, "Valencia", "city", "city", 0.2, "VE"),
-    at,
+    at: [20, 47] as [number, number],
     extent: [20, 47.2, 20.2, 47] as [number, number, number, number],
   };
-  const search = (answers: unknown, important = 0.7) => {
-    stubServices({
-      other: (url) =>
-        url.includes("photon") ? answers : [known("a", 8, 0.65), known("b", 20, important)],
+  const search = (answers: unknown, counts: Record<string, string> = {}) => {
+    const calls = stubServices({
+      other: () => answers,
+      qlever: (query) =>
+        query.includes("osmtag:wikidata")
+          ? qlever({ s: "relation/1", item: "Q1" }, { s: "relation/2", item: "Q2" })
+          : qlever(...Object.entries(counts).map(([item, count]) => ({ item, count }))),
     });
-    return suggestPlaces("valencia", { signal: new AbortController().signal });
+    return suggest("valencia").then((places) => ({ places, calls }));
   };
   const alone = await search(photon(spain));
-  expect(alone.map((p) => [p.id, p.isClear])).toEqual([
+  expect(alone.places.map((p) => [p.id, p.isClear])).toEqual([
     ["R1", true],
     ["R1+", undefined],
   ]);
+  expect(alone.calls.every((c) => c.url.includes("photon"))).toBe(true);
   const both = photon(spain, venezuela);
-  expect((await search(both))[0]).toMatchObject({ id: "R2", isClear: false });
-  expect((await search(both, 0.8))[0]).toMatchObject({ id: "R2", isClear: true });
+  const first = async (counts: Record<string, string>) => (await search(both, counts)).places[0];
+  expect(await first({ Q1: "100", Q2: "110" })).toMatchObject({ id: "R2", isClear: false });
+  expect(await first({ Q1: "10", Q2: "110" })).toMatchObject({ id: "R2", isClear: true });
+  // Not known to be better known.
+  expect((await first({ Q2: "110" })).id).toBe("R1");
+  expect((await first({})).isClear).toBeFalsy();
+});
+
+it("never asks Nominatim while typing, only when asked to by hand", async () => {
+  let photonIsUp = true;
+  const calls = stubServices({
+    other: (url) =>
+      url.includes("nominatim")
+        ? NOMINATIM_ANSWER
+        : photonIsUp
+          ? { features: [] }
+          : new Response("", { status: 503 }),
+  });
+  const wasAsked = () => calls.some((c) => c.url.includes("nominatim"));
+  expect(await suggest("hidden")).toEqual([]);
+  photonIsUp = false;
+  await expect(suggest("hidden")).rejects.toThrow("503");
+  expect(wasAsked()).toBe(false);
+  expect(await suggest("hidden", true)).toMatchObject([
+    { id: "R9", where: "Austria", at: [8, 47] },
+  ]);
+});
+
+it("gets an outline without its needless points from QLever, or from Overpass when it is down", async () => {
+  const place = (id: string) => ({ id, name: "Town", where: "", kind: "City", country: "CH", at });
+  const at: [number, number] = [8.55, 47.38];
+  const load = (id: string) => loadOutline(place(id), new AbortController().signal);
+  // A point a meter off the southern border says nothing.
+  const border = pts("8.5,47.35 8.55,47.35001 8.6,47.35 8.6,47.42 8.5,47.42 8.5,47.35");
+  const calls = stubServices({
+    qlever: (query) =>
+      query.includes("osmrel:71")
+        ? qlever({ wkt: `POLYGON((${border.map((p) => p.join(" ")).join(",")}))` })
+        : query.includes("osmrel:72")
+          ? undefined
+          : qlever({ s: "node/0" }),
+    overpass: (query) =>
+      query.includes("rel(72)")
+        ? {
+            elements: [
+              {
+                type: "relation",
+                id: 72,
+                members: [{ role: "outer", geometry: border.map(([lon, lat]) => ({ lon, lat })) }],
+              },
+            ],
+          }
+        : { elements: [] },
+  });
+  for (const id of ["R71", "R72"]) {
+    const { features } = await load(id);
+    expect(features[0].properties).toEqual({ name: "Town" });
+    expect((features[0].geometry.coordinates as number[][][])[0]).toHaveLength(5);
+  }
+  expect(calls.some((c) => c.url.includes("nominatim"))).toBe(false);
 });
 
 it("leaves out parts of a place across an ocean, but not its islands", () => {

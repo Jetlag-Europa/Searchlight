@@ -1,4 +1,5 @@
 import type {
+  GeoJsonGeometry,
   MultiPolygonGeometry,
   PlayAreaFeatureCollection,
   PolygonGeometry,
@@ -6,21 +7,19 @@ import type {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { shapeFromWays } from "@/lib/creator/geometry/rings";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
+import { askOverpass } from "@/lib/creator/overpass";
 import { cleanPolygon, playAreaBounds } from "@/lib/creator/playArea";
-import { areaQuery, boxQuery, defaultTolerance } from "@/lib/creator/sources/areaShape";
+import { askQlever, parseWktGeometry } from "@/lib/creator/qlever";
+import { areaQuery, defaultTolerance } from "@/lib/creator/sources/areaShape";
 import { withoutSea } from "@/lib/creator/sources/coast";
-import {
-  AROUND,
-  NOMINATIM_URL,
-  PHOTON_URL,
-  type PhotonPlace,
-  type PlaceSuggestion,
-  readNominatim,
-} from "@/lib/creator/sources/geocode";
+import { AROUND, type PhotonPlace, type PlaceSuggestion } from "@/lib/creator/sources/geocode";
+import { askPhoton } from "@/lib/creator/sources/geocoders";
 import { metersBetween } from "@/lib/creator/sources/grid";
-import { ask, SourceError } from "@/lib/creator/sources/net";
-import { askRegions, townSet } from "@/lib/creator/sources/osmRegions";
+import { firstAnswer, SourceError } from "@/lib/creator/sources/net";
+import { askRegions, listRegions, townSet } from "@/lib/creator/sources/osmRegions";
+import { townLevel } from "@/lib/creator/sources/regionNames";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -44,13 +43,8 @@ export async function countryAt(
     limit: "1",
   });
   try {
-    return await ask(`${PHOTON_URL}/reverse?${params}`, {
-      signal,
-      timeoutMs: 2000,
-      read: (text) =>
-        (JSON.parse(text) as { features: { properties: PhotonPlace }[] }).features[0]?.properties
-          .countrycode,
-    });
+    const [found] = await askPhoton<PhotonPlace>("reverse", params, signal);
+    return found?.properties.countrycode;
   } catch {
     signal.throwIfAborted();
     return undefined;
@@ -82,9 +76,7 @@ export function withoutFarParts(shape: Shape, center?: Position): Shape {
     const isLargePart = main.area > COUNTRY_M2 && p.area > main.area / 10;
     return meters < Math.max(50_000, 2 * side) || (isLargePart && meters < 8 * side);
   });
-  return near.length === 1
-    ? { type: "Polygon", coordinates: near[0].rings }
-    : { type: "MultiPolygon", coordinates: near.map((p) => p.rings) };
+  return fromPolygons(near.map((p) => p.rings));
 }
 
 const outlineOf = (name: string, shape: Shape): PlayAreaFeatureCollection => ({
@@ -92,45 +84,69 @@ const outlineOf = (name: string, shape: Shape): PlayAreaFeatureCollection => ({
   features: [{ type: "Feature", properties: { name }, geometry: shape }],
 });
 
-/** The town around the point of a city that has no outline of its own, such as Perth. */
-async function outlineAround(
-  { name, at, country }: PlaceSuggestion,
+/** The id of the town around the point of a city that has no outline of its own, such as Perth. */
+async function townAround(
+  { name, at: [lng, lat], country }: PlaceSuggestion,
   signal: AbortSignal,
-): Promise<PlayAreaFeatureCollection> {
-  const [lng, lat] = at!;
-  const around = boxQuery([lng, lat, lng, lat]);
-  const towns = (await askRegions(townSet(country), around, signal))
-    .filter((t) => pointInArea([lng, lat], t.shape))
-    .sort((a, b) => turf.area(a.shape) - turf.area(b.shape));
+): Promise<string> {
+  const spot = turf.bboxPolygon([lng - 1e-3, lat - 1e-3, lng + 1e-3, lat + 1e-3]);
+  const around = await listRegions(outlineOf(name, spot.geometry as Shape), signal);
+  const towns = around
+    .filter(({ level }) => level >= 4 && level <= townLevel(country))
+    .sort((a, b) => a.area - b.area);
   if (towns.length === 0) throw new SourceError(`No town around ${name}`);
-  const outline = outlineOf(name, await withoutSea(towns[0].shape, signal));
-  if (country) countries.set(outline.features, country);
-  return outline;
+  return towns[0].ref.replace("relation/", "R");
+}
+
+/** A place's border as mapped, with all its detail. */
+const askBorder = (id: string, signal: AbortSignal): Promise<Shape> =>
+  firstAnswer(
+    async (s) => {
+      const [row] = await askQlever(
+        `SELECT ?wkt WHERE { osmrel:${id.slice(1)} geo:hasGeometry/geo:asWKT ?wkt }`,
+        s,
+      );
+      return requireShape(parseWktGeometry(row?.wkt ?? ""), id);
+    },
+    async (s) => {
+      const [relation] = await askOverpass(`rel(${id.slice(1)});out geom;`, s);
+      return requireShape(shapeFromWays(relation?.members ?? []), id);
+    },
+    signal,
+  );
+
+function requireShape(shape: GeoJsonGeometry | null, id: string): Shape {
+  if (shape?.type === "Polygon" || shape?.type === "MultiPolygon") return shape;
+  throw new SourceError(`No outline for ${id}`);
 }
 
 async function lookUpOutline(
   place: PlaceSuggestion,
   signal: AbortSignal,
 ): Promise<PlayAreaFeatureCollection> {
-  const { id, name, bounds } = place;
-  if (id.startsWith("N")) return outlineAround(place, signal);
-  const width = bounds ? Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]) : 0.2;
-  const params = new URLSearchParams({
-    osm_ids: id,
-    format: "jsonv2",
-    polygon_geojson: "1",
-    polygon_threshold: Math.min(0.001, Math.max(0.00005, width / 2000)).toFixed(5),
-    addressdetails: "1",
-  });
-  const [found] = await ask(`${NOMINATIM_URL}/lookup?${params}`, { signal, read: readNominatim });
-  const shape =
-    found?.geojson && /Polygon$/.test(found.geojson.type) && cleanPolygon(found.geojson as Shape);
-  if (!shape) throw new SourceError(`No outline for ${id}`);
-  const center: Position = [Number(found.lon), Number(found.lat)];
-  const outline = outlineOf(name, await withoutSea(withoutFarParts(shape, center), signal));
-  const country = found.address?.country_code;
-  if (country) countries.set(outline.features, country.toUpperCase());
+  const id = place.id.startsWith("N") ? await townAround(place, signal) : place.id;
+  const border = withoutFarParts(await askBorder(id, signal), place.at);
+  const simpler = polygonUnion([withFewerPoints(border)]);
+  const shape = simpler && cleanPolygon(simpler.geometry);
+  if (!shape) throw new SourceError(`No outline for ${place.id}`);
+  const outline = outlineOf(place.name, await withoutSea(shape, signal));
+  if (place.country) countries.set(outline.features, place.country);
   return outline;
+}
+
+const polygonsOf = (shape: Shape) =>
+  shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
+const fromPolygons = (polygons: Position[][][]): Shape =>
+  polygons.length === 1
+    ? { type: "Polygon", coordinates: polygons[0] }
+    : { type: "MultiPolygon", coordinates: polygons };
+
+/** With only the detail its size needs. */
+function withFewerPoints(shape: Shape): Shape {
+  const tolerance = defaultTolerance(outlineOf("", shape));
+  return fromPolygons(
+    polygonsOf(shape).map((rings) => rings.map((r) => simplifyPathMeters(r, tolerance))),
+  );
 }
 
 /** Holes smaller than this are where outlines don't quite meet, not enclaves. */
@@ -140,18 +156,16 @@ const SMALLEST_HOLE = 0.0002;
 export function joinShapes(shapes: readonly Shape[]): Shape {
   const joined = polygonUnion(shapes);
   if (!joined) throw new Error("Nothing to join");
-  const total = turf.area(joined);
-  const tolerance = defaultTolerance(outlineOf("", joined.geometry as Shape));
-  const polygons = (
-    joined.geometry.type === "Polygon" ? [joined.geometry.coordinates] : joined.geometry.coordinates
-  ).map((rings) =>
-    rings
-      .filter((ring, i) => i === 0 || turf.area(turf.polygon([ring])) > total * SMALLEST_HOLE)
-      .map((ring) => simplifyPathMeters(ring as [number, number][], tolerance)),
+  const smallest = turf.area(joined) * SMALLEST_HOLE;
+  const isEnclave = (hole: Position[]) => turf.area(turf.polygon([hole])) > smallest;
+  return withFewerPoints(
+    fromPolygons(
+      polygonsOf(joined.geometry as Shape).map(([shell, ...holes]) => [
+        shell,
+        ...holes.filter(isEnclave),
+      ]),
+    ),
   );
-  return polygons.length === 1
-    ? { type: "Polygon", coordinates: polygons[0] }
-    : { type: "MultiPolygon", coordinates: polygons };
 }
 
 async function loadMetro(
@@ -161,14 +175,14 @@ async function loadMetro(
   const id = place.id.slice(0, -AROUND.length);
   const city = await lookUpOutline({ ...place, id }, signal);
   const country = await countryAt(city, signal);
-  // The city's outline again from where the towns come from, so that their borders meet exactly.
+  // The city's outline again with all its detail, so that its border meets that of the towns.
   const query = areaQuery(city, 0.002);
   const [own, towns] = await Promise.all([
-    id.startsWith("R") ? askRegions({ refs: [`relation/${id.slice(1)}`] }, query, signal) : [],
+    id.startsWith("R") ? askBorder(id, signal) : null,
     askRegions(townSet(country), query, signal),
   ]);
   const [{ geometry }] = city.features;
-  const shapes = [own[0]?.shape ?? geometry, ...towns.map((t) => t.shape)].map((shape) =>
+  const shapes = [own ?? geometry, ...towns.map((t) => t.shape)].map((shape) =>
     withoutFarParts(shape as Shape),
   );
   const outline = outlineOf(place.name, await withoutSea(joinShapes(shapes), signal));

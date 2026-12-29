@@ -25,18 +25,19 @@ const MIN_LETTERS = 2;
 
 type Results =
   | { state: "idle" | "searching" }
-  | { state: "found"; query: string; places: PlaceSuggestion[] }
+  | { state: "found"; query: string; places: PlaceSuggestion[]; thorough: boolean }
   | { state: "failed" };
 
 /** Finds a place while typing and shows its outline on the map; Enter starts there. */
 export function PlaceSearch() {
   const [text, setText] = useState("");
-  const [attempt, setAttempt] = useState(0);
+  /** Asked for with Enter or a button, as opposed to while typing. */
+  const [asked, setAsked] = useState<{ query: string } | null>(null);
   /** The place pointed at; none while it isn't clear which one is meant. */
   const [active, setActive] = useState<number | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const results = useSuggestions(text.trim(), attempt);
+  const results = useSuggestions(text.trim(), asked);
   const places = results.state === "found" ? results.places : [];
   const chosen = active === null ? undefined : places[active];
   const outlines = useOutlinePreview(chosen);
@@ -57,9 +58,15 @@ export function PlaceSearch() {
     setStarting(null);
   };
 
+  const searchMore = () => setAsked({ query: text.trim() });
+  const isCurrent = results.state === "found" && results.query === text.trim();
+  const canSearchMore =
+    results.state === "failed" || (isCurrent && !places.length && !results.thorough);
+
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Enter" && canSearchMore) searchMore();
     // Places found for the letters before the last ones aren't what Enter means.
-    if (results.state !== "found" || !places.length || results.query !== text.trim()) return;
+    if (!isCurrent || !places.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;
@@ -92,11 +99,13 @@ export function PlaceSearch() {
         {problem && <Notice text={problem} />}
         {results.state === "failed" && (
           <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
-            <Chip onClick={() => setAttempt(attempt + 1)}>Try again</Chip>
+            <Chip onClick={searchMore}>Try again</Chip>
           </Notice>
         )}
         {results.state === "found" && places.length === 0 && (
-          <Notice text={`No place called “${text.trim()}”.`} />
+          <Notice text={`No place called “${results.query}”.`}>
+            {canSearchMore && <Chip onClick={searchMore}>Search more</Chip>}
+          </Notice>
         )}
       </div>
       {places.length > 0 && (
@@ -133,7 +142,7 @@ function mapCenter(): [number, number] | undefined {
   return center && [center.lng, center.lat];
 }
 
-function useSuggestions(text: string, attempt: number): Results {
+function useSuggestions(text: string, asked: { query: string } | null): Results {
   const settled = useDebounce(text, TYPING_MS);
   const [results, setResults] = useState<Results>({ state: "idle" });
   useEffect(() => {
@@ -143,14 +152,16 @@ function useSuggestions(text: string, attempt: number): Results {
     }
     const controller = new AbortController();
     const { signal } = controller;
+    const thorough = asked?.query === settled;
     // The places found so far stay until there are new ones.
     setResults((r) => (r.state === "found" ? r : { state: "searching" }));
-    suggestPlaces(settled, { near: mapCenter(), signal }).then(
-      (places) => !signal.aborted && setResults({ state: "found", query: settled, places }),
+    suggestPlaces(settled, { near: mapCenter(), thorough, signal }).then(
+      (places) =>
+        !signal.aborted && setResults({ state: "found", query: settled, places, thorough }),
       () => !signal.aborted && setResults({ state: "failed" }),
     );
     return () => controller.abort();
-  }, [settled, attempt]);
+  }, [settled, asked]);
   return results;
 }
 

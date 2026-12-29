@@ -229,24 +229,25 @@ describe("finding an address", () => {
     const spot = (properties: object) => ({ geometry: { coordinates: [8.54, 47.37] }, properties });
     const kunsthaus = { name: "Kunsthaus", street: "Heimplatz", housenumber: "1", city: "Zürich" };
     stubFetch({ features: [spot(kunsthaus), spot(kunsthaus), spot({ street: "Heimplatz" })] });
-    expect(await findSpots("heimplatz", area, new AbortController().signal)).toEqual([
+    expect(await findSpots("heimplatz", area, new AbortController())).toEqual([
       { name: "Kunsthaus", where: "Heimplatz 1, Zürich", lng: 8.54, lat: 47.37 },
       { name: "Heimplatz", where: "", lng: 8.54, lat: 47.37 },
     ]);
   });
 
-  it("asks elsewhere when the search is down", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  it("asks Nominatim only when asked to by hand", async () => {
     const calls = stubFetch((url: string) =>
       url.includes("photon")
-        ? new Response("", { status: 503 })
+        ? { features: [] }
         : [{ lon: "8.54", lat: "47.37", name: "", address: { road: "Heimplatz", city: "Zürich" } }],
     );
-    const found = findSpots("heimplatz 1", area, new AbortController().signal);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(await found).toEqual([{ name: "Heimplatz", where: "Zürich", lng: 8.54, lat: 47.37 }]);
-    expect(calls).toHaveLength(2);
-    vi.useRealTimers();
+    const find = (thorough?: boolean) =>
+      findSpots("heimplatz 1", area, { signal: new AbortController().signal, thorough });
+    expect(await find()).toEqual([]);
+    expect(calls.map((c) => new URL(c.url).host)).toEqual(["photon.komoot.io"]);
+    expect(await find(true)).toEqual([
+      { name: "Heimplatz", where: "Zürich", lng: 8.54, lat: 47.37 },
+    ]);
   });
 });
 

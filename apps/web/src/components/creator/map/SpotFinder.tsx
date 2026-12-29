@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { aimAt, focusMap } from "@/components/creator/map/placing";
 import { findSpots, type FoundSpot } from "@/components/creator/map/spots";
+import { Chip } from "@/components/creator/panel/parts";
 import { FLOATING } from "@/components/creator/ui";
 import { useDebounce } from "@/hooks/useDebounce";
 import { $doc } from "@/lib/creator/state/store";
@@ -18,15 +19,23 @@ export function SpotFinder() {
   const settled = useDebounce(text.trim(), TYPING_MS);
   const [spots, setSpots] = useState<FoundSpot[] | "failed" | null>(null);
 
+  /** What was asked for with Enter, when typing it found nothing. */
+  const [entered, setEntered] = useState<string | null>(null);
+  const thorough = entered !== null && entered === settled;
+
   useEffect(() => {
     const { playArea } = $doc.get();
     if (settled.length < MIN_LETTERS || !playArea) return setSpots(null);
     const request = new AbortController();
-    findSpots(settled, playArea, request.signal).then(setSpots, () => {
-      if (!request.signal.aborted) setSpots("failed");
+    const { signal } = request;
+    findSpots(settled, playArea, { signal, thorough }).then(setSpots, () => {
+      if (!signal.aborted) setSpots("failed");
     });
     return () => request.abort();
-  }, [settled]);
+  }, [settled, thorough]);
+
+  const isMissing = spots === "failed" || spots?.length === 0;
+  const canLookFurther = isMissing && !thorough && text.trim() === settled;
 
   const choose = (spot: FoundSpot) => {
     setText("");
@@ -40,6 +49,7 @@ export function SpotFinder() {
       label="Address or place"
       className="relative w-56 max-md:w-full"
       onKeyDown={(e) => {
+        if (e.key === "Enter" && canLookFurther) setEntered(settled);
         if (e.key !== "Escape") return;
         e.stopPropagation();
         if (text) setText("");
@@ -54,9 +64,13 @@ export function SpotFinder() {
           )}
         >
           {spots === "failed" || !spots.length ? (
-            <p role="status" className="px-2.5 py-2 text-muted-foreground">
+            <div
+              role="status"
+              className="flex items-center gap-3 px-2.5 py-2 text-muted-foreground"
+            >
               {spots === "failed" ? "Search isn't answering." : "Nothing found here."}
-            </p>
+              {canLookFurther && <Chip onClick={() => setEntered(settled)}>Search more</Chip>}
+            </div>
           ) : (
             spots.map((spot) => (
               <Command.Item

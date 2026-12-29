@@ -2,23 +2,11 @@ import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import type { Spot } from "@/components/creator/map/items";
 import { expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
-import { ask, sleep } from "@/lib/creator/sources/net";
+import { askPhoton, searchNominatim } from "@/lib/creator/sources/geocoders";
 
-const PHOTON_URL = "https://photon.komoot.io";
-
-interface PhotonSpot {
-  geometry: { coordinates: [lng: number, lat: number] };
-  properties: Partial<
-    Record<"name" | "street" | "housenumber" | "district" | "city" | "county", string>
-  >;
-}
-
-const askPhoton = (path: string, query: URLSearchParams, signal: AbortSignal) =>
-  ask(`${PHOTON_URL}/${path}?${query}`, {
-    signal,
-    timeoutMs: 5000,
-    read: (text) => (JSON.parse(text) as { features: PhotonSpot[] }).features,
-  });
+type PhotonSpot = Partial<
+  Record<"name" | "street" | "housenumber" | "district" | "city" | "county", string>
+>;
 
 /** What a new pin may be named after, as `osm_tag` filters. */
 const TAGS = {
@@ -40,7 +28,7 @@ export async function nameNearby(
     limit: "1",
   });
   for (const tag of TAGS[kind]) query.append("osm_tag", tag);
-  const [found] = await askPhoton("reverse", query, signal).catch(() => []);
+  const [found] = await askPhoton<PhotonSpot>("reverse", query, signal).catch(() => []);
   return found?.properties.name ?? null;
 }
 
@@ -63,40 +51,22 @@ const spotOf = (
   return name ? [{ name, where: where.join(", "), lng, lat }] : [];
 };
 
-async function searchPhoton(text: string, box: Bounds, signal: AbortSignal) {
+async function findWhileTyping(text: string, box: Bounds, signal: AbortSignal) {
   const query = new URLSearchParams({ q: text, limit: "10", bbox: box.join() });
-  return (await askPhoton("api/", query, signal)).flatMap(({ geometry, properties }) => {
-    const { name, street, housenumber, district, city, county } = properties;
-    const address = [street, housenumber].filter(Boolean).join(" ");
-    return spotOf(geometry.coordinates, [name, district, city ?? county], address);
-  });
+  return (await askPhoton<PhotonSpot>("api/", query, signal)).flatMap(
+    ({ geometry, properties }) => {
+      const { name, street, housenumber, district, city, county } = properties;
+      const address = [street, housenumber].filter(Boolean).join(" ");
+      return spotOf(geometry.coordinates, [name, district, city ?? county], address);
+    },
+  );
 }
 
-const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
-
-interface NominatimSpot {
-  lon: string;
-  lat: string;
-  name: string;
-  address: Partial<
-    Record<"road" | "house_number" | "suburb" | "city" | "town" | "village", string>
-  >;
-}
-
-async function searchNominatim(text: string, box: Bounds, signal: AbortSignal) {
+async function findThoroughly(text: string, box: Bounds, signal: AbortSignal) {
   const [west, south, east, north] = box;
-  const query = new URLSearchParams({
-    q: text,
-    format: "jsonv2",
-    addressdetails: "1",
-    bounded: "1",
-    viewbox: [west, north, east, south].join(),
-  });
-  const found = await ask(`${NOMINATIM_URL}?${query}`, {
-    signal,
-    read: (answer) => JSON.parse(answer) as NominatimSpot[],
-  });
-  return found.flatMap(({ lon, lat, name, address: a }) =>
+  const viewbox = [west, north, east, south].join();
+  const found = await searchNominatim(text, { bounded: "1", viewbox }, signal);
+  return found.flatMap(({ lon, lat, name, address: a = {} }) =>
     spotOf(
       [Number(lon), Number(lat)],
       [name, a.suburb, a.city ?? a.town ?? a.village],
@@ -105,21 +75,18 @@ async function searchNominatim(text: string, box: Bounds, signal: AbortSignal) {
   );
 }
 
-const PAUSE_MS = 1000;
-
-/** Addresses and places in and around the play area. Rejects when the search is down. */
+/**
+ * Addresses and places in and around the play area. Rejects when the search is down.
+ * `thorough` only when asked for by hand, with Enter: see `searchNominatim`.
+ */
 export async function findSpots(
   text: string,
   playArea: PlayAreaFeatureCollection,
-  signal: AbortSignal,
+  { signal, thorough }: { signal: AbortSignal; thorough?: boolean },
 ): Promise<FoundSpot[]> {
   const box = expandBoundsKm(playAreaBounds(playArea), MARGIN_KM);
-  let spots = await searchPhoton(text, box, signal).catch((): FoundSpot[] => []);
-  if (!spots.length) {
-    // It may not be asked at every key: only after a pause.
-    await sleep(PAUSE_MS, signal);
-    spots = await searchNominatim(text, box, signal);
-  }
+  const find = thorough ? findThoroughly : findWhileTyping;
+  const spots = await find(text, box, signal);
   // The parts of a street or station are listed one by one.
   const isFirst = (spot: FoundSpot, i: number) =>
     spots.findIndex((s) => s.name === spot.name && s.where === spot.where) === i;
