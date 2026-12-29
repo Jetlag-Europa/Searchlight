@@ -63,9 +63,7 @@ export function FailedJob({ jobKey, job }: { jobKey: string; job: Job }) {
   const online = useOnline();
   return (
     <div className="flex min-h-9 items-center gap-2.5 text-[13px]">
-      <Tooltip
-        label={online ? (job.error ?? "Map data service didn't respond") : "You're offline"}
-      >
+      <Tooltip label={online ? (job.error ?? "Map data service didn't respond") : "You're offline"}>
         <span tabIndex={0} className="min-w-0 truncate rounded text-amber-400">
           {job.name} didn&apos;t load
         </span>

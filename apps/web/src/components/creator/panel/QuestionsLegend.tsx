@@ -35,7 +35,7 @@ export function QuestionsLegend() {
         >
           <CircleHelp />
         </IconButton>
-        <div aria-hidden className={cn(KIND_COLUMNS, "ml-auto text-[11px]")}>
+        <div aria-hidden className={cn(KIND_COLUMNS, "ml-auto text-[10.5px] tracking-tight")}>
           {KINDS.map((kind) => (
             <span key={kind}>{KIND_NAMES[kind]}</span>
           ))}

@@ -127,8 +127,8 @@ function StillLoading() {
     <p role="status" className="flex items-center gap-3 px-3 text-xs text-muted-foreground">
       <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
       <span>
-        {inWords.format(late.map((job) => job.name))} {are} still loading. If you finish now,{" "}
-        {them} won&apos;t be included.
+        {inWords.format(late.map((job) => job.name))} {are} still loading. If you finish now, {them}{" "}
+        won&apos;t be included.
       </span>
     </p>
   );

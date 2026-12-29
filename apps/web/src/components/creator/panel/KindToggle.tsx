@@ -8,7 +8,7 @@ import { dispatch } from "@/lib/creator/state/store";
 
 /** One column per question kind; the list's header names them. */
 export const KIND_COLUMNS =
-  "grid shrink-0 grid-cols-[repeat(3,54px)] justify-items-center max-md:grid-cols-[repeat(3,52px)]";
+  "grid shrink-0 grid-cols-[repeat(3,56px)] justify-items-center max-md:grid-cols-[repeat(3,58px)]";
 
 export function setKind({ id, enabledFor }: Layer, kind: FeatureEnabledFor, on: boolean): void {
   const kinds = on ? [...enabledFor, kind] : enabledFor.filter((k) => k !== kind);

@@ -43,9 +43,7 @@ export function usualForSize(doc: CreatorDoc): { changes: string[]; action: Crea
       .filter(({ enabledFor }) => enabledFor.includes("tentacle") === isAdded)
       .map(({ layer }) => layer.name);
     if (names.length) {
-      changes.push(
-        `${verb} Tentacles for ${new Intl.ListFormat("en-GB").format(names)}`,
-      );
+      changes.push(`${verb} Tentacles for ${new Intl.ListFormat("en-GB").format(names)}`);
     }
   }
   for (const { layer, enabledFor } of layers) {
