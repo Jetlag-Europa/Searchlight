@@ -4,6 +4,17 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## A new Map Creator (2026-12-29)
+
+- **A finished game from a place name:** type a city, region or country on `/create` and the Map Creator makes the whole game: play area, hiding zones and the questions that suit the place. A city takes a few seconds when the map services answer quickly. Then change whatever you like, directly on the map.
+- **Hiding zones:** switch kinds of transport on and off, set the spacing between stations and the hiding radius, also per kind of transport or for single stations. Train stations and the busiest stops stay. Closed stations and those of heritage lines are left out, and a list says why.
+- **Questions:** Matching, Measuring and Tentacles can be switched on per category. Opening one colours the map by answer and shows how evenly it splits the zones. Besides the rulebook's categories there are others, such as castles and stadiums, and a search for anything else in OpenStreetMap.
+- **Play area:** add or remove towns, districts and regions with a click, draw a shape or a circle, cut parts out, or use a file.
+- **Your own data:** open Google My Maps files and links, KML, KMZ, GeoJSON, CSV, a list of station names or an existing game. A My Maps file exported from the Creator comes back with its questions and hiding radii.
+- **Checks:** the Creator points out what would spoil a game, such as zones outside the play area, two stations with the same name or a question with nearly always the same answer. Most have a fix with one click.
+- **Finish:** try the game in a new tab, add it to Searchlight or update it there, or save it as a game file, a Google My Maps file with up to 10 layers, or a text with the rules for players.
+- Every step can be undone. Maps are saved in the browser as you work, and everything works on phones and with the keyboard.
+
 ## Faster Map Creator, question list, map and downloads (2026-12-27)
 
 - **Map Creator** keeps up with games of thousands of stations: opening **Stops**, switching a station on or off and renaming one take a few hundredths of a second instead of up to several seconds, and the **Export** step no longer freezes the page for seconds. Fetching regions from QLever or Overpass, simplifying layers and finding overlaps is 2 to 20 times faster.
