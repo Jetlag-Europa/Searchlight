@@ -76,10 +76,10 @@ export function AddPanel() {
               startPlacing("place", null);
             }}
           >
-            Place your own
+            Place on map
           </ActionRow>
           <ActionRow icon={<FileUp />} onClick={() => openImport()}>
-            From a file
+            Import from file
           </ActionRow>
         </Group>
       )}
@@ -97,11 +97,11 @@ export function AddPanel() {
           );
         })}
         {typed.length > 1 && !isKnown && categoryOf(CUSTOM_PREFIX + typed) && (
-          <Group name="Something else">
+          <Group name="Custom search">
             <EntryRow
               entry={{
                 id: CUSTOM_PREFIX + typed,
-                name: `Add “${typed}”`,
+                name: `Search for “${typed}”`,
                 group: "Places",
                 count: null,
               }}

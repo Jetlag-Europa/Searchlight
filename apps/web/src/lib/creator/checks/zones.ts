@@ -87,7 +87,7 @@ function spaceOutFix(doc: CreatorDoc, { action, left }: ReturnType<typeof spaced
   const fewer = onCount(doc) - left;
   if (fewer <= 0) return null;
   const done = `${count(fewer, "station", "stations")} removed`;
-  return { label: `Space them out (−${fewer.toLocaleString("en")})`, action, done };
+  return { label: `Space out (−${fewer.toLocaleString("en")})`, action, done };
 }
 
 /** Smaller zones, down to where they no longer cover nearly everything; none when other sizes do that. */
@@ -96,7 +96,7 @@ function shrinkZones(doc: CreatorDoc): Fix | null {
     (step) => step < doc.radius && zoneCoverage({ ...doc, radius: step }) <= MOST_COVERED,
   );
   if (!radius) return null;
-  const label = `Make them smaller (${showDistance(radius, doc.unit)})`;
+  const label = `Reduce radius to ${showDistance(radius, doc.unit)}`;
   return { label, action: { type: "set", patch: { radius } } };
 }
 
@@ -118,7 +118,7 @@ function closerTogether(doc: CreatorDoc): Fix {
   const action: CreatorAction = { type: "stations/rules", patch: { spacing: radius } };
   const more = spacing > radius ? onCount(reduce(doc, action)) - onCount(doc) : 0;
   return more > 0
-    ? { label: `Allow them closer together (+${more})`, action }
+    ? { label: `Allow closer stations (+${more})`, action }
     : { label: "Stations", action: () => openPanel({ id: "stations" }) };
 }
 
@@ -177,7 +177,7 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
     add({
       id: "zones-crowded",
       level: "tip",
-      text: "Many zones cover each other",
+      text: "Many hiding zones overlap",
       fix: spaceOutFix(doc, spaced) ?? undefined,
       shows: { uids: crowded },
     });

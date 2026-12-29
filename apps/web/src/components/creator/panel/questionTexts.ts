@@ -5,6 +5,12 @@ import type { Layer } from "@/lib/creator/state/doc";
 
 export const KINDS: readonly FeatureEnabledFor[] = ["matching", "measuring", "tentacle"];
 
+export const KIND_NAMES: Record<FeatureEnabledFor, string> = {
+  matching: "Matching",
+  measuring: "Measuring",
+  tentacle: "Tentacles",
+};
+
 type Subject = Pick<Layer, "family">;
 
 /** Whether every hiding zone has one of its places or regions as an answer. */
@@ -48,5 +54,15 @@ export function questionText(
     return kind === "matching" ? `Same ${noun}?` : `Closer to ${withArticle(noun)} border?`;
   }
   if (kind === "matching") return `Same nearest ${noun}?`;
-  return kind === "measuring" ? `Closer to ${withArticle(noun)}?` : `Which ${noun} is closest?`;
+  return kind === "measuring"
+    ? `Closer to ${withArticle(noun)}?`
+    : `Which ${noun} near me is closest?`;
+}
+
+/** Official question type plus the plain question: "Matching: Same nearest museum?" */
+export function kindLabel(
+  kind: FeatureEnabledFor,
+  layer: Subject & Pick<Layer, "name" | "source">,
+): string {
+  return `${KIND_NAMES[kind]}: ${questionText(kind, layer)}`;
 }

@@ -203,11 +203,11 @@ it.each<[text: string, fix: string | undefined, Partial<CreatorDoc>]>([
   ],
   ["No questions yet", "Add", { layers: [], radars: false, thermometer: false }],
   [
-    "“博物館” needs a letter from a to z or a digit",
+    "“博物館” needs at least one letter (A–Z) or digit",
     "Rename",
     { layers: [museums({ name: "博物館" })] },
   ],
-  ["The name is too short to make an ID of", "Set ID", { customId: "a" }],
+  ["Map name is too short to create an ID", "Set ID", { customId: "a" }],
 ])("says “%s” and leads to where it is changed", async (text, fix, extra) => {
   const tip = (await tipsFor(doc(extra))).find((t) => t.text === text);
   expect(tip?.fix?.label).toBe(fix);
@@ -250,7 +250,7 @@ it("tells stations with the same name apart by where they are", async () => {
     const tip = (await tipsFor(d)).find((t) => t.id === "zones-twins")!;
     const { stations: named } = await applied(d, tip.fix!);
     const names = [named[0].name, named[39].name];
-    expect(tip.note).toContain(`As ${names.join(" and ")}`);
+    expect(tip.note).toContain(`e.g. ${names.join(" and ")}`);
     expect(tip.fix!.done).toBe(`Now called ${names.join(" and ")}`);
     expect(tip.note!.includes("name length")).toBe(d.stationNameLength);
     return names;
@@ -310,7 +310,7 @@ it("asks for names of pins, and to pick among doubtful places", async () => {
   const tips = await tipsFor(doc({ stations: [...grid, pin], layers: [zoo] }));
   expect(tips.map((t) => t.text)).toEqual([
     "1 pin has no name yet",
-    "Zoo is left out until you pick one",
+    "Zoo: choose at least one place",
   ]);
   expect(tips[0]).toMatchObject({ asksName: true, shows: { uids: ["x"] } });
 });
@@ -342,7 +342,7 @@ it("never brings stations back to space them out", async () => {
   const before = reduce(doc({ stations: pairs }), { type: "stations/rules", patch: rules });
   const tip = (await tipsFor(before)).find((t) => t.id === "zones-crowded")!;
   const after = await applied(before, tip.fix!);
-  expect(tip.fix!.label).toBe(`Space them out (−${zonesIn(before) - zonesIn(after)})`);
+  expect(tip.fix!.label).toBe(`Space out (−${zonesIn(before) - zonesIn(after)})`);
   expect(zonesIn(after)).toBeLessThan(zonesIn(before));
   expect(after.stationRules.spacing).toBe(750);
 });
@@ -358,7 +358,7 @@ it("tells which questions are still for the area before, and what a map does wit
   });
   expect(tips.map((t) => [t.text, t.note])).toEqual([
     ["2 questions didn't load", undefined],
-    ["Museum is still for the area before", undefined],
+    ["Museum is from the previous play area", undefined],
     ["Wikipedia didn't load", "Something may be missing or out of date"],
   ]);
   expect((await applied(old, tips[1].fix!)).layers).toEqual([]);
@@ -379,7 +379,7 @@ it("counts zones in no region or in several", async () => {
     region("C", 8.55, 8.58),
   ]);
   const texts = (await tipsFor(doc({ layers: [wards] }))).map((t) => t.text);
-  expect(texts).toEqual(["5 zones are in more than one Ward", "10 zones are in no Ward"]);
+  expect(texts).toEqual(["5 zones are in more than one Ward", "10 zones are outside every Ward"]);
 });
 
 it("offers finer regions only when every zone is in one", async () => {
@@ -406,6 +406,6 @@ it("says how much of the area zones cover when that is nearly all of it", async 
     level: "problem",
     text: expect.stringMatching(/^40 zones cover \d+% of/),
     // Spaced out, hardly any would be left.
-    fix: { label: expect.stringMatching(/^Make them smaller/) },
+    fix: { label: expect.stringMatching(/^Reduce radius to /) },
   });
 });

@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 
 function hintFor(shape: NewShape | null, town: string | null, click: string): string | null {
   if (!shape) return town && `${click} a ${town} to add or remove it`;
-  if (shape.id === "circle") return `${click} where its middle is, or drag it`;
+  if (shape.id === "circle") return `${click} to place the center, or drag it`;
   if (shape.id !== "corners") return null;
   if (shape.isClosed) return `Drag the corners, double-${click.toLowerCase()} one to remove it`;
   return shape.corners.length < 3 ? `${click} the corners` : `${click} the first corner to finish`;

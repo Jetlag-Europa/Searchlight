@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 
 const ACCEPT = ".kml,.kmz,.geojson,.json,.csv,.tsv,.txt";
 
-const PASTE = "or paste a Google My Maps link, or names or addresses, one per line";
+const PASTE = "Or paste a Google My Maps link, or names/addresses (one per line)";
 
 /** Asks for a file, a link or a list, and says what was wrong with the last one. */
 export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose" }>) {
@@ -51,7 +51,7 @@ export function ChooseFile({ error, link }: Extract<ImportState, { step: "choose
         <FolderOpen className="mb-1 size-6 text-muted-foreground" />
         <span className="text-sm font-semibold">Choose a file</span>
         <span className="text-xs text-muted-foreground">
-          My Maps (KML, KMZ), GeoJSON, a table, a list of names or a Searchlight game
+          Google My Maps (KML, KMZ), GeoJSON, CSV, a list of names, or a Searchlight game
         </span>
       </button>
       <input

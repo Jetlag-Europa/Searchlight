@@ -64,7 +64,7 @@ export function TownList({ state, onRetry }: { state: TownsState; onRetry: () =>
         <Failed text={`Couldn't load the ${level} around it.`} onRetry={onRetry} />
       )}
       {state !== "loading" && !included.length && !around.length && (
-        <p className="px-3.5 py-2 text-muted-foreground max-md:px-4">No such {ONE[level]}.</p>
+        <p className="px-3.5 py-2 text-muted-foreground max-md:px-4">No matching {ONE[level]}.</p>
       )}
     </div>
   );

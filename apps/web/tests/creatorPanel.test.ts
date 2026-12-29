@@ -87,7 +87,9 @@ describe("question texts", () => {
       "Same nearest theme park?",
     );
     expect(questionText("measuring", layer("Airport", "points"))).toBe("Closer to an airport?");
-    expect(questionText("tentacle", layer("IKEA", "points"))).toBe("Which IKEA is closest?");
+    expect(questionText("tentacle", layer("IKEA", "points"))).toBe(
+      "Which IKEA near me is closest?",
+    );
     const typed = (text: string, name: string) => ({
       ...layer(name, "points"),
       source: { key: `osm:${text}` },
@@ -192,7 +194,7 @@ it("sizes a kind of transport as a rule, also for stations that come later", () 
   doc = reduce(doc, kindSizeAction(doc, kind, 200));
   expect(sizes()).toEqual({ hb: 600, a: 200, b: 400, c: 600 });
   expect(rulesText(doc).split("\n").slice(5, 9)).toEqual([
-    "• Zone size: 600 m around each station, except",
+    "• Hiding radius: 600 m around each station, except",
     "  – 200 m at tram stops",
     "  – 400 m at: b",
     "  – 600 m at: c",
@@ -259,12 +261,12 @@ it("tells what is usual for another size of game, and changes to it", () => {
   expect(usualForSize(doc)).toBeNull();
   const medium: CreatorDoc = { ...doc, size: "medium" };
   const usual = usualForSize(medium)!;
-  expect(usual.changes).toEqual(["Ask which museum is closest"]);
+  expect(usual.changes).toEqual(["Turn on Tentacles for Museum"]);
   const changed = reduce(medium, usual.action);
   expect(changed.layers[0].enabledFor).toEqual(["matching", "measuring", "tentacle"]);
   expect(usualForSize(changed)).toBeNull();
   expect(usualForSize({ ...changed, size: "small" })!.changes).toEqual([
-    "Don't ask which museum is closest",
+    "Turn off Tentacles for Museum",
   ]);
 });
 

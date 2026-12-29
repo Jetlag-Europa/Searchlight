@@ -38,9 +38,9 @@ function GameSize() {
   );
   return (
     <Section className="grid gap-2 text-[13px]">
-      <h3 className="font-medium">Size of the game</h3>
+      <h3 className="font-medium">Game size</h3>
       <Segments
-        label="Size of the game"
+        label="Game size"
         value={doc.size}
         onChange={(size) => dispatch({ type: "set", patch: { size } })}
         options={(Object.keys(SIZES) as GameScale[]).map((size) => ({
@@ -51,7 +51,7 @@ function GameSize() {
       <p className="text-xs text-muted-foreground">{SIZES[doc.size]}</p>
       {usual && (
         <div className="grid gap-2 rounded-lg border p-3 text-xs">
-          <p>Usual for a {doc.size} game:</p>
+          <p>Recommended for a {doc.size} game:</p>
           <ul className="grid list-disc gap-1 pl-4">
             {usual.changes.map((change) => (
               <li key={change}>{change}</li>
@@ -63,7 +63,7 @@ function GameSize() {
             className="max-md:h-11"
             onClick={() => dispatch(usual.action)}
           >
-            Change to that
+            Apply defaults
           </Button>
         </div>
       )}
@@ -75,9 +75,9 @@ function Unit() {
   const unit = useDoc((doc) => doc.unit);
   return (
     <Section className="grid gap-2 text-[13px]">
-      <h3 className="font-medium">Distances in</h3>
+      <h3 className="font-medium">Units</h3>
       <Segments
-        label="Distances in"
+        label="Units"
         value={unit === "miles" ? "miles" : "meters"}
         onChange={(next) => dispatch({ type: "unit", unit: next })}
         options={[

@@ -67,9 +67,9 @@ function zoneSizes(doc: CreatorDoc, most: number): string[] {
   ];
   const more = lines.splice(most);
   return [
-    `• Zone size: ${showDistance(usual, doc.unit)} around ${lines.length ? "each station, except" : "every station"}`,
+    `• Hiding radius: ${showDistance(usual, doc.unit)} around ${lines.length ? "each station, except" : "every station"}`,
     ...lines.map(([size, where]) => `  – ${showDistance(size, doc.unit)} ${where}`),
-    ...(more.length ? [`  – ${more.length} other sizes, see the map`] : []),
+    ...(more.length ? [`  – ${more.length} other radii, see the map`] : []),
   ];
 }
 
@@ -118,11 +118,11 @@ function textWith(doc: CreatorDoc, most: number): string {
       : null,
     line("Radar", radars),
     doc.thermometer ? "• Thermometer" : null,
-    line("Same region", subjects("matching", true)),
-    line("Same nearest", subjects("matching")),
-    doc.stationNameLength ? "• Same length of station name" : null,
-    line("Closer to", [...subjects("measuring"), ...subjects("measuring", true)]),
-    line("Which one near the seekers is closest", subjects("tentacle")),
+    line("Matching (same region)", subjects("matching", true)),
+    line("Matching (nearest)", subjects("matching")),
+    doc.stationNameLength ? "• Matching: station name length" : null,
+    line("Measuring", [...subjects("measuring"), ...subjects("measuring", true)]),
+    line("Tentacles", subjects("tentacle")),
   ]
     .filter((l) => l !== null)
     .join("\n");

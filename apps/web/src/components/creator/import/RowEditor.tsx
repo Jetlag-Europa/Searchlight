@@ -4,7 +4,7 @@ import { KIND_ICONS } from "@/components/creator/icons";
 import { rowColor } from "@/components/creator/import/FilePreview";
 import { changeRow, splitFolder } from "@/components/creator/import/flow";
 import { QUESTION_NAMES } from "@/components/creator/import/QuestionNames";
-import { questionText } from "@/components/creator/panel/questionTexts";
+import { kindLabel } from "@/components/creator/panel/questionTexts";
 import { RawInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -16,9 +16,9 @@ import { cn } from "@/lib/utils";
 const USES: Record<Use, string> = {
   area: "Play area",
   stations: "Stations",
-  sizes: "Zone sizes",
+  sizes: "Hiding radii",
   question: "Question",
-  skip: "Leave out",
+  skip: "Skip",
 };
 
 function usesOf([first]: ImportRow["features"]): Use[] {
@@ -100,7 +100,7 @@ export const SplitButton = ({ folder, parts }: { folder: string; parts?: number 
     className="shrink-0 rounded text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3"
     onClick={() => splitFolder(folder, !parts)}
   >
-    {parts ? `Join these ${parts} into one question` : "Split it up"}
+    {parts ? `Combine into one layer` : "Split up"}
   </button>
 );
 
@@ -110,7 +110,7 @@ function QuestionField({ row: { id, question, label } }: { row: ImportRow }) {
       value={question}
       list={QUESTION_NAMES}
       data-missing={!question.trim() || undefined}
-      placeholder="Of what?"
+      placeholder="Question name"
       aria-label={`What ${label} is`}
       onChange={(e) => changeRow(id, { question: e.target.value })}
       className={cn(
@@ -133,7 +133,7 @@ function KindChoice({ row, size }: { row: ImportRow; size: GameScale }) {
     <span className="flex w-24 shrink-0 gap-0.5 max-md:w-auto">
       {kindsFor(row).map((kind) => {
         const Icon = KIND_ICONS[kind];
-        const text = questionText(kind, layer);
+        const text = kindLabel(kind, layer);
         return (
           <Tooltip key={kind} label={text}>
             <button

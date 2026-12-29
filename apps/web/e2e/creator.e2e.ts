@@ -140,7 +140,7 @@ test.describe("desktop", () => {
   test("draws an area with the keyboard", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");
-    await page.getByRole("button", { name: "Draw it" }).focus();
+    await page.getByRole("button", { name: "Draw area" }).focus();
     await page.keyboard.press("Enter");
     const said = page.getByRole("region", { name: "Map" }).getByRole("status");
     for (const [i, key] of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].entries()) {
@@ -159,7 +159,7 @@ test.describe("desktop", () => {
   test("draws an area with the mouse", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");
-    await page.getByRole("button", { name: "Draw it" }).click();
+    await page.getByRole("button", { name: "Draw area" }).click();
     const said = page.getByRole("region", { name: "Map" }).getByRole("status");
     const corners = [
       { x: 700, y: 300 },
@@ -189,7 +189,9 @@ test.describe("desktop", () => {
     const problem = page
       .getByRole("status")
       .filter({ hasText: "Couldn't get the outline of Zug." });
-    await expect(problem.getByRole("button", { name: "Draw it" })).toBeVisible({ timeout: 20_000 });
+    await expect(problem.getByRole("button", { name: "Draw area" })).toBeVisible({
+      timeout: 20_000,
+    });
     isOut = false;
     await problem.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
@@ -198,7 +200,7 @@ test.describe("desktop", () => {
   test("makes no step of neighbours that aren't there", async ({ page }) => {
     await buildZug(page);
     await page.getByRole("button", { name: /^Play area/ }).click();
-    const neighbours = page.getByRole("button", { name: "All neighbours" });
+    const neighbours = page.getByRole("button", { name: "All neighbors" });
     const undo = page.getByRole("button", { name: "Undo", exact: true });
     await expect(page.getByRole("checkbox", { name: "Baar" })).toBeVisible();
     await neighbours.click();
@@ -262,7 +264,7 @@ test.describe("going back", () => {
         };
 
         await museums.click();
-        await page.getByRole("button", { name: "Add by hand" }).click();
+        await page.getByRole("button", { name: "Add on map" }).click();
         await isAt(name === "phone" ? "Move the map under the pin" : "Click to add a place");
         await isAt("In the game");
         await expect(home).toBeVisible();

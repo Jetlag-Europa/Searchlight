@@ -213,5 +213,5 @@ export function leftOutOfMyMaps(folders: readonly KmlFolderPlan[]): string | nul
   const extra = folders.slice(MY_MAPS_DESKTOP_MAX_LAYERS).map((f) => f.name);
   if (!extra.length) return null;
   const names = new Intl.ListFormat("en").format(extra);
-  return `Google takes ${MY_MAPS_DESKTOP_MAX_LAYERS} layers at most and would leave out ${names}.`;
+  return `Google My Maps allows at most ${MY_MAPS_DESKTOP_MAX_LAYERS} layers and would skip ${names}.`;
 }

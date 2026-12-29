@@ -55,7 +55,7 @@ const TOOLS: readonly ToolButton[] = [
   },
   {
     id: "lasso",
-    name: "Circle several",
+    name: "Lasso select",
     key: "L",
     icon: Lasso,
     start: () => $ui.setKey("tool", { id: "lasso" }),

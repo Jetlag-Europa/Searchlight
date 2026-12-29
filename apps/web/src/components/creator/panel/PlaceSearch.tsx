@@ -132,18 +132,18 @@ export function PlaceSearch({
         {failed && (
           <Notice text={`Couldn't get the outline of ${failed.name}.`}>
             <Chip onClick={() => void start(failed)}>Try again</Chip>
-            {onDraw && <Chip onClick={() => onDraw(failed)}>Draw it</Chip>}
+            {onDraw && <Chip onClick={() => onDraw(failed)}>Draw area</Chip>}
           </Notice>
         )}
         {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
         {isUnclear && isCurrent && <Notice text="Which one do you mean?" />}
         {results.state === "failed" && !isWaiting && (
-          <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
+          <Notice text={navigator.onLine ? "Search isn't responding." : "You're offline."}>
             <Chip onClick={searchMore}>Try again</Chip>
           </Notice>
         )}
         {results.state === "found" && places.length === 0 && !isWaiting && (
-          <Notice text={`No place called “${results.query}”.`}>
+          <Notice text={`No results for “${results.query}”.`}>
             {canSearchMore && <Chip onClick={searchMore}>Search more</Chip>}
           </Notice>
         )}

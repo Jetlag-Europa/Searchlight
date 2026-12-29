@@ -90,8 +90,8 @@ const doublesTip = (layers: Layer[]) =>
     "doubles",
     layers,
     doublesOf,
-    (n) => `${count(n, "place is", "places are")} mapped twice`,
-    "Remove doubles",
+    (n) => `${count(n, "duplicate place", "duplicate places")}`,
+    "Remove duplicates",
   );
 
 /** By the rules places outside the play area don't exist, but the app would count them. */
@@ -118,9 +118,9 @@ function farTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
   return {
     id: "far",
     level: "tip",
-    text: `${list(far.map((l) => l.name))}: too far apart for “Which is closest?”`,
+    text: `${list(far.map((l) => l.name))}: too far apart for Tentacles`,
     fix: {
-      label: "Don't ask it",
+      label: "Turn off Tentacles",
       action: { type: "all", actions: far.map((l) => without(l, "tentacle")) },
     },
   };
@@ -149,7 +149,7 @@ function manyTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
     id: "many",
     level: "tip",
     text: isOne
-      ? `${first.name}: ${enabledPlaces(first).length.toLocaleString("en")} places is a lot`
+      ? `${first.name} has ${enabledPlaces(first).length.toLocaleString("en")} places`
       : `${crowded.length} questions have over ${MOST_PLACES} places`,
     fix: chosen
       ? { label: "Choose", action: open(chosen) }
@@ -204,7 +204,7 @@ function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] 
         ? {
             id: `none:${id}`,
             level: "problem",
-            text: `${name} is left out until you pick one`,
+            text: `${name}: choose at least one place`,
             fix: { label: "Choose", action: open(layer) },
             shows: { layerId: id, uids: unsure },
           }
@@ -245,7 +245,7 @@ function sameRegionTips(doc: CreatorDoc, layers: Layer[]): Tip[] {
       {
         id: `twin:${layer.id}`,
         level: "tip" as const,
-        text: `${twin.layer.name} and ${layer.name} are nearly the same`,
+        text: `${twin.layer.name} and ${layer.name} give almost the same answers`,
         fix: remove(layer, `Remove ${layer.name}`),
       },
     ];
@@ -267,7 +267,7 @@ function nameTips(doc: CreatorDoc, layers: Layer[]): Tip[] {
         level: "blocker" as const,
         text: slug
           ? `Two questions are called ${layer.name}`
-          : `“${layer.name}” needs a letter from a to z or a digit`,
+          : `“${layer.name}” needs at least one letter (A–Z) or digit`,
         fix: slug
           ? {
               label: "Rename one",
@@ -328,9 +328,9 @@ export function questionTips(doc: CreatorDoc, levels: RegionLevel[]): Tip[] {
     tips.push({
       id: "small-tentacles",
       level: "tip",
-      text: "Small games don't ask “Which is closest?”",
+      text: "Small games don't use Tentacles",
       fix: {
-        label: "Turn it off",
+        label: "Turn off Tentacles",
         action: { type: "all", actions: tentacles.map((l) => without(l, "tentacle")) },
       },
     });

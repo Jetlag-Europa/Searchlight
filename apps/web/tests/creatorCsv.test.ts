@@ -66,8 +66,8 @@ it("takes the pins for stations when their column says so, whatever else is in t
 });
 
 it.each([
-  ["no,price\n1,2", "It has: no, price."],
-  ["name,lat,lng\nHB,,", "No row of this table has coordinates."],
+  ["no,price\n1,2", "Found: no, price."],
+  ["name,lat,lng\nHB,,", "No rows in this table have coordinates."],
   ["name,x,y\nHB,2683190,1248070", "aren't latitude and longitude"],
   ['name,lat,lng\n"HB,47.37,8.54', "line 2 never ends"],
 ])("says what is wrong with %j", (text, problem) => {

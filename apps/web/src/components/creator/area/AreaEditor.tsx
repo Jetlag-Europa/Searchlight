@@ -328,7 +328,7 @@ function Ways({ area, townsState }: { area: Area | null; townsState: TownsState 
   const openFile = async (picked: File | undefined) => {
     if (!picked) return;
     const parts = await readShapes(picked);
-    if (!parts.length) return void toast.error("There is no area in this file.");
+    if (!parts.length) return void toast.error("No play area found in this file.");
     startShape({ id: "file", parts, chosen: null });
     showWholeArea();
   };
@@ -344,7 +344,7 @@ function Ways({ area, townsState }: { area: Area | null; townsState: TownsState 
       {area && Boolean(towns?.length) && (
         <Way
           icon={Plus}
-          name="All neighbours"
+          name="All neighbors"
           disabled={townsState === "loading"}
           onClick={() => {
             const neighbors = neighborsOf(area, towns!);

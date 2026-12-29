@@ -1,13 +1,13 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
 
 import { KIND_ICONS } from "@/components/creator/icons";
-import { KINDS, kindsFor, questionText } from "@/components/creator/panel/questionTexts";
+import { kindLabel, KINDS, kindsFor } from "@/components/creator/panel/questionTexts";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Layer } from "@/lib/creator/state/doc";
 import { dispatch } from "@/lib/creator/state/store";
 
-/** One column per question kind; the list's header names them. */
-export const KIND_COLUMNS =
+/** One column per question kind, wherever one is missing. */
+const KIND_COLUMNS =
   "grid shrink-0 grid-cols-[repeat(3,42px)] justify-items-center max-md:grid-cols-[repeat(3,44px)]";
 
 export function setKind({ id, enabledFor }: Layer, kind: FeatureEnabledFor, on: boolean): void {
@@ -34,12 +34,13 @@ export function KindToggles({ layer, count }: { layer: Layer; count: number }) {
 function KindToggle({ layer, kind }: { layer: Layer; kind: FeatureEnabledFor }) {
   const Icon = KIND_ICONS[kind];
   const on = layer.enabledFor.includes(kind);
+  const label = kindLabel(kind, layer);
   return (
-    <Tooltip label={questionText(kind, layer)}>
+    <Tooltip label={label}>
       <button
         type="button"
         aria-pressed={on}
-        aria-label={questionText(kind, layer)}
+        aria-label={label}
         onClick={() => setKind(layer, kind, !on)}
         className="group/kind relative grid size-7 place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:size-11"
       >

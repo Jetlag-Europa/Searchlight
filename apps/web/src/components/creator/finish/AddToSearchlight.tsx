@@ -27,7 +27,7 @@ const MAIN = "h-12 w-full text-[15px] font-semibold";
 const messageOf = (error: unknown) =>
   error instanceof Error && !(error instanceof TypeError)
     ? error.message
-    : "Searchlight can't be reached.";
+    : "Couldn't reach Searchlight.";
 
 /** Puts the map on Searchlight, or updates the game it was opened from. */
 export function AddToSearchlight({ game }: { game: ReadyGame }) {
@@ -185,11 +185,11 @@ function AddForm({ game, targets }: { game: ReadyGame; targets: Target[] }) {
               />
             </div>
             {isCasual ? (
-              <p className="text-xs text-muted-foreground">Only seen with a link</p>
+              <p className="text-xs text-muted-foreground">Unlisted (link only)</p>
             ) : (
               <label className="flex min-h-9 items-center gap-2 [@media(pointer:coarse)]:min-h-11">
                 <Checkbox checked={unlisted} onCheckedChange={(on) => setUnlisted(on === true)} />
-                Only seen with a link
+                Unlisted (link only)
               </label>
             )}
           </div>
@@ -250,9 +250,9 @@ function Question({
 }) {
   const gameId = asked.kind === "taken" ? asked.gameId : replaces?.gameId;
   const text = {
-    taken: `You already have ${asked.kind === "taken" ? asked.name : ""} there.`,
-    changed: `Someone changed ${replaces?.gameName} since you opened it. Updating replaces that.`,
-    gone: `${replaces?.gameName} is gone, or no longer yours to change.`,
+    taken: `You already have a game called “${asked.kind === "taken" ? asked.name : ""}” on this server.`,
+    changed: `${replaces?.gameName} was updated since you opened it. Updating will overwrite those changes.`,
+    gone: `${replaces?.gameName} was deleted or you no longer have permission to edit it.`,
   }[asked.kind];
   return (
     <Notice text={text}>

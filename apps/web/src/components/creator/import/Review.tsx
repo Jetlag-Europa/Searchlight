@@ -1,4 +1,3 @@
-import type { FeatureEnabledFor } from "@searchlight/shared";
 import { type ComponentProps, useMemo, useRef, useState } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
@@ -8,7 +7,7 @@ import { Problems } from "@/components/creator/import/Problems";
 import { QuestionNames } from "@/components/creator/import/QuestionNames";
 import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
 import { SwitchRow } from "@/components/creator/panel/fields";
-import { KINDS } from "@/components/creator/panel/questionTexts";
+import { KIND_NAMES, KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
 import { regionsAsArea } from "@/lib/creator/import/apply";
 import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
@@ -61,7 +60,7 @@ export function Review(state: ReviewState) {
     (isEmpty || isMap) &&
       hasStations &&
       !context.settings &&
-      "Radars and other rules aren't in the file, so you get the usual ones.",
+      "This file has no game settings, so default radars and rules will be used.",
   ].filter(Boolean);
   return (
     <>
@@ -69,7 +68,7 @@ export function Review(state: ReviewState) {
         <Problems {...state} />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
           {where?.near && `Near ${where.near}. `}
-          {unsure ? "Say what the ones with a yellow frame are." : "Is this right?"}
+          {unsure ? "Name the highlighted questions." : "Check how each layer will be imported."}
           {used.some((r) => r.use === "question") && <KindLegend />}
         </div>
       </div>
@@ -85,11 +84,11 @@ export function Review(state: ReviewState) {
       <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3 max-md:mt-3 max-md:[&_button]:h-11 max-md:[&_button]:flex-1">
         {hasZones && hasStations && !isMap && (
           <SwitchRow checked={onlyThese} onCheckedChange={setOnlyThese} className="w-full">
-            Only these stations, leave out the others
+            Replace existing stations with these
           </SwitchRow>
         )}
         <p className="mr-auto basis-60 text-xs text-muted-foreground md:flex-1">
-          {used.length === 0 && "Everything is left out."}
+          {used.length === 0 && "Everything is skipped."}
           {unsure > 0 ? (
             <span className="text-amber-400">
               {unsure === 1 ? "One still needs a name." : `${unsure} still need a name.`}
@@ -125,12 +124,6 @@ function Folder({
     </li>
   );
 }
-
-const KIND_NAMES: Record<FeatureEnabledFor, string> = {
-  matching: "Same",
-  measuring: "Closer",
-  tentacle: "Which one",
-};
 
 const KindLegend = () => (
   <span className="flex gap-3 text-xs">

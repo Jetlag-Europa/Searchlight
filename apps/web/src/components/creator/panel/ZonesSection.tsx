@@ -76,22 +76,22 @@ function ZoneSize() {
     dispatch({ type: "set", patch: { radius: value } }, { group });
   const others = (isMixed || isUnused) && (
     <Chip className="mt-2.5" onClick={() => openPanel({ id: "stations" })}>
-      Zones have different sizes <ChevronRight aria-hidden />
+      Radius varies by station <ChevronRight aria-hidden />
     </Chip>
   );
   if (isUnused) return others;
   return (
     <>
-      <SliderRow name="Zone size" explanation="From the station to the edge">
+      <SliderRow name="Radius" explanation="Hiding zone radius from each station">
         <StepSlider
-          aria-label="Zone size"
+          aria-label="Hiding radius"
           aria-valuetext={showDistance(radius, unit)}
           steps={ZONE_STEPS[unit]}
           value={radius}
           onChange={save}
         />
         <SizeField
-          aria-label="Zone size, typed"
+          aria-label="Hiding radius, typed"
           value={radius}
           unit={unit}
           onSave={save}

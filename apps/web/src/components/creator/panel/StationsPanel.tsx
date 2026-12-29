@@ -22,7 +22,7 @@ export function StationsPanel({ showChoice }: { showChoice?: boolean }) {
   return (
     <SubPanel title="Stations">
       <StationChoice isOpen={showChoice} />
-      <Disclosure title="Zone sizes" value={sizes > 1 ? `${sizes} sizes` : "All the same"}>
+      <Disclosure title="Hiding radius" value={sizes > 1 ? `${sizes} radii` : "All the same"}>
         <NormalSize />
         <SizesByTransport />
         <SizeNames />
@@ -30,7 +30,7 @@ export function StationsPanel({ showChoice }: { showChoice?: boolean }) {
       <Disclosure title="Use your own list">
         <KeepOnly />
         <Chip dashed className="mt-2" onClick={() => openImport()}>
-          <FileUp aria-hidden /> From a file
+          <FileUp aria-hidden /> Import from file
         </Chip>
       </Disclosure>
       <StationList />

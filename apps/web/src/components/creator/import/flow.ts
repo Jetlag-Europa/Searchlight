@@ -75,9 +75,9 @@ async function readOne(file: File): Promise<{ name: string; result: ParsedImport
 }
 
 function problemsOf({ skipped, wasSwapped }: ParsedFolders): string[] {
-  const swapped = "Latitude and longitude were the wrong way round, so they are switched";
+  const swapped = "Latitude and longitude were swapped and have been fixed";
   return [
-    ...skipped.map((s) => `Left out: ${describeSkipped(s)}`),
+    ...skipped.map((s) => `Skipped: ${describeSkipped(s)}`),
     ...(wasSwapped ? [swapped] : []),
   ];
 }

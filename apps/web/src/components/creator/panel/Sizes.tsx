@@ -18,9 +18,9 @@ export function NormalSize() {
   const unit = useDoc((doc) => doc.unit);
   return (
     <div className="flex min-h-10 flex-wrap items-center justify-between">
-      Every zone, unless set below
+      Default radius
       <SizeField
-        aria-label="Normal zone size"
+        aria-label="Default hiding radius"
         value={radius}
         unit={unit}
         onSave={(size) => dispatch({ type: "set", patch: { radius: size } })}
@@ -44,7 +44,7 @@ export function SizesByTransport() {
         {group.name}
         <Count>{own.length}</Count>
         <SizeField
-          aria-label={`Zone size for ${group.name}`}
+          aria-label={`Hiding radius for ${group.name}`}
           value={tiers[kindTierOf(tiers, group) ?? ""] ?? radius}
           unit={unit}
           onSave={(size) => dispatch(kindSizeAction($doc.get(), group, size))}
@@ -66,25 +66,25 @@ export function SizeNames() {
   if (names.length === 0) return null;
   return (
     <div className="mt-2 border-t pt-2">
-      <h3 className="text-xs text-muted-foreground">Only at some stations</h3>
+      <h3 className="text-xs text-muted-foreground">Custom radii</h3>
       {names.map((name) => (
         <div key={name} className="flex min-h-10 flex-wrap items-center gap-x-2">
           <TextField
-            aria-label="Name of the size"
+            aria-label="Tier name"
             value={name}
             onSave={(to) => dispatch(renameSizeAction($doc.get(), name, to))}
             className="-ml-1.5 h-8 flex-1 border-input px-1.5 max-md:h-11"
           />
           <Count>{stations.filter((s) => s.enabled && s.tier === name).length}</Count>
           <SizeField
-            aria-label={`Size of ${name}`}
+            aria-label={`Hiding radius for ${name}`}
             value={tiers[name]}
             unit={unit}
             onSave={(size) => dispatch(resizeAction($doc.get(), name, size))}
           />
           <IconButton
-            label="Use the normal size"
-            aria-label={`Remove ${name}, use the normal size`}
+            label="Reset to default radius"
+            aria-label={`Remove ${name}, reset to default radius`}
             className="-mx-1 size-7"
             onClick={() => dispatch(removeSizeAction($doc.get(), name))}
           >

@@ -20,7 +20,7 @@ const GROUPS: { title: string; keys: [name: string, ...keys: string[]][] }[] = [
     title: "Tools",
     keys: [
       ["Select", "V"],
-      ["Draw around several", "L"],
+      ["Lasso select", "L"],
       ["Add a station", "S"],
       ["Add a place", "P"],
       ["Change play area", "A"],
@@ -29,9 +29,9 @@ const GROUPS: { title: string; keys: [name: string, ...keys: string[]][] }[] = [
   {
     title: "Selection",
     keys: [
-      ["Add one", "⇧ Click"],
-      ["Everything in a box", "⇧ Drag"],
-      ["Everything in view", `${MOD_KEY} A`],
+      ["Add to selection", "⇧ Click"],
+      ["Box select", "⇧ Drag"],
+      ["Select all in view", `${MOD_KEY} A`],
       ["Rename", "Enter", "F2"],
       ["Remove", "Del"],
       ["Move 10 m", "Alt ←↑↓→"],
@@ -41,8 +41,8 @@ const GROUPS: { title: string; keys: [name: string, ...keys: string[]][] }[] = [
   {
     title: "Map",
     keys: [
-      ["Whole area", "1"],
-      ["Selection", "0"],
+      ["Fit play area", "1"],
+      ["Zoom to selection", "0"],
     ],
   },
 ];
@@ -83,7 +83,7 @@ export function ShortcutsDialog() {
         ))}
       </div>
       <label className="flex min-h-14 items-center justify-between gap-4 border-t px-5 text-[13px]">
-        Single keys, such as S for a station
+        Single-key shortcuts (e.g. S for station)
         <Switch checked={letterKeys} onCheckedChange={(on) => $letterKeys.set(on)} />
       </label>
     </DialogOrSheet>

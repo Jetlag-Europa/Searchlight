@@ -36,18 +36,18 @@ it("writes the rules for players", () => {
     "",
     "Hiding",
     "• Only the 2 stations on the map count: all train stations, tram stops at least 600 m apart, the busiest can be closer",
-    "• Zone size: 400 m around each station, except",
+    "• Hiding radius: 400 m around each station, except",
     "  – 800 m at all tram stops",
     "",
     "Questions",
     "• Only the places on the map count",
     "• Radar: 500 m, 1 km",
     "• Thermometer",
-    "• Same region: Kreis",
-    "• Same nearest: Museum",
-    "• Same length of station name",
-    "• Closer to: Museum, Kreis border",
-    "• Which one near the seekers is closest: Museum",
+    "• Matching (same region): Kreis",
+    "• Matching (nearest): Museum",
+    "• Matching: station name length",
+    "• Measuring: Museum, Kreis border",
+    "• Tentacles: Museum",
   ]);
   const stations = doc.stations.map((s, i) => (i ? s : { ...s, pinned: true }));
   expect(rulesText({ ...doc, stations })).toContain("• Only the 2 stations on the map count\n");
@@ -56,11 +56,11 @@ it("writes the rules for players", () => {
   const zoo = station("c", "Zoo", 8.57, 47.38, { modes: ["tram"] });
   const mixed = rulesText({ ...doc, stations: [hb, enge, zoo] }).split("\n");
   expect(mixed.slice(5, 7)).toEqual([
-    "• Zone size: 400 m around each station, except",
+    "• Hiding radius: 400 m around each station, except",
     "  – 800 m at: Enge",
   ]);
   const uniform = rulesText({ ...doc, stations: [enge], unit: "miles", tiers: { Outer: 0.5 } });
-  expect(uniform).toContain("• Zone size: 0.5 mi around every station");
+  expect(uniform).toContain("• Hiding radius: 0.5 mi around every station");
   expect(uniform).toContain("23 mi²");
 });
 
@@ -76,7 +76,7 @@ it("keeps the rules short enough for one message, whatever the game", () => {
   // Stations of a game somebody made weren't chosen by the map's rules.
   expect(paris.slice(4, 7)).toEqual([
     "• Only the 400 stations on the map count",
-    "• Zone size: 400 m around each station, except",
+    "• Hiding radius: 400 m around each station, except",
     "  – 800 m at 200 stations, see the map",
   ]);
   const layers = Array.from({ length: 60 }, (_, i) =>
@@ -86,7 +86,7 @@ it("keeps the rules short enough for one message, whatever the game", () => {
   );
   const long = rulesText({ ...doc, layers });
   expect(long.length).toBeLessThanOrEqual(2000);
-  expect(long).toMatch(/• Same nearest: Place of interest 0, .* and 40 more/);
+  expect(long).toMatch(/• Matching \(nearest\): Place of interest 0, .* and 40 more/);
 });
 
 it("tells what updating a game changes", () => {

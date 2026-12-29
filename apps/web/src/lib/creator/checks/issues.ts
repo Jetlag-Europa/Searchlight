@@ -32,8 +32,8 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
   "zones-outside-all-regions": (_, layer) => ({
     id: `no-zones:${layer.id}`,
     level: "problem",
-    text: `No zone is in any ${layer.name}`,
-    fix: { label: "Ask distance only", action: asOutline(layer) },
+    text: `No hiding zone is inside any ${layer.name}`,
+    fix: { label: "Measuring only", action: asOutline(layer) },
   }),
   "zones-outside-regions": (doc, layer) => {
     const answers = splitOf(doc, layer)?.answerOf ?? [];
@@ -41,7 +41,7 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     return {
       id: `gaps:${layer.id}`,
       level: "tip",
-      text: `${count(uids.length, "zone is", "zones are")} in no ${layer.name}`,
+      text: `${count(uids.length, "zone is", "zones are")} outside every ${layer.name}`,
       fix: { label: "Add “Rest of the map”", action: () => addRest(doc, layer) },
       shows: { uids },
     };
@@ -65,9 +65,9 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
   "repeated-names": (_, layer) => ({
     id: `parts:${layer.id}`,
     level: "problem",
-    text: `${layer.name}: some have the same name`,
+    text: `${layer.name}: duplicate region names`,
     fix: {
-      label: "Join them",
+      label: "Merge them",
       action: { type: "layer/shapes", id: layer.id, items: placesFrom(enabledPlaces(layer)) },
     },
   }),
@@ -77,12 +77,15 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     text: `${layer.name}: very detailed ${layer.family === "lines" ? "lines" : "borders"} make it slow`,
     fix: { label: "Make lighter", action: () => makeLighter(layer) },
   }),
-  "plural-layer-name": ({ layers }, { id, name }) => {
+  "plural-layer-name": ({ layers }, { id, name, family }) => {
     const free = freeLayerName(layers, suggestSingularLayerName(name), id);
     return {
       id: `plural:${id}`,
       level: "tip",
-      text: `Players will read “Same ${name}?”`,
+      text:
+        family === "polygons"
+          ? `Players will read “Same ${name}”`
+          : `Players will read “Nearest ${name}”`,
       fix: {
         label: `Rename to ${free}`,
         action: { type: "layer/edit", id, patch: { name: free } },
@@ -94,8 +97,8 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     return {
       id: `swapped:${layer.id}`,
       level: "problem",
-      text: `${layer.name}: latitude and longitude are the wrong way round`,
-      fix: { label: "Switch them", action: { type: "layer/shapes", id: layer.id, items } },
+      text: `${layer.name}: latitude and longitude look swapped`,
+      fix: { label: "Swap them", action: { type: "layer/shapes", id: layer.id, items } },
     };
   },
 };
@@ -104,7 +107,7 @@ function single(layer: Layer): Tip {
   return {
     id: `single:${layer.id}`,
     level: "problem",
-    text: `Only one ${layer.name}, so everyone has the same`,
+    text: `Only one ${layer.name}, so Matching always gives the same answer`,
     fix: distanceOnly(layer),
     shows: { layerId: layer.id, uids: enabledPlaces(layer).map((p) => p.uid) },
   };
@@ -127,7 +130,7 @@ const ABOUT_MAP: Record<string, (doc: CreatorDoc) => Tip> = {
   "escaped-name": (doc) => ({
     id: "codes",
     level: "problem",
-    text: "Some names have codes in them, such as “&amp;”",
+    text: "Some names contain HTML codes like “&amp;”",
     fix: { label: "Clean them up", action: decodeNames(doc) },
   }),
   "over-limit": () => ({

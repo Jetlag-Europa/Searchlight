@@ -17,7 +17,7 @@ export function HowMany({ layer: { id, family, source, items, limit } }: { layer
       <div className="flex items-baseline justify-between text-[13px]">
         <h3 className="font-medium">How many</h3>
         <span className="tabular-nums text-muted-foreground">
-          {value === total ? `All ${total}` : `The ${value} best known`}
+          {value === total ? `All ${total}` : `Top ${value} best known`}
         </span>
       </div>
       <StepSlider

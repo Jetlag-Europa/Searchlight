@@ -146,7 +146,7 @@ it("explains what is wrong with a file", () => {
     const res = readText(text, name);
     return res.ok ? null : res.error;
   };
-  expect(errorOf("no,price\n1,2")).toContain("It has: no, price.");
+  expect(errorOf("no,price\n1,2")).toContain("Found: no, price.");
   expect(errorOf('name,lat,lng\nFirst,47.37,8.54\n"Second,47.38,8.55\nThird,47.39,8.56')).toBe(
     'A quote (") that starts on line 3 never ends.',
   );

@@ -101,9 +101,9 @@ function renamingFix(doc: CreatorDoc, renamings: readonly Renaming[]): Pick<Tip,
     ({ uid, name }): CreatorAction => ({ type: "stations/edit", uids: [uid], patch: { name } }),
   );
   return {
-    note: `As ${examples}${doc.stationNameLength ? ". This changes their station name length." : ""}`,
+    note: `e.g. ${examples}${doc.stationNameLength ? ". This changes their station name length." : ""}`,
     fix: {
-      label: "Tell them apart",
+      label: "Make names unique",
       action: { type: "all", actions },
       done: `Now called ${examples}`,
     },
@@ -128,8 +128,8 @@ function sameNameTips(doc: CreatorDoc, stations: readonly Station[]): Tip[] {
     tips.push({
       id: "zones-doubles",
       level: "tip",
-      text: `${count(doubles.length, "station is", "stations are")} mapped twice`,
-      fix: { label: "Remove doubles", ...removal(doubles) },
+      text: `${count(doubles.length, "duplicate station", "duplicate stations")}`,
+      fix: { label: "Remove duplicates", ...removal(doubles) },
       shows: { uids: doubles.map((s) => s.uid) },
     });
   }

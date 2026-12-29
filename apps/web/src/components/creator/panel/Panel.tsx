@@ -179,7 +179,7 @@ function PhonePanel() {
                 className="h-11"
                 onClick={() => $ui.setKey("tool", { id: "lasso" })}
               >
-                <LassoSelect aria-hidden /> Select several
+                <LassoSelect aria-hidden /> Select multiple
               </Button>
             </div>
           </>

@@ -38,8 +38,8 @@ export function nowhereTip(doc: CreatorDoc): Tip | null {
   return {
     id: "nowhere",
     level: "blocker",
-    text: "Nobody lives where this map is",
-    ...(canFlip && { fix: { label: "Switch latitude and longitude", action: flip } }),
+    text: "This map is outside inhabited areas",
+    ...(canFlip && { fix: { label: "Swap latitude and longitude", action: flip } }),
   };
 }
 
@@ -59,7 +59,7 @@ export function zonesOutside(doc: CreatorDoc): Tip {
       text: "Every zone is outside the play area",
       ...(areFlipped && {
         fix: {
-          label: "Switch latitude and longitude",
+          label: "Swap latitude and longitude",
           action: { type: "load", doc: { ...doc, stations: doc.stations.map(flipped) } },
         },
       }),

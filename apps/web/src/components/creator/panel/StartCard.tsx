@@ -76,7 +76,7 @@ export function StartCard() {
               <PlaceSearch onDraw={draw} />
               <div className={cn("mt-3.5 grid grid-cols-3 gap-2 border-t pt-4", UNLESS_SEARCHING)}>
                 <Way onClick={() => draw()}>
-                  <Pentagon aria-hidden /> Draw it
+                  <Pentagon aria-hidden /> Draw area
                 </Way>
                 <Way onClick={() => openImport()}>
                   <FolderOpen aria-hidden /> {isMobile ? "Open file" : "Open a file"}

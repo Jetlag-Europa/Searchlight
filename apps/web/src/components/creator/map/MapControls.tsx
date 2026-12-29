@@ -97,11 +97,11 @@ export function MapControls() {
       <ControlButton icon={Plus} label="Zoom in" onClick={() => map?.zoomIn()} desktopOnly />
       <ControlButton icon={Minus} label="Zoom out" onClick={() => map?.zoomOut()} desktopOnly />
       {hasArea && (
-        <ControlButton icon={Maximize} label="Whole area" keys="1" onClick={() => fitArea()} />
+        <ControlButton icon={Maximize} label="Fit play area" keys="1" onClick={() => fitArea()} />
       )}
       <ControlButton
         icon={isLocating ? LoaderCircle : LocateFixed}
-        label="Where I am"
+        label="My location"
         onClick={locate}
         className={isLocating ? "[&_svg]:animate-spin" : undefined}
       />

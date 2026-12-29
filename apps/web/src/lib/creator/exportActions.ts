@@ -117,7 +117,7 @@ export function changesOf(doc: CreatorDoc): string[] {
   for (const [n, what] of stations) if (n) changes.push(`${count(n, "station")} ${what}`);
 
   const sizes = differing((a, b) => radiusOf(before, a) !== radiusOf(doc, b));
-  if (doc.radius !== before.radius || sizes) changes.push("Zone sizes changed");
+  if (doc.radius !== before.radius || sizes) changes.push("Hiding radius changed");
   if (doc.playArea !== before.playArea) changes.push("Play area changed");
 
   const oldLayers = new Map(before.layers.map((l) => [l.id, l]));
