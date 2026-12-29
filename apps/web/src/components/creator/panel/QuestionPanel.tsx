@@ -10,7 +10,12 @@ import { setKind } from "@/components/creator/panel/KindToggle";
 import { Chip, IconTile, Section, SubPanel } from "@/components/creator/panel/parts";
 import { PlaceList } from "@/components/creator/panel/PlaceList";
 import { isDownloaded, QuestionMenu } from "@/components/creator/panel/QuestionMenu";
-import { kindsFor, questionText, splitsZones } from "@/components/creator/panel/questionTexts";
+import {
+  KIND_NAMES,
+  kindsFor,
+  questionText,
+  splitsZones,
+} from "@/components/creator/panel/questionTexts";
 import { RegionLevels } from "@/components/creator/panel/RegionLevels";
 import { ShapeAndSource } from "@/components/creator/panel/ShapeAndSource";
 import { SplitBar, useSplit, VERDICTS } from "@/components/creator/panel/SplitBar";
@@ -58,7 +63,7 @@ function Question({ layer }: { layer: Layer }) {
           <div className="mb-2.5 flex items-baseline justify-between gap-2 text-[13px]">
             <h3 className="font-semibold">{VERDICTS[split.verdict]}</h3>
             <span className="text-xs tabular-nums text-muted-foreground">
-              most common answer: {split.groups[0].count} of {split.total} zones
+              Most common: {split.groups[0].count} of {split.total} zones
             </span>
           </div>
           <SplitBar split={split} className="h-[26px] rounded-md" />
@@ -72,11 +77,17 @@ function Question({ layer }: { layer: Layer }) {
               key={kind}
               checked={layer.enabledFor.includes(kind)}
               onCheckedChange={(on) => setKind(layer, kind, on)}
+              className="py-1"
             >
               <IconTile className="size-6 text-slate-200">
                 <Icon aria-hidden />
               </IconTile>
-              <span className="truncate font-medium">{questionText(kind, layer)}</span>
+              <span className="min-w-0">
+                <span className="block font-medium">{KIND_NAMES[kind]}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {questionText(kind, layer)}
+                </span>
+              </span>
             </SwitchRow>
           );
         })}
@@ -87,7 +98,7 @@ function Question({ layer }: { layer: Layer }) {
       {layer.family === "points" && (
         <div className="p-3.5 pt-2 max-md:px-4">
           <Chip dashed onClick={() => startPlacing("place", layer.id)}>
-            <MapPinPlus aria-hidden /> Add by hand
+            <MapPinPlus aria-hidden /> Add on map
           </Chip>
         </div>
       )}
@@ -97,7 +108,7 @@ function Question({ layer }: { layer: Layer }) {
 
 /** Names tell questions apart, so an unusable one is turned down and a taken one gets a number. */
 function rename({ id }: Layer, name: string): string | void {
-  if (!layerSlugOf(name)) return "Add a letter from a to z or a digit";
+  if (!layerSlugOf(name)) return "Use at least one letter (A–Z) or digit";
   const free = freeLayerName($doc.get().layers, name, id);
   dispatch({ type: "layer/edit", id, patch: { name: free } });
 }

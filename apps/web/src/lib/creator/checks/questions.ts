@@ -118,9 +118,9 @@ function farTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
   return {
     id: "far",
     level: "tip",
-    text: `${list(far.map((l) => l.name))}: too far apart for “Which is closest?”`,
+    text: `${list(far.map((l) => l.name))}: too far apart for Tentacles`,
     fix: {
-      label: "Don't ask it",
+      label: "Turn off Tentacles",
       action: { type: "all", actions: far.map((l) => without(l, "tentacle")) },
     },
   };
@@ -328,9 +328,9 @@ export function questionTips(doc: CreatorDoc, levels: RegionLevel[]): Tip[] {
     tips.push({
       id: "small-tentacles",
       level: "tip",
-      text: "Small games don't ask “Which is closest?”",
+      text: "Small games don't use Tentacles",
       fix: {
-        label: "Turn it off",
+        label: "Turn off Tentacles",
         action: { type: "all", actions: tentacles.map((l) => without(l, "tentacle")) },
       },
     });

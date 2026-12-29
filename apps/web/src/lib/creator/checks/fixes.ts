@@ -26,7 +26,7 @@ export const remove = (layer: Layer, label = "Remove question"): Fix => ({
 
 export const distanceOnly = (layer: Layer): Fix =>
   layer.enabledFor.includes("measuring")
-    ? { label: "Ask distance only", action: without(layer, "matching", "tentacle") }
+    ? { label: "Measuring only", action: without(layer, "matching", "tentacle") }
     : remove(layer);
 
 export const open = (layer: Layer) => () => openPanel({ id: "question", layerId: layer.id });

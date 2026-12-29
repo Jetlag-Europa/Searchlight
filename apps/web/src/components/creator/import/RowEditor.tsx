@@ -4,7 +4,7 @@ import { KIND_ICONS } from "@/components/creator/icons";
 import { rowColor } from "@/components/creator/import/FilePreview";
 import { changeRow, splitFolder } from "@/components/creator/import/flow";
 import { QUESTION_NAMES } from "@/components/creator/import/QuestionNames";
-import { questionText } from "@/components/creator/panel/questionTexts";
+import { kindLabel } from "@/components/creator/panel/questionTexts";
 import { RawInput } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -133,7 +133,7 @@ function KindChoice({ row, size }: { row: ImportRow; size: GameScale }) {
     <span className="flex w-24 shrink-0 gap-0.5 max-md:w-auto">
       {kindsFor(row).map((kind) => {
         const Icon = KIND_ICONS[kind];
-        const text = questionText(kind, layer);
+        const text = kindLabel(kind, layer);
         return (
           <Tooltip key={kind} label={text}>
             <button

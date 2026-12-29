@@ -32,8 +32,8 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
   "zones-outside-all-regions": (_, layer) => ({
     id: `no-zones:${layer.id}`,
     level: "problem",
-    text: `No zone is in any ${layer.name}`,
-    fix: { label: "Ask distance only", action: asOutline(layer) },
+    text: `No hiding zone is inside any ${layer.name}`,
+    fix: { label: "Measuring only", action: asOutline(layer) },
   }),
   "zones-outside-regions": (doc, layer) => {
     const answers = splitOf(doc, layer)?.answerOf ?? [];
@@ -77,12 +77,15 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     text: `${layer.name}: very detailed ${layer.family === "lines" ? "lines" : "borders"} make it slow`,
     fix: { label: "Make lighter", action: () => makeLighter(layer) },
   }),
-  "plural-layer-name": ({ layers }, { id, name }) => {
+  "plural-layer-name": ({ layers }, { id, name, family }) => {
     const free = freeLayerName(layers, suggestSingularLayerName(name), id);
     return {
       id: `plural:${id}`,
       level: "tip",
-      text: `Players will read “Same ${name}?”`,
+      text:
+        family === "polygons"
+          ? `Players will read “Same ${name}”`
+          : `Players will read “Nearest ${name}”`,
       fix: {
         label: `Rename to ${free}`,
         action: { type: "layer/edit", id, patch: { name: free } },
@@ -104,7 +107,7 @@ function single(layer: Layer): Tip {
   return {
     id: `single:${layer.id}`,
     level: "problem",
-    text: `Only one ${layer.name}, so everyone has the same`,
+    text: `Only one ${layer.name}, so Matching always gives the same answer`,
     fix: distanceOnly(layer),
     shows: { layerId: layer.id, uids: enabledPlaces(layer).map((p) => p.uid) },
   };

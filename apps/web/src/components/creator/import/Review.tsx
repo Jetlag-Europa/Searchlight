@@ -1,4 +1,3 @@
-import type { FeatureEnabledFor } from "@searchlight/shared";
 import { type ComponentProps, useMemo, useRef, useState } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
@@ -8,7 +7,7 @@ import { Problems } from "@/components/creator/import/Problems";
 import { QuestionNames } from "@/components/creator/import/QuestionNames";
 import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
 import { SwitchRow } from "@/components/creator/panel/fields";
-import { KINDS } from "@/components/creator/panel/questionTexts";
+import { KIND_NAMES, KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
 import { regionsAsArea } from "@/lib/creator/import/apply";
 import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
@@ -125,12 +124,6 @@ function Folder({
     </li>
   );
 }
-
-const KIND_NAMES: Record<FeatureEnabledFor, string> = {
-  matching: "Same",
-  measuring: "Closer",
-  tentacle: "Which one",
-};
 
 const KindLegend = () => (
   <span className="flex gap-3 text-xs">

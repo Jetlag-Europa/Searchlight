@@ -24,7 +24,7 @@ export function usualForSize(doc: CreatorDoc): { changes: string[]; action: Crea
   const changes: string[] = [];
   const actions: CreatorAction[] = [];
   if (radius !== doc.radius) {
-    changes.push(`Zones of ${showDistance(radius, doc.unit)}`);
+    changes.push(`Hiding radius of ${showDistance(radius, doc.unit)}`);
     actions.push({ type: "set", patch: { radius } });
   }
   if (Array.isArray(radars) && String(radars) !== String(doc.radars)) {
@@ -36,15 +36,15 @@ export function usualForSize(doc: CreatorDoc): { changes: string[]; action: Crea
     return enabledFor ? [{ layer, enabledFor }] : [];
   });
   for (const [verb, isAdded] of [
-    ["Ask", true],
-    ["Don't ask", false],
+    ["Turn on", true],
+    ["Turn off", false],
   ] as const) {
     const names = layers
       .filter(({ enabledFor }) => enabledFor.includes("tentacle") === isAdded)
-      .map(({ layer }) => layer.name.toLowerCase());
+      .map(({ layer }) => layer.name);
     if (names.length) {
       changes.push(
-        `${verb} which ${new Intl.ListFormat("en-GB", { type: "disjunction" }).format(names)} is closest`,
+        `${verb} Tentacles for ${new Intl.ListFormat("en-GB").format(names)}`,
       );
     }
   }
