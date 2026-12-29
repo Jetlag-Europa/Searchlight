@@ -171,7 +171,7 @@ function PhoneTools() {
               type="button"
               aria-label="Add"
               className={cn(
-                "absolute bottom-[calc(var(--map-covered)+12px)] right-3 z-[999] grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-xl",
+                "absolute bottom-[calc(var(--map-covered)+30px)] right-3 z-[999] grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-xl",
                 FOCUS,
               )}
             >

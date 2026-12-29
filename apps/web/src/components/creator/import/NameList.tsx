@@ -4,6 +4,7 @@ import {
   changeNames,
   chooseFor,
   finishNames,
+  isNewMap,
   lookUp,
   MOST_SEARCHES,
   type NameList as State,
@@ -16,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { RawInput } from "@/components/ui/input";
 import { count } from "@/lib/creator/checks/tip";
 import type { Candidate, Finding, ListEntry } from "@/lib/creator/import/nameList";
-import { useDoc } from "@/lib/creator/state/store";
 
 const WHATS = [
   { value: "stations", name: "Stations" },
@@ -53,13 +53,22 @@ export function NameList(state: State) {
         </>
       )}
       {area ? (
-        <Button
-          className="w-full [@media(pointer:coarse)]:h-11"
-          disabled={!isNamed}
-          onClick={() => void lookUp()}
-        >
-          Look them up in {area.name || "the play area"}
-        </Button>
+        <div className="grid gap-1.5">
+          <Button
+            className="w-full [@media(pointer:coarse)]:h-11"
+            disabled={!isNamed}
+            onClick={() => void lookUp()}
+          >
+            Look them up in {area.name || "the play area"}
+          </Button>
+          <Button
+            variant="ghost"
+            className="w-full text-muted-foreground [@media(pointer:coarse)]:h-11"
+            onClick={() => changeNames({ area: null })}
+          >
+            Somewhere else, as a new map
+          </Button>
+        </div>
       ) : (
         isNamed && (
           <div>
@@ -79,7 +88,7 @@ export function NameList(state: State) {
 
 function Results(state: State) {
   const { entries, findings, as, run } = state;
-  const isNew = useDoc((doc) => doc.playArea === null);
+  const isNew = isNewMap(state);
   const listed = findings.map((finding, i) => ({ finding, entry: entries[i], i }));
   const found = listed.filter(({ finding }) => finding.state === "found");
   const isRunning = run === "stations" || run === "search";

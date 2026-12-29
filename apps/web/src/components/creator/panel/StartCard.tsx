@@ -78,7 +78,7 @@ export function StartCard() {
                   <FolderOpen aria-hidden /> {isMobile ? "Open file" : "Open a file"}
                 </Way>
                 <Way onClick={() => setPicking(true)}>
-                  <Pencil aria-hidden /> {isMobile ? "Edit" : "Edit a game"}
+                  <Pencil aria-hidden /> {isMobile ? "Edit game" : "Edit a game"}
                 </Way>
               </div>
             </>

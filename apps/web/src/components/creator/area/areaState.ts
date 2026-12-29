@@ -57,8 +57,9 @@ interface LoadedTowns {
   isAll: boolean;
 }
 
-/** What was loaded to pick from, and for which area. */
+/** What was loaded to pick from, and for which area. Kept for as long as the map is open. */
 export const loadedTowns = new Map<Level, LoadedTowns>();
+let loadedFor = "";
 export const $hoveredTown = atom<Town | null>(null);
 
 const outlineOf = (shape: NewShape): Area | null => {
@@ -89,7 +90,9 @@ export const $result = computed([$editing, $newOutline], ({ area, mode }, outlin
 /** Starts with the area there is, and maybe a shape. */
 export function startEditing(area: Area | null, shape: NewShape | null = null): void {
   $editing.set({ ...NOTHING, area, shape, mode: area ? "add" : "only" });
-  loadedTowns.clear();
+  const { mapId } = $doc.get();
+  if (mapId !== loadedFor) loadedTowns.clear();
+  loadedFor = mapId;
   $hoveredTown.set(null);
 }
 

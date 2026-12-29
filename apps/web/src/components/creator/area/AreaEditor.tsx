@@ -284,15 +284,18 @@ function Numbers() {
   const { area, size, unit, stations } = useNumbers();
   const towns = useStore($towns);
   const level = useStore($level);
+  // None when there was no answer: that isn't to say there are 0.
   const count = useMemo(
-    () => (towns ?? []).filter((t) => isTownIn(area, t.outline as Area)).length,
+    () => (towns?.length ? towns.filter((t) => isTownIn(area, t.outline as Area)).length : null),
     [area, towns],
   );
   return (
     <dl className="flex shrink-0 gap-4 border-b px-3.5 py-3">
       <Number name={unit} value={size} />
       {stations && <Number name={stations === "1" ? "station" : "stations"} value={stations} />}
-      {stations && <Number name={count === 1 ? level.slice(0, -1) : level} value={String(count)} />}
+      {stations && (
+        <Number name={count === 1 ? level.slice(0, -1) : level} value={String(count ?? "–")} />
+      )}
     </dl>
   );
 }

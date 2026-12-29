@@ -13,7 +13,6 @@ export function CommandButton() {
       <Tooltip label="Search or do anything" keys={`${MOD_KEY} K`}>
         <button
           type="button"
-          aria-label="Search or do anything"
           onClick={() => $ui.setKey("dialog", "commands")}
           className={cn(
             FLOATING,
@@ -21,8 +20,11 @@ export function CommandButton() {
           )}
         >
           <Search className="size-[18px] shrink-0" />
-          <span className="max-xl:hidden">Search or do anything</span>
-          <kbd className="ml-auto rounded border px-1.5 py-0.5 font-sans text-[11px] max-xl:hidden">
+          <span className="max-xl:sr-only">Search or do anything</span>
+          <kbd
+            aria-hidden
+            className="ml-auto rounded border px-1.5 py-0.5 font-sans text-[11px] max-xl:hidden"
+          >
             {MOD_KEY} K
           </kbd>
         </button>

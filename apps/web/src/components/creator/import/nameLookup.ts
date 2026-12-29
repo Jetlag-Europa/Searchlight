@@ -17,7 +17,7 @@ import {
   nameFor,
   stationFor,
 } from "@/lib/creator/import/nameList";
-import { knownSubject } from "@/lib/creator/import/subjects";
+import { knownSubject, STATION_NAME } from "@/lib/creator/import/subjects";
 import { isWide } from "@/lib/creator/sources/areaShape";
 import { sleep } from "@/lib/creator/sources/net";
 import { loadStations } from "@/lib/creator/sources/stations";
@@ -51,13 +51,19 @@ export function openNames(entries: ListEntry[], fileName: string): void {
     step: "names",
     entries,
     findings: entries.map(() => ({ state: "waiting", options: [] })),
-    as: subject ? "question" : "stations",
+    as: subject && !STATION_NAME.test(fileName) ? "question" : "stations",
     question: subject ?? "",
     area: playArea && { name, outline: playArea },
     run: "ready",
     asked: 0,
   });
 }
+
+/** Whether it becomes a map of its own instead of a part of the open one. */
+export const isNewMap = ({ area }: NameList): boolean => {
+  const { playArea } = $doc.get();
+  return !playArea || area?.outline !== playArea;
+};
 
 const current = (): NameList | null => {
   const state = $import.get();
@@ -110,7 +116,7 @@ export async function lookUp(): Promise<void> {
 async function matchStations(outline: PlayAreaFeatureCollection, signal: AbortSignal) {
   const { entries } = current()!;
   const ctx = downloadsFor(outline).context({ signal });
-  const own = $doc.get().stations.filter((s) => s.custom);
+  const own = isNewMap(current()!) ? [] : $doc.get().stations.filter((s) => s.custom);
   // Buses only when needed: there are thousands of stops.
   for (const withBuses of isWide(outline) ? [false] : [false, true]) {
     const stations = await loadStations(ctx, withBuses).catch(() => []);
@@ -188,7 +194,7 @@ export function finishNames(): void {
     ).values(),
   ];
   const isStations = list.as === "stations";
-  if (!$doc.get().playArea) {
+  if (isNewMap(list)) {
     const start = isStations ? { stations } : { layers: [layerFrom(list)] };
     startMap(list.area.name, list.area.outline, start);
   } else if (isStations) {

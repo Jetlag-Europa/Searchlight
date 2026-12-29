@@ -22,6 +22,8 @@ import { cn } from "@/lib/utils";
 const TYPING_MS = 250;
 const PREVIEW_MS = 300;
 const MIN_LETTERS = 2;
+/** Quicker answers come without a word about searching. */
+const SLOW_MS = 500;
 
 type Results =
   | { state: "idle" | "searching" }
@@ -46,6 +48,8 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
 
   // Places found for the letters before the last ones aren't what Enter means.
   const isCurrent = results.state === "found" && results.query === text.trim();
+  const isSearching = text.trim().length >= MIN_LETTERS && !isCurrent && results.state !== "failed";
+  const isSlow = useDebounce(isSearching, SLOW_MS) && isSearching;
   const canSearchMore =
     results.state === "failed" || (isCurrent && !places.length && !results.thorough);
   const searchMore = () => setAsked({ query: text.trim() });
@@ -110,7 +114,7 @@ export function PlaceSearch({ onChoose = startMap }: { onChoose?: typeof startMa
       />
       <div role="status" className="text-[13px]">
         {problem && <Notice text={problem} />}
-        {isWaiting && <Notice text="Searching…" />}
+        {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
         {results.state === "failed" && !isWaiting && (
           <Notice text={navigator.onLine ? "Search isn't answering." : "You're offline."}>
             <Chip onClick={searchMore}>Try again</Chip>

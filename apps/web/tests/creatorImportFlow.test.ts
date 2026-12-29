@@ -46,3 +46,11 @@ it("closes an import without a word when nothing was chosen yet", async () => {
   expect([$import.get(), $leftImport.get()]).toEqual([null, null]);
   expect(offerUndo).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["stations.txt", "stations"],
+  ["museums.txt", "question"],
+])("knows from its name what %s is a list of", async (name, as) => {
+  openImport([new File(["Rokin\nVijzelgracht"], name)]);
+  await vi.waitFor(() => expect($import.get()).toMatchObject({ step: "names", as }));
+});
