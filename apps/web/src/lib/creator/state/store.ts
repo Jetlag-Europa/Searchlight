@@ -80,7 +80,7 @@ export type Tool =
   | { id: "select" }
   | { id: "lasso" }
   | { id: "station" }
-  /** Places go to this question; none yet: a new one with this name. */
+  /** Places go to this question; while there is none: a new one with this name. */
   | { id: "place"; layerId: string | null; name?: string }
   /** Puts the selected station or place somewhere else. */
   | { id: "move" }
@@ -136,9 +136,55 @@ const initialUi = (): CreatorUi => ({
 
 export const $ui = map<CreatorUi>(initialUi());
 
+/** The same without what isn't in the map (any more). */
+function withoutGone(ui: CreatorUi, { stations, layers }: CreatorDoc): CreatorUi {
+  const { panel, tool, selection } = ui;
+  const questionOf = (id: string | null) => layers.find((l) => l.id === id);
+  let isLess = false;
+  const stillOn = (uids: string[], items: readonly { uid: string; enabled: boolean }[] = []) => {
+    if (!uids.length) return uids;
+    const inGame = new Set(items.flatMap((item) => (item.enabled ? item.uid : [])));
+    const kept = uids.filter((uid) => inGame.has(uid));
+    isLess ||= kept.length < uids.length;
+    return kept;
+  };
+  const kept: Selection = {
+    stations: stillOn(selection.stations, stations),
+    places: Object.fromEntries(
+      Object.entries(selection.places)
+        .map(([id, uids]) => [id, stillOn(uids, questionOf(id)?.items)] as const)
+        .filter(([, uids]) => uids.length > 0),
+    ),
+  };
+  const isPanelGone = panel.id === "question" && !questionOf(panel.layerId);
+  const isToolGone =
+    (tool.id === "move" && !kept.stations.length && !Object.keys(kept.places).length) ||
+    (tool.id === "place" && tool.layerId !== null && !tool.name && !questionOf(tool.layerId));
+  if (!isLess && !isPanelGone && !isToolGone) return ui;
+  return {
+    ...ui,
+    panel: isPanelGone ? { id: "home" } : panel,
+    tool: isToolGone ? { id: "select" } : tool,
+    selection: isLess ? kept : selection,
+  };
+}
+
+// Undo, a download or another panel can take away what is selected or open.
+$doc.listen((doc) => {
+  const ui = $ui.get();
+  const next = withoutGone(ui, doc);
+  if (next !== ui) $ui.set(next);
+});
+
 /** Opens a panel; what was selected on the map stays behind. */
 export function openPanel(panel: Panel): void {
-  $ui.set({ ...$ui.get(), panel, tool: { id: "select" }, selection: NOTHING_SELECTED });
+  const ui: CreatorUi = {
+    ...$ui.get(),
+    panel,
+    tool: { id: "select" },
+    selection: NOTHING_SELECTED,
+  };
+  $ui.set(withoutGone(ui, $doc.get()));
 }
 
 export const select = (selection: Partial<Selection>): void =>

@@ -121,10 +121,12 @@ function addPin(
     dispatch({ type: "places/add", id: layer.id, places: [place] });
     return { uid, layerId: layer.id };
   }
-  const question = questionFor(doc, tool.name ?? NEW_QUESTION);
+  const asked = tool.name ?? NEW_QUESTION;
+  const question = questionFor(doc, asked);
   dispatch({ type: "layer/add", layer: { ...question, items: [place], vertexCount: 1 } });
   $workedOn.set(question.id);
-  placeInto(question.id);
+  // Undo takes the question away again: the next place makes one like it.
+  placeInto(question.id, asked);
   return { uid, layerId: question.id };
 }
 
@@ -212,7 +214,7 @@ export function aimAt(spot: Spot): void {
   announce(`${spot.name}. Enter places the pin.`);
 }
 
-/** Places go to this question from now on; without an id to a new one called `name`. */
+/** Places go to this question from now on; without one to a new one called `name`. */
 export function placeInto(layerId: string | null, name?: string): void {
   $ui.setKey("tool", { id: "place", layerId, name });
 }

@@ -107,6 +107,15 @@ test.describe("desktop", () => {
     expect(await savedCasino(page)).toEqual(moved);
   });
 
+  test("shows what the tool does again after a pin was undone", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: "Station", exact: true }).click();
+    await page.mouse.click(900, 300);
+    await expect(page.getByText("Click to add a station")).toBeHidden();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Click to add a station")).toBeVisible();
+  });
+
   test("gives the focus back after dialogs", async ({ page }) => {
     await buildZug(page);
     const isBack = async (name: string | RegExp, key = "Enter") => {
@@ -432,6 +441,18 @@ test.describe("phone", () => {
     await expect.poll(position).not.toBe(before);
     await page.getByRole("button", { name: "Cancel" }).tap();
     await expect.poll(position).toBe(before);
+  });
+
+  test("shows the panel again when a new pin is undone", async ({ page }) => {
+    await buildZug(page);
+    await page.getByLabel("Add", { exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Station" }).tap();
+    await page.getByRole("button", { name: "Place here" }).tap();
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).tap();
+    await expect(page.getByRole("button", { name: "Zones 8" })).toBeInViewport();
+    await page.getByRole("button", { name: "Finish" }).tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
   });
 
   test("scrolls over a slider without changing it", async ({ page }) => {

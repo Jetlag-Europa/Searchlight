@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { assembleGame, questionCount } from "@/lib/creator/derive";
 import { rulesText } from "@/lib/creator/rulesText";
@@ -6,6 +6,7 @@ import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorAction, type CreatorDoc, railPlaceOf, reduce } from "@/lib/creator/state/doc";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import * as history from "@/lib/creator/state/history";
+import { $ui, dispatch, openDoc, openPanel, redo, select, undo } from "@/lib/creator/state/store";
 
 import { layer, poi, rectanglePlayArea, station, zurich } from "./helpers/creatorFixtures";
 
@@ -211,5 +212,59 @@ it("changes a train station in the rail station question, too", () => {
   expect(d.layers[0].items[0]).toMatchObject({
     name: "Main",
     geometry: { coordinates: [8.55, 47.38] },
+  });
+});
+
+describe("what is open when the map changes", () => {
+  const church = { ...layer("Church", [poi("Dom", 8.54, 47.37)]), id: "church" };
+  const onScreen = () => {
+    const { panel, tool, selection } = $ui.get();
+    return { panel: panel.id, tool: tool.id, selection };
+  };
+  beforeEach(() => openDoc(doc()));
+
+  it("lets go of what undo and redo take off the map, and of nothing else", () => {
+    dispatch({ type: "stations/add", stations: [station("new", "New", 8.55, 47.36)] });
+    select({ stations: ["a", "new"] });
+    undo();
+    expect(onScreen().selection).toEqual({ stations: ["a"], places: {} });
+
+    dispatch({ type: "stations/on", uids: ["a", "b"], on: false });
+    undo();
+    select({ stations: ["a", "c"] });
+    redo();
+    expect(onScreen().selection).toEqual({ stations: ["c"], places: {} });
+    const kept = $ui.get().selection;
+    undo();
+    expect($ui.get().selection).toBe(kept);
+  });
+
+  it("closes the question that is gone, and ends moving what is gone", () => {
+    dispatch({ type: "layer/add", layer: church });
+    openPanel({ id: "question", layerId: "church" });
+    select({ stations: ["a"], places: { church: ["Church-0"] } });
+    undo();
+    expect(onScreen()).toEqual({
+      panel: "home",
+      tool: "select",
+      selection: { stations: ["a"], places: {} },
+    });
+
+    $ui.setKey("tool", { id: "move" });
+    dispatch({ type: "stations/on", uids: ["b"], on: false });
+    expect(onScreen().tool).toBe("move");
+    dispatch({ type: "stations/on", uids: ["a"], on: false });
+    expect(onScreen()).toMatchObject({ tool: "select", selection: { stations: [] } });
+  });
+
+  it("goes on placing into a question made by placing, and into no other that is gone", () => {
+    dispatch({ type: "layer/add", layer: church });
+    $ui.setKey("tool", { id: "place", layerId: "church", name: "Church" });
+    undo();
+    expect($ui.get().tool).toMatchObject({ id: "place", name: "Church" });
+    redo();
+    $ui.setKey("tool", { id: "place", layerId: "church" });
+    undo();
+    expect(onScreen().tool).toBe("select");
   });
 });

@@ -22,15 +22,11 @@ import { SplitBar, useSplit, VERDICTS } from "@/components/creator/panel/SplitBa
 import { StylePicker } from "@/components/creator/panel/StylePicker";
 import { layerSlugOf } from "@/lib/creator/assemble";
 import { freeLayerName, type Layer } from "@/lib/creator/state/doc";
-import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
+import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
 
 /** Everything about one subject of questions. The map shows its answers meanwhile. */
 export function QuestionPanel({ layerId }: { layerId: string }) {
   const layer = useDoc((doc) => doc.layers.find((l) => l.id === layerId));
-  // Undo can take away the question that is open.
-  useEffect(() => {
-    if (!layer) openPanel({ id: "home" });
-  }, [layer]);
   useEffect(fitAreaIfAway, [layerId]);
   return layer ? <Question key={layerId} layer={layer} /> : null;
 }
