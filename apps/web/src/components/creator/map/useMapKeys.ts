@@ -146,7 +146,7 @@ function press(e: KeyboardEvent): boolean | void {
   }
   switch (e.key) {
     case "Escape":
-      return closeOnMap();
+      return closeOnMap() || ($ui.get().panel.id !== "home" && openPanel({ id: "home" }));
     case "Delete":
     case "Backspace":
       return removeSelected();

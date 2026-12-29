@@ -17,7 +17,9 @@ export function usePageFocus(ref: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const closed = last.current;
     last.current = panel;
-    if (document.activeElement !== document.body) return;
+    // The panel itself has it when nothing in the last page was used.
+    const { activeElement } = document;
+    if (activeElement !== document.body && activeElement !== ref.current) return;
     const opener =
       panel.id === "home" &&
       ref.current?.querySelector<HTMLElement>(`[data-opens="${openerOf(closed)}"]`);

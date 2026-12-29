@@ -82,15 +82,22 @@ export function AreaEditor() {
   useSheetSize(shape);
   useAreaKeys();
   useEarlyName();
+  const section = useRef<HTMLElement>(null);
+  // The button that opened it is gone.
+  useEffect(() => {
+    if (document.activeElement === document.body) section.current?.focus({ preventScroll: true });
+  }, []);
 
   if (!isMobile) {
     return (
       <>
         <section
+          ref={section}
+          tabIndex={-1}
           aria-label="Play area"
           className={cn(
             FLOATING,
-            "absolute inset-y-3 left-3 z-[1005] flex w-[348px] flex-col overflow-hidden text-[13px]",
+            "absolute inset-y-3 left-3 z-[1005] flex w-[348px] flex-col overflow-hidden text-[13px] outline-none",
           )}
         >
           <Header />

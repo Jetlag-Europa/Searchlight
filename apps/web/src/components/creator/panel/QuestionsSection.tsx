@@ -111,6 +111,8 @@ const ROW =
 function RadarRow() {
   const radars = useDoc((doc) => doc.radars);
   const unit = useDoc((doc) => doc.unit);
+  const one = unit === "miles" ? 1 : convertDistanceUnit(1, "kilometers", unit);
+  const example = Array.isArray(radars) && !radars.includes(one) ? (radars[0] ?? one) : one;
   return (
     <button
       type="button"
@@ -123,7 +125,7 @@ function RadarRow() {
       </IconTile>
       <NameAndQuestion
         name="Radar"
-        question={`Are you within ${showDistance(unit === "miles" ? 1 : convertDistanceUnit(1, "kilometers", unit), unit)} of me?`}
+        question={`Are you within ${showDistance(example, unit)} of me?`}
       />
       <span className="ml-auto shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
         {radarText(radars, unit)}

@@ -99,6 +99,19 @@ test.describe("desktop", () => {
     await isBack(/Almost ready|Ready to play/);
   });
 
+  test("closes a panel with Escape", async ({ page }) => {
+    await buildZug(page);
+    const opener = page.locator('[data-opens="radar"]');
+    await opener.press("Enter");
+    await expect(opener).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await page.getByRole("button", { name: /^Play area/ }).press("Enter");
+    await expect(page.getByRole("region", { name: "Play area" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeVisible();
+  });
+
   test("leaves out the bad rows of a table, and says which", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");
