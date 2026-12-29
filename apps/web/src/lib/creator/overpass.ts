@@ -42,25 +42,31 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const BUSY_WAITS_MS = [1000, 2500];
+/** It doesn't say how long to wait after "too many requests", and blocks who keeps asking. */
+const PAUSE_SECONDS = 30;
+let pausedUntil = 0;
 
-/** Runs a query, given without its settings. */
-export async function askOverpass(query: string, signal: AbortSignal): Promise<OverpassElement[]> {
-  for (let attempt = 0; ; attempt++) {
+async function unlessPaused<T>(work: () => Promise<T>): Promise<T> {
+  if (Date.now() >= pausedUntil) {
     try {
-      return await ask(OVERPASS_URL, {
-        form: { data: `[out:json][timeout:60];${query}` },
-        signal,
-        turn: inTurn,
-        read,
-      });
+      return await work();
     } catch (err) {
-      const isBusy = err instanceof SourceError && err.isBusy;
-      if (!isBusy || attempt === BUSY_WAITS_MS.length) throw err;
-      await sleep(BUSY_WAITS_MS[attempt], signal);
+      if (!(err instanceof SourceError && err.isBusy)) throw err;
+      pausedUntil = Date.now() + (err.retryAfter ?? PAUSE_SECONDS) * 1000;
     }
   }
+  const retryAfter = Math.ceil((pausedUntil - Date.now()) / 1000);
+  throw new SourceError("Overpass: too many requests", { retryAfter });
 }
+
+/** Runs a query, given without its settings. */
+export const askOverpass = (query: string, signal: AbortSignal): Promise<OverpassElement[]> =>
+  ask(OVERPASS_URL, {
+    form: { data: `[out:json][timeout:60];${query}` },
+    signal,
+    turn: (work) => inTurn(() => unlessPaused(work)),
+    read,
+  });
 
 function read(text: string): OverpassElement[] {
   const { elements, remark } = JSON.parse(text) as {

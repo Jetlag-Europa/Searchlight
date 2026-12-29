@@ -52,6 +52,7 @@ import {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   forgetWikipedias();
 });
 
@@ -199,6 +200,30 @@ it("fails with the wait a service asked for when no source answers", async () =>
   });
   const failed = await loadPlaces(categories("museum"), fetchContext());
   expect(() => failed.get("museum")).toThrow(expect.objectContaining({ retryAfter: 18 }));
+});
+
+it("leaves Overpass alone for a while after too many requests, and asks QLever at once", async () => {
+  // Long ago, so that the pause is over for the other tests.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-01") });
+  let isQleverUp = true;
+  const row = { s: "node/1", key: "tourism", value: "museum", tag_name: "Small Museum" };
+  const calls = stubServices({
+    overpass: () => new Response("rate_limited", { status: 429 }),
+    qlever: () => (isQleverUp ? qlever({ ...row, at: "POINT(8.54 47.37)" }) : undefined),
+  });
+  const load = async () => (await loadPlaces(categories("museum"), fetchContext())).get("museum");
+  const asked = () => calls.filter((c) => c.url.includes("overpass")).length;
+
+  expect(shown(await load())).toEqual(["Small Museum"]);
+  expect(asked()).toBe(1);
+  vi.setSystemTime(Date.now() + 20_000);
+  expect(shown(await load())).toEqual(["Small Museum"]);
+  isQleverUp = false;
+  await expect(load()).rejects.toMatchObject({ retryAfter: 10 });
+  expect(asked()).toBe(1);
+  vi.setSystemTime(Date.now() + 10_000);
+  await expect(load()).rejects.toMatchObject({ retryAfter: 30 });
+  expect(asked()).toBe(2);
 });
 
 it("lists a place once that is mapped in two languages, or with its operator's name", async () => {
