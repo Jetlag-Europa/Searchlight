@@ -165,7 +165,7 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
     const has = header.filter(Boolean).slice(0, 6).join(", ");
     return {
       ok: false,
-      error: `This table needs columns with names, or called “latitude” and “longitude”. It has: ${has}.`,
+      error: `This CSV needs a name column or “latitude” and “longitude” columns. Found: ${has}.`,
     };
   }
   const places = [lat, lng, both, wkt, tier];
@@ -234,7 +234,7 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
       ok: false,
       error: points.length
         ? "These coordinates aren't latitude and longitude in degrees."
-        : "No row of this table has coordinates.",
+        : "No rows in this CSV have coordinates.",
     };
   }
   return {

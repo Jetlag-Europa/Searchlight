@@ -28,7 +28,7 @@ export async function loadTargets(recheck = false): Promise<Target[] | null> {
     credentials: "include",
   });
   if (res.status === 401) return null;
-  if (!res.ok) throw new Error("Searchlight can't be reached.");
+  if (!res.ok) throw new Error("Couldn't reach Searchlight.");
   const { servers } = (await res.json()) as ServersResponse;
   return servers.filter((s) =>
     s.permissions.some((p) => p === "games.create" || p === "server.admin"),

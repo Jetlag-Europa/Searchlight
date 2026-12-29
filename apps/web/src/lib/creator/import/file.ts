@@ -37,7 +37,7 @@ function readJson(text: string, name: string): ParsedImportFile {
     return { ok: true, kind: "game-definition", definition: definition as GameDefinition };
   }
   const [{ path, message }] = errors;
-  return { ok: false, error: `This Searchlight game has a mistake: ${path} ${message}` };
+  return { ok: false, error: `Invalid Searchlight game file: ${path} ${message}` };
 }
 
 /** Reads a file's text by what it looks like; its name only tells a table from any other text. */

@@ -9,12 +9,12 @@ import { describePlaces } from "@/lib/creator/import/parsed";
 
 const STRAY_TEXTS: Record<StrayKind, Record<"out" | "kept", [text: string, button: string]>> = {
   far: {
-    out: ["Left out, far away from everything else", "Keep"],
-    kept: ["Far away from everything else", "Leave out"],
+    out: ["Skipped (far from the rest)", "Keep"],
+    kept: ["Far from the rest", "Skip"],
   },
   turned: {
-    out: ["Left out, as latitude and longitude seem switched", "Switch and keep"],
-    kept: ["Latitude and longitude switched", "Leave out"],
+    out: ["Skipped (latitude and longitude look swapped)", "Swap and keep"],
+    kept: ["Latitude and longitude swapped", "Skip"],
   },
 };
 
@@ -28,16 +28,16 @@ export function Problems({ problems, looksSwapped, strays, kept, where }: Review
       className="space-y-1.5 rounded-xl border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-[13px]"
     >
       {isNowhere && !where.switchedNear && (
-        <p>There is no town anywhere near this. Are the coordinates right?</p>
+        <p>No town found nearby. Check that the coordinates are right.</p>
       )}
       {(looksSwapped || (isNowhere && where.switchedNear)) && (
         <Doubt
           text={
             isNowhere && where.switchedNear
-              ? `There is no town anywhere near this. With latitude and longitude switched, it is near ${where.switchedNear}.`
-              : "Latitude and longitude look the wrong way round."
+              ? `No town found nearby. With latitude and longitude swapped, it is near ${where.switchedNear}.`
+              : "Latitude and longitude look swapped."
           }
-          button="Switch them"
+          button="Swap them"
           onClick={swapCoordinates}
         />
       )}

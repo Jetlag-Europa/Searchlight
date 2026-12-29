@@ -45,7 +45,7 @@ export function NameList(state: State) {
             value={question}
             list={QUESTION_NAMES}
             aria-label="What the places are"
-            placeholder="Of what? Such as Museum"
+            placeholder="Question name (e.g. Museum)"
             onChange={(e) => changeNames({ question: e.target.value })}
             className="h-10 max-md:text-base [@media(pointer:coarse)]:h-11"
           />
@@ -66,7 +66,7 @@ export function NameList(state: State) {
             className="w-full text-muted-foreground [@media(pointer:coarse)]:h-11"
             onClick={() => changeNames({ area: null })}
           >
-            Somewhere else, as a new map
+            Search somewhere else (new map)
           </Button>
         </div>
       ) : (
@@ -183,11 +183,11 @@ function Progress({ findings, area, run, asked }: State) {
   return (
     <div role="status" className="flex items-center gap-3">
       <span className="flex-1">
-        {run === "failed" && "The search isn't answering. "}
+        {run === "failed" && "Search isn't responding. "}
         {isFull && `At most ${MOST_SEARCHES} are searched for. `}
         {waiting === 1 ? "One wasn't" : `${waiting} weren't`} looked up.
       </span>
-      {!isFull && <Chip onClick={() => void lookUp()}>Go on</Chip>}
+      {!isFull && <Chip onClick={() => void lookUp()}>Continue</Chip>}
     </div>
   );
 }

@@ -65,8 +65,8 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
           warning
             ? layers
             : isTooMany
-              ? `${layers}, phones show only ${MY_MAPS_MOBILE_MAX_LAYERS}`
-              : "Fits My Maps on phones"
+              ? `${layers} — phones show at most ${MY_MAPS_MOBILE_MAX_LAYERS}`
+              : "Fits Google Maps on phones"
         }
       >
         <Button
@@ -89,7 +89,7 @@ export function MyMapsRow({ game }: { game: ReadyGame }) {
         <div className="-mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pb-3 text-xs">
           {warning && <p className="text-amber-400">{warning}</p>}
           {fitsWithoutCircles && (
-            <Chip onClick={() => setKml({ circles: false })}>Leave out the zone circles</Chip>
+            <Chip onClick={() => setKml({ circles: false })}>Exclude zone circles</Chip>
           )}
         </div>
       )}
@@ -205,7 +205,7 @@ function FolderRow({
           {isShared &&
             layerNames.map((name) => (
               <DropdownMenuItem key={name} onSelect={() => putIn(name, [name])}>
-                Split off {name}
+                Move {name} to its own layer
               </DropdownMenuItem>
             ))}
           {!isShared &&
@@ -215,7 +215,7 @@ function FolderRow({
                 key={other.name}
                 onSelect={() => putIn(other.name, [...layerNames, ...namesIn(other)])}
               >
-                Put together with {other.name}
+                Merge into {other.name}
               </DropdownMenuItem>
             ))}
         </DropdownMenuContent>

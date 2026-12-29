@@ -16,9 +16,9 @@ import { cn } from "@/lib/utils";
 const USES: Record<Use, string> = {
   area: "Play area",
   stations: "Stations",
-  sizes: "Zone sizes",
+  sizes: "Hiding radii",
   question: "Question",
-  skip: "Leave out",
+  skip: "Skip",
 };
 
 function usesOf([first]: ImportRow["features"]): Use[] {
@@ -100,7 +100,7 @@ export const SplitButton = ({ folder, parts }: { folder: string; parts?: number 
     className="shrink-0 rounded text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3"
     onClick={() => splitFolder(folder, !parts)}
   >
-    {parts ? `Join these ${parts} into one question` : "Split it up"}
+    {parts ? `Combine into one layer` : "Split up"}
   </button>
 );
 
@@ -110,7 +110,7 @@ function QuestionField({ row: { id, question, label } }: { row: ImportRow }) {
       value={question}
       list={QUESTION_NAMES}
       data-missing={!question.trim() || undefined}
-      placeholder="Of what?"
+      placeholder="Question name"
       aria-label={`What ${label} is`}
       onChange={(e) => changeRow(id, { question: e.target.value })}
       className={cn(
