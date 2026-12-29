@@ -155,6 +155,7 @@ describe("starting a login", () => {
       "index.astro": [1, 1],
       "join.astro": [1, 1],
       "play.astro": [1, 1],
+      "publish.ts": [1, 1],
     });
   });
 });

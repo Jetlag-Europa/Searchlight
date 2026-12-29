@@ -13,12 +13,12 @@ import {
 } from "@/components/creator/area/areaState";
 import { type Handle, handlesOf } from "@/components/creator/area/handles";
 import { viewOf } from "@/components/creator/map/CanvasLayer";
+import { $coveredBottom } from "@/components/creator/map/covered";
 import { $aim, freeCenter, isPhone } from "@/components/creator/map/mapState";
 import { positionAt } from "@/components/creator/map/placing";
 import { screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
 import type { Area } from "@/lib/creator/areaOps";
 import type { Town } from "@/lib/creator/build/build";
-import { $ui } from "@/lib/creator/state/store";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 type Point = [x: number, y: number];
@@ -136,7 +136,7 @@ export function useAreaPointer(map: L.Map): void {
       else if (!isDrawing) $aim.set(null);
     };
     const stopEditing = $editing.subscribe(aimAtCenter);
-    const stopUi = $ui.listen(aimAtCenter);
+    const stopCovered = $coveredBottom.listen(aimAtCenter);
 
     container.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove);
@@ -152,7 +152,7 @@ export function useAreaPointer(map: L.Map): void {
       container.removeEventListener("pointerleave", onLeave);
       map.off("click", onClick).off("dblclick", onDoubleClick);
       stopEditing();
-      stopUi();
+      stopCovered();
       $aim.set(null);
       $hoveredTown.set(null);
       container.style.cursor = "";

@@ -1,8 +1,6 @@
 import "leaflet/dist/leaflet.css";
 
-import { useStore } from "@nanostores/react";
 import {
-  CASUAL_SERVER_ID,
   formatGameDefinitionJson,
   type GameDefinition,
   resolveGameDefinitionId,
@@ -26,9 +24,7 @@ import {
   type QualityIssue,
   summarizeLayers,
 } from "@/game-definition/inspect";
-import { verifiedUserId } from "@/lib/activeSession";
 import { CARTO_API_KEY } from "@/lib/basemap";
-import { clearCreatorImportHandoff, readCreatorImportHandoff } from "@/lib/creator/handoff";
 import { cn } from "@/lib/utils";
 import { hidingZoneCircles } from "@/maps/geo-utils/hidingZones";
 
@@ -308,64 +304,8 @@ export function GameImporter() {
   const [replaceGameId] = useState(() =>
     new URLSearchParams(window.location.search).get("replace"),
   );
-  const userId = useStore(verifiedUserId);
   const latestLoad = useRef(0);
   const panel = useRef<HTMLElement>(null);
-
-  // Load a game handed off from /create ("Import to Searchlight"). Wait for
-  // verified sign-in before consuming the draft or stripping `from=creator`
-  // so AuthGuard's 401 redirect preserves the return URL across login.
-  useEffect(() => {
-    if (!userId) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("from") !== "creator") return;
-
-    const draftId = params.get("draft");
-    let cancelled = false;
-    const load = ++latestLoad.current;
-    setBusy(true);
-    void readCreatorImportHandoff(draftId)
-      .then(async (handoff) => {
-        if (cancelled || load !== latestLoad.current) return;
-        if (!handoff) {
-          params.delete("from");
-          params.delete("draft");
-          const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
-          window.history.replaceState({}, "", nextUrl);
-          return;
-        }
-        const text = formatGameDefinitionJson(handoff.definition);
-        // The Creator names Casual Games when the maker picked no server, so
-        // this page picks one they can import to.
-        const noServer = !replaceGameId && handoff.definition.serverId === CASUAL_SERVER_ID;
-        const result = await inspectDefinition(
-          handoff.definition,
-          handoff.fileName,
-          new TextEncoder().encode(text).byteLength,
-          noServer,
-          false,
-          "  ",
-        );
-        if (cancelled || load !== latestLoad.current) return;
-        setLoaded(result);
-        setLoadCount(load);
-        setShownLayers(new Set());
-        setHighlight(null);
-        setWrongMarks(null);
-        setFileCount((c) => c + 1);
-        params.delete("from");
-        params.delete("draft");
-        const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
-        window.history.replaceState({}, "", nextUrl);
-        void clearCreatorImportHandoff(draftId);
-      })
-      .finally(() => {
-        if (!cancelled && load === latestLoad.current) setBusy(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, replaceGameId]);
 
   const loadFile = async (file: File) => {
     const load = ++latestLoad.current;

@@ -13,16 +13,9 @@ import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
 const DB_NAME = "searchlight-creator-handoff-v1";
 const STORE_NAME = "draft";
-const HANDOFF_KEY_PREFIX = "handoff:";
 const OPEN_HANDOFF_KEY_PREFIX = "open:";
 const WORKSPACE_DRAFT_KEY = "workspace-autosave";
 const MAX_DRAFT_AGE_MS = 24 * 60 * 60 * 1000;
-
-export interface CreatorImportHandoff {
-  fileName: string;
-  definition: GameDefinition;
-  createdAt: string;
-}
 
 export interface CreatorOpenHandoff {
   mode: "edit" | "copy";
@@ -81,62 +74,6 @@ function makeDraftId(): string {
     return crypto.randomUUID();
   }
   return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function handoffStorageKey(draftId?: string | null): string | null {
-  const trimmed = draftId?.trim();
-  if (!trimmed || trimmed === WORKSPACE_DRAFT_KEY) return null;
-  return `${HANDOFF_KEY_PREFIX}${trimmed}`;
-}
-
-function isValidHandoff(val: unknown): val is CreatorImportHandoff {
-  return (
-    typeof val === "object" &&
-    val !== null &&
-    typeof (val as CreatorImportHandoff).fileName === "string" &&
-    typeof (val as CreatorImportHandoff).definition === "object" &&
-    (val as CreatorImportHandoff).definition !== null
-  );
-}
-
-/** Stashes a generated GameDefinition in a per-handoff IDB key for `/games/import`. */
-export async function saveCreatorImportHandoff(
-  fileName: string,
-  definition: GameDefinition,
-): Promise<string | null> {
-  const draftId = makeDraftId();
-  const storageKey = `${HANDOFF_KEY_PREFIX}${draftId}`;
-  const payload: CreatorImportHandoff = {
-    fileName,
-    definition,
-    createdAt: new Date().toISOString(),
-  };
-  const res = await runStoreTx<void>("readwrite", (store) => {
-    store.put(payload, storageKey);
-    const cursorReq = store.openCursor();
-    const cutoff = Date.now() - MAX_DRAFT_AGE_MS;
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (!cursor) return;
-      const val = cursor.value as CreatorImportHandoff | undefined;
-      const ts = val?.createdAt ? Date.parse(val.createdAt) : 0;
-      if (cursor.key !== storageKey && cursor.key !== WORKSPACE_DRAFT_KEY && (!ts || ts < cutoff)) {
-        cursor.delete();
-      }
-      cursor.continue();
-    };
-  });
-  return res.ok ? draftId : null;
-}
-
-/** Reads (without deleting) a pending handoff from `/create`. */
-export async function readCreatorImportHandoff(
-  draftId?: string | null,
-): Promise<CreatorImportHandoff | null> {
-  const key = handoffStorageKey(draftId);
-  if (!key) return null;
-  const res = await runStoreTx<unknown>("readonly", (store) => store.get(key));
-  return res.ok && isValidHandoff(res.value) ? res.value : null;
 }
 
 function openHandoffStorageKey(openId?: string | null): string | null {
@@ -227,15 +164,6 @@ export function sanitizeDefinitionForCreatorCopy(definition: GameDefinition): Ga
   delete copy.revision;
   delete copy.visibility;
   return copy;
-}
-
-/** Deletes a consumed handoff draft once the importer has accepted it. */
-export async function clearCreatorImportHandoff(draftId?: string | null): Promise<void> {
-  const key = handoffStorageKey(draftId);
-  if (!key) return;
-  await runStoreTx<void>("readwrite", (store) => {
-    store.delete(key);
-  });
 }
 
 /** Reads the map that versions before December 2026 saved, or null. It is never written or deleted. */

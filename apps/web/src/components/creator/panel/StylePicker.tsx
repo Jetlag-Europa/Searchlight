@@ -22,7 +22,7 @@ export function StylePicker({ layer }: { layer: Layer }) {
       <Tooltip label="Color and icon">
         <PopoverTrigger
           aria-label="Color and icon"
-          className="rounded-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="grid size-8 shrink-0 place-items-center rounded-[7px] outline-none [@media(pointer:coarse)]:size-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           <LayerTile layer={layer} />
         </PopoverTrigger>

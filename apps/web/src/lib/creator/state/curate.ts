@@ -1,6 +1,6 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
-import { pointInPlayAreaMask } from "@/lib/creator/osmGeometry";
+import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import { thinStationsBySpacing } from "@/lib/creator/spacing";
@@ -29,6 +29,8 @@ export interface Curated {
   /** The name before it was changed by hand. */
   originalName?: string;
   moved?: boolean;
+  /** Moved out of the play area by hand, so it may be there. */
+  outside?: boolean;
 }
 
 export interface StationRules {
@@ -37,6 +39,8 @@ export interface StationRules {
   spacing: number;
   /** Spacing never leaves out train, S-Bahn or metro stations. */
   keepRail: boolean;
+  /** Chosen by the app for the area, so it may choose again when that changes. */
+  auto?: boolean;
 }
 
 /** The item with this state; the same object when nothing changes, so the map redraws only what did. */
@@ -68,7 +72,7 @@ export function curateStations(
 ): CreatorPointItem[] {
   const modes = new Set(rules.modes);
   const reasonOf = (s: CreatorPointItem): OffReason | undefined => {
-    if (area && !s.custom && !pointInPlayAreaMask(s.lng, s.lat, area)) return "area";
+    if (area && !s.custom && !s.outside && !pointInPlayAreaMask(s.lng, s.lat, area)) return "area";
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
@@ -120,7 +124,7 @@ export function curatePlaces<T extends Place>(
   return sameItems(
     places,
     places.map((p) => {
-      const isOwn = p.pinned && !p.ref;
+      const isOwn = p.pinned && (!p.ref || p.outside);
       if (p.geometry.type === "Point" && area && !isOwn) {
         const [lng, lat] = p.geometry.coordinates as [number, number];
         if (!pointInPlayAreaMask(lng, lat, area)) return withOff(p, "area");
@@ -160,7 +164,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
       return {
         ...item,
         ...(old.nameEdited && { name: old.name, nameEdited: true, originalName: item.name }),
-        ...(old.moved && { ...position(old), moved: true }),
+        ...(old.moved && { ...position(old), moved: true, outside: old.outside }),
         ...("tier" in old && { tier: old.tier }),
         ...(old.pinned && { pinned: true }),
         ...(old.removed && { removed: true, enabled: false, off: "user" as const }),

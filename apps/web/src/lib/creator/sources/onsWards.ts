@@ -1,7 +1,7 @@
 import type { Bounds } from "@searchlight/shared";
 
 import { ask, SourceError } from "@/lib/creator/sources/net";
-import type { Region } from "@/lib/creator/sources/regions";
+import type { Region } from "@/lib/creator/sources/osmRegions";
 
 // shortcut: pinned to the December 2026 wards, whose field names carry the year;
 // update both when ONS publishes a newer set (https://geoportal.statistics.gov.uk).

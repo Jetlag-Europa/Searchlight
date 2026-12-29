@@ -2,35 +2,41 @@ import { validateGameDefinition } from "@searchlight/shared";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { assembleGameDefinition } from "@/lib/creator/assemble";
+import { assembleGame } from "@/lib/creator/derive";
+import { mapFromFile, readRows } from "@/lib/creator/import/apply";
+import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
+import { readText } from "@/lib/creator/import/file";
+import { BY_STYLE, groupBy, kindFieldOf } from "@/lib/creator/import/groups";
+import { contextOf, guessRows } from "@/lib/creator/import/guess";
+import { placesFrom } from "@/lib/creator/import/items";
 import {
-  buildSurroundingPlayArea,
-  decodeImportedText,
-  detectFolderSplitFields,
+  asQuestionName,
   detectNameFields,
-  importedFeaturesToPlayArea,
-  importedFeaturesToStations,
-  type ImportedRawFeature,
-  mergeImportedByName,
   nameFeaturesBy,
-  parseCsvText,
-  type ParsedImportFile,
-  parseJsonImportText,
-  parseKmlText,
-  SPLIT_BY_STYLE_KEY,
-  splitFeaturesByField,
   suggestSingularLayerName,
-  unionPolygonsToPlayArea,
-} from "@/lib/creator/importFile";
+} from "@/lib/creator/import/names";
+import { enclosedArea } from "@/lib/creator/import/outlines";
+import {
+  describeSkipped,
+  type ImportedRawFeature,
+  type ParsedImportFile,
+} from "@/lib/creator/import/parsed";
+import { stationsFrom } from "@/lib/creator/import/stations";
+import { decodeImportedText } from "@/lib/creator/import/text";
+import { buildGameKml } from "@/lib/creator/kml";
 
-import { areaOf, box, draft, layer, pts, station } from "./helpers/creatorFixtures";
+import { areaOf, box, draft, layer, poi, pts, station } from "./helpers/creatorFixtures";
 
 /** The features of the file's first folder, failing the test if it didn't parse into folders. */
 const folder = (res: ParsedImportFile, i = 0) => {
   if (!res.ok || res.kind !== "folders") throw new Error(`not folders: ${JSON.stringify(res)}`);
   return res.folders[i];
 };
-const stationsOf = (res: ParsedImportFile) =>
-  importedFeaturesToStations(folder(res).features).stations;
+const problems = (res: ParsedImportFile) =>
+  res.ok && res.kind === "folders" ? res.skipped.map(describeSkipped) : [];
+const areaOfAll = (features: ImportedRawFeature[]) =>
+  playAreaFrom(features.flatMap((f) => enclosedArea(f) ?? []));
+const stationsOf = (res: ParsedImportFile) => stationsFrom(folder(res).features).stations;
 const pin = (name: string, attributes: Record<string, string>, extra = {}): ImportedRawFeature => ({
   name,
   family: "points",
@@ -39,28 +45,34 @@ const pin = (name: string, attributes: Record<string, string>, extra = {}): Impo
   ...extra,
 });
 
-it("CSV import reads quoted fields, a BOM, lat/lng aliases and tiers, and skips invalid rows", () => {
-  const res = parseCsvText(
+it("CSV import reads quoted fields, a BOM, lat/lng aliases and tiers, and tells what it skips", () => {
+  const res = readText(
     [
       '\uFEFF"Name",Latitude,Longitude,Tier',
       '"Zürich, HB",47.3779,8.5402,Center',
       "Stadelhofen,47.3667,8.5485,",
       "BadRow,not-a-number,8.54,",
-      "OutOfRange,99.5,8.54,",
+      "Gone,,8.54,",
+      "OutOfRange,99.5,208.54,",
     ].join("\r\n"),
     "stops.csv",
   );
   expect(res).toMatchObject({
     format: "csv",
-    folders: [{ name: "stops", counts: { points: 2, lines: 0, polygons: 0 } }],
+    folders: [{ name: "stops", features: [{ family: "points" }, { family: "points" }] }],
   });
+  expect(problems(res)).toEqual([
+    "1 row with unreadable coordinates (line 4)",
+    "1 row without coordinates (line 5)",
+    "1 row with coordinates outside the world (line 6)",
+  ]);
   const [hb, stadelhofen] = stationsOf(res);
   expect(hb).toMatchObject({ name: "Zürich, HB", lat: 47.3779, lng: 8.5402, tier: "Center" });
-  expect(stadelhofen).toMatchObject({ name: "Stadelhofen", tier: undefined });
+  expect(stadelhofen).toMatchObject({ name: "Stadelhofen" });
 });
 
 it("CSV import reads My Maps WKT exports, semicolons and extra columns as attributes", () => {
-  const wkt = parseCsvText(
+  const wkt = readText(
     [
       "WKT,name,description",
       '"POINT (8.5402 47.3779)",Zürich HB,Main station',
@@ -72,24 +84,44 @@ it("CSV import reads My Maps WKT exports, semicolons and extra columns as attrib
     { name: "Zürich HB", lng: 8.5402, lat: 47.3779 },
     { name: "Stadelhofen", lng: 8.5485, lat: 47.3667 },
   ]);
-  const semi = parseCsvText("stop;lat;lon;tier\nBasel SBB;47.5474;7.5896;Hub", "ch-stops.csv");
+  const semi = readText("stop;lat;lon;tier\nBasel SBB;47.5474;7.5896;Hub", "ch-stops.csv");
   expect(stationsOf(semi)).toMatchObject([
     { name: "Basel SBB", lat: 47.5474, lng: 7.5896, tier: "Hub" },
   ]);
-  const extra = parseCsvText("name,lat,lng,category\nCentral,52.37,4.9,Station", "places.csv");
+  const extra = readText("name,lat,lng,category\nCentral,52.37,4.9,Station", "places.csv");
   expect(folder(extra).features[0].attributes).toEqual({ category: "Station" });
 });
 
-it("CSV import rejects missing coordinate columns and unclosed quotes", () => {
-  expect(parseCsvText("name,city\nA,B").ok).toBe(false);
-  const unclosed = parseCsvText(
-    'name,lat,lng\nFirst,47.37,8.54\n"Second,47.38,8.55\nThird,47.39,8.56',
+it("CSV import reads tables as Excel writes them in Europe, and coordinates in one column", () => {
+  const german = readText(
+    "Haltestelle;Breite;Länge;Typ\nBahnhof A;47,3769;8,5417° O;Bahnhof\n",
+    "de.csv",
   );
-  expect(unclosed).toMatchObject({ ok: false, error: expect.stringContaining("unclosed quote") });
+  expect(stationsOf(german)).toMatchObject([{ name: "Bahnhof A", lat: 47.3769, lng: 8.5417 }]);
+  const both = readText('Où,Coordonnées\nGare,"47.3769, 8.5417"\n', "fr.csv");
+  expect(stationsOf(both)).toMatchObject([{ name: "Gare", lat: 47.3769, lng: 8.5417 }]);
+  // Longitudes beyond 90° give away that the columns are the wrong way round.
+  const swapped = readText("name,lat,lon\nTokyo,139.767,35.681\n", "jp.csv");
+  expect(swapped).toMatchObject({ wasSwapped: true });
+  expect(stationsOf(swapped)).toMatchObject([{ lat: 35.681, lng: 139.767 }]);
+});
+
+it("explains what is wrong with a file", () => {
+  const errorOf = (text: string, name = "a.csv") => {
+    const res = readText(text, name);
+    return res.ok ? null : res.error;
+  };
+  expect(errorOf("name,city\nA,B")).toContain("It has: name, city.");
+  expect(errorOf('name,lat,lng\nFirst,47.37,8.54\n"Second,47.38,8.55\nThird,47.39,8.56')).toBe(
+    'A quote (") that starts on line 3 never ends.',
+  );
+  expect(errorOf("name,x,y\nHB,2683190,1248070")).toContain("aren't latitude and longitude");
+  expect(errorOf('{"type":"FeatureCollection"', "a.geojson")).toContain("damaged or incomplete");
+  expect(errorOf("\x89PNG", "a.png")).toContain("no KML");
 });
 
 // #162: a My Maps file's zone radii survive the import as tier radii.
-it("takes zone radii from the station or a same-named zone circle as tier radii", () => {
+it("takes zone radii from the stations, the most common one as the base", () => {
   const zone = (name: string, radius?: string, tier?: string): ImportedRawFeature => ({
     name,
     tier,
@@ -100,27 +132,13 @@ it("takes zone radii from the station or a same-named zone circle as tier radii"
   const stations = [
     zone("Gare", "1000", "Outer"),
     zone("Ahn"),
-    zone("Elsewhere"),
+    zone("Elsewhere", "500", "Inner"),
     zone("Kirchberg", "1000"),
     zone("Bonnevoie", "750"),
   ];
-  const circle: ImportedRawFeature = {
-    name: "Ahn",
-    family: "lines",
-    geometry: { type: "LineString", coordinates: pts("6.12,49.6 6.14,49.6") },
-    attributes: { radius_m: "750.0" },
-  };
-  const result = importedFeaturesToStations(stations, [...stations, circle]);
-  expect(result.stations.map((s) => s.tier)).toEqual([
-    "Outer",
-    "750 m",
-    undefined,
-    "1000 m",
-    "750 m",
-  ]);
-  expect(result.tierRadiiMeters).toEqual({ Outer: 1000, "750 m": 750, "1000 m": 1000 });
-  // The most used radius without a tier name of its own is the file's base radius.
-  expect(result.baseTier).toBe("750 m");
+  const { stations: read, radius, tiers } = stationsFrom(stations);
+  expect(read.map((s) => s.tier)).toEqual([undefined, undefined, "Inner", undefined, "750 m"]);
+  expect([radius, tiers]).toEqual([1000, { Inner: 500, "750 m": 750 }]);
 });
 
 const feature = (name: string, geometry: object) => ({
@@ -130,12 +148,12 @@ const feature = (name: string, geometry: object) => ({
 });
 
 it("JSON import rejects non-numeric coordinates, bow-tie play areas and explains invalid .game.json", () => {
-  const parse = (value: object) => parseJsonImportText(JSON.stringify(value));
+  const parse = (value: object) => readText(JSON.stringify(value), "a.json");
   expect(parse(feature("Bogus", { type: "Point", coordinates: [null, ""] })).ok).toBe(false);
   const bowtie = parse(
     feature("Bowtie", { type: "Polygon", coordinates: [pts("0,0 1,1 1,0 0,1 0,0")] }),
   );
-  expect(importedFeaturesToPlayArea(folder(bowtie).features)).toBeNull();
+  expect(areaOfAll(folder(bowtie).features)).toBeNull();
   const badGame = parse({
     name: "Broken",
     map: { center: "not-coords", playArea: areaOf() },
@@ -148,27 +166,30 @@ it("JSON import rejects non-numeric coordinates, bow-tie play areas and explains
   }
 });
 
-it("JSON import normalizes MultiPoints and unclosed polygons, and merges same-named regions", () => {
+it("JSON import normalizes MultiPoints and unclosed polygons, and joins same-named regions", () => {
   const unclosed = box(8.5, 47.35, 8.55, 47.4).slice(0, 4);
-  const res = parseJsonImportText(
+  const res = readText(
     JSON.stringify({
       type: "FeatureCollection",
       features: [
         feature("Twin Stops", { type: "MultiPoint", coordinates: pts("8.54,47.37 8.55,47.38") }),
         feature("District A", { type: "Polygon", coordinates: [unclosed] }),
         feature("District A", { type: "Polygon", coordinates: [box(8.56, 47.35, 8.59, 47.4)] }),
+        { type: "Feature", properties: { name: "Nowhere" }, geometry: null },
       ],
     }),
     "map.geojson",
   );
-  const { features, counts } = folder(res);
-  expect(counts).toEqual({ points: 2, lines: 0, polygons: 2 });
-  expect(mergeImportedByName(features, "polygons").map((f) => [f.name, f.geometry.type])).toEqual([
+  const { features } = folder(res);
+  const regions = features.filter((f) => f.family === "polygons");
+  expect([features.length, regions.length]).toEqual([4, 2]);
+  expect(problems(res)).toEqual(["1 shape without coordinates (Nowhere)"]);
+  expect(placesFrom(regions, true)).toHaveLength(2);
+  expect(placesFrom(regions).map((f) => [f.name, f.geometry.type])).toEqual([
     ["District A", "MultiPolygon"],
   ]);
-  const merged = importedFeaturesToPlayArea(features);
+  const merged = areaOfAll(features);
   expect(merged?.features.map((f) => f.geometry.type)).toEqual(["MultiPolygon"]);
-  expect(importedFeaturesToPlayArea(features, { union: false })?.features).toHaveLength(2);
 });
 
 it("JSON import detects a Searchlight .game.json, whose region layers drop tentacles", () => {
@@ -191,7 +212,7 @@ it("JSON import detects a Searchlight .game.json, whose region layers drop tenta
   );
   expect(validateGameDefinition(def).valid).toBe(true);
   expect(def.features).toMatchObject([{ enabledFor: ["matching", "measuring"], noOverlaps: true }]);
-  const parsed = parseJsonImportText(JSON.stringify(def), "zurich.game.json");
+  const parsed = readText(JSON.stringify(def), "zurich.game.json");
   expect(parsed).toMatchObject({
     ok: true,
     kind: "game-definition",
@@ -201,7 +222,7 @@ it("JSON import detects a Searchlight .game.json, whose region layers drop tenta
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** Enough of DOMParser for parseKmlText: elements with localName, children, text and attributes. */
+/** Enough of DOMParser for readKml: elements with localName, children, text and attributes. */
 type El = { localName: string; children: El[]; textContent: string; getAttribute: unknown };
 const el = (localName: string, attrs = ""): El => {
   const a = Object.fromEntries([...attrs.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
@@ -222,10 +243,13 @@ class FakeDomParser {
     return { documentElement: stack[0].children[0], getElementsByTagName: () => [] };
   }
 }
+const readKml = (xml: string) => {
+  vi.stubGlobal("DOMParser", FakeDomParser);
+  return readText(xml, "a.kml");
+};
 
 it("KML import parses folders of points with ExtendedData and polygons with holes", () => {
-  vi.stubGlobal("DOMParser", FakeDomParser);
-  const res = parseKmlText(`<kml><Document>
+  const res = readKml(`<kml><Document>
       <Folder><name>Stations</name><Placemark><name>Central</name>
         <ExtendedData><Data name="tier"><value>Inner</value></Data></ExtendedData>
         <Point><coordinates>8.5402,47.3779,0</coordinates></Point>
@@ -251,7 +275,6 @@ it("KML import parses folders of points with ExtendedData and polygons with hole
 });
 
 it("KML regions without a name stay apart and can be named by an attribute", () => {
-  vi.stubGlobal("DOMParser", FakeDomParser);
   const region = (data: Record<string, string>, w: number) =>
     `<Placemark><ExtendedData>${Object.entries(data)
       .map(([k, v]) => `<Data name="${k}"><value>${v}</value></Data>`)
@@ -264,7 +287,7 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
       .map((p) => p.join(","))
       .join(" ")}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`;
   const { features } = folder(
-    parseKmlText(`<kml><Document>
+    readKml(`<kml><Document>
       ${region({ FID: "1", LEVELNAME: "Council", LAD26CD: "E1", LAD26NM: "Bolton" }, -2.5)}
       ${region({ FID: "2", LEVELNAME: "Council", LAD26CD: "E2", LAD26NM: "Bury" }, -2.4)}
       ${region({ FID: "3", LEVELNAME: "Council", LAD26CD: "E3", LAD26NM: "Bury" }, -2.2)}
@@ -272,17 +295,10 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
   );
   const names = (items: { name: string }[]) => items.map((i) => i.name);
   expect(features.every((f) => f.unnamed)).toBe(true);
-  expect(names(mergeImportedByName(features, "polygons"))).toEqual([
-    "Feature 1",
-    "Feature 2",
-    "Feature 3",
-  ]);
+  expect(names(placesFrom(features))).toEqual(["Feature 1", "Feature 2", "Feature 3"]);
   // Not the numeric FID, nor a value they all share; name-like keys come before codes.
   expect(detectNameFields(features)).toEqual(["LAD26NM", "LAD26CD"]);
-  expect(names(mergeImportedByName(nameFeaturesBy(features, "LAD26NM"), "polygons"))).toEqual([
-    "Bolton",
-    "Bury",
-  ]);
+  expect(names(placesFrom(nameFeaturesBy(features, "LAD26NM")))).toEqual(["Bolton", "Bury"]);
   // A feature without the attribute keeps its name.
   expect(names(nameFeaturesBy([...features.slice(0, 1), pin("Pin", {})], "LAD26NM"))).toEqual([
     "Bolton",
@@ -290,39 +306,90 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
   ]);
 });
 
-it("splits grouped My Maps folders by ExtendedData type or styleUrl", () => {
+it("names nested folders by themselves, and tells what has no place", () => {
+  const point = (name: string) =>
+    `<Placemark><name>${name}</name><Point><coordinates> 8.5 , 47.3 </coordinates></Point></Placemark>`;
+  const res = readKml(`<kml><Document><name>Trip</name>
+    <Folder><name>Outer</name>${point("A")}
+      <Folder><name>Stations</name>${point("B")}</Folder></Folder>
+    <Folder><name>North</name><Folder><name>Stations</name>${point("C")}</Folder></Folder>
+    <Placemark><name>Lost</name></Placemark></Document></kml>`);
+  expect(res).toMatchObject({
+    title: "Trip",
+    folders: [{ name: "Outer" }, { name: "Stations" }, { name: "North, Stations" }],
+  });
+  expect(problems(res)).toEqual(["1 shape without usable coordinates (Lost)"]);
+});
+
+it("brings a map back as it was from the file made for My Maps", () => {
+  const region = (w: number, e: number) => ({
+    type: "Polygon" as const,
+    coordinates: [box(w, 47.35, e, 47.42)],
+  });
+  const def = assembleGameDefinition(
+    draft({
+      size: "large",
+      unit: "miles",
+      hidingRadius: 0.125,
+      tierOverrides: { Outer: 0.3 },
+      radars: [0.5, 3],
+      thermometer: false,
+      stations: [
+        station("a", "HB", 8.54, 47.37, { tier: "Outer" }),
+        station("b", "Enge", 8.53, 47.36, { tier: "Outer" }),
+        station("c", "Zoo", 8.57, 47.38),
+      ],
+      layers: [
+        layer("Canton", [["Zürich", region(8.5, 8.6)]], { enabledFor: ["measuring"] }),
+        layer(
+          "Kreis",
+          [
+            ["1", region(8.5, 8.55)],
+            ["2", region(8.55, 8.6)],
+          ],
+          { noOverlaps: true },
+        ),
+        layer("Museums", [poi("A", 8.54, 47.37), poi("B", 8.55, 47.38)], {
+          enabledFor: ["tentacle"],
+          icon: "star",
+          kmlFolder: "Culture",
+        }),
+      ],
+    }),
+  );
+  const res = readKml(buildGameKml(def, { includeHidingZoneCircles: true }).kml);
+  if (!res.ok || res.kind !== "folders") throw new Error("not read");
+  const rows = guessRows(res.folders, contextOf(res.folders, false, res.settings));
+  const doc = mapFromFile(readRows(res.title!, rows, res.settings))!;
+  const game = assembleGame(doc);
+  if (!game.ok) throw new Error(game.errors.join());
+  // The play area comes back as an outline, with the map's name.
+  expect({ ...game.definition, map: def.map }).toEqual(def);
+});
+
+it("splits folders by what their pins are: a type, OpenStreetMap tags or how they look", () => {
   const grouped = [
     pin("Diakonessenhuis", { type: "hospitals" }, { styleUrl: "#icon-1807-FF5252" }),
     pin("Utrecht University", { type: "university" }, { styleUrl: "#icon-1726-FFD600" }),
-    pin("Schiphol", { type: "airport" }, { styleUrl: "#icon-1504-673AB7" }),
+    pin("Schiphol", { type: "golf_courses" }, { styleUrl: "#icon-1504-673AB7" }),
   ];
-  expect(detectFolderSplitFields(grouped).map((o) => o.key)).toEqual(["type", SPLIT_BY_STYLE_KEY]);
-  expect(splitFeaturesByField(grouped, "type").map((g) => g.suggestedName)).toEqual([
+  expect(kindFieldOf(grouped, true)).toBe("type");
+  expect(groupBy(grouped, "type").map((g) => asQuestionName(g.key))).toEqual([
     "Hospital",
     "University",
-    "Airport",
+    "Golf Course",
   ]);
-  expect(splitFeaturesByField(grouped, SPLIT_BY_STYLE_KEY)).toHaveLength(3);
-  // Points and polygons of one type stay apart.
-  const park = { type: "Park" };
-  const mixed = splitFeaturesByField(
-    [
-      pin("Park Pin", park),
-      {
-        name: "Park Area",
-        family: "polygons",
-        geometry: { type: "Polygon", coordinates: [box(4.9, 52.37, 4.91, 52.38)] },
-        attributes: park,
-      },
-    ],
-    "type",
-  );
-  expect(mixed.map((g) => g.family).sort()).toEqual(["points", "polygons"]);
+  const unlabelled = grouped.map((f) => ({ ...f, attributes: undefined }));
+  expect(kindFieldOf(unlabelled, true)).toBe(BY_STYLE);
+  expect(kindFieldOf(unlabelled, false)).toBeNull();
+  const tagged = [pin("A", { amenity: "library" }), pin("B", { tourism: "museum" })];
+  const byTag = groupBy(tagged, kindFieldOf(tagged, true)!);
+  expect(byTag.map((g) => g.key)).toEqual(["library", "museum"]);
 });
 
 it("unions touching polygons into one play area, or buffers one around points", () => {
   const polygons = [box(5, 52, 5.2, 52.2), box(5.2, 52, 5.4, 52.2)];
-  const merged = unionPolygonsToPlayArea(
+  const merged = playAreaFrom(
     polygons.map((r) => ({ type: "Polygon" as const, coordinates: [r] })),
     "Provinces",
   );

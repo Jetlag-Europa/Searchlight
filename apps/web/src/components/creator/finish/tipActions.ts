@@ -1,12 +1,15 @@
 import { dispatchWithUndo } from "@/components/creator/notify";
-import type { Tip } from "@/lib/creator/readiness";
+import type { Fix, Tip } from "@/lib/creator/checks/tip";
+import { markFixed } from "@/lib/creator/readiness";
 import { $doc, $ui, dispatch, select } from "@/lib/creator/state/store";
 
-export function applyFix({ label, action, done }: NonNullable<Tip["fix"]>): void {
+export async function applyFix(id: string, { label, action, done }: Fix): Promise<void> {
   $ui.setKey("highlight", null);
-  if (typeof action === "function") action();
-  else if (done) dispatchWithUndo(action, done);
-  else dispatch(action, { label });
+  const change = typeof action === "function" ? await action() : action;
+  if (!change) return;
+  if (done) dispatchWithUndo(change, done);
+  else dispatch(change, { label });
+  markFixed(id);
 }
 
 /** Selects what the tip is about and moves the map there. */

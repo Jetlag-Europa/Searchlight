@@ -44,7 +44,7 @@ const LOCAL_WORDS: Record<string, Record<string, string>> = {
     9: "Kerület",
     10: "Neighborhood",
   },
-  IT: { 4: "Region", 6: "Province", 8: "Comune", 9: "Municipio", 10: "Quartiere" },
+  IT: { 4: "Region", 6: "Province", 8: "Comune", 9: "Municipio", 10: "Municipio" },
   JP: { 4: "Prefecture", 7: "Ward", 8: "Ward", 9: "Neighborhood", 10: "Block" },
   LU: { 6: "Canton", 8: "Commune", 9: "Section", 10: "Quartier" },
   NL: {
@@ -66,6 +66,8 @@ const LOCAL_WORDS: Record<string, Record<string, string>> = {
   },
   PT: { 6: "District", 7: "Municipality", 8: "Parish" },
   SE: { 4: "County", 7: "Municipality", 9: "Stadsdel", 10: "Stadsdel" },
+  TR: { 4: "Province", 6: "District", 8: "Neighborhood" },
+  TW: { 4: "County", 7: "District", 8: "Township", 9: "Village" },
   US: { 4: "State", 6: "County", 7: "Borough", 8: "City", 9: "Ward", 10: "Neighborhood" },
 };
 

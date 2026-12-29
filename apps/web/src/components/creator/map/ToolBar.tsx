@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 
 import { hasSelection } from "@/components/creator/map/items";
-import { coveredEdges } from "@/components/creator/map/mapState";
+import { $announcement } from "@/components/creator/map/mapState";
 import { startPlacing } from "@/components/creator/map/placing";
 import { PlacingBar } from "@/components/creator/map/PlacingBar";
 import { IconButton } from "@/components/creator/panel/parts";
@@ -94,6 +94,9 @@ export function ToolBar() {
   return (
     <>
       <PlacingBar />
+      <p role="status" className="sr-only">
+        {useStore($announcement)}
+      </p>
       {isMobile ? <PhoneTools /> : <DesktopTools />}
     </>
   );
@@ -141,10 +144,11 @@ const HINTS: Partial<Record<Tool["id"], string>> = {
 };
 
 function PhoneTools() {
-  const { tool, selection } = useStore($ui, { keys: ["tool", "sheet", "selection"] });
+  const { tool, selection, sheet } = useStore($ui, { keys: ["tool", "selection", "sheet"] });
   const canUndo = useStore($canUndo);
   const canRedo = useStore($canRedo);
-  const isIdle = tool.id === "select" && !hasSelection(selection);
+  // A full sheet leaves no map to add to.
+  const isIdle = tool.id === "select" && !hasSelection(selection) && sheet !== "full";
   return (
     <>
       <div
@@ -166,9 +170,8 @@ function PhoneTools() {
             <button
               type="button"
               aria-label="Add"
-              style={{ bottom: coveredEdges().bottom + 12 }}
               className={cn(
-                "absolute right-3 z-[999] grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-xl transition-[bottom] duration-300 motion-reduce:transition-none",
+                "absolute bottom-[calc(var(--map-covered)+12px)] right-3 z-[999] grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-xl",
                 FOCUS,
               )}
             >

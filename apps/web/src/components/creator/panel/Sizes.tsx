@@ -2,10 +2,9 @@ import { X } from "lucide-react";
 
 import { MODE_ICONS } from "@/components/creator/icons";
 import { SizeField, TextField } from "@/components/creator/panel/fields";
-import { stationsByGroup } from "@/components/creator/panel/modes";
 import { Count, IconButton } from "@/components/creator/panel/parts";
 import { radiusOf } from "@/lib/creator/derive";
-import { readDistance } from "@/lib/creator/distance";
+import { stationsByGroup } from "@/lib/creator/modes";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
 import { removeSizeAction, renameSizeAction, sizeAction } from "@/lib/creator/zoneSizes";
@@ -56,28 +55,13 @@ function GroupSize({ name, stations }: { name: string; stations: Station[] }) {
         value,
       ),
     );
-  const label = `Zone size for ${name}`;
-  if (size) {
-    return (
-      <SizeField
-        aria-label={label}
-        value={size}
-        unit={unit}
-        onSave={save}
-        className="-mr-1.5 ml-auto"
-      />
-    );
-  }
   return (
-    <TextField
-      aria-label={label}
-      value="Mixed"
-      onFocus={(e) => e.currentTarget.select()}
-      onSave={(text) => {
-        const value = readDistance(text, unit);
-        if (value) save(value);
-      }}
-      className="-mr-1.5 ml-auto w-[4.5rem] px-1.5 py-1 text-right text-muted-foreground"
+    <SizeField
+      aria-label={`Zone size for ${name}`}
+      value={size}
+      unit={unit}
+      onSave={save}
+      className="-mr-1.5 ml-auto"
     />
   );
 }
@@ -103,7 +87,7 @@ export function SizeNames() {
             aria-label="Name of the size"
             value={name}
             onSave={(to) => dispatch(renameSizeAction($doc.get(), name, to))}
-            className="-ml-1.5 h-7 flex-1 px-1.5"
+            className="-ml-1.5 h-7 flex-1 px-1.5 max-md:h-11"
           />
           <Count>{stations.filter((s) => s.enabled && s.tier === name).length}</Count>
           <SizeField
@@ -116,6 +100,7 @@ export function SizeNames() {
           />
           <IconButton
             label="Use the normal size"
+            aria-label={`Remove ${name}, use the normal size`}
             className="size-7"
             onClick={() => dispatch(removeSizeAction($doc.get(), name))}
           >

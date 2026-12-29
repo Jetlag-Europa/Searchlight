@@ -35,17 +35,30 @@ it("writes the rules for players", () => {
     "Medium game · 59 km² · 2 hiding zones",
     "",
     "Hiding",
-    "• Zone size: 400 m around each station, Outer 800 m",
+    "• Zone size: 400 m around each station, except",
+    "  – 800 m at all tram stops",
     "• Stations: train, tram",
     "",
     "Questions",
     "• Radar: 500 m, 1 km",
     "• Thermometer",
     "• Same region: Kreis",
-    "• Same nearest: Museum, Station name length",
+    "• Same nearest: Museum",
+    "• Same length of station name",
     "• Closer to: Museum, Kreis border",
     "• Which is closest: Museum",
   ]);
+  // Not a whole kind of transport: each station by name.
+  const [hb, enge] = doc.stations;
+  const zoo = station("c", "Zoo", 8.57, 47.38, { modes: ["tram"] });
+  const mixed = rulesText({ ...doc, stations: [hb, enge, zoo] }).split("\n");
+  expect(mixed.slice(4, 6)).toEqual([
+    "• Zone size: 400 m around each station, except",
+    "  – 800 m at: Enge",
+  ]);
+  const uniform = rulesText({ ...doc, stations: [enge], unit: "miles", tiers: { Outer: 0.5 } });
+  expect(uniform).toContain("• Zone size: 0.5 mi around every station");
+  expect(uniform).toContain("23 mi²");
 });
 
 it("tells what updating a game changes", () => {

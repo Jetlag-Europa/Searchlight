@@ -1,8 +1,8 @@
 import { formatGameDefinitionJson, resolveGameDefinitionId } from "@searchlight/shared";
 
 import { type AssembledGame, enabledStations } from "@/lib/creator/derive";
-import { saveCreatorImportHandoff } from "@/lib/creator/handoff";
-import { buildGameKml, type KmlExportOptions } from "@/lib/creator/kml";
+import { buildGameKml } from "@/lib/creator/kml";
+import type { KmlExportOptions } from "@/lib/creator/kmlPlan";
 import { buildKmzFromKml } from "@/lib/creator/kmz";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import {
@@ -84,18 +84,6 @@ export async function tryOnDevice({ definition }: ReadyGame): Promise<void> {
   }
 }
 
-/** Hands the game to the import page, which signs in, asks for a server and adds or updates it. */
-export async function addToSearchlight(game: ReadyGame, replaceGameId?: string): Promise<void> {
-  const draft = await saveCreatorImportHandoff(gameFileName(game), game.definition);
-  if (!draft) {
-    throw new Error("This browser window can't hand the game over. Save the game file instead.");
-  }
-  countUsage("creator:import");
-  const params = new URLSearchParams({ from: "creator", draft });
-  if (replaceGameId) params.set("replace", replaceGameId);
-  window.location.href = `/games/import?${params}`;
-}
-
 /** The map as a game of its own, no longer tied to the one it was opened from. */
 export const asNewGame = (doc: CreatorDoc) => ({
   replaces: null,
@@ -111,6 +99,8 @@ export function changesOf(doc: CreatorDoc): string[] {
   const before = doc.replaces?.before;
   if (!before) return [];
   const changes = doc.name === before.name ? [] : [`Renamed to ${doc.name}`];
+
+  if (doc.size !== before.size) changes.push(`Now a ${doc.size} game`);
 
   const old = new Map(enabledStations(before).map((s) => [s.uid, s]));
   const now = enabledStations(doc);

@@ -1,21 +1,8 @@
-import type {
-  GeoJsonGeometry,
-  LineStringGeometry,
-  MultiLineStringGeometry,
-  MultiPolygonGeometry,
-  PolygonGeometry,
-  Position,
-} from "@searchlight/shared";
-import * as turf from "@turf/turf";
+import type { LineStringGeometry, MultiLineStringGeometry, Position } from "@searchlight/shared";
 
-import {
-  buildPlayAreaMask,
-  cropLineToPlayAreaMask,
-  cropRegionToPlayAreaMask,
-  shapeFromWays,
-  simplifyLineLayerTopology,
-  simplifyPathMeters,
-} from "@/lib/creator/osmGeometry";
+import { cropLineToPlayAreaMask } from "@/lib/creator/geometry/crop";
+import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
 import {
   askOverpass,
   askOverpassShapes,
@@ -23,7 +10,6 @@ import {
   overpassBox,
   parseSimpleOsmFilter,
 } from "@/lib/creator/overpass";
-import { cleanPolygon } from "@/lib/creator/playArea";
 import {
   askQlever,
   osmFilterToSparqlPatterns,
@@ -33,16 +19,17 @@ import {
 } from "@/lib/creator/qlever";
 import {
   areaBox,
+  type AreaQuery,
+  areaQuery,
   areaWkt,
   defaultTolerance,
   FOR_PLACES,
-  isWide,
   sideOf,
 } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext, ShapeSource } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
-import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 
 /** A piece of a line, as mapped. */
 interface Piece {
@@ -54,16 +41,17 @@ interface Piece {
 
 const KEY_NAME = "https://www.openstreetmap.org/wiki/Key:name";
 
-/** All ways with these tags, named after themselves. */
-function askWays(filter: string, ctx: FetchContext): Promise<Piece[]> {
+type AskContext = Pick<FetchContext, "englishNames" | "customEndpoint" | "signal">;
+
+/** All ways with these tags that touch an area, named after themselves. */
+export function askWays(
+  filter: string,
+  { box, wkt }: AreaQuery,
+  ctx: AskContext,
+): Promise<Piece[]> {
   return firstAnswer(
     async (signal) => {
-      const elements = await askOverpassShapes(
-        [`way${filter}`],
-        areaBox(ctx.playArea),
-        signal,
-        ctx.customEndpoint,
-      );
+      const elements = await askOverpassShapes([`way${filter}`], box, signal, ctx.customEndpoint);
       const predicates = parseSimpleOsmFilter(filter) ?? [];
       return elements
         .filter((el) => el.type === "way" && matchesFilter(predicates, el.tags))
@@ -75,15 +63,17 @@ function askWays(filter: string, ctx: FetchContext): Promise<Piece[]> {
     },
     async (signal) => {
       const rows = await askQlever(
-        `SELECT DISTINCT ?s ?name ?name_en ?wkt WHERE { ${osmFilterToSparqlPatterns(filter)} ?s a osm:way . ${touching(areaWkt(ctx.playArea, FOR_PLACES))}
+        `SELECT DISTINCT ?s ?name ?name_en ?wkt WHERE { ${osmFilterToSparqlPatterns(filter)} ?s a osm:way . ${touching(wkt)}
 OPTIONAL { ?s osmkey:name ?name } OPTIONAL { ?s <${KEY_NAME}:en> ?name_en } }`,
         signal,
       );
       return rows.flatMap(({ s, name, name_en: nameEn, wkt = "" }): Piece[] => {
         const shape = parseWktGeometry(wkt);
-        if (shape?.type !== "LineString") return [];
+        // Closed ways come as polygons.
+        const path = shape?.type === "Polygon" ? shape.coordinates[0] : shape?.coordinates;
+        if (shape?.type !== "Polygon" && shape?.type !== "LineString") return [];
         const line = (ctx.englishNames && nameEn) || name || "";
-        return [{ ref: osmRef(s), line, path: shape.coordinates }];
+        return [{ ref: osmRef(s), line, path: path as Position[] }];
       });
     },
     ctx.signal,
@@ -160,19 +150,19 @@ const pathsOf = (geometry: LineStringGeometry | MultiLineStringGeometry) =>
   geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
 
 /** One item per line, cut to the play area and simplified. */
-export function assembleLines(
+export async function assembleLines(
   pieces: readonly Piece[],
-  { playArea }: Pick<FetchContext, "playArea">,
+  { playArea, signal }: Pick<FetchContext, "playArea" | "signal">,
   toleranceMeters: number,
-): Place[] {
+): Promise<Place[]> {
   // The play area's outline is simplified, so a border running along it strays a little outside.
   const mask = buildPlayAreaMask(playArea, Math.max(100, sideOf(playArea) / 700) / 1000);
   const lines = new Map<string, Position[][]>();
-  for (const { line, path } of pieces) {
+  await mapInSlices(pieces, signal, ({ line, path }) => {
     const inside =
       path.length > 1 && cropLineToPlayAreaMask({ type: "LineString", coordinates: path }, mask);
     if (inside) lines.set(line, [...(lines.get(line) ?? []), ...pathsOf(inside)]);
-  }
+  });
   const items = [...lines].map(
     ([name, paths]): Place => ({
       uid: `line-${name}`,
@@ -199,7 +189,7 @@ export const loadLines = (
       return assembleLines(await askRoutes(which.routes, ctx), ctx, toleranceMeters);
     }
     const { filter, as } = which;
-    const pieces = await askWays(filter, ctx);
+    const pieces = await askWays(filter, areaQuery(ctx.playArea, FOR_PLACES), ctx);
     return assembleLines(
       as ? pieces.map((p) => ({ ...p, line: as })) : pieces.filter((p) => p.line),
       ctx,
@@ -207,88 +197,6 @@ export const loadLines = (
     );
   },
 });
-
-const FLOWING = /river|stream|canal|wastewater|ditch|drain/;
-const SMALLEST_WATER_M2 = 20_000;
-/** Of the play area: a pond in a city is nothing in a country. */
-const SMALLEST_WATER_SHARE = 2e-5;
-
-interface Water {
-  ref: string;
-  name: string;
-  /** What kind of water: "lake", "river". */
-  water: string;
-  shape: GeoJsonGeometry | null;
-}
-
-/** Named lakes and ponds as shapes, as the distance to one is that to its shore. */
-export async function loadWater(
-  ctx: FetchContext,
-  toleranceMeters = defaultTolerance(ctx.playArea),
-): Promise<Place[]> {
-  const { playArea, englishNames, signal } = ctx;
-  const mask = buildPlayAreaMask(playArea);
-  const smallest = Math.max(SMALLEST_WATER_M2, sideOf(playArea) ** 2 * SMALLEST_WATER_SHARE);
-  const fromQlever = async (s: AbortSignal): Promise<Water[]> => {
-    const rows = await askQlever(
-      `SELECT DISTINCT ?s ?name ?name_en ?water ?wkt WHERE { ?s osmkey:natural "water" ; osmkey:name ?name ; rdf:area ?area . FILTER(?area >= ${Math.round(smallest)}) ${touching(areaWkt(playArea, 0))}
-OPTIONAL { ?s osmkey:water ?water } OPTIONAL { ?s <${KEY_NAME}:en> ?name_en } }`,
-      s,
-    );
-    return rows.map(({ s: uri, name = "", name_en: nameEn, water = "", wkt = "" }) => ({
-      ref: osmRef(uri),
-      name: (englishNames && nameEn) || name,
-      water,
-      shape: parseWktGeometry(wkt),
-    }));
-  };
-  const fromOverpass = async (s: AbortSignal): Promise<Water[]> => {
-    const elements = await askOverpassShapes(
-      ["way[natural=water][name]", "rel[natural=water][name]"],
-      areaBox(playArea),
-      s,
-      ctx.customEndpoint,
-    );
-    return elements
-      .filter((el) => el.tags?.natural === "water" && el.tags.name)
-      .map(({ type, id, tags = {}, geometry, members }) => ({
-        ref: `${type}/${id}`,
-        name: (englishNames && tags["name:en"]) || tags.name || "",
-        water: tags.water ?? "",
-        shape: shapeFromWays(members ?? [{ role: "outer", geometry }]),
-      }));
-  };
-  const waters = isWide(playArea)
-    ? await firstAnswer(fromQlever, fromOverpass, signal)
-    : await firstAnswer(fromOverpass, fromQlever, signal);
-  const items = new Map<string, Place>();
-  for (const { ref, name, water, shape } of waters) {
-    if (FLOWING.test(water) || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) {
-      continue;
-    }
-    if (turf.area(shape) < smallest) continue;
-    const inside = cropRegionToPlayAreaMask(shape, mask);
-    const geometry = inside && simplerShore(inside, toleranceMeters);
-    if (geometry) items.set(ref, { uid: `water-${ref}`, ref, name, geometry, enabled: true });
-  }
-  return [...items.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Lakes share no borders, so each is simplified by itself, without its small islands. */
-function simplerShore(shape: Shape, toleranceMeters: number): Shape | null {
-  const smallestIsland = (5 * toleranceMeters) ** 2;
-  const polygons = shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
-  const simpler = polygons.map((rings) =>
-    rings
-      .filter((r, i) => i === 0 || turf.area(turf.polygon([r])) > smallestIsland)
-      .map((r) => simplifyPathMeters(r, toleranceMeters)),
-  );
-  // Joining them mends a shore that crosses itself now.
-  const mended = polygonUnion([{ type: "MultiPolygon", coordinates: simpler }]);
-  return mended && cleanPolygon(mended.geometry);
-}
-
-type Shape = PolygonGeometry | MultiPolygonGeometry;
 
 /** The train stations among the map's stations, also those that aren't hiding zones. */
 export async function loadRailStations({ stations }: FetchContext): Promise<Place[]> {

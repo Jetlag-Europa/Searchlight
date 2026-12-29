@@ -21,7 +21,7 @@ import {
   MY_MAPS_MAX_BYTES,
   MY_MAPS_MOBILE_MAX_LAYERS,
   planKmlFolders,
-} from "@/lib/creator/kml";
+} from "@/lib/creator/kmlPlan";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";

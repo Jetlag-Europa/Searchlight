@@ -1,18 +1,37 @@
 import { viewOf } from "@/components/creator/map/CanvasLayer";
 import {
-  candidateAt,
-  candidatesFor,
+  findItem,
   type ItemRef,
   moveAction,
   onlySelected,
   selectionOf,
+  type Spot,
+  spotAt,
+  spotsFor,
   switchAction,
 } from "@/components/creator/map/items";
-import { $aim, $map, $naming, isPhone } from "@/components/creator/map/mapState";
+import {
+  $aim,
+  $announcement,
+  $found,
+  $map,
+  $naming,
+  coveredEdges,
+  flyTo,
+  freeCenter,
+  isPhone,
+} from "@/components/creator/map/mapState";
 import { latOf, lngOf, type View } from "@/components/creator/map/world";
 import { CUSTOM_LAYER_COLORS, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import type { CreatorDoc, Layer } from "@/lib/creator/state/doc";
-import { $doc, $ui, dispatch, NOTHING_SELECTED, select } from "@/lib/creator/state/store";
+import {
+  $doc,
+  $ui,
+  dispatch,
+  NOTHING_SELECTED,
+  select,
+  type Tool,
+} from "@/lib/creator/state/store";
 
 let lastQuestion: string | undefined;
 
@@ -38,6 +57,9 @@ const questionFor = (doc: CreatorDoc, name: string): Layer => ({
   vertexCount: 0,
 });
 
+/** Whether clicking the map puts a pin there. */
+export const isPlacing = () => ["station", "place", "move"].includes($ui.get().tool.id);
+
 /** Does what the tool says at the place aimed at: a new pin there, or the selected one moves there. */
 export function dropPin(): void {
   const map = $map.get();
@@ -46,49 +68,65 @@ export function dropPin(): void {
   const { tool, selection } = $ui.get();
   if (!map || !aim) return;
   const view = viewOf(map);
-  const at = positionAt(view, aim.x, aim.y);
+  const spot = spotAt(spotsFor(doc, tool, $found.get()), view, aim);
+  const at: [number, number] = spot ? [spot.lng, spot.lat] : positionAt(view, aim.x, aim.y);
+  $found.set(null);
   // The next pin shows once the mouse moves on.
   if (!isPhone()) $aim.set(null);
 
   if (tool.id === "move") {
     const ref = onlySelected(selection);
-    if (ref) dispatch(moveAction(ref, at));
+    if (ref) dispatch(moveAction(selectionOf(ref), { at }));
     $ui.setKey("tool", { id: "select" });
+    $announcement.set("Moved");
     return;
   }
-  const known = candidateAt(candidatesFor(doc, tool), view, aim);
-  if (known) {
-    const chosen = selectionOf(known);
-    dispatch(switchAction(chosen, true));
-    select(chosen);
-    return;
-  }
+  const placed = spot?.uid
+    ? bringBack({ uid: spot.uid, layerId: spot.layerId })
+    : addPin(doc, tool, at, spot?.name);
+  if (!placed) return;
+  // Aiming with the map again is more than a tap away, so here one pin is all.
+  if (isPhone()) $ui.setKey("tool", { id: "select" });
+  select(selectionOf(placed));
+  $naming.set({});
+  $announcement.set(`${findItem($doc.get(), placed)?.item.name} added`);
+}
+
+function bringBack(ref: ItemRef): ItemRef {
+  dispatch(switchAction(selectionOf(ref), true));
+  return ref;
+}
+
+function addPin(
+  doc: CreatorDoc,
+  tool: Tool,
+  at: [lng: number, lat: number],
+  name?: string,
+): ItemRef | null {
   const uid = crypto.randomUUID();
-  const added: ItemRef = { uid };
   if (tool.id === "station") {
     const [lng, lat] = at;
-    const station = { uid, name: NEW_STATION, lng, lat, enabled: true, custom: true };
+    const station = { uid, name: name ?? NEW_STATION, lng, lat, enabled: true, custom: true };
     dispatch({ type: "stations/add", stations: [station] });
-  } else if (tool.id === "place") {
-    const place = {
-      uid,
-      name: NEW_PLACE,
-      geometry: { type: "Point" as const, coordinates: at },
-      enabled: true,
-      pinned: true,
-    };
-    const layer = doc.layers.find((l) => l.id === tool.layerId);
-    added.layerId = layer?.id;
-    if (layer) dispatch({ type: "places/add", id: layer.id, places: [place] });
-    else {
-      const question = questionFor(doc, tool.name ?? NEW_QUESTION);
-      added.layerId = question.id;
-      dispatch({ type: "layer/add", layer: { ...question, items: [place], vertexCount: 1 } });
-      placeInto(question.id);
-    }
-  } else return;
-  select(selectionOf(added));
-  $naming.set({});
+    return { uid };
+  }
+  if (tool.id !== "place") return null;
+  const place = {
+    uid,
+    name: name ?? NEW_PLACE,
+    geometry: { type: "Point" as const, coordinates: at },
+    enabled: true,
+    pinned: true,
+  };
+  const layer = doc.layers.find((l) => l.id === tool.layerId);
+  if (layer) {
+    dispatch({ type: "places/add", id: layer.id, places: [place] });
+    return { uid, layerId: layer.id };
+  }
+  const question = questionFor(doc, tool.name ?? NEW_QUESTION);
+  dispatch({ type: "layer/add", layer: { ...question, items: [place], vertexCount: 1 } });
+  placeInto(question.id);
+  return { uid, layerId: question.id };
 }
 
 /** Starts placing pins; places go to the open question, else to the last one used. */
@@ -102,6 +140,61 @@ export function startPlacing(id: "station" | "place"): void {
     selection: NOTHING_SELECTED,
     tool: id === "station" ? { id } : { id, layerId: layer?.id ?? null },
   });
+  startAiming(`Adding a ${id}`);
+}
+
+/** Lets the selected station or place be put somewhere else. */
+export function startMoving(): void {
+  const map = $map.get();
+  const ref = onlySelected($ui.get().selection);
+  const found = ref && findItem($doc.get(), ref);
+  if (!map || !found) return;
+  const [lng, lat] = found.at;
+  $ui.setKey("tool", { id: "move" });
+  startAiming("Moving", map.latLngToContainerPoint([lat, lng]));
+}
+
+/** Shows the pin, to be moved with the mouse or the arrow keys. */
+function startAiming(what: string, { x, y } = freeCenter()) {
+  $aim.set({ x, y });
+  if (isPhone()) centerAim();
+  focusMap();
+  $announcement.set(`${what}. Arrow keys move the pin, Enter places it.`);
+}
+
+/** Where the keys for the map and its tools work. */
+export const focusMap = () => $map.get()?.getContainer().focus({ preventScroll: true });
+
+/** Brings the pin to the middle of what is free, along with the map under it. */
+export function centerAim(): void {
+  const from = $aim.get();
+  if (!from) return;
+  const to = freeCenter();
+  $map.get()?.panBy([from.x - to.x, from.y - to.y], { animate: false });
+  $aim.set(to);
+}
+
+/** Moves the pin, or the map under it where the free part of the map ends. */
+export function moveAim([east, north]: readonly [number, number], pixels: number): void {
+  const map = $map.get();
+  const from = $aim.get() ?? freeCenter();
+  if (!map) return;
+  const to = { x: from.x + east * pixels, y: from.y - north * pixels };
+  const { left, top, right, bottom } = coveredEdges();
+  const size = map.getSize();
+  const isFree =
+    to.x > left && to.x < size.x - right && to.y > top && to.y < size.y - bottom && !isPhone();
+  if (!isFree) map.panBy([to.x - from.x, to.y - from.y], { animate: false });
+  $aim.set(isFree ? to : from);
+}
+
+/** Aims at an address or place that was searched for. */
+export function aimAt(spot: Spot): void {
+  $found.set(spot);
+  flyTo([spot.lng, spot.lat], 16);
+  $aim.set(freeCenter());
+  focusMap();
+  $announcement.set(`${spot.name}. Enter places the pin.`);
 }
 
 /** Places go to this question from now on; without an id to a new one called `name`. */

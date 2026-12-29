@@ -1,26 +1,36 @@
 import { useStore } from "@nanostores/react";
+import type { FeatureEnabledFor } from "@searchlight/shared";
 import { FolderOpen, LoaderCircle } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { DialogOrSheet } from "@/components/creator/finish/DialogOrSheet";
+import { KIND_ICONS } from "@/components/creator/icons";
 import { FilePreview, rowColor } from "@/components/creator/import/FilePreview";
-import { useFileDrop } from "@/components/creator/import/useFileDrop";
-import { Button } from "@/components/ui/button";
-import { RawInput } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { CATALOGUE } from "@/lib/creator/catalogue";
-import { regionsAsArea } from "@/lib/creator/importApply";
 import {
   $import,
   changeRow,
   closeImport,
   finishImport,
   type ImportState,
+  leaveOutFar,
   openImport,
   openMyMapsLink,
+  type Review as ReviewState,
   splitFolder,
-} from "@/lib/creator/importFlow";
-import { enclosedArea, type ImportRow, isUnsure, type Use } from "@/lib/creator/importGuess";
+  swapCoordinates,
+} from "@/components/creator/import/flow";
+import { useFileDrop } from "@/components/creator/import/useFileDrop";
+import { KINDS, questionText } from "@/components/creator/panel/questionTexts";
+import { Button } from "@/components/ui/button";
+import { RawInput } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
+import { CATALOGUE } from "@/lib/creator/catalogue";
+import { regionsAsArea } from "@/lib/creator/import/apply";
+import { type ImportRow, isUnsure, kindsFor, kindsOf, type Use } from "@/lib/creator/import/guess";
+import { ROOT_FOLDER } from "@/lib/creator/import/kml";
+import { enclosedArea } from "@/lib/creator/import/outlines";
+import type { GameScale } from "@/lib/creator/presets";
 import { useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -50,8 +60,8 @@ export function ImportReview() {
 function ImportDialog({ state }: { state: ImportState }) {
   if (state.step === "review") {
     return (
-      <DialogOrSheet title={state.name} onClose={closeImport} className="max-w-[860px]">
-        <Review rows={state.rows} />
+      <DialogOrSheet title={state.name} onClose={closeImport} className="max-w-[980px]">
+        <Review {...state} />
       </DialogOrSheet>
     );
   }
@@ -137,16 +147,18 @@ function Choose({ error, link }: Extract<ImportState, { step: "choose" }>) {
   );
 }
 
-function Review({ rows }: { rows: ImportRow[] }) {
+function Review(state: ReviewState) {
+  const { rows, context } = state;
   const isEmpty = useDoc((doc) => doc.playArea === null);
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const used = rows.filter((r) => r.use !== "skip");
   const unsure = used.filter(isUnsure).length;
   const isDisabled = unsure > 0 || used.length === 0;
   const hasArea = used.some((r) => r.use === "area");
+  const hasStations = used.some((r) => r.use === "stations");
   const regions = useMemo(() => (hasArea ? null : regionsAsArea(rows)), [hasArea, rows]);
   // A file with its own area and stations is a map, not something to add to this one.
-  const isMap = hasArea && used.some((r) => r.use === "stations");
+  const isMap = hasArea && hasStations;
   const buttons = [
     <Button
       key="new"
@@ -167,27 +179,42 @@ function Review({ rows }: { rows: ImportRow[] }) {
       </Button>
     ),
   ];
+  const question = unsure
+    ? rows.length > 1
+      ? "What are the first ones?"
+      : "What is this?"
+    : "Is this right?";
+  const missing = [
+    isEmpty &&
+      !hasArea &&
+      `No play area in the file: it will ${regions ? `be all of ${regions.label}` : "go around the pins"}.`,
+    (isEmpty || isMap) &&
+      hasStations &&
+      !context.settings &&
+      "Radars and other rules aren't in the file, so you get the usual ones.",
+  ].filter(Boolean);
   return (
     <>
-      <p className="px-5 pb-3 text-[13px] text-muted-foreground">
-        {unsure
-          ? rows.length > 1
-            ? "What are the first ones?"
-            : "What is this?"
-          : "Is this right?"}
-      </p>
+      <div className="space-y-3 px-5 pb-3">
+        <Problems {...state} />
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+          {question}
+          {used.some((r) => r.use === "question") && <KindLegend />}
+        </div>
+      </div>
       <div className="flex min-h-0 flex-1 gap-4 px-5 max-md:flex-col md:overflow-hidden">
         <ul className="min-w-0 flex-1 divide-y md:overflow-y-auto">
           {rows.map((row, i) => (
             <RowEditor
               key={row.id}
               row={row}
+              size={state.size}
               isFirstOfFolder={rows.findIndex((r) => r.folder === row.folder) === i}
               onPoint={setPointedAt}
             />
           ))}
         </ul>
-        <FilePreview rows={rows} pointedAt={pointedAt} />
+        <FilePreview folders={state.folders} rows={rows} pointedAt={pointedAt} />
       </div>
       <datalist id="question-names">
         {CATALOGUE.map((c) => (
@@ -195,10 +222,9 @@ function Review({ rows }: { rows: ImportRow[] }) {
         ))}
       </datalist>
       <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3 max-md:mt-3 max-md:[&_button]:h-11 max-md:[&_button]:flex-1">
-        {!hasArea && isEmpty && (
-          <p className="mr-auto text-xs text-muted-foreground">
-            No play area in the file:{" "}
-            {regions ? `it will be all of ${regions.label}` : "it will go around the pins"}.
+        {missing.length > 0 && (
+          <p className="mr-auto basis-60 text-xs text-muted-foreground md:flex-1">
+            {missing.join(" ")}
           </p>
         )}
         {isMap ? buttons.reverse() : buttons}
@@ -206,6 +232,76 @@ function Review({ rows }: { rows: ImportRow[] }) {
     </>
   );
 }
+
+function Problems({ problems, looksSwapped, far }: ReviewState) {
+  if (!problems.length && !looksSwapped && !far.length) return null;
+  return (
+    <div
+      role="status"
+      className="space-y-1.5 rounded-xl border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-[13px]"
+    >
+      {looksSwapped && (
+        <Doubt
+          text="Latitude and longitude look the wrong way round."
+          button="Switch them"
+          onClick={swapCoordinates}
+        />
+      )}
+      {!looksSwapped && far.length > 0 && (
+        <Doubt
+          text={`Far away from everything else: ${far.join(", ")}`}
+          button="Leave out"
+          onClick={leaveOutFar}
+        />
+      )}
+      {problems.map((problem) => (
+        <p key={problem}>{problem}</p>
+      ))}
+    </div>
+  );
+}
+
+const Doubt = ({
+  text,
+  button,
+  onClick,
+}: {
+  text: string;
+  button: string;
+  onClick: () => void;
+}) => (
+  <p className="flex items-center justify-between gap-3">
+    {text}
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-8 [@media(pointer:coarse)]:h-11"
+      onClick={onClick}
+    >
+      {button}
+    </Button>
+  </p>
+);
+
+const KIND_NAMES: Record<FeatureEnabledFor, string> = {
+  matching: "Same",
+  measuring: "Closer",
+  tentacle: "Which one",
+};
+
+const KindLegend = () => (
+  <span className="flex gap-3 text-xs">
+    {KINDS.map((kind) => {
+      const Icon = KIND_ICONS[kind];
+      return (
+        <span key={kind} className="flex items-center gap-1">
+          <Icon className="size-3.5" aria-hidden />
+          {KIND_NAMES[kind]}
+        </span>
+      );
+    })}
+  </span>
+);
 
 const USES: Record<Use, string> = {
   area: "Play area",
@@ -231,14 +327,16 @@ function countOf({ features, use }: ImportRow): string {
 
 function RowEditor({
   row,
+  size,
   isFirstOfFolder,
   onPoint,
 }: {
   row: ImportRow;
+  size: GameScale;
   isFirstOfFolder: boolean;
   onPoint: (id: string | null) => void;
 }) {
-  const { id, label, features, use, question, split } = row;
+  const { id, label, features, use, isSplit } = row;
   const options = Object.fromEntries(usesOf(features).map((u) => [u, USES[u]]));
   return (
     <li
@@ -263,20 +361,20 @@ function RowEditor({
         <span className="flex gap-1.5 text-xs text-muted-foreground">
           <span className="truncate">
             {countOf(row)}
-            {split?.isSplit && ` in ${row.folder}`}
+            {isSplit && row.folder !== ROOT_FOLDER && ` in ${row.folder}`}
           </span>
-          {split && isFirstOfFolder && (
+          {isSplit !== undefined && isFirstOfFolder && (
             <button
               type="button"
               className="shrink-0 rounded underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => splitFolder(row.folder, !split.isSplit)}
+              onClick={() => splitFolder(row.folder, !isSplit)}
             >
-              {split.isSplit ? "Keep together" : "Split by kind"}
+              {isSplit ? "Keep together" : "Split by kind"}
             </button>
           )}
         </span>
       </span>
-      <span className="flex w-[268px] gap-1.5 max-md:w-full max-md:pl-5">
+      <span className="flex w-[372px] items-center gap-1.5 max-md:w-full max-md:flex-wrap max-md:pl-6">
         <Select
           value={use}
           options={options}
@@ -286,32 +384,60 @@ function RowEditor({
             className: "h-9 w-[116px] shrink-0 text-[13px] [@media(pointer:coarse)]:h-11",
           }}
         />
-        {use === "question" && <QuestionField key={id} id={id} question={question} label={label} />}
+        {use === "question" && (
+          <>
+            <QuestionField key={id} row={row} />
+            <KindChoice row={row} size={size} />
+          </>
+        )}
       </span>
     </li>
   );
 }
 
-function QuestionField({ id, question, label }: { id: string; question: string; label: string }) {
-  const field = useRef<HTMLInputElement>(null);
-  const isMissing = !question.trim();
-  // The first one missing a name is where to go on.
-  useEffect(() => {
-    if (field.current?.matches(":placeholder-shown"))
-      field.current.scrollIntoView?.({ block: "nearest" });
-  }, []);
+function QuestionField({ row: { id, question, label } }: { row: ImportRow }) {
   return (
     <RawInput
-      ref={field}
       value={question}
       list="question-names"
       placeholder="Of what?"
       aria-label={`What ${label} is`}
       onChange={(e) => changeRow(id, { question: e.target.value })}
       className={cn(
-        "h-9 min-w-0 flex-1 px-2.5 text-[13px] max-md:text-base [@media(pointer:coarse)]:h-11",
-        isMissing && "border-amber-400/60",
+        "h-9 min-w-24 flex-1 px-2.5 text-[13px] max-md:text-base [@media(pointer:coarse)]:h-11",
+        !question.trim() && "border-amber-400/60",
       )}
     />
+  );
+}
+
+/** Which questions are asked about it. */
+function KindChoice({ row, size }: { row: ImportRow; size: GameScale }) {
+  const chosen = kindsOf(row, size);
+  const layer = { name: row.question.trim() || row.label, family: row.features[0].family };
+  const toggle = (kind: FeatureEnabledFor) =>
+    changeRow(row.id, {
+      kinds: chosen.includes(kind) ? chosen.filter((k) => k !== kind) : [...chosen, kind],
+    });
+  return (
+    <span className="flex w-24 shrink-0 gap-0.5 max-md:w-auto">
+      {kindsFor(row).map((kind) => {
+        const Icon = KIND_ICONS[kind];
+        const text = questionText(kind, layer);
+        return (
+          <Tooltip key={kind} label={text}>
+            <button
+              type="button"
+              aria-pressed={chosen.includes(kind)}
+              aria-label={text}
+              onClick={() => toggle(kind)}
+              className="grid size-8 place-items-center rounded-md text-slate-500 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-secondary aria-pressed:text-slate-200 [@media(pointer:coarse)]:size-11"
+            >
+              <Icon className="size-3.5" aria-hidden />
+            </button>
+          </Tooltip>
+        );
+      })}
+    </span>
   );
 }

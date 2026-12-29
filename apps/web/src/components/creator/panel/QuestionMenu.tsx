@@ -25,7 +25,7 @@ export function QuestionMenu({ layer, className }: { layer: Layer; className?: s
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <IconButton label="More" className={className}>
+        <IconButton label="More" aria-label={`More for ${layer.name}`} className={className}>
           <Ellipsis />
         </IconButton>
       </DropdownMenuTrigger>

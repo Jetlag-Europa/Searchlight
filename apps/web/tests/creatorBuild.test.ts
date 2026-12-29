@@ -1,13 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { changeArea, knownCount, retryJob, startMap } from "@/lib/creator/build/build";
+import { checkGameQuality } from "@/game-definition/inspect";
+import { changeArea, knownCount, retryJob, startMap, stopBuild } from "@/lib/creator/build/build";
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
 import { $jobs } from "@/lib/creator/jobs";
 import type { StationTypeId } from "@/lib/creator/presets";
-import { $doc, dispatch, undo } from "@/lib/creator/state/store";
+import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 
 import {
+  box,
   osmNode,
   qlever,
   rectanglePlayArea,
@@ -69,10 +71,15 @@ it("adds buses only when there are too few zones, and spaces them out when there
   expect(rules.spacing).toBeGreaterThan(200);
 });
 
+const LAKE = box(8.52, 47.4, 8.53, 47.41).map(([lon, lat]) => ({ lon, lat }));
 const answers = (overpass: () => unknown[] | undefined) =>
   stubServices({
     overpass: (query) => {
-      const elements = query.includes("tourism") ? overpass() : [];
+      const elements = query.includes("tourism")
+        ? overpass()
+        : query.includes("natural=water")
+          ? [{ type: "way", id: 9, tags: { natural: "water", name: "Lake" }, geometry: LAKE }]
+          : [];
       return elements && { elements };
     },
     qlever: (query) => (query.includes("tourism") ? undefined : qlever({ s: "node/0" })),
@@ -112,7 +119,12 @@ it("drafts a playable map, lists every download from the start, and keeps edits 
     "Museum",
     ["matching", "measuring", "tentacle"],
   ]);
-  expect(assembleGame($doc.get()).ok).toBe(true);
+  await vi.waitFor(() => expect(stateOf("water")).toBe("done"));
+  const built = assembleGame($doc.get());
+  if (!built.ok) throw new Error(built.errors.join());
+  // Nor would the importer complain, as it did about lakes nobody can stand in.
+  const issues = await checkGameQuality(built.definition);
+  expect(issues.filter((issue) => issue.level === "error" || issue.strict)).toEqual([]);
   // Nothing of it is a step of the user's.
   expect(undo()).toBeNull();
 
@@ -152,4 +164,60 @@ it("tries again by itself, then says it failed, and can be asked to try once mor
   retryJob("museum");
   await until(() => stateOf("museum") === "done");
   expect(layerNames()).toContain("Museum");
+});
+
+it("goes on with what a saved map still waited for, but not with what was stopped", async () => {
+  answers(() => museums);
+  startMap("Zurich", zurich());
+  // As it is saved when the page closes at once, and read again in another one.
+  const saved = structuredClone($doc.get());
+  expect(saved.downloads?.length).toBeGreaterThan(5);
+  openDoc(saved);
+  await vi.waitFor(() => expect(stateOf("museum")).toBe("done"));
+  await vi.waitFor(() => expect($doc.get().stations.length).toBe(50));
+  await vi.waitFor(() => expect($doc.get().downloads?.every((d) => d.none)).toBe(true));
+
+  startMap("Zurich", zurich());
+  stopBuild();
+  expect($doc.get().downloads).toEqual([]);
+  openDoc(structuredClone($doc.get()));
+  expect($jobs.get()).toEqual({});
+});
+
+it("chooses stations anew for another area, unless the user chose how", async () => {
+  answers(() => museums);
+  startMap("Zurich", zurich());
+  await vi.waitFor(() => expect($doc.get().stations.length).toBe(50));
+  expect($doc.get().stationRules).toMatchObject({ auto: true });
+  const small = rectanglePlayArea([8.5, 47.35, 8.53, 47.38]);
+  changeArea(small);
+  await vi.waitFor(() => expect(stateOf("stations")).toBe("done"));
+  // Too few trams there, so more kinds of transport are let in.
+  expect($doc.get().stationRules.modes).toContain("bus");
+
+  dispatch({ type: "stations/rules", patch: { modes: ["tram"], spacing: 700 } });
+  changeArea(zurich());
+  await vi.waitFor(() => expect(stateOf("stations")).toBe("done"));
+  expect($doc.get().stationRules).toMatchObject({ modes: ["tram"], spacing: 700 });
+});
+
+it("doesn't say there are no train stations when the stations didn't load", async () => {
+  let isUp = false;
+  answers(() => museums);
+  const working = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const isStations = /transitous|railway/.test(`${String(input)} ${String(init?.body)}`);
+    return isStations && !isUp ? new Response("busy", { status: 503 }) : working(input, init);
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  startMap("Zurich", zurich());
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 300 && !done(); i++) await vi.advanceTimersByTimeAsync(500);
+  };
+  await until(() => stateOf("rail_station") === "failed");
+  expect([stateOf("stations"), stateOf("rail_station")]).toEqual(["failed", "failed"]);
+  isUp = true;
+  retryJob("stations");
+  await until(() => stateOf("rail_station") === "none");
+  expect([stateOf("stations"), stateOf("rail_station")]).toEqual(["done", "none"]);
 });

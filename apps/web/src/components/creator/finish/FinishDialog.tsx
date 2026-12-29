@@ -1,17 +1,9 @@
 import { useStore } from "@nanostores/react";
 import { formatGameDefinitionJson } from "@searchlight/shared";
-import {
-  ChevronRight,
-  ClipboardList,
-  Copy,
-  Download,
-  FileJson,
-  Play,
-  UploadCloud,
-} from "lucide-react";
+import { ChevronRight, ClipboardList, Copy, Download, FileJson, Play } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "react-toastify";
 
+import { AddToSearchlight } from "@/components/creator/finish/AddToSearchlight";
 import { DialogOrSheet } from "@/components/creator/finish/DialogOrSheet";
 import { MyMapsRow } from "@/components/creator/finish/MyMapsRow";
 import { DoneButton, Row } from "@/components/creator/finish/parts";
@@ -21,20 +13,11 @@ import { TextField } from "@/components/creator/panel/fields";
 import { Button } from "@/components/ui/button";
 import { formatFileSize } from "@/game-definition/inspect";
 import { $game, areaKm2, questionCount } from "@/lib/creator/derive";
-import {
-  addToSearchlight,
-  asNewGame,
-  changesOf,
-  gameFileName,
-  type ReadyGame,
-  saveGameFile,
-} from "@/lib/creator/exportActions";
+import { showArea } from "@/lib/creator/distance";
+import { gameFileName, type ReadyGame, saveGameFile } from "@/lib/creator/exportActions";
 import { $tips } from "@/lib/creator/readiness";
 import { rulesText } from "@/lib/creator/rulesText";
 import { $ui, dispatch, useDoc } from "@/lib/creator/state/store";
-
-/** What the import accepts, as compact JSON. */
-const MOST_BYTES = 10 * 1024 * 1024;
 
 const close = () => $ui.setKey("dialog", null);
 
@@ -94,90 +77,21 @@ function Finish() {
 function Numbers() {
   const doc = useDoc((d) => d);
   const zones = doc.stations.filter((s) => s.enabled).length + doc.extraZones.length;
-  const numbers: [number, string][] = [
-    [zones, zones === 1 ? "hiding zone" : "hiding zones"],
-    [questionCount(doc), "questions"],
-    [doc.playArea ? Math.round(areaKm2(doc.playArea)) : 0, "km²"],
+  const [area, areaUnit] = showArea(doc.playArea ? areaKm2(doc.playArea) : 0, doc.unit).split(" ");
+  const numbers = [
+    [zones.toLocaleString("en"), zones === 1 ? "hiding zone" : "hiding zones"],
+    [String(questionCount(doc)), "questions"],
+    [area, areaUnit],
   ];
   return (
     <dl className="grid grid-cols-3">
       {numbers.map(([value, what]) => (
         <div key={what} className="flex flex-col-reverse">
           <dt className="text-xs text-muted-foreground">{what}</dt>
-          <dd className="font-poppins text-2xl font-semibold tabular-nums">
-            {value.toLocaleString("en")}
-          </dd>
+          <dd className="font-poppins text-2xl font-semibold tabular-nums">{value}</dd>
         </div>
       ))}
     </dl>
-  );
-}
-
-function AddToSearchlight({ game }: { game: ReadyGame }) {
-  const doc = useDoc((d) => d);
-  const { replaces } = doc;
-  const [busy, setBusy] = useState(false);
-  const changes = useMemo(() => changesOf(doc), [doc]);
-  const bytes = useMemo(() => JSON.stringify(game.definition).length, [game]);
-  const add = async (replaceGameId?: string) => {
-    setBusy(true);
-    try {
-      if (replaces && !replaceGameId) {
-        dispatch({ type: "set", patch: asNewGame(doc) }, { label: "Made it a new game" });
-        const copy = $game.get();
-        if (copy.ok) await addToSearchlight(copy);
-      } else {
-        await addToSearchlight(game, replaceGameId);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "That didn't work.");
-      setBusy(false);
-    }
-  };
-  if (bytes > MOST_BYTES) {
-    return (
-      <p className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-[13px]">
-        {formatFileSize(bytes)} is more than the {formatFileSize(MOST_BYTES)} Searchlight takes.
-        Make detailed borders lighter first.
-      </p>
-    );
-  }
-  return (
-    <>
-      {replaces && <Changes changes={changes} />}
-      <Button
-        className="h-12 w-full text-[15px] font-semibold"
-        disabled={busy}
-        onClick={() => void add(replaces?.gameId)}
-      >
-        <UploadCloud />
-        <span className="truncate">
-          {replaces ? `Update ${replaces.gameName}` : "Add to Searchlight"}
-        </span>
-      </Button>
-      {replaces && (
-        <Button
-          variant="ghost"
-          className="w-full text-muted-foreground"
-          disabled={busy}
-          onClick={() => void add()}
-        >
-          Add as a new game
-        </Button>
-      )}
-    </>
-  );
-}
-
-const SHOWN_CHANGES = 5;
-
-function Changes({ changes }: { changes: string[] }) {
-  const more = changes.length - SHOWN_CHANGES;
-  return (
-    <p className="text-[13px] text-muted-foreground">
-      {changes.length ? changes.slice(0, SHOWN_CHANGES).join(" · ") : "Nothing changed yet"}
-      {more > 0 && ` · ${more} more`}
-    </p>
   );
 }
 

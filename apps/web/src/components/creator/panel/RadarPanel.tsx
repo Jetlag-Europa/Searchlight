@@ -2,9 +2,9 @@ import type { DistanceUnit } from "@searchlight/shared";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
 
-import { SwitchRow } from "@/components/creator/panel/fields";
+import { ProblemBubble, SwitchRow } from "@/components/creator/panel/fields";
 import { Chip, Section, Segments, SubPanel } from "@/components/creator/panel/parts";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { checkDistance, RADAR_SIZES, showDistance } from "@/lib/creator/distance";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { dispatch, useDoc } from "@/lib/creator/state/store";
 
@@ -90,13 +90,20 @@ export function RadarPanel() {
 
 function OtherSize({ unit, onAdd }: { unit: DistanceUnit; onAdd: (size: number) => void }) {
   const [text, setText] = useState("");
+  const [problem, setProblem] = useState<{ text: string; at: HTMLElement } | null>(null);
+
+  const add = (at: HTMLElement) => {
+    const checked = checkDistance(text, unit, RADAR_SIZES);
+    if ("problem" in checked) return setProblem({ text: checked.problem, at });
+    onAdd(checked.value);
+    setText("");
+  };
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const size = readDistance(text, unit);
-        if (size) onAdd(size);
-        setText("");
+        if (text.trim()) add(e.currentTarget);
       }}
     >
       <input
@@ -108,6 +115,11 @@ function OtherSize({ unit, onAdd }: { unit: DistanceUnit; onAdd: (size: number) 
         enterKeyHint="done"
         className="h-7 w-20 rounded-full border border-dashed border-input bg-transparent px-2.5 text-xs outline-none placeholder:text-muted-foreground focus:border-solid focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 max-md:h-11 max-md:text-base"
       />
+      {problem && (
+        <ProblemBubble at={problem.at} onClose={() => setProblem(null)}>
+          {problem.text}
+        </ProblemBubble>
+      )}
     </form>
   );
 }

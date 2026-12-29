@@ -1,43 +1,41 @@
 import { useStore } from "@nanostores/react";
 import type * as L from "leaflet";
-import { type CSSProperties, type Ref, useEffect, useRef } from "react";
+import { type Ref, useEffect, useRef } from "react";
 import { AttributionControl, MapContainer, TileLayer, useMap, useMapEvent } from "react-leaflet";
 
 import { AreaLayers } from "@/components/creator/area/AreaLayers";
 import { GameLayers } from "@/components/creator/map/GameLayers";
 import { fitArea, MapControls } from "@/components/creator/map/MapControls";
-import { $map, coveredEdges, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import { $map, fitBounds, flyTo } from "@/components/creator/map/mapState";
 import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
-import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
+import { $doc, $ui } from "@/lib/creator/state/store";
 import { retryTilesWhenOnline } from "@/lib/retryTiles";
 import { cn } from "@/lib/utils";
 
 const TILES = `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${CARTO_API_KEY}`;
-const CREDITS =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, &copy; <a href="https://carto.com/attributions">CARTO</a>';
+const credit = (name: string, url: string) =>
+  `&copy; <a href="${url}" target="_blank" rel="noreferrer">${name}</a>`;
+const CREDITS = [
+  credit("OpenStreetMap", "https://www.openstreetmap.org/copyright"),
+  credit("CARTO", "https://carto.com/attributions"),
+].join(", ");
 
 /** The map behind everything: it fills the window and is where most things are changed. */
 export function CreatorMap() {
-  const { panel } = useStore($ui, { keys: ["panel", "sheet", "selection", "tool"] });
-  useDoc((doc) => doc.playArea !== null);
-  const isMobile = useIsMobile();
+  const { panel } = useStore($ui, { keys: ["panel"] });
   useMapKeys();
-
-  // The credits stay readable above the sheet on phones.
-  const covered = isMobile ? coveredEdges().bottom : 0;
   return (
     <div
       className={cn(
         "absolute inset-0",
         "[&_.leaflet-container]:!h-full [&_.leaflet-container]:touch-none [&_.leaflet-container]:!bg-[#d8e3e6]",
         "[&_.leaflet-tile-pane]:brightness-[1.02] [&_.leaflet-tile-pane]:saturate-[.55]",
-        "[&_.leaflet-bottom]:mb-[--covered] [&_.leaflet-control-attribution]:!bg-slate-950/60 [&_.leaflet-control-attribution]:!text-slate-300 [&_.leaflet-control-attribution_a]:!text-slate-200",
+        // The credits stay readable above the sheet on phones.
+        "max-md:[&_.leaflet-bottom]:mb-[--map-covered] [&_.leaflet-control-attribution]:!bg-slate-950/60 [&_.leaflet-control-attribution]:!text-slate-300 [&_.leaflet-control-attribution_a]:!text-slate-200",
       )}
-      style={{ "--covered": `${covered}px` } as CSSProperties}
     >
       <MapContainer
         ref={$map.set as Ref<L.Map>}

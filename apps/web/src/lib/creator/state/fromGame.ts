@@ -1,12 +1,9 @@
 import type { GameDefinition, HidingZoneFeature } from "@searchlight/shared";
 
+import { type GeometryFamily, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { LegacyDraft } from "@/lib/creator/handoff";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
-import {
-  decodeImportedText,
-  type GeometryFamily,
-  sumFeatureVertices,
-} from "@/lib/creator/importFile";
+import { decodeImportedText } from "@/lib/creator/import/text";
 import { inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import { emptyDoc, newMapId } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";

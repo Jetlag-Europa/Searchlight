@@ -57,6 +57,7 @@ function TownsLayer() {
   const towns = useStore($towns);
   const hovered = useStore($hoveredTown);
   const stations = useDoc((doc) => doc.stations);
+  const unit = useDoc((doc) => doc.unit);
 
   const sides = useMemo(
     () =>
@@ -110,10 +111,10 @@ function TownsLayer() {
         width: 3,
       });
       const [x, y] = pixelOf(view, labelPoint(outline));
-      const text = side.isIn ? `− ${name}` : `+ ${name}  ${showArea(areaKm2)}`;
+      const text = side.isIn ? `− ${name}` : `+ ${name}  ${showArea(areaKm2, unit)}`;
       new Labels(ctx).pill(text, x, y, side.isIn ? "#0f172a" : SELECTED_COLOR);
     },
-    [area, sides, dots, hovered],
+    [area, sides, dots, hovered, unit],
   );
   return <CanvasLayer draw={draw} zIndex={1} />;
 }

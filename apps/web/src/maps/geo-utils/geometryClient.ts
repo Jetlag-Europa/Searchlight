@@ -1,5 +1,10 @@
 import type { BBox, Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 
+import type {
+  SimplifiedRegions,
+  SimplifyRegionsRequest,
+} from "@/lib/creator/geometry/simplifyRegions";
+
 import type * as BufferGeometry from "./bufferGeometry";
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
 import type {
@@ -145,6 +150,7 @@ export function requestGeometry(request: RegionOverlapsRequest): Promise<RegionO
 export function requestGeometry(
   request: RemoveRegionOverlapsRequest,
 ): Promise<Feature<Polygon | MultiPolygon>[]>;
+export function requestGeometry(request: SimplifyRegionsRequest): Promise<SimplifiedRegions>;
 export function requestGeometry(request: FilterZoneRequest): Promise<number[]>;
 export function requestGeometry(
   request: VoronoiRequest,

@@ -1,15 +1,27 @@
 import { History, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { OutlineThumb } from "@/components/creator/panel/OutlineThumb";
 import { IconButton } from "@/components/creator/panel/parts";
 import { FLOATING } from "@/components/creator/ui";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { showArea } from "@/lib/creator/distance";
 import { deleteMap, listMaps, readMap, type SavedMap } from "@/lib/creator/state/savedMaps";
 import { openDoc } from "@/lib/creator/state/store";
 import { timeAgo } from "@/lib/manageGames";
 import { cn } from "@/lib/utils";
 
 const FIRST = 1;
+
+/** "68 zones · 92 km² · 2 days ago" */
+const detailsOf = ({ zones, areaKm2, unit, savedAt }: SavedMap) =>
+  [
+    zones !== undefined && `${zones.toLocaleString("en")} ${zones === 1 ? "zone" : "zones"}`,
+    areaKm2 !== undefined && showArea(areaKm2, unit),
+    timeAgo(savedAt),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 /** The maps made in this browser: the last one, and the others on demand. */
 export function RecentMaps() {
@@ -39,7 +51,7 @@ export function RecentMaps() {
           : [FLOATING, "mt-3 py-1.5"],
       )}
     >
-      <ul className={cn(all && "max-h-52 overflow-y-auto")}>
+      <ul className={cn(all && "max-h-[212px] overflow-y-auto")}>
         {(all ? maps : maps.slice(0, FIRST)).map((map) => (
           <li
             key={map.mapId}
@@ -48,15 +60,26 @@ export function RecentMaps() {
             <button
               type="button"
               onClick={() => void open(map)}
-              className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
+              className="flex h-[52px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <History className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate font-semibold">{map.name || "Unnamed map"}</span>
-              <span className="shrink-0 text-muted-foreground">{timeAgo(map.savedAt)}</span>
-              <span className="ml-auto shrink-0 font-medium">Continue</span>
+              <OutlineThumb path={map.outline}>
+                <History aria-hidden />
+              </OutlineThumb>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{map.name || "Unnamed map"}</span>
+                <span className="block truncate text-xs tabular-nums text-muted-foreground">
+                  {map.unfinished && <span className="text-amber-400">Not finished · </span>}
+                  {detailsOf(map)}
+                </span>
+              </span>
+              <span className="shrink-0 font-medium">Continue</span>
             </button>
             {all && (
-              <IconButton label="Delete this map" onClick={() => remove(map)}>
+              <IconButton
+                label="Delete this map"
+                aria-label={`Delete ${map.name || "unnamed map"}`}
+                onClick={() => remove(map)}
+              >
                 <X />
               </IconButton>
             )}

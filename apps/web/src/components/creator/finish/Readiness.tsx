@@ -1,12 +1,12 @@
 import { useStore } from "@nanostores/react";
-import { Check, X } from "lucide-react";
+import { Check, LoaderCircle, X } from "lucide-react";
 import { useState } from "react";
 
 import { TipRow } from "@/components/creator/finish/TipRow";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { stopBuild } from "@/lib/creator/build/build";
 import { $jobs } from "@/lib/creator/jobs";
-import { $tips } from "@/lib/creator/readiness";
+import { $isChecked, $tips } from "@/lib/creator/readiness";
 import { cn } from "@/lib/utils";
 
 const PILL =
@@ -15,8 +15,10 @@ const PILL =
 /** Whether the map can be played, and what could be better. `compact` is for the phone's sheet. */
 export function Readiness({ compact }: { compact?: boolean }) {
   const jobs = Object.values(useStore($jobs));
+  const isChecked = useStore($isChecked);
   const open = jobs.filter((j) => j.state === "waiting" || j.state === "loading").length;
   if (open) return <Building share={(jobs.length - open) / jobs.length} compact={compact} />;
+  if (!isChecked) return <Checking compact={compact} />;
   return <Tips compact={compact} />;
 }
 
@@ -48,6 +50,13 @@ function Building({ share, compact }: { share: number; compact?: boolean }) {
     </div>
   );
 }
+
+const Checking = ({ compact }: { compact?: boolean }) => (
+  <span className={cn(PILL, "text-muted-foreground hover:bg-transparent")}>
+    <LoaderCircle className="size-5 animate-spin" aria-hidden />
+    {!compact && "Checking"}
+  </span>
+);
 
 function Tips({ compact }: { compact?: boolean }) {
   const tips = useStore($tips);

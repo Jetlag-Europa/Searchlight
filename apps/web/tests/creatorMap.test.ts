@@ -1,15 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   addSelected,
   countText,
   itemsWhere,
+  joining,
   keepOnlyAction,
+  moveAction,
   onlySelected,
   removal,
   toggleSelected,
 } from "@/components/creator/map/items";
 import { Arrivals } from "@/components/creator/map/motion";
+import { findSpots } from "@/components/creator/map/spots";
 import { latOf, lngOf, worldPerMeter, worldX, worldY } from "@/components/creator/map/world";
 import {
   type Area,
@@ -19,12 +22,13 @@ import {
   isTownIn,
   neighborsOf,
   reachesBeyond,
+  renameArea,
   simplifyArea,
 } from "@/lib/creator/areaOps";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
-import { areaOf, box } from "./helpers/creatorFixtures";
+import { areaOf, box, stubFetch } from "./helpers/creatorFixtures";
 
 const square = (w: number, s: number, e: number, n: number): Area => ({
   type: "Polygon",
@@ -91,6 +95,24 @@ describe("changing the play area", () => {
   it("knows when it reaches beyond what is downloaded", () => {
     expect(reachesBeyond(city, city)).toBe(false);
     expect(reachesBeyond(combineAreas(city, east.outline, "add")!, city)).toBe(true);
+  });
+
+  it("names the area after what is in it", () => {
+    const town = (name: string, areaKm2 = 10) => ({ name, areaKm2 });
+    const [boston, salem, lynn] = [town("Boston", 200), town("Salem", 40), town("Lynn", 30)];
+    expect(renameArea("Boston", [boston], [boston, salem], "town")).toBe("Boston + 1 town");
+    const three = "Boston + 2 towns";
+    expect(renameArea("Boston + 1 town", [boston, salem], [boston, salem, lynn], "town")).toBe(
+      three,
+    );
+    expect(renameArea(three, [boston, salem, lynn], [boston], "town")).toBe("Boston");
+    expect(renameArea(three, [boston, salem, lynn], [salem, lynn], "town")).toBe("Salem + 1 town");
+    // In another language than the map's.
+    expect(renameArea("Geneva", [town("Genève")], [town("Carouge")], "town")).toBe("Carouge");
+    // A canton isn't one of its towns.
+    const canton = [salem, lynn];
+    expect(renameArea("Canton", canton, [...canton, boston], "town")).toBe("Canton + 1 town");
+    expect(renameArea("Canton", canton, [salem], "town")).toBe("Salem");
   });
 
   it("drops needless detail", () => {
@@ -163,6 +185,68 @@ describe("selecting on the map", () => {
     const kept = reduce(doc, keepOnlyAction(doc, { stations: ["a"], places: {} }));
     expect(on(kept)).toEqual(["a"]);
     expect(kept.layers[0].items.every((p) => p.enabled)).toBe(true);
+  });
+});
+
+describe("changing several at once", () => {
+  const all = { stations: ["a", "b"], places: { museums: ["m0"] } };
+
+  it("moves them together", () => {
+    const next = reduce(doc, moveAction(all, { by: [0.01, -0.01] }));
+    expect(next.stations.map((s) => [s.lng, s.lat])).toEqual([
+      [8.52, 47.34],
+      [8.54, 47.34],
+      [8.57, 47.35],
+    ]);
+    expect(next.layers[0].items[0].geometry.coordinates).toEqual([8.53, 47.34]);
+  });
+
+  it("keeps what is moved out of the play area, but not what the area leaves behind", () => {
+    const moved = reduce(doc, moveAction({ ...all, places: {} }, { by: [0.08, 0] }));
+    expect(on(moved)).toEqual(["a", "b", "c"]);
+    const back = reduce(moved, moveAction({ ...all, places: {} }, { by: [-0.08, 0] }));
+    const playArea = areaOf(box(8.55, 47.3, 8.6, 47.4));
+    expect(on(reduce(back, { type: "area", playArea }))).toEqual(["c"]);
+    expect(on(reduce(moved, { type: "area", playArea }))).toEqual(["a", "b", "c"]);
+  });
+
+  it("joins stations into the most important one, when they are near each other", () => {
+    const stations = [station("bus", 8.51), station("hub", 8.512, { modePriority: 6 })];
+    const both = { stations: ["bus", "hub"], places: {} };
+    const joined = joining({ stations }, both);
+    expect(joined?.kept.uid).toBe("hub");
+    expect(on(reduce({ ...doc, stations }, joined!.action))).toEqual(["hub"]);
+    expect(joining(doc, { stations: ["a", "c"], places: {} })).toBeNull();
+    expect(joining(doc, all)).toBeNull();
+  });
+});
+
+describe("finding an address", () => {
+  const area = areaOf(box(8.5, 47.3, 8.6, 47.4));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("tells spots of the same name apart, and lists each once", async () => {
+    const spot = (properties: object) => ({ geometry: { coordinates: [8.54, 47.37] }, properties });
+    const kunsthaus = { name: "Kunsthaus", street: "Heimplatz", housenumber: "1", city: "Zürich" };
+    stubFetch({ features: [spot(kunsthaus), spot(kunsthaus), spot({ street: "Heimplatz" })] });
+    expect(await findSpots("heimplatz", area, new AbortController().signal)).toEqual([
+      { name: "Kunsthaus", where: "Heimplatz 1, Zürich", lng: 8.54, lat: 47.37 },
+      { name: "Heimplatz", where: "", lng: 8.54, lat: 47.37 },
+    ]);
+  });
+
+  it("asks elsewhere when the search is down", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const calls = stubFetch((url: string) =>
+      url.includes("photon")
+        ? new Response("", { status: 503 })
+        : [{ lon: "8.54", lat: "47.37", name: "", address: { road: "Heimplatz", city: "Zürich" } }],
+    );
+    const found = findSpots("heimplatz 1", area, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await found).toEqual([{ name: "Heimplatz", where: "Zürich", lng: 8.54, lat: 47.37 }]);
+    expect(calls).toHaveLength(2);
+    vi.useRealTimers();
   });
 });
 

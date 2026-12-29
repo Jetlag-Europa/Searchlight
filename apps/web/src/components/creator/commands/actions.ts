@@ -3,6 +3,7 @@ import {
   CirclePlus,
   Download,
   FileJson,
+  FilePlus2,
   Flag,
   FolderOpen,
   Keyboard,
@@ -21,28 +22,31 @@ import {
 } from "lucide-react";
 
 import { MODE_ICONS } from "@/components/creator/icons";
+import { openImport } from "@/components/creator/import/flow";
 import { fitArea } from "@/components/creator/map/MapControls";
 import { startPlacing } from "@/components/creator/map/placing";
-import { MODE_GROUPS } from "@/components/creator/panel/modes";
+import { newMap } from "@/components/creator/panel/PanelHeader";
 import { loadLayer, setStationMode } from "@/lib/creator/build/build";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { $game } from "@/lib/creator/derive";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { checkDistance, RADAR_SIZES, showDistance, ZONE_SIZES } from "@/lib/creator/distance";
 import {
   kmlOptions,
   type ReadyGame,
   saveGameFile,
   saveMyMapsFile,
 } from "@/lib/creator/exportActions";
-import { openImport } from "@/lib/creator/importFlow";
+import { MODE_GROUPS, stopsOf } from "@/lib/creator/modes";
 import { convertDistanceUnit } from "@/lib/creator/presets";
-import type { CreatorDoc } from "@/lib/creator/state/doc";
+import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
 import { $ui, dispatch, openPanel, redo, undo } from "@/lib/creator/state/store";
 
 export interface Action {
   name: string;
   icon: LucideIcon;
   run: () => void;
+  /** It moves the focus itself, to the map or a card. */
+  movesFocus?: boolean;
   /** Other words to find it by. */
   words?: string;
   keys?: string;
@@ -61,9 +65,8 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     group.modes.some((m) => doc.stationRules.modes.includes(m));
   const modes = MODE_GROUPS.map((group): Action => {
     const on = isOn(group);
-    const stops = group.name === "Train" ? "train stations" : `${group.name.toLowerCase()} stops`;
     return {
-      name: on ? `Leave out ${stops}` : `Add ${stops}`,
+      name: `${on ? "Leave out" : "Add"} ${stopsOf(group)}`,
       icon: MODE_ICONS[group.modes[0]],
       words: "stations transport",
       run: () => group.modes.forEach((mode) => setStationMode(mode, !on)),
@@ -110,6 +113,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
       words: "add new stop zone",
       keys: "S",
       run: () => startPlacing("station"),
+      movesFocus: true,
     },
     {
       name: "Place a place",
@@ -117,6 +121,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
       words: "add new pin",
       keys: "P",
       run: () => startPlacing("place"),
+      movesFocus: true,
     },
     {
       name: "Show the whole area",
@@ -136,6 +141,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
       icon: Ruler,
       run: set({ stationNameLength: !doc.stationNameLength }),
     },
+    { name: "New map", icon: FilePlus2, words: "start city create other", run: newMap },
     {
       name: "Open a file",
       icon: FolderOpen,
@@ -174,42 +180,59 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
   ];
 }
 
-const SETTING = /^(zone size|zones|size|radius|spacing|space|radar)?\s*(\d.*)$/i;
+interface Setting {
+  /** The words it goes by. */
+  is: RegExp;
+  icon: LucideIcon;
+  limits: typeof ZONE_SIZES;
+  name: (size: string) => string;
+  change: (value: number, doc: CreatorDoc) => CreatorAction;
+}
 
-/** What a typed distance can mean: "zone size 600", "spacing 400 m", "radar 3 km". */
-export function distanceActions(query: string, doc: CreatorDoc): Action[] {
-  const match = SETTING.exec(query.trim());
-  const value = match && readDistance(match[2], doc.unit);
-  if (!value) return [];
-  const word = match[1]?.toLowerCase();
-  const text = showDistance(value, doc.unit);
-  const actions: (Action & { for: string })[] = [
-    {
-      for: "zone size zones radius",
-      name: `Zone size ${text}`,
-      icon: CircleDashed,
-      run: () => dispatch({ type: "set", patch: { radius: value } }),
+const SETTINGS: readonly Setting[] = [
+  {
+    is: /^(zone )?(size|radius)$|^zones?$/,
+    icon: CircleDashed,
+    limits: ZONE_SIZES,
+    name: (size) => `Zone size ${size}`,
+    change: (radius) => ({ type: "set", patch: { radius } }),
+  },
+  {
+    is: /^(spacing|space|apart)$/,
+    icon: TrainFront,
+    limits: ZONE_SIZES,
+    name: (size) => `Stations at least ${size} apart`,
+    change: (value, { unit }) => ({
+      type: "stations/rules",
+      patch: { spacing: convertDistanceUnit(value, unit, "meters") },
+    }),
+  },
+  {
+    is: /^radars?$/,
+    icon: Radar,
+    limits: RADAR_SIZES,
+    name: (size) => `Add a ${size} radar`,
+    change: (value, { radars }) => {
+      const sizes = new Set([...(Array.isArray(radars) ? radars : []), value]);
+      return { type: "set", patch: { radars: [...sizes].sort((a, b) => a - b) } };
     },
-    {
-      for: "spacing space",
-      name: `Stations at least ${text} apart`,
-      icon: TrainFront,
-      run: () =>
-        dispatch({
-          type: "stations/rules",
-          patch: { spacing: convertDistanceUnit(value, doc.unit, "meters") },
-        }),
-    },
-    {
-      for: "radar",
-      name: `Add a ${text} radar`,
-      icon: Radar,
-      run: () => {
-        const radars = Array.isArray(doc.radars) ? doc.radars : [];
-        const next = [...new Set([...radars, value])].sort((a, b) => a - b);
-        dispatch({ type: "set", patch: { radars: next } });
-      },
-    },
-  ];
-  return word ? actions.filter((a) => a.for.includes(word)) : actions;
+  },
+];
+
+/** What a typed distance can mean: "zone size 600", "spacing 400 m", "radar 3 km". Without `run`: why not. */
+export function distanceActions(
+  query: string,
+  doc: CreatorDoc,
+): (Omit<Action, "run"> & Partial<Action>)[] {
+  const [, word, distance] = /^([a-z ]*?)\s*(-?\d.*)$/i.exec(query.trim()) ?? [];
+  if (!distance) return [];
+  const isNamed = (s: Setting) => s.is.test(word.toLowerCase());
+  return SETTINGS.filter((s) => !word || isNamed(s)).flatMap(({ icon, limits, name, change }) => {
+    const checked = checkDistance(distance, doc.unit, limits);
+    if ("problem" in checked) {
+      return word ? [{ icon, name: `${checked.problem} for this` }] : [];
+    }
+    const text = name(showDistance(checked.value, doc.unit));
+    return [{ icon, name: text, run: () => dispatch(change(checked.value, doc), { label: text }) }];
+  });
 }

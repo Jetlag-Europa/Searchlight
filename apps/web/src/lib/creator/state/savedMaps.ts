@@ -1,16 +1,29 @@
+import type { DistanceUnit } from "@searchlight/shared";
+
+import { areaKm2, areaOf } from "@/lib/creator/areaOps";
 import { readLegacyDraft } from "@/lib/creator/handoff";
 import { idbStore } from "@/lib/creator/idb";
+import { outlinePath } from "@/lib/creator/outlinePath";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { docFromLegacyDraft } from "@/lib/creator/state/fromGame";
 
 const store = idbStore("searchlight-creator-maps-v1", "maps");
-const MAX_MAPS = 12;
+/** Beyond these, the one not touched for longest goes. */
+const MAX_MAPS = 50;
 
 /** A saved map as listed on the start screen, without its content. */
 export interface SavedMap {
   mapId: string;
   name: string;
   savedAt: number;
+  // To tell maps with the same name apart; those saved by an older version lack it.
+  zones?: number;
+  areaKm2?: number;
+  unit?: DistanceUnit;
+  /** The play area as an SVG path. */
+  outline?: string;
+  /** Some of its questions are still to be downloaded. */
+  unfinished?: boolean;
 }
 
 const INDEX = "index";
@@ -31,12 +44,33 @@ export async function readMap(mapId: string): Promise<CreatorDoc | null> {
   return (res.ok && res.value) || null;
 }
 
+const listed = ({
+  mapId,
+  name,
+  playArea,
+  stations,
+  extraZones,
+  unit,
+  downloads,
+}: CreatorDoc): SavedMap => ({
+  mapId,
+  name,
+  savedAt: Date.now(),
+  zones: extraZones.length + stations.filter((s) => s.enabled).length,
+  unit,
+  unfinished: downloads?.some((d) => !d.none),
+  ...(playArea && {
+    areaKm2: areaKm2(areaOf(playArea)),
+    outline: outlinePath(playArea),
+  }),
+});
+
 const writeMap = (doc: CreatorDoc) => (s: IDBObjectStore) => {
   s.put(doc, docKey(doc.mapId));
   const index = s.get(INDEX) as IDBRequest<SavedMap[] | undefined>;
   index.onsuccess = () => {
     const others = (index.result ?? []).filter((m) => m.mapId !== doc.mapId);
-    const maps = [{ mapId: doc.mapId, name: doc.name, savedAt: Date.now() }, ...others];
+    const maps = [listed(doc), ...others];
     for (const old of maps.splice(MAX_MAPS)) s.delete(docKey(old.mapId));
     s.put(maps, INDEX);
   };

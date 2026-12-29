@@ -2,16 +2,12 @@ import type { Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import { expect, it } from "vitest";
 
-import {
-  type CreatorGeoFeatureItem,
-  cropLineToPlayAreaMask,
-  cropRegionToPlayAreaMask,
-  shapeFromWays,
-  simplifyLineLayerTopology,
-  simplifyPathMeters,
-  simplifyPolygonLayerTopology,
-  stitchWaysToRings,
-} from "@/lib/creator/osmGeometry";
+import { cropLineToPlayAreaMask, cropRegionToPlayAreaMask } from "@/lib/creator/geometry/crop";
+import { shapeFromWays, stitchWaysToRings } from "@/lib/creator/geometry/rings";
+import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
+import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
+import { simplifyPolygonLayerTopology } from "@/lib/creator/geometry/simplifyRegions";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 
 import { areaOf, box, pts } from "./helpers/creatorFixtures";
 

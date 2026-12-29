@@ -17,6 +17,10 @@ export const MODE_GROUPS: readonly ModeGroup[] = [
   { name: "Cable car", modes: ["cable"] },
 ];
 
+/** "train stations", "tram stops" */
+export const stopsOf = ({ name }: ModeGroup) =>
+  `${name.toLowerCase()} ${name === "Train" ? "stations" : "stops"}`;
+
 const groupOf = (mode: StationTypeId) => MODE_GROUPS.find((g) => g.modes.includes(mode))!;
 
 /** What a station counts as: the most important chosen kind of transport that stops there. */

@@ -13,6 +13,9 @@ const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
 export const gamesUrl = (serverId: string) =>
   `${API_BASE}/games?serverId=${encodeURIComponent(serverId)}&includeUnlisted=true`;
 
+/** Where whoever has a game link starts games. */
+export const gameLinkUrl = (token: string) => `${window.location.origin}/play?token=${token}`;
+
 const EDIT_PERMISSIONS = ["games.edit", "server.admin"];
 
 /**

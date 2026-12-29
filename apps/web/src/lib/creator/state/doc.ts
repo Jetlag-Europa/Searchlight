@@ -4,13 +4,18 @@ import type {
   PlayAreaFeatureCollection,
 } from "@searchlight/shared";
 
-import type { CreatorGeometryLayer, PreservedGameMetadata } from "@/lib/creator/assemble";
+import type {
+  CreatorGeometryLayer,
+  LayerSource,
+  PreservedGameMetadata,
+} from "@/lib/creator/assemble";
 import { layerSlugOf } from "@/lib/creator/assemble";
+import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
-import { sumFeatureVertices } from "@/lib/creator/importFile";
 import { normalizeMatchName } from "@/lib/creator/names";
-import { buildPlayAreaMask, type CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
   type Curated,
@@ -55,6 +60,18 @@ export interface CreatorDoc {
   preserved: PreservedGameMetadata | null;
   /** The hosted game this map updates. */
   replaces: ReplacedGame | null;
+  /** What is still to come for this play area, or was looked for in vain. */
+  downloads?: Download[];
+}
+
+/**
+ * Something to download: "stations", "regions" or what a question is about. Kept
+ * with the map, so that it goes on after the page was closed.
+ */
+export interface Download extends LayerSource {
+  name: string;
+  /** There are none in this play area; a larger one may have some. */
+  none?: boolean;
 }
 
 export interface ReplacedGame extends CreatorReplaceTarget {
@@ -86,6 +103,8 @@ export interface ItemPatch {
   /** `null` brings back the original one. */
   name?: string | null;
   at?: [lng: number, lat: number];
+  /** Moves all of them this far, in degrees. */
+  by?: [lng: number, lat: number];
   tier?: string | null;
 }
 
@@ -94,6 +113,9 @@ export type CreatorAction =
   | { type: "set"; patch: Partial<Settings> }
   | { type: "unit"; unit: DistanceUnit }
   | { type: "area"; playArea: PlayAreaFeatureCollection | null }
+  /** Adds what is to come, in place of the one with the key `instead` if given. */
+  | { type: "downloads/add"; downloads: Download[]; instead?: string }
+  | { type: "downloads/end"; key: string; none: boolean }
   | { type: "stations/fetched"; stations: Station[] }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
@@ -138,6 +160,18 @@ const renamed = <T extends Curated & { name: string }>(item: T, name: string | n
     ? { ...item, name: originalName, nameEdited: undefined, originalName: undefined }
     : { ...item, name, nameEdited: true, originalName };
 };
+
+type Degrees = [lng: number, lat: number];
+
+/** Where a change puts something that is at `from`; undefined when it doesn't move it. */
+const movedTo = ({ at, by }: ItemPatch, from: Degrees): Degrees | undefined =>
+  at ?? (by && (from.map((value, i) => Math.round((value + by[i]) * 1e6) / 1e6) as Degrees));
+
+/** What else changes with a position chosen by hand. */
+const handPlaced = ([lng, lat]: Degrees, { playArea }: CreatorDoc) => ({
+  moved: true,
+  outside: (playArea !== null && !pointInPlayAreaMask(lng, lat, playArea)) || undefined,
+});
 
 const switched = <T extends { enabled: boolean }>(item: T, on: boolean): T =>
   on
@@ -202,7 +236,11 @@ function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] =
     position: (p) => ({ geometry: p.geometry }),
   });
   return editLayer(doc, known.id, (l) =>
-    withItems({ ...l, source: incoming.source, noOverlaps: incoming.noOverlaps }, items, doc),
+    withItems(
+      { ...l, family: incoming.family, source: incoming.source, noOverlaps: incoming.noOverlaps },
+      items,
+      doc,
+    ),
   );
 }
 
@@ -226,6 +264,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       const next: CreatorDoc = {
         ...doc,
         playArea: action.playArea,
+        downloads: undefined,
         // The view a loaded game opened on was made for its own area.
         preserved: doc.preserved && { ...doc.preserved, bounds: undefined, center: undefined },
       };
@@ -234,6 +273,19 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         layers: next.layers.map((l) => withItems(l, l.items, next)),
       };
     }
+    case "downloads/add": {
+      const keys = new Set([action.instead, ...action.downloads.map((d) => d.key)]);
+      const others = (doc.downloads ?? []).filter((d) => !keys.has(d.key));
+      return { ...doc, downloads: [...others, ...action.downloads] };
+    }
+    case "downloads/end":
+      if (!doc.downloads?.some((d) => d.key === action.key)) return doc;
+      return {
+        ...doc,
+        downloads: doc.downloads.flatMap((d) =>
+          d.key !== action.key ? [d] : action.none ? [{ ...d, none: true }] : [],
+        ),
+      };
     case "stations/fetched":
       return curatedStations(
         doc,
@@ -251,13 +303,18 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         action.replace ? action.stations : [...doc.stations, ...action.stations],
       );
     case "stations/edit": {
-      const { name, at, tier } = action.patch;
-      const stations = editItems(doc.stations, action.uids, (s) => ({
-        ...(name === undefined ? s : renamed(s, name)),
-        ...(at && { lng: at[0], lat: at[1], moved: true }),
-        ...(tier !== undefined && { tier: tier ?? undefined }),
-      }));
-      return at ? curatedStations(doc, stations) : { ...doc, stations };
+      const { name, tier } = action.patch;
+      const stations = editItems(doc.stations, action.uids, (s) => {
+        const to = movedTo(action.patch, [s.lng, s.lat]);
+        return {
+          ...(name === undefined ? s : renamed(s, name)),
+          ...(to && { lng: to[0], lat: to[1], ...handPlaced(to, doc) }),
+          ...(tier !== undefined && { tier: tier ?? undefined }),
+        };
+      });
+      return action.patch.at || action.patch.by
+        ? curatedStations(doc, stations)
+        : { ...doc, stations };
     }
     case "stations/on":
       return curatedStations(
@@ -265,7 +322,10 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         editItems(doc.stations, action.uids, (s) => switched(s, action.on)),
       );
     case "stations/rules": {
-      const next = { ...doc, stationRules: { ...doc.stationRules, ...action.patch } };
+      const next = {
+        ...doc,
+        stationRules: { ...doc.stationRules, auto: undefined, ...action.patch },
+      };
       return curatedStations(next, next.stations, { respace: true });
     }
     case "layer/fetched":
@@ -291,14 +351,19 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "places/add":
       return editLayer(doc, action.id, (l) => withItems(l, [...action.places, ...l.items], doc));
     case "places/edit": {
-      const { name, at } = action.patch;
+      const { name } = action.patch;
       return editLayer(doc, action.id, (l) =>
         withItems(
           l,
-          editItems(l.items, action.uids, (p) => ({
-            ...(name === undefined ? p : renamed(p, name)),
-            ...(at && { geometry: { type: "Point", coordinates: at }, moved: true }),
-          })),
+          editItems(l.items, action.uids, (p) => {
+            const to =
+              p.geometry.type === "Point" &&
+              movedTo(action.patch, p.geometry.coordinates as Degrees);
+            return {
+              ...(name === undefined ? p : renamed(p, name)),
+              ...(to && { geometry: { type: "Point", coordinates: to }, ...handPlaced(to, doc) }),
+            };
+          }),
           doc,
         ),
       );

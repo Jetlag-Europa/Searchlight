@@ -1,23 +1,18 @@
+import type { GameDefinition } from "@searchlight/shared";
 import { atom, computed, onMount } from "nanostores";
 
+import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
 import { findRegionLevels, type RegionLevel, retryJob } from "@/lib/creator/build/build";
+import { issueTips } from "@/lib/creator/checks/issues";
 import { questionTips } from "@/lib/creator/checks/questions";
+import type { Tip } from "@/lib/creator/checks/tip";
 import { zoneTips } from "@/lib/creator/checks/zones";
-import { assembleGame } from "@/lib/creator/derive";
+import type { CheckReply, CheckRequest } from "@/lib/creator/creatorCheck.worker";
+import { type AssembledGame, assembleGame } from "@/lib/creator/derive";
 import { $jobs, type Job } from "@/lib/creator/jobs";
-import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
+import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { $doc, $ui } from "@/lib/creator/state/store";
 import { readStorage, writeStorage } from "@/lib/safeStorage";
-
-export interface Tip {
-  id: string;
-  level: "blocker" | "problem" | "tip";
-  text: string;
-  /** What fixes it with one click. `done` says what it took away, to offer Undo. */
-  fix?: { label: string; action: CreatorAction | (() => void); done?: string };
-  /** What to point out on the map. */
-  shows?: { layerId?: string; uids: string[] };
-}
 
 const LEVELS = ["blocker", "problem", "tip"];
 /** Checks whose tips are the least urgent of their level, by the start of the id. */
@@ -42,35 +37,45 @@ const failedTips = (jobs: Record<string, Job>): Tip[] => {
   ];
 };
 
+interface Findings {
+  game: AssembledGame;
+  /** What the game checker says about it. */
+  issues?: readonly QualityIssue[];
+  jobs?: Record<string, Job>;
+  levels?: RegionLevel[];
+}
+
+/** What stops it from being a game, beyond what the tips on zones and questions name. */
+function brokenTip(error: string): Tip {
+  if (!error.startsWith("/id")) return { id: "invalid", level: "blocker", text: error };
+  return {
+    id: "id",
+    level: "blocker",
+    text: "The name is too short to make an ID of",
+    fix: { label: "Set ID", action: () => $ui.setKey("dialog", "finish") },
+  };
+}
+
 /** Everything that could be better about the map, worst first. */
 export function findTips(
   doc: CreatorDoc,
-  jobs: Record<string, Job> = {},
-  levels: RegionLevel[] = [],
+  { game, issues = [], jobs = {}, levels = [] }: Findings,
 ): Tip[] {
   if (!doc.playArea) return [];
   const tips = [...zoneTips(doc), ...failedTips(jobs), ...questionTips(doc, levels)];
-  if (!tips.some((t) => t.level === "blocker")) {
-    const game = assembleGame(doc);
-    if (!game.ok && game.errors[0].startsWith("/id")) {
-      tips.push({
-        id: "id",
-        level: "blocker",
-        text: "The name is too short to make an ID of",
-        fix: { label: "Set ID", action: () => $ui.setKey("dialog", "finish") },
-      });
-    } else if (!game.ok) {
-      // The checks above name all that is known to go wrong; this is for the rest.
-      tips.push({ id: "invalid", level: "blocker", text: game.errors[0] });
-    }
-  }
+  if (game.ok) tips.push(...issueTips(doc, game.definition, issues));
+  else if (!tips.some((t) => t.level === "blocker")) tips.push(brokenTip(game.errors[0]));
   const rank = (t: Tip) => LEVELS.indexOf(t.level) * 100 + LAST.indexOf(t.id.split(":")[0]);
   return tips.sort((a, b) => rank(a) - rank(b));
 }
 
 // ── Kept up to date while shown ────────────────────────────────────────────
 
-const $allTips = atom<Tip[]>([]);
+/** Null until the map was checked. */
+const $allTips = atom<Tip[] | null>(null);
+
+/** Whether the tips are those of the open map; before, nothing can be said about it. */
+export const $isChecked = computed($allTips, (tips) => tips !== null);
 
 const DISMISSED_KEY = "creator-dismissed-tips";
 interface Dismissed {
@@ -91,10 +96,11 @@ export function dismissTip(id: string): void {
 
 /** What could be better, worst first. Kept up to date shortly after each change. */
 export const $tips = computed([$allTips, $dismissed], (tips, dismissed) =>
-  tips
+  (tips ?? [])
     .filter(
       (t) =>
         t.level === "blocker" ||
+        t.isWrong ||
         dismissed.mapId !== $doc.get().mapId ||
         !dismissed.ids.includes(t.id),
     )
@@ -109,23 +115,59 @@ async function findFinerRegions(doc: CreatorDoc): Promise<void> {
   const found = await findRegionLevels(doc.playArea!).catch(() => []);
   if (levels.area !== doc.playArea) return;
   levels.found = found;
-  check();
+  void check();
 }
 
-/** How long the last check took: up to half a second with 10,000 zones, so those are checked less often. */
-let took = 0;
+let checker: Worker | undefined;
 
-function check(): void {
-  const started = performance.now();
+/** Runs the game checker beside the page, as large games take it up to a second. */
+function runChecker(definition: GameDefinition, run: number): Promise<QualityIssue[]> {
+  checker ??= new Worker(new URL("./creatorCheck.worker.ts", import.meta.url), { type: "module" });
+  const worker = checker;
+  return new Promise((resolve, reject) => {
+    // An earlier run may still answer.
+    worker.onmessage = ({ data }: MessageEvent<CheckReply>) =>
+      data.run === run && resolve(data.issues);
+    worker.onerror = () => {
+      checker = undefined;
+      reject(new Error("The game checker failed"));
+    };
+    worker.postMessage({ run, definition } satisfies CheckRequest);
+  });
+}
+
+/** How long the last check kept the page busy; with thousands of zones it runs less often. */
+let took = 0;
+let latest = 0;
+
+async function check(): Promise<void> {
+  const run = ++latest;
+  let started = performance.now();
   const doc = $doc.get();
-  const known = levels.area === doc.playArea ? levels.found : [];
-  const tips = findTips(doc, $jobs.get(), known);
-  $allTips.set(tips);
+  const game = assembleGame(doc);
   took = performance.now() - started;
+  const issues = game.ok
+    ? // The worker's file may be gone after an update of the app.
+      await runChecker(game.definition, run).catch(() => checkGameQuality(game.definition))
+    : [];
+  // Changed meanwhile: it is checked again.
+  if (run !== latest || $doc.get() !== doc) return;
+
+  started = performance.now();
+  const known = levels.area === doc.playArea ? levels.found : [];
+  const tips = findTips(doc, { game, issues, jobs: $jobs.get(), levels: known });
+  $allTips.set(tips);
+  took += performance.now() - started;
   const isCoarse = (t: Tip) =>
     t.id.startsWith("same:") &&
     doc.layers.some((l) => t.id === `same:${l.id}` && l.source?.key.startsWith("regions:"));
   if (levels.area !== doc.playArea && tips.some(isCoarse)) void findFinerRegions(doc);
+}
+
+/** Takes a tip away right after its fix; the next check brings it back if that wasn't enough. */
+export function markFixed(id: string): void {
+  const tips = $allTips.get();
+  if (tips) $allTips.set(tips.filter((t) => t.id !== id));
 }
 
 onMount($allTips, () => {
@@ -134,10 +176,10 @@ onMount($allTips, () => {
   let lastDoc: CreatorDoc | null = null;
   const later = () => {
     // Another map's tips would be wrong at once.
-    if ($doc.get().mapId !== lastDoc?.mapId) $allTips.set([]);
+    if ($doc.get().mapId !== lastDoc?.mapId) $allTips.set(null);
     lastDoc = $doc.get();
     clearTimeout(timer);
-    timer = setTimeout(check, CHECK_DELAY_MS + 4 * took);
+    timer = setTimeout(() => void check(), CHECK_DELAY_MS + 4 * took);
   };
   later();
   const stops = [$doc.listen(later), $jobs.listen(later)];

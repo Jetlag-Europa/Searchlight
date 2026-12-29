@@ -1,8 +1,17 @@
-import { $editing, $result } from "@/components/creator/area/areaState";
+import type { PlayAreaFeatureCollection } from "@searchlight/shared";
+
+import { $editing, $result, loadedTowns } from "@/components/creator/area/areaState";
 import { fitBounds, isInFreePart } from "@/components/creator/map/mapState";
 import { offerUndo } from "@/components/creator/notify";
-import { playAreaFrom, simplifyArea } from "@/lib/creator/areaOps";
-import { changeArea, startMap } from "@/lib/creator/build/build";
+import {
+  type Area,
+  areaOf,
+  isTownIn,
+  playAreaFrom,
+  renameArea,
+  simplifyArea,
+} from "@/lib/creator/areaOps";
+import { changeArea, startMap, type Town } from "@/lib/creator/build/build";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { $doc, openPanel } from "@/lib/creator/state/store";
 
@@ -17,6 +26,21 @@ export function showWholeArea(): void {
 
 export const leaveArea = () => openPanel({ id: "home" });
 
+/** Names the changed area after the towns that are in it now. */
+function nameFor(area: Area, before: PlayAreaFeatureCollection): string {
+  const old = before.features.find((f) => f.properties?.name)?.properties?.name;
+  const name = typeof old === "string" ? old : $doc.get().name;
+  const inside = (towns: readonly Town[], within: Area) =>
+    towns.filter((t) => isTownIn(within, t.outline as Area));
+  for (const [level, { towns }] of loadedTowns) {
+    const then = inside(towns, areaOf(before));
+    const now = inside(towns, area);
+    const isSame = then.length === now.length && then.every((t) => now.includes(t));
+    if (!isSame) return renameArea(name, then, now, level.slice(0, -1));
+  }
+  return name;
+}
+
 /** Gives the map the changed area. */
 export function finishArea(): void {
   const area = $result.get();
@@ -28,9 +52,7 @@ export function finishArea(): void {
   const { playArea, stations } = $doc.get();
   if (!playArea) return startMap(NEW_MAP, playAreaFrom(simplifyArea(area), NEW_MAP));
 
-  const name = playArea.features.find((f) => f.properties?.name)?.properties?.name;
-  const kept = typeof name === "string" ? name : $doc.get().name;
-  changeArea(playAreaFrom(simplifyArea(area), kept));
+  changeArea(playAreaFrom(simplifyArea(area), nameFor(area, playArea)));
   const isOn = new Set($doc.get().stations.flatMap((s) => (s.enabled ? s.uid : [])));
   const lost = stations.filter((s) => s.enabled && !isOn.has(s.uid)).length;
   if (lost) offerUndo(`${lost} ${lost === 1 ? "station is" : "stations are"} now outside`);

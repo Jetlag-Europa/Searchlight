@@ -3,7 +3,8 @@ import { CircleAlert, Lightbulb, TriangleAlert, X } from "lucide-react";
 import { applyFix, showOnMap } from "@/components/creator/finish/tipActions";
 import { IconButton } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
-import { dismissTip, type Tip } from "@/lib/creator/readiness";
+import type { Tip } from "@/lib/creator/checks/tip";
+import { dismissTip } from "@/lib/creator/readiness";
 import { $ui } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -58,14 +59,14 @@ export function TipRow({
             size="sm"
             className="h-8 px-3 text-[13px] [@media(pointer:coarse)]:h-11"
             onClick={() => {
-              applyFix(fix);
+              void applyFix(tip.id, fix);
               onDone?.("fixed");
             }}
           >
             {fix.label}
           </Button>
         )}
-        {tip.level !== "blocker" && (
+        {tip.level !== "blocker" && !tip.isWrong && (
           <IconButton
             label="Hide this tip"
             className="size-7"

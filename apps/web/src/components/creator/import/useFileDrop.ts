@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { myMapsId, openImport, openMyMapsLink } from "@/lib/creator/importFlow";
+import { myMapsId, openImport, openMyMapsLink } from "@/components/creator/import/flow";
 import { $ui } from "@/lib/creator/state/store";
 import { isTypingIn } from "@/lib/openWhenFree";
 

@@ -1,0 +1,124 @@
+import type { FeatureEnabledFor } from "@searchlight/shared";
+import type { MultiPolygon, Polygon } from "geojson";
+
+import type { LayerSource } from "@/lib/creator/assemble";
+import { type Downloads } from "@/lib/creator/build/downloads";
+import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
+import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
+import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
+import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
+import { loadRegions } from "@/lib/creator/sources/regions";
+import type { Category, FetchContext } from "@/lib/creator/sources/types";
+import type { Download, Layer, Place } from "@/lib/creator/state/doc";
+import { $doc } from "@/lib/creator/state/store";
+import { requestGeometry } from "@/maps/geo-utils/geometryClient";
+
+type LayerOptions = Omit<LayerSource, "key">;
+
+export const isRegions = (key: string) => key.startsWith(REGIONS_PREFIX);
+
+/** The kinds of question that make sense about this many places. */
+function kindsFor(category: Category, count: number, size: GameScale): FeatureEnabledFor[] {
+  // With a single one, everybody's nearest is the same.
+  if (count === 1) return category.kinds.filter((kind) => kind === "measuring");
+  return category.kinds.filter(
+    (kind) => kind !== "tentacle" || category.tentaclesIn?.includes(size),
+  );
+}
+
+export const countOf = (items: readonly Place[]) => items.filter((p) => !p.extra).length;
+
+const PLACE_CATEGORIES = CATALOGUE.filter(isPlaceCategory);
+
+/** Places of every kind in the catalogue, downloaded together once. */
+export function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<Map<string, Place[]>> {
+  const key = `${ctx.englishNames}`;
+  let places = downloads.places.get(key);
+  if (!places) {
+    places = loadPlaces(PLACE_CATEGORIES, ctx);
+    downloads.places.set(key, places);
+    places.then(
+      (found) => {
+        for (const [id, items] of found) downloads.counts.set(id, countOf(items));
+      },
+      () => downloads.places.delete(key),
+    );
+  }
+  return places;
+}
+
+function itemsFor(
+  downloads: Downloads,
+  category: Category,
+  ctx: FetchContext,
+  { toleranceMeters, marginKm }: LayerOptions,
+): Promise<Place[]> {
+  if (isRegions(category.id)) {
+    return loadRegions(category.id.slice(REGIONS_PREFIX.length), ctx, toleranceMeters);
+  }
+  if ("load" in category.source) return category.source.load(ctx, toleranceMeters);
+  if (!isPlaceCategory(category)) return Promise.resolve([]);
+  const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
+  const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, marginKm);
+  return places.then((found) => found.get(category.id) ?? []);
+}
+
+/** Up to here, regions are checked and mended so that none overlap, which makes the game faster. */
+const MOST_MENDED = 400;
+
+async function withoutOverlaps(items: Place[]): Promise<{ items: Place[]; noOverlaps: boolean }> {
+  if (items.length > MOST_MENDED) return { items, noOverlaps: false };
+  try {
+    const regions = items.map(({ name, geometry }) => ({
+      type: "Feature" as const,
+      properties: { name },
+      geometry: geometry as Polygon | MultiPolygon,
+    }));
+    const mended = await requestGeometry({ kind: "removeRegionOverlaps", regions });
+    return {
+      items: items.map((item, i) => ({
+        ...item,
+        geometry: mended[i].geometry as Place["geometry"],
+      })),
+      noOverlaps: true,
+    };
+  } catch {
+    return { items, noOverlaps: false };
+  }
+}
+
+/** The layer from a source, or null when the play area has nothing of the kind. */
+export async function loadWanted(
+  downloads: Downloads,
+  { name, ...source }: Download,
+  ctx: FetchContext,
+): Promise<Layer | null> {
+  const category = categoryOf(source.key);
+  if (!category) throw new Error(`Unknown source ${source.key}`);
+  const found = await itemsFor(downloads, category, ctx, source);
+  if (found.length === 0) return null;
+  const { items, noOverlaps } =
+    category.family === "polygons"
+      ? await withoutOverlaps(found)
+      : { items: found, noOverlaps: false };
+  const { size, layers } = $doc.get();
+  const sets = layers.filter((l) => l.source && isRegions(l.source.key)).length;
+  return {
+    id: crypto.randomUUID(),
+    name,
+    family: category.family,
+    enabledFor: kindsFor(category, countOf(items) || items.length, size),
+    color: isRegions(source.key)
+      ? REGION_POLY_PALETTE[sets % REGION_POLY_PALETTE.length]
+      : category.color,
+    ...(category.icon && { icon: category.icon }),
+    ...(category.limit && { limit: category.limit }),
+    kmlGroup: category.kmlGroup,
+    source,
+    noOverlaps,
+    items,
+    vertexCount: sumFeatureVertices(items),
+  };
+}
+
+export const layerWith = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);

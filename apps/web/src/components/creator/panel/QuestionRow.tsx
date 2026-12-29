@@ -2,11 +2,11 @@ import { useStore } from "@nanostores/react";
 import { LoaderCircle } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 
-import { KindToggle } from "@/components/creator/panel/KindToggle";
+import { KindToggles } from "@/components/creator/panel/KindToggle";
 import { Count, IconTile, LayerTile } from "@/components/creator/panel/parts";
 import { QuestionMenu } from "@/components/creator/panel/QuestionMenu";
-import { kindsFor, splitsZones } from "@/components/creator/panel/questionTexts";
-import { SplitBar, useSplit } from "@/components/creator/panel/SplitBar";
+import { splitsZones } from "@/components/creator/panel/questionTexts";
+import { SplitBar, useSplit, VERDICTS } from "@/components/creator/panel/SplitBar";
 import { $jobs } from "@/lib/creator/jobs";
 import type { Layer } from "@/lib/creator/state/doc";
 import { $ui, openPanel } from "@/lib/creator/state/store";
@@ -39,7 +39,7 @@ export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }
   return (
     <div
       {...useHoverHighlight(layer.id)}
-      className="group relative flex gap-2.5 px-3.5 py-[7px] text-[13px] transition-colors hover:bg-accent/60 max-md:px-4 max-md:py-[9px]"
+      className="group relative flex gap-2.5 [&>span]:max-md:mt-[7px] px-3.5 py-[7px] text-[13px] transition-colors hover:bg-accent/60 max-md:px-4 max-md:py-1"
     >
       {loading ? (
         <IconTile>
@@ -49,7 +49,7 @@ export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }
         <LayerTile layer={layer} className={cn(!layer.enabledFor.length && "opacity-45")} />
       )}
       <div className="min-w-0 flex-1">
-        <div className="flex h-[26px] items-center gap-[3px] max-md:h-[30px]">
+        <div className="flex h-7 items-center gap-[3px] max-md:h-11">
           <button
             type="button"
             onClick={() => openPanel({ id: "question", layerId: layer.id })}
@@ -63,14 +63,19 @@ export const QuestionRow = memo(function QuestionRow({ layer }: { layer: Layer }
           </button>
           <QuestionMenu
             layer={layer}
-            className="relative size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:hidden"
+            className="relative size-7 opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:-mr-1.5 [@media(pointer:coarse)]:opacity-100"
           />
-          {kindsFor(layer, count).map((kind) => (
-            <KindToggle key={kind} layer={layer} kind={kind} />
-          ))}
+          <KindToggles layer={layer} count={count} />
         </div>
         {splitsZones(layer) && count > 1 && (
-          <SplitBar split={split} color={layer.color} className="mt-[3px]" />
+          <div className="mt-[3px] flex items-center gap-2">
+            <SplitBar split={split} color={layer.color} className="flex-1" />
+            {split && split.verdict !== "good" && layer.enabledFor.includes("matching") && (
+              <span className="text-[11px] leading-none text-amber-400">
+                {VERDICTS[split.verdict]}
+              </span>
+            )}
+          </div>
         )}
       </div>
     </div>

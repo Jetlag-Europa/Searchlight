@@ -1,7 +1,8 @@
 import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 import { memo, useMemo } from "react";
 
-import type { ImportRow } from "@/lib/creator/importGuess";
+import type { ImportRow } from "@/lib/creator/import/guess";
+import type { ImportedFolder } from "@/lib/creator/import/parsed";
 import { inferLayerColor } from "@/lib/creator/presets";
 import { cn } from "@/lib/utils";
 
@@ -73,15 +74,17 @@ function draw(rows: readonly ImportRow[]): Drawing[] {
 
 /** What the file looks like; the row pointed at stands out. */
 export const FilePreview = memo(function FilePreview({
+  folders,
   rows,
   pointedAt,
 }: {
+  folders: ImportedFolder[];
   rows: ImportRow[];
   pointedAt: string | null;
 }) {
-  // Choosing what a row is changes only its color.
-  const shapes = rows.map((r) => r.id).join();
-  const drawings = useMemo(() => draw(rows), [shapes]);
+  // Choosing what a row is changes only its color, not what it consists of.
+  const parts = rows.map((r) => r.id).join();
+  const drawings = useMemo(() => draw(rows), [folders, parts]);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const ordered = [...drawings].sort(
     (a, b) => Number(a.id === pointedAt) - Number(b.id === pointedAt),

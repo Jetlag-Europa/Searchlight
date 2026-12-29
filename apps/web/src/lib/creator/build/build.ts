@@ -1,33 +1,24 @@
-import type { FeatureEnabledFor, PlayAreaFeatureCollection } from "@searchlight/shared";
+import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
-import type { MultiPolygon, Polygon } from "geojson";
 
 import type { LayerSource } from "@/lib/creator/assemble";
 import { type Downloads, downloadsFor } from "@/lib/creator/build/downloads";
+import { allPlaces, countOf, isRegions, layerWith, loadWanted } from "@/lib/creator/build/layers";
 import { chooseStations, newDoc } from "@/lib/creator/build/settings";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
-import { sumFeatureVertices } from "@/lib/creator/importFile";
-import { type GameScale, REGION_POLY_PALETTE, type StationTypeId } from "@/lib/creator/presets";
-import {
-  countryAt,
-  loadOutline,
-  type PlaceSuggestion,
-  suggestPlaces,
-} from "@/lib/creator/sources/geocode";
+import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
+import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers } from "@/lib/creator/sources/net";
-import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
+import { countryAt, loadOutline } from "@/lib/creator/sources/outlines";
 import {
   draftSets,
   findRegionSets,
-  loadRegions,
   loadRegionsAround,
   type RegionSet,
 } from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
-import type { Category, FetchContext } from "@/lib/creator/sources/types";
-import type { CreatorAction, CreatorDoc, Layer, Place } from "@/lib/creator/state/doc";
+import type { CreatorAction, CreatorDoc, Download, Layer } from "@/lib/creator/state/doc";
 import { $doc, dispatch, openDoc } from "@/lib/creator/state/store";
-import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
 export { loadOutline, type PlaceSuggestion, suggestPlaces };
 
@@ -60,122 +51,15 @@ export async function loadTowns(
 
 type LayerOptions = Omit<LayerSource, "key">;
 
-/** A question to download. */
-type Wanted = LayerSource & { name: string };
-
-const isRegions = (key: string) => key.startsWith(REGIONS_PREFIX);
-
-/** The kinds of question that make sense about this many places. */
-function kindsFor(category: Category, count: number, size: GameScale): FeatureEnabledFor[] {
-  // With a single one, everybody's nearest is the same.
-  if (count === 1) return category.kinds.filter((kind) => kind === "measuring");
-  return category.kinds.filter(
-    (kind) => kind !== "tentacle" || category.tentaclesIn?.includes(size),
-  );
-}
-
-const countOf = (items: readonly Place[]) => items.filter((p) => !p.extra).length;
-
-const PLACE_CATEGORIES = CATALOGUE.filter(isPlaceCategory);
-
-/** Places of every kind in the catalogue, downloaded together once. */
-function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<Map<string, Place[]>> {
-  const key = `${ctx.englishNames}`;
-  let places = downloads.places.get(key);
-  if (!places) {
-    places = loadPlaces(PLACE_CATEGORIES, ctx);
-    downloads.places.set(key, places);
-    places.then(
-      (found) => {
-        for (const [id, items] of found) downloads.counts.set(id, countOf(items));
-      },
-      () => downloads.places.delete(key),
-    );
-  }
-  return places;
-}
-
-function itemsFor(
-  downloads: Downloads,
-  category: Category,
-  ctx: FetchContext,
-  { toleranceMeters, marginKm }: LayerOptions,
-): Promise<Place[]> {
-  if (isRegions(category.id)) {
-    return loadRegions(category.id.slice(REGIONS_PREFIX.length), ctx, toleranceMeters);
-  }
-  if ("load" in category.source) return category.source.load(ctx, toleranceMeters);
-  if (!isPlaceCategory(category)) return Promise.resolve([]);
-  const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
-  const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, marginKm);
-  return places.then((found) => found.get(category.id) ?? []);
-}
-
-/** Up to here, regions are checked and mended so that none overlap, which makes the game faster. */
-const MOST_MENDED = 400;
-
-async function withoutOverlaps(items: Place[]): Promise<{ items: Place[]; noOverlaps: boolean }> {
-  if (items.length > MOST_MENDED) return { items, noOverlaps: false };
-  try {
-    const regions = items.map(({ name, geometry }) => ({
-      type: "Feature" as const,
-      properties: { name },
-      geometry: geometry as Polygon | MultiPolygon,
-    }));
-    const mended = await requestGeometry({ kind: "removeRegionOverlaps", regions });
-    return {
-      items: items.map((item, i) => ({
-        ...item,
-        geometry: mended[i].geometry as Place["geometry"],
-      })),
-      noOverlaps: true,
-    };
-  } catch {
-    return { items, noOverlaps: false };
-  }
-}
-
-/** The layer from a source, or null when the play area has nothing of the kind. */
-async function loadWanted(
-  downloads: Downloads,
-  { name, ...source }: Wanted,
-  ctx: FetchContext,
-): Promise<Layer | null> {
-  const category = categoryOf(source.key);
-  if (!category) throw new Error(`Unknown source ${source.key}`);
-  const found = await itemsFor(downloads, category, ctx, source);
-  if (found.length === 0) return null;
-  const { items, noOverlaps } = isRegions(source.key)
-    ? await withoutOverlaps(found)
-    : { items: found, noOverlaps: false };
-  const { size, layers } = $doc.get();
-  const sets = layers.filter((l) => l.source && isRegions(l.source.key)).length;
-  return {
-    id: crypto.randomUUID(),
-    name,
-    family: category.family,
-    enabledFor: kindsFor(category, countOf(items) || items.length, size),
-    color: isRegions(source.key)
-      ? REGION_POLY_PALETTE[sets % REGION_POLY_PALETTE.length]
-      : category.color,
-    ...(category.icon && { icon: category.icon }),
-    ...(category.limit && { limit: category.limit }),
-    kmlGroup: category.kmlGroup,
-    source,
-    noOverlaps,
-    items,
-    vertexCount: sumFeatureVertices(items),
-  };
-}
-
-const layerWith = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);
+const CATALOGUE_ORDER = CATALOGUE.map((c) => c.id);
 
 /** Downloads a question and puts it on the map in the order of the list. */
-const runWanted = (downloads: Downloads, wanted: Wanted) =>
+const runWanted = (downloads: Downloads, wanted: Download) =>
   downloads.run(wanted.key, async (signal) => {
     const layer = await loadWanted(downloads, wanted, downloads.context({ signal }));
     if (!layer || (countOf(layer.items) === 0 && !layerWith(wanted.key))) return "none";
-    downloads.deliver({ type: "layer/fetched", layer, order: Object.keys(downloads.jobs) });
+    const regions = Object.keys(downloads.jobs).filter(isRegions);
+    downloads.deliver({ type: "layer/fetched", layer, order: [...regions, ...CATALOGUE_ORDER] });
     return "done";
   });
 
@@ -199,8 +83,8 @@ export async function loadLayer(
   }
   const name =
     before?.name ?? (isRegions(key) ? await regionSetName(downloads, key) : null) ?? category.name;
-  const wanted: Wanted = { ...before?.source, ...options, key, name };
-  if (!downloads.jobs[key]) downloads.announce({ [key]: name });
+  const wanted: Download = { ...before?.source, ...options, key, name };
+  downloads.announce([wanted]);
   await downloads.run(key, async (signal) => {
     const layer = await loadWanted(downloads, wanted, downloads.context({ signal }));
     if (!layer) return "none";
@@ -241,20 +125,41 @@ async function regionSetName(downloads: Downloads, key: string): Promise<string 
 
 const DRAFT_REGION_SETS: Record<GameScale, number> = { small: 1, medium: 2, large: 3 };
 
-const asWanted = ({ id, name }: RegionSet): Wanted => ({ key: REGIONS_PREFIX + id, name });
+const asWanted = ({ id, name }: RegionSet): Download => ({ key: REGIONS_PREFIX + id, name });
 
 /** Finds out which sets of regions there are and downloads those chosen, in place of the job "regions". */
-const runRegions = (downloads: Downloads, choose: (sets: RegionSet[]) => Wanted[]) =>
+const runRegions = (downloads: Downloads) =>
   downloads.run("regions", async (signal) => {
-    const chosen = choose(await findRegionSets(downloads.context({ signal })));
+    const sets = await findRegionSets(downloads.context({ signal }));
+    const chosen = chooseRegions(downloads, sets);
     if (chosen.length === 0) return "none";
-    downloads.announce(namesOf(chosen), "regions");
+    downloads.announce(chosen, "regions");
     await Promise.all(chosen.map((wanted) => runWanted(downloads, wanted)));
     return "done";
   });
 
-const namesOf = (wanted: readonly Wanted[]) =>
-  Object.fromEntries(wanted.map(({ key, name }) => [key, name]));
+/**
+ * The sets that suit a new map; or as many as the map had for its last area: other ones
+ * instead of those that don't cover the new one, unless edited.
+ */
+function chooseRegions(downloads: Downloads, sets: RegionSet[]): Download[] {
+  const { layers, size } = $doc.get();
+  const before = layers.filter((l) => l.source && isRegions(l.source.key));
+  if (before.length === 0) return draftSets(sets, DRAFT_REGION_SETS[size]).map(asWanted);
+  const offered = new Set(sets.map((set) => asWanted(set).key));
+  const kept = before.filter((l) => offered.has(l.source!.key) || isEdited(l));
+  for (const layer of before) {
+    if (!kept.includes(layer)) downloads.deliver({ type: "layer/remove", id: layer.id });
+  }
+  const keys = new Set(kept.map((l) => l.source!.key));
+  const others = sets.filter((set) => !keys.has(asWanted(set).key));
+  return [
+    ...draftSets(others, before.length - kept.length).map(asWanted),
+    ...kept.map((l): Download => ({ ...l.source!, name: l.name })),
+  ];
+}
+
+const isEdited = (layer: Layer) => layer.items.some((p) => p.nameEdited || p.pinned || p.removed);
 
 // ── Whole maps ─────────────────────────────────────────────────────────────
 
@@ -263,14 +168,10 @@ const OTHER_SCRIPTS =
   /^(AE|AM|BG|BH|BY|CN|DZ|EG|GE|GR|HK|IL|IQ|IR|JO|JP|KH|KR|KW|KZ|LA|LB|LK|MA|MK|MM|MN|MO|NP|OM|QA|RU|SA|SY|TH|TN|TW|UA)$/;
 
 /** Miles and English names where people use those. */
-async function adaptToCountry(
-  downloads: Downloads,
-  name: string,
-  outline: PlayAreaFeatureCollection,
-): Promise<void> {
-  const country = await countryAt(outline, downloads.signal);
-  if (country === "US") {
-    const { radius, radars } = newDoc(name, downloads.area, "miles");
+async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<void> {
+  const country = await countryAt(downloads.area, downloads.signal).catch(() => undefined);
+  if (country === "US" && doc.unit !== "miles") {
+    const { radius, radars } = newDoc(doc.name, downloads.area, "miles");
     downloads.deliver({
       type: "all",
       actions: [
@@ -284,16 +185,16 @@ async function adaptToCountry(
   }
 }
 
-/** Downloads the stations, at first also choosing which of them are zones. */
-function runStations(downloads: Downloads, choose = false): Promise<void> {
+/** Downloads the stations, and chooses which of them are zones unless the user did. */
+function runStations(downloads: Downloads): Promise<void> {
   const ready = downloads.run("stations", async (signal) => {
     const ctx = downloads.context({ signal });
     const { size, stationRules } = $doc.get();
-    let buses = !choose && stationRules.modes.includes("bus");
+    let buses = !stationRules.auto && stationRules.modes.includes("bus");
     for (;;) {
       const stations = await loadStations(ctx, buses);
       const actions: CreatorAction[] = [{ type: "stations/fetched", stations }];
-      const choice = choose && chooseStations(stations, size, downloads.area, buses);
+      const choice = stationRules.auto && chooseStations(stations, size, downloads.area, buses);
       if (choice) actions.unshift({ type: "stations/rules", patch: choice.rules });
       downloads.deliver({ type: "all", actions });
       if (choice && choice.needsBuses) buses = true;
@@ -304,76 +205,68 @@ function runStations(downloads: Downloads, choose = false): Promise<void> {
   return ready;
 }
 
+const STATIONS: Download = { key: "stations", name: "Stations" };
+const REGIONS: Download = { key: "regions", name: "Regions" };
+
+/** Downloads all that a map waits for: a new one, one with another play area, or one opened again. */
+async function runDownloads(doc: CreatorDoc): Promise<void> {
+  const wanted = doc.downloads?.filter((d) => !d.none) ?? [];
+  if (!doc.playArea || wanted.length === 0) return;
+  const downloads = downloadsFor(doc.playArea);
+  downloads.announce(wanted);
+  const { signal } = downloads;
+  const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
+  if (isWanted(STATIONS) && doc.stations.length === 0) await adaptToCountry(downloads, doc);
+  if (signal.aborted) return;
+  if (isWanted(STATIONS)) void runStations(downloads);
+  if (isWanted(REGIONS)) void runRegions(downloads);
+  for (const w of wanted) if (categoryOf(w.key)) void runWanted(downloads, w);
+}
+
+const seen = new WeakSet<PlayAreaFeatureCollection>();
+$doc.subscribe(({ playArea }) => {
+  if (!playArea || seen.has(playArea)) return;
+  seen.add(playArea);
+  void runDownloads($doc.get());
+});
+
 /** Starts a new map from an outline: picks the size, then downloads a complete draft. */
 export function startMap(name: string, playArea: PlayAreaFeatureCollection): void {
   // A copy, as picking the same place again is another map.
-  const area = { ...playArea };
-  const downloads = downloadsFor(area);
-  const doc = newDoc(name, area, "meters");
+  const doc = newDoc(name, { ...playArea }, "meters");
   const drafted = CATALOGUE.filter((c) => c.draftIn.includes(doc.size)).map(
-    ({ id, name }): Wanted => ({ key: id, name }),
+    ({ id, name }): Download => ({ key: id, name }),
   );
-  downloads.announce({ stations: "Stations", regions: "Regions", ...namesOf(drafted) });
-  openDoc(doc);
-  downloads.show();
-  void adaptToCountry(downloads, name, playArea)
-    .catch(() => {})
-    .then(() => {
-      if (downloads.signal.aborted) return;
-      void runStations(downloads, true);
-      void runRegions(downloads, (sets) =>
-        draftSets(sets, DRAFT_REGION_SETS[doc.size]).map(asWanted),
-      );
-      for (const wanted of drafted) void runWanted(downloads, wanted);
-    });
+  openDoc({ ...doc, downloads: [STATIONS, REGIONS, ...drafted] });
 }
-
-const isEdited = (layer: Layer) => layer.items.some((p) => p.nameEdited || p.pinned || p.removed);
 
 /** Changes the play area of the current map and downloads what is missing. */
 export function changeArea(playArea: PlayAreaFeatureCollection): void {
-  const { playArea: areaBefore, layers, stations } = $doc.get();
-  const jobsBefore = areaBefore ? downloadsFor(areaBefore).jobs : {};
-  dispatch({ type: "area", playArea }, { label: "Play area changed" });
-
-  const onMap = layers.flatMap(({ source, name }): Wanted[] =>
+  const { layers, stations, downloads: before = [] } = $doc.get();
+  const onMap = layers.flatMap(({ source, name }): Download[] =>
     source && categoryOf(source.key) ? [{ ...source, name }] : [],
   );
-  // What the smaller area had none of may be in the larger one.
-  const missing = Object.entries(jobsBefore)
-    .filter(([key, { state }]) => categoryOf(key) && !isRegions(key) && state !== "done")
-    .map(([key, { name }]): Wanted => ({ key, name }));
-  const wanted = [...onMap.filter((w) => !isRegions(w.key)), ...missing];
-  const regions = layers.filter((l) => l.source && isRegions(l.source.key));
+  const isListed = (key: string) => onMap.some((w) => w.key === key);
+  // Also what the smaller area had none of: it may be in the larger one.
+  const wanted = [...onMap, ...before.filter((d) => categoryOf(d.key) && !isListed(d.key))];
+  const wantsRegions = [...before, ...onMap].some((d) => d.key === REGIONS.key || isRegions(d.key));
   // Stations from a file are the organiser's choice: nothing is added to them.
-  const hasDownloaded = stations.length === 0 || stations.some((s) => !s.custom);
-
-  const downloads = downloadsFor(playArea);
-  downloads.announce({
-    ...(hasDownloaded && { stations: "Stations" }),
-    ...((regions.length > 0 || jobsBefore.regions) && { regions: "Regions" }),
-    ...namesOf(wanted),
-  });
-  if (hasDownloaded) void runStations(downloads);
-  if (downloads.jobs.regions) {
-    void runRegions(downloads, (sets) => regionsAfter(downloads, regions, sets));
-  }
-  for (const w of wanted) void runWanted(downloads, w);
-}
-
-/** As many sets of regions as before: other ones instead of those that don't cover the new area, unless edited. */
-function regionsAfter(downloads: Downloads, before: Layer[], sets: RegionSet[]): Wanted[] {
-  const offered = new Set(sets.map((set) => asWanted(set).key));
-  const kept = before.filter((l) => offered.has(l.source!.key) || isEdited(l));
-  for (const layer of before) {
-    if (!kept.includes(layer)) downloads.deliver({ type: "layer/remove", id: layer.id });
-  }
-  const keys = new Set(kept.map((l) => l.source!.key));
-  const others = sets.filter((set) => !keys.has(asWanted(set).key));
-  return [
-    ...draftSets(others, Math.max(1, before.length) - kept.length).map(asWanted),
-    ...kept.map((l): Wanted => ({ ...l.source!, name: l.name })),
+  const wantsStations = stations.length === 0 || stations.some((s) => !s.custom);
+  const downloads = [
+    ...(wantsStations ? [STATIONS] : []),
+    ...(wantsRegions ? [REGIONS] : []),
+    ...wanted.filter((w) => !isRegions(w.key)).map((w) => ({ ...w, none: undefined })),
   ];
+  dispatch(
+    {
+      type: "all",
+      actions: [
+        { type: "area", playArea },
+        { type: "downloads/add", downloads },
+      ],
+    },
+    { label: "Play area changed" },
+  );
 }
 
 /** Switches a kind of station on or off, downloading it the first time. */
@@ -383,7 +276,7 @@ export function setStationMode(mode: StationTypeId, on: boolean): void {
   dispatch({ type: "stations/rules", patch: { modes: on ? [...others, mode] : others } });
   if (!on || !playArea || stations.some((s) => !s.custom && s.modes?.includes(mode))) return;
   const downloads = downloadsFor(playArea);
-  if (!downloads.jobs.stations) downloads.announce({ stations: "Stations" });
+  downloads.announce([STATIONS]);
   void runStations(downloads);
 }
 
@@ -423,7 +316,7 @@ export async function setEnglishNames(on: boolean): Promise<void> {
 /** Tries a failed download again. */
 export function retryJob(key: string): void {
   const { playArea } = $doc.get();
-  if (playArea) downloadsFor(playArea).retry(key);
+  if (playArea) void downloadsFor(playArea).retry(key);
 }
 
 /** Stops everything still downloading; what arrived stays. */
@@ -434,10 +327,10 @@ export function stopBuild(): void {
 
 /** How many of a category there are in the play area, once known from the last places download. */
 export function knownCount(categoryId: string): number | null {
-  const { playArea } = $doc.get();
+  const { playArea, downloads } = $doc.get();
   if (!playArea) return null;
-  const { counts, jobs } = downloadsFor(playArea);
-  return counts.get(categoryId) ?? (jobs[categoryId]?.state === "none" ? 0 : null);
+  const isNone = downloads?.some((d) => d.key === categoryId && d.none);
+  return downloadsFor(playArea).counts.get(categoryId) ?? (isNone ? 0 : null);
 }
 
 /** Finds out `knownCount` for all kinds of places, as for a map opened again. */

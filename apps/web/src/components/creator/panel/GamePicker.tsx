@@ -1,10 +1,10 @@
 import { ChevronLeft, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { openImport } from "@/components/creator/import/flow";
 import { IconButton } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { Button } from "@/components/ui/button";
-import { openImport } from "@/lib/creator/importFlow";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import { openDoc } from "@/lib/creator/state/store";
 import {

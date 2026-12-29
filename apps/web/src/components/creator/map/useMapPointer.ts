@@ -2,6 +2,7 @@ import type * as L from "leaflet";
 import { useEffect } from "react";
 
 import { viewOf } from "@/components/creator/map/CanvasLayer";
+import { $coveredBottom } from "@/components/creator/map/covered";
 import {
   addSelected,
   findItem,
@@ -11,6 +12,7 @@ import {
   type ItemRef,
   itemsWhere,
   moveAction,
+  selectedKinds,
   selectionOf,
   switchAction,
   toggleSelected,
@@ -18,15 +20,15 @@ import {
 import {
   $aim,
   $drag,
+  $found,
   $hovered,
   $lasso,
   $naming,
   flyTo,
-  freeCenter,
   isPhone,
 } from "@/components/creator/map/mapState";
-import { dropPin, positionAt } from "@/components/creator/map/placing";
-import { screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
+import { centerAim, dropPin, isPlacing, positionAt } from "@/components/creator/map/placing";
+import { latOf, lngOf, screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
 import { $doc, $ui, dispatch, NOTHING_SELECTED, select } from "@/lib/creator/state/store";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -36,8 +38,6 @@ const MOUSE_REACH = 10;
 const FINGER_REACH = 22;
 /** Moves of the pointer below this are part of a click. */
 const CLICK_SLACK = 4;
-
-const isPlacing = () => ["station", "place", "move"].includes($ui.get().tool.id);
 
 /** Something begun with the pointer down: a lasso, a box or a pin being dragged. */
 interface Gesture {
@@ -89,20 +89,19 @@ function boxGesture(map: L.Map, start: Point): Gesture {
   };
 }
 
+/** Drags all that is selected, by one of them. */
 function dragGesture(map: L.Map, start: Point, ref: ItemRef): Gesture {
-  const view = viewOf(map);
+  const { scale } = viewOf(map);
+  const { selection } = $ui.get();
+  const uids = new Set(selectedKinds(selection).flatMap((kind) => kind.uids));
   const [lng, lat] = findItem($doc.get(), ref)!.at;
   return {
     start,
-    move: ([x, y]) =>
-      $drag.set({
-        uid: ref.uid,
-        x: worldX(lng) + (x - start[0]) / view.scale,
-        y: worldY(lat) + (y - start[1]) / view.scale,
-      }),
+    move: ([x, y]) => $drag.set({ uids, dx: (x - start[0]) / scale, dy: (y - start[1]) / scale }),
     end: () => {
-      const { x, y } = $drag.get()!;
-      dispatch(moveAction(ref, positionAt(view, screenX(view, x), screenY(view, y))));
+      const { dx, dy } = $drag.get()!;
+      const by: [number, number] = [lngOf(worldX(lng) + dx) - lng, latOf(worldY(lat) + dy) - lat];
+      dispatch(moveAction(selection, { by }));
       $drag.set(null);
     },
     cancel: () => $drag.set(null),
@@ -131,15 +130,16 @@ export function useMapPointer(map: L.Map): void {
     const begin = (e: PointerEvent): Gesture | null => {
       const { tool, selection, panel } = $ui.get();
       if (e.button !== 0 || panel.id === "area" || isPanning) return null;
+      if (tool.id === "move") return null;
       const at = pointOf(e);
-      if (tool.id === "lasso")
+      const ref = e.shiftKey ? null : hit(at);
+      if (ref && isSelected(selection, ref) && findItem($doc.get(), ref)!.item.enabled) {
+        return dragGesture(map, at, ref);
+      }
+      if (tool.id === "lasso") {
         return lassoGesture(map, at, e.shiftKey || e.pointerType !== "mouse");
-      if (tool.id !== "select") return null;
-      if (e.shiftKey) return boxGesture(map, at);
-      const ref = hit(at);
-      return ref && isSelected(selection, ref) && findItem($doc.get(), ref)!.item.enabled
-        ? dragGesture(map, at, ref)
-        : null;
+      }
+      return tool.id === "select" && e.shiftKey ? boxGesture(map, at) : null;
     };
 
     // Before Leaflet sees it and begins to pan.
@@ -244,9 +244,15 @@ export function useMapPointer(map: L.Map): void {
       else map.doubleClickZoom.enable();
       if (panel.id === "area") return;
       container.style.cursor = isBusy ? "crosshair" : "";
-      if (!isPlacing()) $aim.set(null);
-      else if (isPhone()) $aim.set(freeCenter());
+      // The arrow keys move the pin then, not the map.
+      if (isPlacing()) map.keyboard.disable();
+      else {
+        map.keyboard.enable();
+        $aim.set(null);
+        $found.set(null);
+      }
     });
+    const stopCovered = $coveredBottom.listen(() => isPhone() && centerAim());
 
     return () => {
       container.removeEventListener("pointerdown", onDown, true);
@@ -258,6 +264,7 @@ export function useMapPointer(map: L.Map): void {
       window.removeEventListener("keyup", onSpace);
       map.off("click", onClick);
       stopTool();
+      stopCovered();
     };
   }, [map]);
 }

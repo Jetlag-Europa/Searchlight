@@ -17,6 +17,8 @@ export interface StationDot {
   isRail: boolean;
 }
 
+const STILL = { dx: 0, dy: 0 };
+
 const RAIL_PRIORITY = 4;
 export const isRail = (s: Station) => (s.modePriority ?? RAIL_PRIORITY) >= RAIL_PRIORITY;
 
@@ -59,13 +61,13 @@ export function useStationDots({ stations, radius, tiers, unit }: StationsDoc): 
   const dots = useMemo(
     () =>
       sorted.map((s): StationDot => {
-        const dragged = drag?.uid === s.uid ? drag : null;
+        const { dx, dy } = drag?.uids.has(s.uid) ? drag : STILL;
         return {
           uid: s.uid,
           name: s.name,
           isRail: isRail(s),
-          x: dragged?.x ?? worldX(s.lng),
-          y: dragged?.y ?? worldY(s.lat),
+          x: worldX(s.lng) + dx,
+          y: worldY(s.lat) + dy,
         };
       }),
     [sorted, drag],

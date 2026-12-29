@@ -51,6 +51,7 @@ import {
   playAreaFrom,
   reachesBeyond,
 } from "@/lib/creator/areaOps";
+import { showArea } from "@/lib/creator/distance";
 import { curateStations } from "@/lib/creator/state/curate";
 import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
@@ -153,6 +154,7 @@ function Contents() {
   const { shape, area } = useStore($editing);
   const level = useStore($level);
   const hasFailed = useTowns();
+  const hasTowns = useStore($towns)?.length !== 0 || area !== null;
   return (
     <>
       <Numbers />
@@ -162,7 +164,7 @@ function Contents() {
         ) : (
           <>
             <div className="grid gap-2.5 border-b px-3.5 py-3 max-md:px-4">
-              {area && (
+              {hasTowns && (
                 <Segments
                   label="What a click picks"
                   options={LEVELS}
@@ -172,7 +174,7 @@ function Contents() {
               )}
               <Ways area={area} />
             </div>
-            {area && <TownList hasFailed={hasFailed} />}
+            {hasTowns && <TownList hasFailed={hasFailed} />}
           </>
         )}
       </ScrollArea>
@@ -198,7 +200,8 @@ function Numbers() {
     () => (towns ?? []).filter((t) => isTownIn(area, t.outline as Area)).length,
     [area, towns],
   );
-  const km2 = area ? areaKm2(area) : 0;
+  const unit = useDoc((doc) => doc.unit);
+  const [size, sizeUnit] = showArea(area ? areaKm2(area) : 0, unit).split(" ");
   // Stations further out aren't downloaded before it's done.
   const isMore = useMemo(() => {
     const { playArea } = $doc.get();
@@ -206,7 +209,7 @@ function Numbers() {
   }, [area]);
   return (
     <dl className="flex shrink-0 gap-4 border-b px-3.5 py-3 max-md:px-4 max-md:py-2">
-      <Number name="km²" value={km2 < 10 ? Math.round(km2 * 10) / 10 : Math.round(km2)} />
+      <Number name={sizeUnit} value={size} />
       {isStarted && (
         <Number
           name={inside.length === 1 ? "station" : "stations"}
@@ -221,7 +224,15 @@ function Numbers() {
   );
 }
 
-const Number = ({ name, value, isMore }: { name: string; value: number; isMore?: boolean }) => (
+const Number = ({
+  name,
+  value,
+  isMore,
+}: {
+  name: string;
+  value: number | string;
+  isMore?: boolean;
+}) => (
   <div className="flex flex-1 flex-col-reverse">
     <dt className="text-xs text-muted-foreground">{name}</dt>
     <dd className="font-[Poppins] text-2xl font-semibold leading-tight tabular-nums max-md:text-xl">

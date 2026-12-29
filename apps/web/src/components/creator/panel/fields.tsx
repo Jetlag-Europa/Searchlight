@@ -1,9 +1,10 @@
 import type { DistanceUnit } from "@searchlight/shared";
-import { type ComponentProps, useRef } from "react";
+import { type ComponentProps, useRef, useState } from "react";
 
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { checkDistance, showDistance } from "@/lib/creator/distance";
 import { cn } from "@/lib/utils";
 
 const INPUT =
@@ -11,43 +12,79 @@ const INPUT =
 
 /**
  * Text that turns into a field when clicked. Saves on Enter or on leaving it,
- * Escape brings the old text back. Uncontrolled, so typing never redraws the panel.
+ * Escape brings the old text back. `onSave` returns why it can't use the text,
+ * if so. Uncontrolled, so typing never redraws the panel.
  */
 export function TextField({
   value,
   onSave,
   className,
   ...props
-}: { value: string; onSave: (text: string) => void } & Omit<
+}: { value: string; onSave: (text: string) => string | void } & Omit<
   ComponentProps<"input">,
   "value" | "defaultValue" | "onBlur" | "onKeyDown"
 >) {
+  const [problem, setProblem] = useState<{ text: string; at: HTMLInputElement } | null>(null);
   return (
-    <input
-      key={value}
-      defaultValue={value}
-      spellCheck={false}
-      autoComplete="off"
-      className={cn(INPUT, className)}
-      onBlur={(e) => {
-        const text = e.currentTarget.value.trim();
-        if (text === value) return;
-        e.currentTarget.value = value;
-        if (text) onSave(text);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          e.currentTarget.value = value;
-        }
-        if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
-      }}
-      {...props}
-    />
+    <>
+      <input
+        key={value}
+        defaultValue={value}
+        spellCheck={false}
+        autoComplete="off"
+        className={cn(INPUT, className)}
+        onBlur={(e) => {
+          const input = e.currentTarget;
+          const text = input.value.trim();
+          if (text === value) return;
+          input.value = value;
+          const refused = text && onSave(text);
+          if (refused) setProblem({ text: refused, at: input });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            e.currentTarget.value = value;
+          }
+          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+        }}
+        {...props}
+      />
+      {problem && (
+        <ProblemBubble at={problem.at} onClose={() => setProblem(null)}>
+          {problem.text}
+        </ProblemBubble>
+      )}
+    </>
   );
 }
 
-/** A size that can be typed: "600", "1.5 km". */
+/** Says under a field why its text wasn't used, until the next click. */
+export function ProblemBubble({
+  at,
+  onClose,
+  children,
+}: {
+  at: HTMLElement;
+  onClose: () => void;
+  children: string;
+}) {
+  return (
+    <Popover open onOpenChange={onClose}>
+      <PopoverAnchor virtualRef={{ current: at }} />
+      <PopoverContent
+        align="end"
+        className="w-auto max-w-64 px-3 py-2 text-xs"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+      >
+        <p role="alert">{children}</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A size that can be typed: "600", "1.5 km". Null when it stands for several. */
 export function SizeField({
   value,
   unit,
@@ -55,22 +92,25 @@ export function SizeField({
   className,
   ...props
 }: {
-  value: number;
+  value: number | null;
   unit: DistanceUnit;
   onSave: (value: number) => void;
-  className?: string;
-  "aria-label": string;
-}) {
+} & Omit<ComponentProps<typeof TextField>, "value" | "onSave">) {
   return (
     <TextField
-      value={showDistance(value, unit)}
+      value={value === null ? "Mixed" : showDistance(value, unit)}
       onSave={(text) => {
-        const size = readDistance(text, unit);
-        if (size) onSave(size);
+        const checked = checkDistance(text, unit);
+        if ("problem" in checked) return checked.problem;
+        onSave(checked.value);
       }}
       onFocus={(e) => e.currentTarget.select()}
       inputMode="decimal"
-      className={cn("w-[4.5rem] px-1.5 py-1 text-right font-semibold tabular-nums", className)}
+      className={cn(
+        "w-[4.5rem] px-1.5 py-1 text-right font-semibold tabular-nums [@media(pointer:coarse)]:min-h-11",
+        value === null && "font-normal text-muted-foreground",
+        className,
+      )}
       {...props}
     />
   );

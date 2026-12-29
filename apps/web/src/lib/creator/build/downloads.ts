@@ -3,13 +3,15 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import { $jobs, type Job } from "@/lib/creator/jobs";
 import { sleep, SourceError } from "@/lib/creator/sources/net";
 import type { FetchContext } from "@/lib/creator/sources/types";
-import type { CreatorAction, Place, Station } from "@/lib/creator/state/doc";
+import type { CreatorAction, Download, Place, Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch } from "@/lib/creator/state/store";
 
 type Work = (signal: AbortSignal) => Promise<"done" | "none">;
 
 const RETRY_SECONDS = [4, 15];
 const LONGEST_WAIT_SECONDS = 60;
+/** Why something made from the stations failed; it is tried again when they arrive. */
+const NEEDS_STATIONS = "The stations didn't load";
 
 /**
  * Everything downloaded for one play area. Its results only ever arrive in the
@@ -44,6 +46,7 @@ export class Downloads {
       signal: this.signal,
       stations: async (): Promise<readonly Station[]> => {
         await this.stationsReady;
+        if (this.jobs.stations?.state === "failed") throw new Error(NEEDS_STATIONS);
         return this.isCurrent ? $doc.get().stations : [];
       },
       ...changes,
@@ -56,8 +59,9 @@ export class Downloads {
   }
 
   /** Lists downloads to come, in place of the one with the key `instead` if given. */
-  announce(names: Record<string, string>, instead?: string): void {
-    const added = Object.entries(names).map(([key, name]): [string, Job] => [
+  announce(downloads: readonly Download[], instead?: string): void {
+    this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
+    const added = downloads.map(({ key, name }): [string, Job] => [
       key,
       { name, state: "waiting" },
     ]);
@@ -76,12 +80,14 @@ export class Downloads {
     for (let attempt = 0; ; attempt++) {
       this.update(key, { state: "loading" });
       try {
-        this.update(key, { state: await work(signal) });
+        const state = await work(signal);
+        this.deliver({ type: "downloads/end", key, none: state === "none" });
+        this.update(key, { state });
         return;
       } catch (err) {
         if (signal.aborted) return;
         const error = err instanceof Error ? err.message : String(err);
-        if (attempt >= RETRY_SECONDS.length) {
+        if (attempt >= RETRY_SECONDS.length || error === NEEDS_STATIONS) {
           this.update(key, { state: "failed", error });
           return;
         }
@@ -97,20 +103,32 @@ export class Downloads {
     }
   }
 
-  retry(key: string): void {
+  async retry(key: string): Promise<void> {
     const work = this.work.get(key);
-    if (work) void this.run(key, work);
+    if (!work) return;
+    const done = this.run(key, work);
+    if (key !== "stations") return done;
+    this.stationsReady = done;
+    await done;
+    for (const [other, { error }] of Object.entries(this.jobs)) {
+      if (error === NEEDS_STATIONS) void this.retry(other);
+    }
   }
 
-  /** Whatever is still on its way won't come; what arrived stays. */
-  stop(): void {
+  /** Pauses it, as when another map is opened. */
+  cancel(): void {
     this.controller.abort();
     this.controller = new AbortController();
-    this.jobs = Object.fromEntries(
-      Object.entries(this.jobs).filter(
-        ([, { state }]) => state !== "waiting" && state !== "loading",
-      ),
-    );
+  }
+
+  /** Whatever is still on its way isn't wanted any more; what arrived stays. */
+  stop(): void {
+    this.cancel();
+    const isOpen = ({ state }: Job) => state === "waiting" || state === "loading";
+    for (const [key, job] of Object.entries(this.jobs)) {
+      if (isOpen(job)) this.deliver({ type: "downloads/end", key, none: false });
+    }
+    this.jobs = Object.fromEntries(Object.entries(this.jobs).filter(([, job]) => !isOpen(job)));
     this.show();
   }
 
@@ -149,7 +167,7 @@ let { mapId, playArea } = $doc.get();
 $doc.listen((doc) => {
   if (doc.mapId === mapId && doc.playArea === playArea) return;
   if (doc.mapId !== mapId) {
-    for (const downloads of active) if (downloads.area !== doc.playArea) downloads.stop();
+    for (const downloads of active) if (downloads.area !== doc.playArea) downloads.cancel();
     active.clear();
   }
   ({ mapId, playArea } = doc);

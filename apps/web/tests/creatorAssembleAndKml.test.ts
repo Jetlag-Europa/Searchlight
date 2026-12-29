@@ -9,7 +9,8 @@ import {
   validateCreatorLayers,
 } from "@/lib/creator/assemble";
 import { sanitizeDefinitionForCreatorCopy } from "@/lib/creator/handoff";
-import { buildGameKml, hexToKmlColor, leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kml";
+import { buildGameKml, hexToKmlColor } from "@/lib/creator/kml";
+import { leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kmlPlan";
 
 import {
   box,

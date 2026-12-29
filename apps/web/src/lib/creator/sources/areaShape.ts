@@ -2,7 +2,7 @@ import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
-import { buildPlayAreaMask } from "@/lib/creator/osmGeometry";
+import { buildPlayAreaMask, rememberPerArea } from "@/lib/creator/geometry/mask";
 import { playAreaBounds } from "@/lib/creator/playArea";
 
 type Shape = PlayAreaFeatureCollection["features"][number]["geometry"];
@@ -25,7 +25,7 @@ const toWkt = (shape: Shape): string => {
  * The play area for a query, simplified and `grow` times its width larger or
  * smaller, so that the server returns what is inside rather than in its box.
  */
-export function areaWkt(area: PlayAreaFeatureCollection, grow: number): string {
+export const areaWkt = rememberPerArea((area, grow): string => {
   const side = sideOf(area);
   const mask = buildPlayAreaMask(area);
   const shapes = mask.features.map((f) => {
@@ -45,7 +45,7 @@ export function areaWkt(area: PlayAreaFeatureCollection, grow: number): string {
           ),
         },
   );
-}
+});
 
 /** Takes in all that is near the edge; what lies outside is dropped afterwards. */
 export const FOR_PLACES = 0.004;
@@ -62,3 +62,20 @@ export const isWide = (area: PlayAreaFeatureCollection): boolean => sideOf(area)
 /** Enough detail for the size of the area, in meters: 5 in a city, 100 in a country. */
 export const defaultTolerance = (area: PlayAreaFeatureCollection): number =>
   Math.round(Math.min(100, Math.max(5, sideOf(area) / 2000)));
+
+/** An area as each service takes it. */
+export interface AreaQuery {
+  box: Bounds;
+  wkt: string;
+}
+
+export const areaQuery = (area: PlayAreaFeatureCollection, grow: number): AreaQuery => ({
+  box: areaBox(area),
+  wkt: areaWkt(area, grow),
+});
+
+/** A box, asked for a little larger, as services round it differently. */
+export const boxQuery = ([west, south, east, north]: Bounds): AreaQuery => {
+  const box: Bounds = [west - 0.001, south - 0.001, east + 0.001, north + 0.001];
+  return { box, wkt: toWkt(turf.bboxPolygon(box).geometry as Shape) };
+};

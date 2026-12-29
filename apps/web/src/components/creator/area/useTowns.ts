@@ -1,41 +1,52 @@
 import { useStore } from "@nanostores/react";
 import { useEffect, useRef, useState } from "react";
 
-import { $editing, $level, $towns, type Level } from "@/components/creator/area/areaState";
+import { $editing, $level, $towns, loadedTowns } from "@/components/creator/area/areaState";
 import { type Area, areaKm2, playAreaFrom } from "@/lib/creator/areaOps";
-import { loadTowns, type Town } from "@/lib/creator/build/build";
+import { loadTowns } from "@/lib/creator/build/build";
+import { playAreaBounds } from "@/lib/creator/playArea";
 
 /** Asks again for towns further out once the area has grown this much. */
 const GROWTH = 1.5;
+
+/** Whether the towns loaded for one area are also those around another. */
+function isStillAround(area: Area, loadedFor: Area): boolean {
+  const [west, south, east, north] = playAreaBounds(playAreaFrom(area, ""));
+  const box = playAreaBounds(playAreaFrom(loadedFor, ""));
+  const [lng, lat] = [(west + east) / 2, (south + north) / 2];
+  const isInside = lng > box[0] && lng < box[2] && lat > box[1] && lat < box[3];
+  return isInside && areaKm2(area) < areaKm2(loadedFor) * GROWTH;
+}
 
 /** Loads what a click picks, for the area and what is around it. Returns whether that failed. */
 export function useTowns(): boolean {
   const level = useStore($level);
   const { area } = useStore($editing);
   const [hasFailed, setFailed] = useState(false);
-  const known = useRef(new Map<Level, { area: Area; towns: Town[] }>()).current;
+  // With the last town taken out, there are still those to pick another one from.
+  const last = useRef<Area>(null);
 
   useEffect(() => {
     setFailed(false);
-    if (!area) return $towns.set([]);
-    const before = known.get(level);
-    $towns.set(before?.towns ?? null);
-    const isEnough =
-      before && (area === before.area || areaKm2(area) < areaKm2(before.area) * GROWTH);
-    if (isEnough) return;
+    last.current = area ?? last.current;
+    const around = last.current;
+    if (!around) return $towns.set([]);
+    const loaded = loadedTowns.get(level);
+    $towns.set(loaded?.towns ?? null);
+    if (loaded && isStillAround(around, loaded.area)) return;
     const request = new AbortController();
-    loadTowns(playAreaFrom(area, ""), level, request.signal).then(
+    loadTowns(playAreaFrom(around, ""), level, request.signal).then(
       (towns) => {
-        known.set(level, { area, towns });
+        loadedTowns.set(level, { area: around, towns });
         $towns.set(towns);
       },
       () => {
         if (request.signal.aborted) return;
         setFailed(true);
-        $towns.set(before?.towns ?? []);
+        $towns.set(loaded?.towns ?? []);
       },
     );
     return () => request.abort();
-  }, [level, area, known]);
+  }, [level, area]);
   return hasFailed;
 }

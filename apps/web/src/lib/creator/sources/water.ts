@@ -1,0 +1,101 @@
+import type { GeoJsonGeometry, Position } from "@searchlight/shared";
+import * as turf from "@turf/turf";
+
+import { shapeFromWays } from "@/lib/creator/geometry/rings";
+import { askOverpassShapes } from "@/lib/creator/overpass";
+import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
+import {
+  areaBox,
+  areaWkt,
+  defaultTolerance,
+  isWide,
+  sideOf,
+} from "@/lib/creator/sources/areaShape";
+import { assembleLines } from "@/lib/creator/sources/lines";
+import { firstAnswer } from "@/lib/creator/sources/net";
+import type { FetchContext } from "@/lib/creator/sources/types";
+import type { Place } from "@/lib/creator/state/doc";
+
+const FLOWING = /river|stream|canal|wastewater|ditch|drain|moat|lock|harbour/;
+const SMALLEST_M2 = 20_000;
+/** Of the play area: a pond in a city is nothing in a country. */
+const SMALLEST_SHARE = 2e-5;
+
+interface Water {
+  ref: string;
+  name: string;
+  /** What kind of water: "lake", "river". */
+  kind: string;
+  shape: GeoJsonGeometry | null;
+}
+
+async function fromQlever(
+  { playArea, englishNames }: FetchContext,
+  smallest: number,
+  signal: AbortSignal,
+): Promise<Water[]> {
+  const rows = await askQlever(
+    `SELECT DISTINCT ?s ?name ?name_en ?water ?wkt WHERE { ?s osmkey:natural "water" ; osmkey:name ?name ; rdf:area ?area . FILTER(?area >= ${Math.round(smallest)}) ${touching(areaWkt(playArea, 0))}
+OPTIONAL { ?s osmkey:water ?water } OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:name:en> ?name_en } }`,
+    signal,
+  );
+  return rows.map(({ s, name = "", name_en: nameEn, water = "", wkt = "" }) => ({
+    ref: osmRef(s),
+    name: (englishNames && nameEn) || name,
+    kind: water,
+    shape: parseWktGeometry(wkt),
+  }));
+}
+
+async function fromOverpass(
+  { playArea, englishNames, customEndpoint }: FetchContext,
+  signal: AbortSignal,
+): Promise<Water[]> {
+  const elements = await askOverpassShapes(
+    ["way[natural=water][name]", "rel[natural=water][name]"],
+    areaBox(playArea),
+    signal,
+    customEndpoint,
+  );
+  return elements
+    .filter((el) => el.tags?.natural === "water" && el.tags.name)
+    .map(({ type, id, tags = {}, geometry, members }) => ({
+      ref: `${type}/${id}`,
+      name: (englishNames && tags["name:en"]) || tags.name,
+      kind: tags.water ?? "",
+      shape: shapeFromWays(members ?? [{ role: "outer", geometry }]),
+    }));
+}
+
+/**
+ * The shores of named lakes and ponds, as the distance to one is that to its shore.
+ * Lines rather than shapes: nobody can be in one. Lakes of one name are one item.
+ */
+export async function loadWater(
+  ctx: FetchContext,
+  toleranceMeters = defaultTolerance(ctx.playArea),
+): Promise<Place[]> {
+  const { playArea, signal } = ctx;
+  const smallest = Math.max(SMALLEST_M2, sideOf(playArea) ** 2 * SMALLEST_SHARE);
+  const qlever = (s: AbortSignal) => fromQlever(ctx, smallest, s);
+  const overpass = (s: AbortSignal) => fromOverpass(ctx, s);
+  const waters = isWide(playArea)
+    ? await firstAnswer(qlever, overpass, signal)
+    : await firstAnswer(overpass, qlever, signal);
+  const smallestIsland = (5 * toleranceMeters) ** 2;
+  const shores = waters.flatMap(({ ref, name, kind, shape }) => {
+    if (FLOWING.test(kind) || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) {
+      return [];
+    }
+    if (turf.area(shape) < smallest) return [];
+    const polygons: Position[][][] =
+      shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
+    return polygons.flatMap(([shore, ...islands]) =>
+      [
+        shore,
+        ...islands.filter((i) => turf.area({ type: "Polygon", coordinates: [i] }) > smallestIsland),
+      ].map((path) => ({ ref, line: name, path })),
+    );
+  });
+  return assembleLines(shores, ctx, toleranceMeters);
+}

@@ -1,10 +1,9 @@
-import { MODE_GROUPS, wouldAdd } from "@/components/creator/panel/modes";
 import { setStationMode } from "@/lib/creator/build/build";
+import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
+import { MODE_GROUPS, stopsOf, wouldAdd } from "@/lib/creator/modes";
 import { normalizeMatchName } from "@/lib/creator/names";
-import { pointInPlayAreaMask } from "@/lib/creator/osmGeometry";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
-import type { Tip } from "@/lib/creator/readiness";
 import { metersBetween } from "@/lib/creator/sources/grid";
 import { thinStationsBySpacing } from "@/lib/creator/spacing";
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
@@ -51,40 +50,84 @@ export function nearestNeighbors(stations: readonly Station[]): Map<string, Neig
 const metersOf = (doc: CreatorDoc, s: Station) =>
   convertDistanceUnit(radiusOf(doc, s), doc.unit, "meters");
 
-const removed = (n: number) => (n === 1 ? "1 station removed" : `${n} stations removed`);
 const switchOff = (uids: string[]): CreatorAction => ({ type: "stations/on", uids, on: false });
-
-/** Leaves out stations closer together than `spacing`, also those the station rules don't reach. */
-export function spaceOut(doc: CreatorDoc, spacing: number): CreatorAction {
-  const rules: CreatorAction = { type: "stations/rules", patch: { spacing, keepRail: false } };
-  const spaced = reduce(doc, rules).stations.filter((s) => s.enabled);
-  const stations = thinStationsBySpacing(
-    spaced.map((s) => ({ ...s, custom: false })),
-    spacing,
-  );
-  const left = stations.filter((s) => !s.enabled).map((s) => s.uid);
-  return left.length ? { type: "all", actions: [rules, switchOff(left)] } : rules;
-}
 
 const onCount = (doc: CreatorDoc) => doc.stations.reduce((n, s) => n + (s.enabled ? 1 : 0), 0);
 
-function spaceOutTip(doc: CreatorDoc, spacing: number, tip: Omit<Tip, "fix">): Tip {
-  const action = spaceOut(doc, spacing);
-  const fewer = onCount(doc) - onCount(reduce(doc, action));
-  return { ...tip, fix: { label: `Space them out (−${fewer})`, action, done: removed(fewer) } };
+/** Leaves out stations closer together than `meters`, also those the station rules don't reach. */
+export function spaceOut(doc: CreatorDoc, meters: number): CreatorAction {
+  const { spacing } = doc.stationRules;
+  // A rule for more room than there is would bring stations back rather than leave out some.
+  const actions: CreatorAction[] =
+    meters > spacing
+      ? [{ type: "stations/rules", patch: { spacing: meters, keepRail: false } }]
+      : [];
+  const spaced = actions.reduce(reduce, doc).stations.filter((s) => s.enabled);
+  const stations = thinStationsBySpacing(
+    spaced.map((s) => ({ ...s, custom: false })),
+    meters,
+  );
+  const left = stations.filter((s) => !s.enabled).map((s) => s.uid);
+  if (left.length) actions.push(switchOff(left));
+  return { type: "all", actions };
 }
 
-/** More stations: the next kind of transport, or the list to pick from. */
-function addStations(doc: CreatorDoc): NonNullable<Tip["fix"]> {
+/**
+ * Spaces the stations out by as little as makes the map fine, from `meters` on.
+ * Says how many that takes out; without a fix when it takes out none.
+ */
+function spaceOutTip(
+  doc: CreatorDoc,
+  meters: number,
+  isFine: (after: CreatorDoc) => boolean,
+  tip: Omit<Tip, "fix">,
+): Tip {
+  let action = spaceOut(doc, meters);
+  let after = reduce(doc, action);
+  while (!isFine(after)) {
+    meters = Math.ceil((meters * 1.25) / 50) * 50;
+    action = spaceOut(doc, meters);
+    after = reduce(doc, action);
+  }
+  const fewer = onCount(doc) - onCount(after);
+  if (fewer <= 0) return tip;
+  const done = `${count(fewer, "station", "stations")} removed`;
+  return { ...tip, fix: { label: `Space them out (−${fewer})`, action, done } };
+}
+
+/** Stations closer to another one than their own zone reaches. */
+function crowdedIn(doc: CreatorDoc): string[] {
+  const stations = doc.stations.filter((s) => s.enabled);
+  const neighbors = nearestNeighbors(stations);
+  return stations
+    .filter((s) => (neighbors.get(s.uid)?.meters ?? Infinity) < metersOf(doc, s))
+    .map((s) => s.uid);
+}
+const isCrowded = (doc: CreatorDoc, crowded = crowdedIn(doc)) =>
+  crowded.length > onCount(doc) * CROWDED_SHARE;
+
+/** Lets stations be closer together, down to where their zones begin to touch their neighbors. */
+function closerTogether(doc: CreatorDoc): Fix {
+  const { spacing } = doc.stationRules;
+  const radius = convertDistanceUnit(doc.radius, doc.unit, "meters");
+  const action: CreatorAction = { type: "stations/rules", patch: { spacing: radius } };
+  const more = spacing > radius ? onCount(reduce(doc, action)) - onCount(doc) : 0;
+  return more > 0
+    ? { label: `Allow them closer together (+${more})`, action }
+    : { label: "Stations", action: () => openPanel({ id: "stations" }) };
+}
+
+/** More stations: the next kind of transport, less room between them, or the list to pick from. */
+function addStations(doc: CreatorDoc): Fix {
   const next = ["Metro", "Tram", "Bus", "Boat"]
     .map((name) => MODE_GROUPS.find((g) => g.name === name)!)
     .filter((g) => !g.modes.some((m) => doc.stationRules.modes.includes(m)))
     .map((group) => ({ group, adds: wouldAdd(doc, group)?.length }))
     .find(({ adds }) => adds !== 0);
-  if (!next) return { label: "Stations", action: () => openPanel({ id: "stations" }) };
+  if (!next) return closerTogether(doc);
   const { group, adds } = next;
   return {
-    label: `Add ${group.name.toLowerCase()} stops${adds ? ` (+${adds})` : ""}`,
+    label: `Add ${stopsOf(group)}${adds ? ` (+${adds})` : ""}`,
     action: () => group.modes.forEach((mode) => setStationMode(mode, true)),
   };
 }
@@ -95,8 +138,8 @@ const sizeFor = (value: number, [medium, large]: [number, number]) =>
 
 export function zoneTips(doc: CreatorDoc): Tip[] {
   const stations = doc.stations.filter((s) => s.enabled);
-  const count = stations.length + doc.extraZones.length;
-  if (count === 0) {
+  const zones = stations.length + doc.extraZones.length;
+  if (zones === 0) {
     return [
       { id: "zones-none", level: "blocker", text: "No hiding zones yet", fix: addStations(doc) },
     ];
@@ -105,58 +148,32 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
   const add = (tip: Tip) => tips.push(tip);
   const area = doc.playArea;
 
-  const outside = area
-    ? stations.filter((s) => !pointInPlayAreaMask(s.lng, s.lat, area)).map((s) => s.uid)
-    : [];
-  if (outside.length) {
-    const text = outside.length === 1 ? "1 zone is outside" : `${outside.length} zones are outside`;
-    const fix = {
-      label: "Remove",
-      action: switchOff(outside),
-      done: removed(outside.length),
-    };
-    // A play area that leaves out everything is more likely the wrong one.
-    add({
-      id: "zones-outside",
-      level: "problem",
-      text: outside.length === stations.length ? "Every zone is outside the play area" : text,
-      ...(outside.length < stations.length && { fix }),
-      shows: { uids: outside },
-    });
-  }
-
-  const neighbors = nearestNeighbors(stations);
-  const crowded = stations.filter((s) => {
-    const neighbor = neighbors.get(s.uid);
-    return neighbor && neighbor.meters < metersOf(doc, s);
-  });
-  if (count > MOST_ZONES) {
-    // Half the zones need about 1.4 times the room around each.
-    const gaps = [...neighbors.values()].map((n) => n.meters).sort((a, b) => a - b);
-    const usual = gaps[Math.floor(gaps.length / 2)] ?? 0;
-    const spacing = Math.round((usual * Math.sqrt(count / MOST_ZONES) * 1.2) / 50) * 50;
+  const crowded = crowdedIn(doc);
+  if (zones > MOST_ZONES) {
+    const extra = doc.extraZones.length;
+    const start = Math.max(doc.stationRules.spacing, 100);
     add(
-      spaceOutTip(doc, Math.max(spacing, 100), {
+      spaceOutTip(doc, start, (after) => onCount(after) + extra <= MOST_ZONES || !onCount(after), {
         id: "zones-many",
         level: "tip",
-        text: `${count.toLocaleString("en")} hiding zones is a lot`,
+        text: `${zones.toLocaleString("en")} hiding zones is a lot`,
       }),
     );
-  } else if (crowded.length > stations.length * CROWDED_SHARE && stations.length > FEWEST_ZONES) {
-    const spacing = convertDistanceUnit(doc.radius, doc.unit, "meters");
+  } else if (isCrowded(doc, crowded) && stations.length > FEWEST_ZONES) {
+    const meters = convertDistanceUnit(doc.radius, doc.unit, "meters");
     add(
-      spaceOutTip(doc, spacing, {
+      spaceOutTip(doc, meters, (after) => !isCrowded(after), {
         id: "zones-crowded",
         level: "tip",
         text: "Many zones cover each other",
-        shows: { uids: crowded.map((s) => s.uid) },
+        shows: { uids: crowded },
       }),
     );
-  } else if (count < FEWEST_ZONES) {
+  } else if (zones < FEWEST_ZONES) {
     add({
       id: "zones-few",
-      level: count < FEWEST_ZONES / 2 ? "problem" : "tip",
-      text: count === 1 ? "Only 1 hiding zone" : `Only ${count} hiding zones`,
+      level: zones < FEWEST_ZONES / 2 ? "problem" : "tip",
+      text: `Only ${count(zones, "hiding zone", "hiding zones")}`,
       fix: addStations(doc),
     });
   }
@@ -164,7 +181,7 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
   tips.push(...twinTips(stations));
 
   const size = SIZES.indexOf(doc.size);
-  if (area && size < Math.min(sizeFor(areaKm2(area), [250, 2500]), sizeFor(count, [100, 300]))) {
+  if (area && size < Math.min(sizeFor(areaKm2(area), [250, 2500]), sizeFor(zones, [100, 300]))) {
     const larger = SIZES[size + 1];
     add({
       id: "size",
@@ -201,11 +218,12 @@ function twinTips(stations: Station[]): Tip[] {
     tips.push({
       id: "zones-doubles",
       level: "tip",
-      text:
-        doubles.length === 1
-          ? "1 station is mapped twice"
-          : `${doubles.length} stations are mapped twice`,
-      fix: { label: "Remove doubles", action: switchOff(doubles), done: removed(doubles.length) },
+      text: `${count(doubles.length, "station is", "stations are")} mapped twice`,
+      fix: {
+        label: "Remove doubles",
+        action: switchOff(doubles),
+        done: `${count(doubles.length, "station", "stations")} removed`,
+      },
       shows: { uids: doubles },
     });
   }

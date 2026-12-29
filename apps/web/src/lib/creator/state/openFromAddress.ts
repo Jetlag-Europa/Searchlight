@@ -5,7 +5,7 @@ import {
 } from "@/lib/creator/handoff";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import { readMap } from "@/lib/creator/state/savedMaps";
-import { openDoc } from "@/lib/creator/state/store";
+import { $ui, openDoc } from "@/lib/creator/state/store";
 
 /** Opens the game handed over from /games (`?open=`), or the map of the last visit (`?map=`). */
 export async function openFromAddress(): Promise<void> {
@@ -30,4 +30,9 @@ export async function openFromAddress(): Promise<void> {
   const mapId = params.get("map");
   const saved = mapId ? await readMap(mapId) : null;
   if (saved) openDoc(saved);
+  if (!params.has("finish")) return;
+  // Back from the login, to go on adding the map.
+  if (saved) $ui.setKey("dialog", "finish");
+  params.delete("finish");
+  window.history.replaceState(null, "", `?${params}`);
 }

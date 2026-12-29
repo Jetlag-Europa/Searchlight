@@ -6,6 +6,7 @@ import { layerIcon } from "@/components/creator/icons";
 import { hasSelection } from "@/components/creator/map/items";
 import { MapBar } from "@/components/creator/map/MapBar";
 import { dropPin, NEW_QUESTION, placeInto } from "@/components/creator/map/placing";
+import { SpotFinder } from "@/components/creator/map/SpotFinder";
 import { IconTile } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -33,6 +34,7 @@ export function PlacingBar() {
         <span className="whitespace-nowrap px-2">{isMobile ? hint.phone : hint.desktop}</span>
         {tool.id === "place" && <QuestionChoice layerId={tool.layerId} name={tool.name} />}
       </div>
+      {tool.id !== "lasso" && <SpotFinder />}
       <div className="flex gap-2 max-md:w-full">
         <Button variant="ghost" size="sm" onClick={stop} className="max-md:h-11 max-md:flex-1">
           {tool.id === "move" ? "Cancel" : "Done"}

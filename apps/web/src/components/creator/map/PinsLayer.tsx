@@ -118,8 +118,10 @@ export function PinsLayer({
         const chosen = new Set(selection.places[layer.id]);
         ctx.globalAlpha = isFocused ? 1 : others.at(now);
         for (const place of places) {
-          const at = drag?.uid === place.uid ? drag : place;
-          const [x, y] = onScreen(view, at.x, at.y);
+          const isDragged = drag?.uids.has(place.uid);
+          const [x, y] = isDragged
+            ? onScreen(view, place.x + drag!.dx, place.y + drag!.dy)
+            : onScreen(view, place.x, place.y);
           if (x === null) continue;
           const isChosen = chosen.has(place.uid);
           if (isPin) {

@@ -35,6 +35,11 @@ it.each([
   ["Edgware", ["Edgware Underground Station"]],
   // A comma inside a name.
   ["Dübendorf, Ringwiesen\nBury", ["Dübendorf, Ringwiesen", "Bury"]],
+  // Numbered, bulleted or from a table.
+  [
+    "1. Bury\n2) Zürich HB\n- Edgware\n4\tInce",
+    ["Bury", "Zürich HB", "Edgware Underground Station", "Ince (Manchester)"],
+  ],
 ])("finds pasted names %j", (text, names) => {
   expect(match(text)).toEqual(found(...names));
 });
@@ -54,4 +59,13 @@ it("reports names it can't find or isn't sure about, instead of guessing", () =>
 it("finds every stop with the same name, such as a rail station and its tram stop", () => {
   const tram = { ...stations[0], uid: "tram" };
   expect(match("Bury", [...stations, tram]).found).toEqual(["Bury", "tram"]);
+});
+
+it("suggests the likely one for a typo, but not another short name", () => {
+  const list = ["Kasuku Center", "Bern"].map((name) => ({ ...stations[0], uid: name, name }));
+  expect(match("Kasuku Centre, Berg", list)).toEqual({
+    found: [],
+    notFound: ["Berg"],
+    unsure: [{ name: "Kasuku Centre", options: ["Kasuku Center"] }],
+  });
 });

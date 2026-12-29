@@ -1,23 +1,16 @@
 import { useStore } from "@nanostores/react";
-import { ChevronRight, Plus } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo } from "react";
+import { ChevronRight } from "lucide-react";
+import { useDeferredValue, useMemo } from "react";
 
-import { MODE_ICONS } from "@/components/creator/icons";
 import { zoneCoverage } from "@/components/creator/panel/coverage";
 import { SizeField, StepSlider } from "@/components/creator/panel/fields";
 import { FailedJob } from "@/components/creator/panel/JobRow";
-import {
-  MODE_GROUPS,
-  type ModeGroup,
-  stationsByGroup,
-  wouldAdd,
-} from "@/components/creator/panel/modes";
-import { Chip, Count, Section } from "@/components/creator/panel/parts";
+import { ModeChips } from "@/components/creator/panel/ModeChips";
+import { Count, Section } from "@/components/creator/panel/parts";
 import { Tooltip } from "@/components/ui/tooltip";
-import { setStationMode } from "@/lib/creator/build/build";
 import { showDistance } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
-import { $doc, $ui, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
+import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 
 const METER_STEPS = [
   100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1200, 1500, 2000, 2500,
@@ -66,60 +59,6 @@ function Coverage() {
     <span className="ml-auto text-xs tabular-nums text-muted-foreground">
       {share < 0.01 ? "under 1" : Math.round(share * 100)}% of the area
     </span>
-  );
-}
-
-/** Chosen kinds of transport with their stations, then the ones to add with what they would bring. */
-function ModeChips() {
-  const stations = useDeferredValue(useDoc((doc) => doc.stations));
-  const stationRules = useDeferredValue(useDoc((doc) => doc.stationRules));
-  const chips = useMemo(() => {
-    const byGroup = stationsByGroup({ stations, stationRules });
-    const downloaded = stations.some((s) => s.modes);
-    const on = MODE_GROUPS.filter((g) => byGroup.has(g));
-    const off = MODE_GROUPS.filter((g) => !byGroup.has(g))
-      .map((group) => ({ group, adds: wouldAdd({ stations, stationRules }, group) }))
-      // Buses are the only ones that don't come with the first download.
-      .filter(({ group, adds }) => (adds ? adds.length > 0 : !downloaded || group.name === "Bus"));
-    return { on: on.map((group) => ({ group, count: byGroup.get(group)!.length })), off };
-  }, [stations, stationRules]);
-
-  useEffect(() => () => $ui.setKey("ghosts", []), []);
-
-  const toggle = ({ modes }: ModeGroup, on: boolean) => {
-    $ui.setKey("ghosts", []);
-    for (const mode of modes) setStationMode(mode, on);
-  };
-
-  return (
-    <div role="group" aria-label="Kinds of transport" className="flex flex-wrap gap-1.5 pt-2">
-      {chips.on.map(({ group, count }) => {
-        const Icon = MODE_ICONS[group.modes[0]];
-        return (
-          <Chip key={group.name} on aria-pressed onClick={() => toggle(group, false)}>
-            <Icon aria-hidden />
-            {group.name}
-            <Count>{count}</Count>
-          </Chip>
-        );
-      })}
-      {chips.off.map(({ group, adds }) => (
-        <Chip
-          key={group.name}
-          dashed
-          aria-pressed={false}
-          onClick={() => toggle(group, true)}
-          onPointerEnter={() => $ui.setKey("ghosts", adds ?? [])}
-          onPointerLeave={() => $ui.setKey("ghosts", [])}
-          onFocus={() => $ui.setKey("ghosts", adds ?? [])}
-          onBlur={() => $ui.setKey("ghosts", [])}
-        >
-          <Plus aria-hidden />
-          {group.name}
-          {adds && <Count>{adds.length}</Count>}
-        </Chip>
-      ))}
-    </div>
   );
 }
 

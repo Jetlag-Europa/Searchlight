@@ -2,9 +2,11 @@ import type { FeatureEnabledFor } from "@searchlight/shared";
 
 import { normalizeMatchName } from "@/lib/creator/names";
 import { type GameScale, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
+import { COASTLINE, loadLandmasses } from "@/lib/creator/sources/coast";
 import { customRule } from "@/lib/creator/sources/customPlaces";
-import { loadLines, loadRailStations, loadWater } from "@/lib/creator/sources/lines";
+import { loadLines, loadRailStations } from "@/lib/creator/sources/lines";
 import type { Category, OsmPlace } from "@/lib/creator/sources/types";
+import { loadWater } from "@/lib/creator/sources/water";
 
 const SAME_OR_CLOSER: readonly FeatureEnabledFor[] = ["matching", "measuring"];
 const ALL_KINDS: readonly FeatureEnabledFor[] = ["matching", "measuring", "tentacle"];
@@ -23,6 +25,10 @@ const knownOr =
 
 const HOSPITAL_NAME =
   /hosp|h[oô]pital|kliniek|klinik|spital|ziekenhuis|病院|krankenhaus|ospedale|sjukhus|sykehus|nemocnice|infirmary|szpital/i;
+const LIBRARY_NAME =
+  /librar(y|ies)|bib(li|l[ií])|büche|medi[aá]t|médiat|knihovn|kirjasto|raamat|kütüphan|könyvt|книг|библ|βιβλ|도서|図書|图书|圖書|مكتب|ספרי|ห้องสมุด|thư viện/i;
+const BOOK_BOX =
+  /croque|bo[iî]te [aà] li(v|b)res|bücherschrank|book ?(box|exchange|swap)|free library/i;
 const PETTING_ZOO =
   /streichelzoo|petting|kinderbauernhof|kinderboerderij|ferme (p[eé]dagogique|p[eé]da)|city farm|gehege\b|voli[eè]re/i;
 
@@ -69,7 +75,16 @@ export const CATALOGUE: readonly Category[] = [
     limit: 200,
     keywords: ["books"],
     kmlGroup: "Public Amenities",
-    source: { tags: { amenity: ["library"] }, sameWithinMeters: 150 },
+    source: {
+      tags: { amenity: ["library"] },
+      judge: ({ name, tags, area }) =>
+        BOOK_BOX.test(name)
+          ? "no"
+          : LIBRARY_NAME.test(name) || tags.wikidata || area > 0
+            ? "yes"
+            : "extra",
+      sameWithinMeters: 150,
+    },
   },
   {
     id: "cinema",
@@ -237,6 +252,7 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ tags }) =>
         tags.diplomatic === "embassy" ? 14 : tags.consulate === "consulate_general" ? 10 : 4,
       sameWithinMeters: 150,
+      twinOf: ({ tags }) => tags.country && `${tags.diplomatic} of ${tags.country}`,
     },
   },
   {
@@ -297,13 +313,25 @@ export const CATALOGUE: readonly Category[] = [
     id: "water",
     name: "Body of Water",
     group: "Nature",
-    family: "polygons",
+    family: "lines",
     color: "#0288D1",
     kinds: CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["lake", "pond", "reservoir"],
     kmlGroup: "Borders",
     source: { load: loadWater },
+  },
+  {
+    id: "landmass",
+    name: "Landmass",
+    group: "Borders",
+    family: "polygons",
+    color: "#7CB342",
+    kinds: ["matching"],
+    draftIn: NOT_SMALL,
+    keywords: ["island", "mainland", "continent"],
+    kmlGroup: "Borders",
+    source: { load: loadLandmasses },
   },
   {
     id: "coastline",
@@ -315,7 +343,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["sea", "ocean", "shore"],
     kmlGroup: "Borders",
-    source: loadLines({ filter: '["natural"="coastline"]', as: "Coastline" }),
+    source: loadLines({ filter: COASTLINE, as: "Coastline" }),
   },
   {
     id: "international-border",

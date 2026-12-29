@@ -1,12 +1,20 @@
 import { expect, it, vi } from "vitest";
 
-import { findTips, type Tip } from "@/lib/creator/readiness";
+import { checkGameQuality } from "@/game-definition/inspect";
+import type { Fix, Tip } from "@/lib/creator/checks/tip";
+import { assembleGame } from "@/lib/creator/derive";
+import { findTips } from "@/lib/creator/readiness";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorAction, type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
+import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
 import { box, layer, poi, station, zurich } from "./helpers/creatorFixtures";
 
 vi.mock("@/lib/creator/build/build");
+// Without the worker.
+vi.mock("@/maps/geo-utils/geometryClient", async () => {
+  const { removeRegionOverlaps } = await import("@/maps/geo-utils/regionOverlaps");
+  return { requestGeometry: removeRegionOverlaps };
+});
 
 /** 40 stations about 1 km apart, all in the play area. */
 const grid = Array.from({ length: 40 }, (_, i) =>
@@ -28,10 +36,39 @@ const doc = (extra: Partial<CreatorDoc> = {}): CreatorDoc => ({
   layers: [museums()],
   ...extra,
 });
+const noOverlaps = true;
+const enabledFor: Layer["enabledFor"] = ["measuring"];
+const river: Layer = {
+  ...layer("River", [
+    [
+      "Limmat",
+      {
+        type: "LineString",
+        coordinates: Array.from({ length: 25_000 }, (_, i): [number, number] => [
+          8.51 + (i / 25_000) * 0.08,
+          47.38 + Math.sin(i / 3000) * 0.01,
+        ]),
+      },
+    ],
+  ]),
+  family: "lines",
+  enabledFor,
+  vertexCount: 25_000,
+};
 const ids = (tips: Tip[]) => tips.map((t) => t.id);
+const tipsFor = async (d: CreatorDoc, jobs = {}) => {
+  const game = assembleGame(d);
+  const issues = game.ok ? await checkGameQuality(game.definition) : [];
+  return findTips(d, { game, issues, jobs });
+};
+const applied = async (d: CreatorDoc, { action }: Fix) => {
+  const change = typeof action === "function" ? await action() : action;
+  return change ? reduce(d, change) : d;
+};
+const zonesIn = ({ stations }: CreatorDoc) => stations.filter((s) => s.enabled).length;
 
-it("has nothing to say about a good map", () => {
-  expect(findTips(doc())).toEqual([]);
+it("has nothing to say about a good map", async () => {
+  expect(await tipsFor(doc())).toEqual([]);
 });
 
 it.each<[string, Partial<CreatorDoc>]>([
@@ -82,25 +119,74 @@ it.each<[string, Partial<CreatorDoc>]>([
     "small-tentacles",
     { size: "small", layers: [museums({ enabledFor: ["matching", "tentacle"] })] },
   ],
-])("finds and fixes %s", (id, extra) => {
+  ["gaps:Ward", { layers: [layer("Ward", [region("A", 8.5, 8.55), region("B", 8.55, 8.58)])] }],
+  [
+    "overlaps:Ward",
+    { layers: [layer("Ward", [region("A", 8.5, 8.55), region("B", 8.54, 8.6)], { noOverlaps })] },
+  ],
+  ["no-zones:Lake", { layers: [layer("Lake", [region("A", 8.4, 8.5)], { enabledFor })] }],
+  ["swapped:Zoo", { layers: [layer("Zoo", [poi("A", 47.36, 8.52), poi("B", 47.38, 8.55)])] }],
+  ["codes", { stations: [...grid, station("x", "A &amp; B", 8.51, 47.415)] }],
+  ["heavy:River", { layers: [river] }],
+  [
+    "view",
+    { preserved: { center: [0, 0], serverId: "home-games", bounds: [8.5, 47.35, 8.6, 47.42] } },
+  ],
+])("finds %s, and its fix works", async (id, extra) => {
   const before = doc(extra);
-  const tip = findTips(before).find((t) => t.id === id);
-  const after = reduce(before, tip?.fix?.action as CreatorAction);
-  expect(ids(findTips(after))).not.toContain(id);
+  const tip = (await tipsFor(before)).find((t) => t.id === id);
+  if (!tip?.fix) throw new Error(`no fix for ${id}`);
+  const after = await applied(before, tip.fix);
+  expect(ids(await tipsFor(after))).not.toContain(id);
+  // What it says it takes out is what it takes out.
+  const promised = /\(−(\d+)\)/.exec(tip.fix.label)?.[1];
+  if (promised) expect(zonesIn(before) - zonesIn(after)).toBe(Number(promised));
 });
 
-it("lists what stops the game first, then failed downloads", () => {
+it("never brings stations back to space them out", async () => {
+  // Trains stay 250 m apart, whatever the 750 m between the others.
+  const pairs = grid.slice(0, 36).flatMap((s, i) => [
+    { ...s, osmId: `node/${i}`, modes: ["rail" as const], modePriority: 6 },
+    {
+      ...s,
+      uid: `${s.uid}b`,
+      name: `${s.name} b`,
+      osmId: `node/b${i}`,
+      lng: s.lng + 0.0033,
+      modes: ["rail" as const],
+      modePriority: 6,
+    },
+    {
+      ...s,
+      uid: `${s.uid}t`,
+      name: `Tram ${i}`,
+      osmId: `node/t${i}`,
+      lat: s.lat + 0.0055,
+      modes: ["tram" as const],
+      modePriority: 3,
+    },
+  ]);
+  const rules = { modes: ["rail" as const, "tram" as const], spacing: 750, keepRail: true };
+  const before = reduce(doc({ stations: pairs }), { type: "stations/rules", patch: rules });
+  const tip = (await tipsFor(before)).find((t) => t.id === "zones-crowded")!;
+  const after = await applied(before, tip.fix!);
+  expect(tip.fix!.label).toBe(`Space them out (−${zonesIn(before) - zonesIn(after)})`);
+  expect(zonesIn(after)).toBeLessThan(zonesIn(before));
+  expect(after.stationRules.spacing).toBe(750);
+});
+
+it("lists what stops the game first, then failed downloads", async () => {
   const failed = { museum: { name: "Museum", state: "failed" as const } };
-  const tips = findTips(doc({ stations: [], radars: [90_000] }), failed);
+  const tips = await tipsFor(doc({ stations: [], radars: [90_000] }), failed);
   expect(ids(tips)).toEqual(["zones-none", "failed", "radar"]);
 });
 
-it("counts zones in no region or in several", () => {
+it("counts zones in no region or in several", async () => {
   const wards = layer("Ward", [
     region("A", 8.5, 8.53),
     region("B", 8.52, 8.55),
     region("C", 8.55, 8.58),
   ]);
-  const texts = findTips(doc({ layers: [wards] })).map((t) => t.text);
+  const texts = (await tipsFor(doc({ layers: [wards] }))).map((t) => t.text);
   expect(texts).toEqual(["5 zones are in more than one Ward", "10 zones are in no Ward"]);
 });

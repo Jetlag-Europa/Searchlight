@@ -3,11 +3,12 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import { areaOf } from "@/lib/creator/areaOps";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 
+export const OUTLINE_SIZE = 28;
 /** Points of a ring that a thumbnail can't show are left out. */
 const MAX_POINTS = 60;
 
-/** An outline as an SVG path that fits a `size` by `size` box. */
-export function outlinePath(area: PlayAreaFeatureCollection, size: number): string {
+/** An outline as an SVG path that fits a box of `OUTLINE_SIZE`. */
+export function outlinePath(area: PlayAreaFeatureCollection, size = OUTLINE_SIZE): string {
   const bounds = tryPlayAreaBounds(area);
   if (!bounds) return "";
   const [west, south, east, north] = bounds;

@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { JobRow } from "@/components/creator/panel/JobRow";
 import { Chip, Count, IconTile } from "@/components/creator/panel/parts";
 import { QuestionRow } from "@/components/creator/panel/QuestionRow";
+import { QuestionsLegend } from "@/components/creator/panel/QuestionsLegend";
 import { Switch } from "@/components/ui/switch";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { questionCount } from "@/lib/creator/derive";
@@ -66,6 +67,7 @@ export function QuestionsSection() {
       <ToggleRow icon={<CaseSensitive />} setting="stationNameLength">
         Station name length
       </ToggleRow>
+      {rows.length > 0 && <QuestionsLegend />}
       <ul>
         {rows.map(({ key, row }) => (
           <li key={key}>{row}</li>
@@ -122,7 +124,7 @@ function ToggleRow({
       <IconTile>{icon}</IconTile>
       {children}
       <Switch
-        className="ml-auto h-5 w-9 [&>span]:size-4"
+        className="ml-auto"
         checked={on}
         onCheckedChange={(value) => dispatch({ type: "set", patch: { [setting]: value } })}
       />

@@ -1,74 +1,39 @@
-import type {
-  Bounds,
-  MultiPolygonGeometry,
-  PlayAreaFeatureCollection,
-  PolygonGeometry,
-  Position,
-} from "@searchlight/shared";
+import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
-import {
-  buildPlayAreaMask,
-  cropRegionToPlayAreaMask,
-  pointInPlayAreaMask,
-  shapeFromWays,
-  simplifyPolygonLayerTopology,
-} from "@/lib/creator/osmGeometry";
-import { askOverpass, overpassBox } from "@/lib/creator/overpass";
-import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
+import { cropRegionToPlayAreaMask } from "@/lib/creator/geometry/crop";
+import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
 import {
   areaBox,
+  areaQuery,
   areaWkt,
   defaultTolerance,
   FOR_REGIONS,
-  isWide,
   sideOf,
 } from "@/lib/creator/sources/areaShape";
-import { firstAnswer } from "@/lib/creator/sources/net";
 import { loadUkWards } from "@/lib/creator/sources/onsWards";
+import {
+  askRegions,
+  type ListedRegion,
+  listRegions,
+  type Region,
+  type RegionSetId,
+  type Shape,
+  TOWNS,
+  townSet,
+} from "@/lib/creator/sources/osmRegions";
 import {
   countyLevel,
   regionWord,
   townLevel,
   withoutSharedStart,
 } from "@/lib/creator/sources/regionNames";
+import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
+import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 import { polygonDifference } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
-
-type Shape = PolygonGeometry | MultiPolygonGeometry;
-
-/** A region with its whole outline, also where it leaves the play area. */
-export interface Region {
-  ref: string;
-  name: string;
-  nameEn?: string;
-  /** Used instead when another one on the map has the same name. */
-  longName?: string;
-  /** Its admin level. */
-  level?: number;
-  shape: Shape;
-}
-
-/** What is known about a region without downloading its outline. */
-interface ListedRegion {
-  ref: string;
-  level: number;
-  /** Square meters. */
-  area: number;
-  /** "CH-ZH" */
-  iso?: string;
-  /** What it calls itself: "Kreis", "metropolitan_district". */
-  type?: string;
-}
-
-/**
- * Which regions: an admin level ("9"), a kind of place ("suburb"), UK wards ("ward") or
- * towns also where a large one is more than a municipality ("towns:8", with their usual
- * level). It follows "regions:" in a source key.
- */
-type RegionSetId = string;
 
 /** A set of regions that divides the play area. */
 export interface RegionSet {
@@ -80,166 +45,6 @@ export interface RegionSet {
 
 const areaOf = (shape: Shape) => turf.area({ type: "Feature", properties: {}, geometry: shape });
 
-// ── Asking ─────────────────────────────────────────────────────────────────
-
-async function listRegions(
-  playArea: PlayAreaFeatureCollection,
-  signal: AbortSignal,
-  endpoint?: string,
-): Promise<ListedRegion[]> {
-  const fromQlever = async (s: AbortSignal): Promise<ListedRegion[]> => {
-    const rows = await askQlever(
-      `SELECT DISTINCT ?s ?level ?area ?iso ?border_type ?designation ?prefix WHERE {
-?s a osm:relation ; osmkey:boundary "administrative" ; osmkey:admin_level ?level ; osmkey:name ?name ; rdf:area ?area . ${touching(areaWkt(playArea, FOR_REGIONS))}
-OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:ISO3166-2> ?iso } OPTIONAL { ?s osmkey:border_type ?border_type }
-OPTIONAL { ?s osmkey:designation ?designation } OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:name:prefix> ?prefix } }`,
-      s,
-    );
-    return rows.map((r) => ({
-      ref: osmRef(r.s),
-      level: Number(r.level),
-      area: Number(r.area),
-      iso: r.iso,
-      type: r.prefix ?? r.border_type ?? r.designation,
-    }));
-  };
-  const fromOverpass = async (s: AbortSignal): Promise<ListedRegion[]> => {
-    const [west, south, east, north] = areaBox(playArea);
-    const box = overpassBox([west, south, east, north]);
-    const admin = "[boundary=administrative][admin_level][name]";
-    const elements = await askOverpass(
-      `is_in(${(south + north) / 2},${(west + east) / 2})->.around;(rel${admin}(${box});rel(pivot.around)${admin};);out tags bb;`,
-      s,
-      endpoint,
-    );
-    return elements.map(({ id, tags = {}, bounds: b }) => ({
-      ref: `relation/${id}`,
-      level: Number(tags.admin_level),
-      area: b ? turf.area(turf.bboxPolygon([b.minlon, b.minlat, b.maxlon, b.maxlat])) * 0.6 : 0,
-      iso: tags["ISO3166-2"],
-      type: tags["name:prefix"] ?? tags.border_type ?? tags.designation,
-    }));
-  };
-  return isWide(playArea)
-    ? firstAnswer(fromQlever, fromOverpass, signal)
-    : firstAnswer(fromOverpass, fromQlever, signal);
-}
-
-const TOWNS = "towns:";
-/** All towns in a country with towns at this admin level. */
-export const townSet = (country: string | undefined): RegionSetId => TOWNS + townLevel(country);
-
-/** A set, or some regions by themselves. */
-type Which = RegionSetId | { refs: string[] };
-
-/** How to select regions with each service. */
-function selectorsOf(which: Which): { sparql: string; ql: string[] } {
-  if (typeof which !== "string") {
-    const ids = which.refs.map((ref) => ref.split("/")[1]);
-    return {
-      sparql: `VALUES ?s { ${ids.map((id) => `osmrel:${id}`).join(" ")} }`,
-      ql: [`(id:${ids.join()})`],
-    };
-  }
-  if (!which.startsWith(TOWNS)) {
-    return /^\d+$/.test(which)
-      ? {
-          sparql: `?s osmkey:boundary "administrative" ; osmkey:admin_level ${which} .`,
-          ql: [`[boundary=administrative][admin_level=${which}]`],
-        }
-      : { sparql: `?s osmkey:place "${which}" .`, ql: [`[place=${which}]`] };
-  }
-  const level = Number(which.slice(TOWNS.length));
-  return {
-    sparql: `?s osmkey:boundary "administrative" ; osmkey:admin_level ?level ; rdf:area ?area . FILTER(?level >= 4 && ?level <= ${level} && ?area < ${LARGEST_TOWN_M2})`,
-    ql: [`[boundary=administrative][admin_level~"^[5-${level}]$"]`],
-  };
-}
-
-const LARGEST_TOWN_M2 = 2e9;
-
-/**
- * Towns among regions of their level and above: a county made of towns is none, but Munich
- * is a district and Berlin a state of its own.
- */
-function onlyTowns(regions: Region[]): Region[] {
-  const towns: { region: Region; inside: Position }[] = [];
-  for (const region of regions.toSorted((a, b) => (b.level ?? 0) - (a.level ?? 0))) {
-    if (towns.some((town) => pointInArea(town.inside, region.shape))) continue;
-    const inside = turf.pointOnFeature(region.shape).geometry.coordinates as Position;
-    towns.push({ region, inside });
-  }
-  return towns.map((town) => town.region);
-}
-
-/** The same area for each service. */
-interface AreaQuery {
-  wkt: string;
-  box: Bounds;
-}
-
-/** The regions touching an area, with their outlines. */
-export async function askRegions(
-  which: Which,
-  query: AreaQuery,
-  signal: AbortSignal,
-  endpoint?: string,
-): Promise<Region[]> {
-  const regions = await askWhich(which, query, signal, endpoint);
-  return typeof which === "string" && which.startsWith(TOWNS) ? onlyTowns(regions) : regions;
-}
-
-function askWhich(
-  which: Which,
-  { wkt, box }: AreaQuery,
-  signal: AbortSignal,
-  endpoint?: string,
-): Promise<Region[]> {
-  const { sparql, ql } = selectorsOf(which);
-  return firstAnswer(
-    async (s) => {
-      const rows = await askQlever(
-        `SELECT DISTINCT ?s ?name ?name_en ?level ?wkt WHERE { ${sparql} ?s a osm:relation ; osmkey:name ?name . ${touching(wkt)}
-OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:name:en> ?name_en } }`,
-        s,
-      );
-      const regions = new Map<string, Region>();
-      for (const { s: uri, name, name_en: nameEn, level, wkt: text } of rows) {
-        const shape = parseWktGeometry(text ?? "");
-        if (!name || (shape?.type !== "Polygon" && shape?.type !== "MultiPolygon")) continue;
-        const ref = osmRef(uri);
-        regions.set(ref, { ref, name, nameEn, level: Number(level), shape });
-      }
-      return [...regions.values()];
-    },
-    async (s) => {
-      const [west, south, east, north] = box;
-      const within = overpassBox(box);
-      // Those with a border in the box, and those the box lies entirely within.
-      const elements = await askOverpass(
-        `is_in(${(south + north) / 2},${(west + east) / 2})->.around;(${ql.map((q) => `rel${q}[name](${within});rel(pivot.around)${q}[name];`).join("")});out geom;`,
-        s,
-        endpoint,
-      );
-      return elements.flatMap((el): Region[] => {
-        const shape = shapeFromWays(el.members ?? []);
-        const name = el.tags?.name;
-        if (!shape || !name) return [];
-        return [
-          {
-            ref: `relation/${el.id}`,
-            name,
-            nameEn: el.tags?.["name:en"],
-            level: Number(el.tags?.admin_level),
-            shape,
-          },
-        ];
-      });
-    },
-    signal,
-  );
-}
-
 // ── Fitting them to the play area ──────────────────────────────────────────
 
 interface FittedRegions {
@@ -249,15 +54,14 @@ interface FittedRegions {
 }
 
 /** Cuts the regions off at the border of the play area, without the slivers of neighbours. */
-function fitRegions(
+async function fitRegions(
   regions: readonly Region[],
-  playArea: PlayAreaFeatureCollection,
-  englishNames: boolean,
-): FittedRegions {
+  { playArea, englishNames, signal }: FetchContext,
+): Promise<FittedRegions> {
   const mask = buildPlayAreaMask(playArea);
   const total = sideOf(playArea) ** 2;
   let sum = 0;
-  const inside = regions.flatMap((region) => {
+  const inside = await mapInSlices(regions, signal, (region) => {
     const geometry = cropRegionToPlayAreaMask(region.shape, mask);
     if (!geometry) return [];
     const area = areaOf(geometry);
@@ -266,11 +70,12 @@ function fitRegions(
     sum += area;
     return [{ ...region, name: (englishNames && region.nameEn) || region.name, geometry }];
   });
-  const uses = Map.groupBy(inside, (r) => r.name);
+  const fitted = inside.flat();
+  const uses = Map.groupBy(fitted, (r) => r.name);
   const names = withoutSharedStart(
-    inside.map(({ name, longName }) => (longName && uses.get(name)!.length > 1 ? longName : name)),
+    fitted.map(({ name, longName }) => (longName && uses.get(name)!.length > 1 ? longName : name)),
   );
-  const items = inside.map(
+  const items = fitted.map(
     ({ ref, geometry }, i): Place => ({
       uid: `region-${ref}`,
       ref,
@@ -310,7 +115,7 @@ async function fillGaps(
   if (refs.length === 0 || refs.length > 20) return fitted;
   const gaps = polygonDifference([first.geometry, ...fitted.items.map((i) => i.geometry as Shape)]);
   if (!gaps) return fitted;
-  const candidates = await askRegions({ refs }, areaQuery(ctx.playArea), ctx.signal);
+  const candidates = await askRegions({ refs }, areaQuery(ctx.playArea, FOR_REGIONS), ctx.signal);
   const gapMask: PlayAreaFeatureCollection = {
     type: "FeatureCollection",
     features: [{ type: "Feature", properties: null, geometry: gaps.geometry as Shape }],
@@ -319,14 +124,9 @@ async function fillGaps(
     const inGap = cropRegionToPlayAreaMask(shape, gapMask);
     return inGap && areaOf(inGap) > areaOf(shape) * 0.9;
   });
-  const extra = fitRegions(fits, ctx.playArea, ctx.englishNames);
+  const extra = await fitRegions(fits, ctx);
   return { items: [...fitted.items, ...extra.items], covered: fitted.covered + extra.covered };
 }
-
-const areaQuery = (playArea: PlayAreaFeatureCollection): AreaQuery => ({
-  wkt: areaWkt(playArea, FOR_REGIONS),
-  box: areaBox(playArea),
-});
 
 /** Looking at which sets there are and then adding one shouldn't cut them to size twice. */
 const fittedSets = new WeakMap<PlayAreaFeatureCollection, Map<string, Promise<FittedRegions>>>();
@@ -348,8 +148,8 @@ async function fitSet(id: RegionSetId, ctx: FetchContext): Promise<FittedRegions
   const regions =
     id === "ward"
       ? await loadUkWards(areaBox(playArea), signal)
-      : await askRegions(id, areaQuery(playArea), signal, ctx.customEndpoint);
-  const fitted = fitRegions(regions, playArea, ctx.englishNames);
+      : await askRegions(id, areaQuery(playArea, FOR_REGIONS), signal, ctx.customEndpoint);
+  const fitted = await fitRegions(regions, ctx);
   return /^\d+$/.test(id) ? fillGaps(fitted, Number(id), ctx) : fitted;
 }
 
@@ -360,9 +160,9 @@ export async function loadRegions(
   toleranceMeters = defaultTolerance(ctx.playArea),
 ): Promise<Place[]> {
   const { items } = await loadFitted(id, ctx);
-  return simplifyPolygonLayerTopology(items, toleranceMeters).items.sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true }),
-  );
+  const simpler = await requestGeometry({ kind: "simplifyRegions", items, toleranceMeters });
+  ctx.signal.throwIfAborted();
+  return simpler.items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 // ── Which sets there are ───────────────────────────────────────────────────
@@ -372,6 +172,8 @@ const MOST_REGIONS = 3000;
 const MOST_CHECKED = 400;
 const COVERS = 0.9;
 const OVERLAPS = 1.03;
+/** Less than this can't hold all stations, however much of the area is sea. */
+const LEAST_REACH = 0.1;
 /** Wards are only worth asking for in a city or county. */
 const WARD_AREA_SIDE = 60_000;
 
@@ -401,7 +203,7 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
   const levels = [...byLevel]
     .filter(([level, regions]) => {
       const reach = regions.reduce((sum, r) => sum + Math.min(r.area, total), 0);
-      return level > 2 && level < 12 && regions.length >= 2 && reach >= total * 0.5;
+      return level > 2 && level < 12 && regions.length >= 2 && reach >= total * LEAST_REACH;
     })
     .sort(([a], [b]) => a - b)
     .map(([level, regions]): Promise<RegionSet[]> | RegionSet[] => {
@@ -432,16 +234,11 @@ const MIN_USEFUL = 3;
 
 async function coversStations(items: readonly Place[], ctx: FetchContext): Promise<boolean> {
   const stations = (await ctx.stations()).filter((s) => s.enabled);
-  const mask: PlayAreaFeatureCollection = {
-    type: "FeatureCollection",
-    features: items.map((i) => ({
-      type: "Feature",
-      properties: null,
-      geometry: i.geometry as Shape,
-    })),
-  };
-  const outside = stations.filter(({ lng, lat }) => !pointInPlayAreaMask(lng, lat, mask)).length;
-  return stations.length > 0 && outside <= stations.length * 0.03;
+  const shapes = items.map((i) => i.geometry as Shape);
+  const outside = stations.filter(
+    ({ lng, lat }) => !shapes.some((s) => pointInArea([lng, lat], s)),
+  );
+  return stations.length > 0 && outside.length <= stations.length * 0.03;
 }
 
 /** The sets worth having in a first draft: `most` at most, those with about a dozen regions first. */
@@ -466,7 +263,7 @@ export async function loadRegionsAround(
   const { playArea, signal } = ctx;
   const country = countryOf(await listRegions(playArea, signal, ctx.customEndpoint));
   const around = { wkt: areaWkt(playArea, 0.1), box: areaBox(playArea, sideOf(playArea) / 10_000) };
-  const ask = (set: Which) => askRegions(set, around, signal, ctx.customEndpoint);
+  const ask = (set: RegionSetId) => askRegions(set, around, signal, ctx.customEndpoint);
   if (which === "towns") return ask(townSet(country));
   if (which === "regions") return ask(String(countyLevel(country)));
   const sets = (await findRegionSets(ctx)).filter((s) => s.id !== String(townLevel(country)));

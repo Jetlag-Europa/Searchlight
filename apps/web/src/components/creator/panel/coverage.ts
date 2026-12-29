@@ -1,7 +1,7 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { radiusOf } from "@/lib/creator/derive";
-import { pointInPlayAreaMask } from "@/lib/creator/osmGeometry";
+import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import type { CreatorDoc } from "@/lib/creator/state/doc";

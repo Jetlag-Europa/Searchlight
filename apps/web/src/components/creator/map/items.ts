@@ -1,4 +1,5 @@
 import { screenX, screenY, type View, worldX, worldY } from "@/components/creator/map/world";
+import { metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorAction, CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
 import type { CreatorUi, Selection, Tool } from "@/lib/creator/state/store";
 
@@ -171,22 +172,55 @@ export function keepOnlyAction(doc: CreatorDoc, selection: Selection): CreatorAc
   );
 }
 
-/** Moved by hand counts as chosen by hand, so no rule drops it for being too close to another. */
-export const moveAction = ({ uid, layerId }: ItemRef, at: Position): CreatorAction => {
-  const uids = [uid];
-  return {
-    type: "all",
-    actions: layerId
+/**
+ * Puts what is selected at a place, or moves all of it `by` some degrees. Moved
+ * by hand counts as chosen by hand, so no rule drops it for being too close to another.
+ */
+export const moveAction = (
+  selection: Selection,
+  patch: { at: Position } | { by: Position },
+): CreatorAction => ({
+  type: "all",
+  actions: selectedKinds(selection).flatMap(({ layerId, uids }): CreatorAction[] =>
+    layerId
       ? [
-          { type: "places/edit", id: layerId, uids, patch: { at } },
+          { type: "places/edit", id: layerId, uids, patch },
           { type: "places/on", id: layerId, uids, on: true },
         ]
       : [
-          { type: "stations/edit", uids, patch: { at } },
+          { type: "stations/edit", uids, patch },
           { type: "stations/on", uids, on: true },
         ],
+  ),
+});
+
+/** Further apart than this, stations aren't parts of one. */
+const JOIN_WITHIN_METERS = 1000;
+
+/** Makes one station of several near each other: the most important one stays. */
+export function joining(
+  doc: Pick<CreatorDoc, "stations">,
+  selection: Selection,
+): { kept: Station; action: CreatorAction } | null {
+  if (selectedKinds(selection).some((k) => k.layerId)) return null;
+  const chosen = new Set(selection.stations);
+  const [kept, ...others] = doc.stations
+    .filter((s) => chosen.has(s.uid))
+    .sort(
+      (a, b) =>
+        (b.modePriority ?? 0) - (a.modePriority ?? 0) || (b.importance ?? 0) - (a.importance ?? 0),
+    );
+  if (!others.length || others.some((s) => metersBetween(s, kept) > JOIN_WITHIN_METERS))
+    return null;
+  const action: CreatorAction = {
+    type: "all",
+    actions: [
+      { type: "stations/on", uids: others.map((s) => s.uid), on: false },
+      { type: "stations/on", uids: [kept.uid], on: true },
+    ],
   };
-};
+  return { kept, action };
+}
 
 export const renameAction = ({ uid, layerId }: ItemRef, name: string | null): CreatorAction =>
   layerId
@@ -212,12 +246,15 @@ export function removal(doc: CreatorDoc, selection: Selection) {
 
 // ── Placing ────────────────────────────────────────────────────────────────
 
-/** A station or place that is left out, but could be in the game. */
-export interface Candidate extends ItemRef {
+/** Somewhere a pin can snap to. */
+export interface Spot {
   name: string;
   lng: number;
   lat: number;
 }
+
+/** A station or place that is left out, but could be in the game. */
+export interface Candidate extends ItemRef, Spot {}
 
 /** What the tool could bring back instead of making a new one. */
 export function candidatesFor(
@@ -234,22 +271,29 @@ export function candidatesFor(
   });
 }
 
-/** The nearest candidate within `reach` pixels, for a pin about to be dropped there. */
-export function candidateAt(
-  candidates: readonly Candidate[],
+/** Everything a pin about to be dropped can snap to. */
+export const spotsFor = (
+  doc: Pick<CreatorDoc, "stations" | "layers">,
+  tool: Tool,
+  found: Spot | null,
+): (Spot & Partial<ItemRef>)[] => [...candidatesFor(doc, tool), ...(found ? [found] : [])];
+
+/** The nearest spot within `reach` pixels, for a pin about to be dropped there. */
+export function spotAt<T extends Spot>(
+  spots: readonly T[],
   view: View,
   { x, y }: { x: number; y: number },
   reach = 14,
-): Candidate | undefined {
-  let nearest: Candidate | undefined;
+): T | undefined {
+  let nearest: T | undefined;
   let least = reach;
-  for (const candidate of candidates) {
-    const dx = screenX(view, worldX(candidate.lng)) - x;
+  for (const spot of spots) {
+    const dx = screenX(view, worldX(spot.lng)) - x;
     if (Math.abs(dx) >= least) continue;
-    const distance = Math.hypot(dx, screenY(view, worldY(candidate.lat)) - y);
+    const distance = Math.hypot(dx, screenY(view, worldY(spot.lat)) - y);
     if (distance >= least) continue;
     least = distance;
-    nearest = candidate;
+    nearest = spot;
   }
   return nearest;
 }

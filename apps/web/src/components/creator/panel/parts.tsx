@@ -81,7 +81,7 @@ export function Segments<T extends string>({
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "flex h-7 min-w-fit flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:text-[13px]",
+            "flex h-7 min-w-fit flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:text-[13px]",
             FOCUS,
             "focus-visible:ring-offset-0",
           )}
@@ -158,8 +158,8 @@ export function LinkRow({
       {...props}
     >
       {icon}
-      <span className="min-w-0 truncate font-medium">{children}</span>
-      <span className="ml-auto truncate text-muted-foreground">{detail}</span>
+      <span className="shrink-0 font-medium">{children}</span>
+      <span className="ml-auto min-w-0 truncate text-muted-foreground">{detail}</span>
       <ChevronRight aria-hidden />
     </button>
   );

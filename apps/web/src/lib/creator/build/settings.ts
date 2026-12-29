@@ -44,6 +44,7 @@ export function newDoc(
     name,
     playArea,
     radius: isCountry ? convertDistanceUnit(COUNTRY_RADIUS_METERS, "meters", unit) : doc.radius,
+    stationRules: { ...doc.stationRules, auto: true },
     radars: radarsFor(doc.radars as number[], unit, playArea),
   };
 }
@@ -94,7 +95,7 @@ export function chooseStations(
   hasBuses: boolean,
 ): StationChoice {
   const { least, most } = ZONE_TARGETS[size];
-  let rules = SIZE_DEFAULTS[size].stationRules;
+  let rules: StationRules = { ...SIZE_DEFAULTS[size].stationRules, auto: true };
   for (const more of FILLERS) {
     if (zonesWith(stations, rules, area) >= least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };

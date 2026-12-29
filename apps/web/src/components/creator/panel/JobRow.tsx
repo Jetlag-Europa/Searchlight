@@ -62,7 +62,11 @@ export function FailedJob({ jobKey, job }: { jobKey: string; job: Job }) {
           {job.name} didn&apos;t load
         </span>
       </Tooltip>
-      <Chip className="ml-auto" onClick={() => retryJob(jobKey)}>
+      <Chip
+        className="ml-auto"
+        aria-label={`Try ${job.name} again`}
+        onClick={() => retryJob(jobKey)}
+      >
         <RotateCw aria-hidden /> Try again
       </Chip>
     </div>

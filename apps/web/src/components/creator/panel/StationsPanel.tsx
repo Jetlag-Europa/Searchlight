@@ -9,7 +9,7 @@ import { SwitchRow } from "@/components/creator/panel/fields";
 import { KeepOnly } from "@/components/creator/panel/KeepOnly";
 import { SubPanel } from "@/components/creator/panel/parts";
 import { NormalSize, SizeNames, SizesByTransport } from "@/components/creator/panel/Sizes";
-import { Spacing } from "@/components/creator/panel/Spacing";
+import { StationChoice } from "@/components/creator/panel/StationChoice";
 import { setEnglishNames } from "@/lib/creator/build/build";
 import { radiusOf } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
@@ -22,7 +22,7 @@ export function StationsPanel() {
   const sizes = 1 + Object.keys(tiers).length;
   return (
     <SubPanel title="Stations">
-      <Spacing />
+      <StationChoice />
       <Disclosure title="Sizes" value={sizes > 1 ? `${sizes} sizes` : "All the same"}>
         <NormalSize />
         <SizesByTransport />
@@ -82,28 +82,30 @@ function StationList() {
           ? dispatch({ type: "stations/on", uids: [s.uid], on })
           : dispatchWithUndo({ type: "stations/on", uids: [s.uid], on }, `${s.name} removed`)
       }
-      before={(s) => <SelectBox uid={s.uid} />}
+      before={(s) => <SelectBox station={s} />}
       after={(s) => (s.tier ? showDistance(radiusOf(doc, s), unit) : null)}
     />
   );
 }
 
 /** Adds the station to what is selected on the map; Shift takes everything in between along. */
-function SelectBox({ uid }: { uid: string }) {
+function SelectBox({ station: { uid, name } }: { station: Station }) {
   const { stations } = useStore($ui, { keys: ["selection"] }).selection;
   const shift = useRef(false);
   return (
-    <input
-      type="checkbox"
-      aria-label="Select"
-      checked={stations.includes(uid)}
-      onPointerDown={(e) => (shift.current = e.shiftKey)}
-      onChange={(e) => {
-        if (!e.target.checked) return select({ stations: stations.filter((s) => s !== uid) });
-        select({ stations: shift.current ? withRange(stations, uid) : [...stations, uid] });
-      }}
-      className="size-4 shrink-0 cursor-pointer rounded accent-blue-500 [color-scheme:dark] outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:hidden"
-    />
+    <label className="-mx-1.5 grid size-7 shrink-0 cursor-pointer place-items-center max-md:hidden">
+      <input
+        type="checkbox"
+        aria-label={`Select ${name}`}
+        checked={stations.includes(uid)}
+        onPointerDown={(e) => (shift.current = e.shiftKey)}
+        onChange={(e) => {
+          if (!e.target.checked) return select({ stations: stations.filter((s) => s !== uid) });
+          select({ stations: shift.current ? withRange(stations, uid) : [...stations, uid] });
+        }}
+        className="size-4 cursor-pointer rounded accent-blue-500 [color-scheme:dark] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+    </label>
   );
 }
 

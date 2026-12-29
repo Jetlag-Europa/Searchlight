@@ -1,0 +1,89 @@
+import { Command } from "cmdk";
+import { MapPin, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { aimAt, focusMap } from "@/components/creator/map/placing";
+import { findSpots, type FoundSpot } from "@/components/creator/map/spots";
+import { FLOATING } from "@/components/creator/ui";
+import { useDebounce } from "@/hooks/useDebounce";
+import { $doc } from "@/lib/creator/state/store";
+import { cn } from "@/lib/utils";
+
+const TYPING_MS = 300;
+const MIN_LETTERS = 3;
+
+/** Finds an address or place and brings the pin there. */
+export function SpotFinder() {
+  const [text, setText] = useState("");
+  const settled = useDebounce(text.trim(), TYPING_MS);
+  const [spots, setSpots] = useState<FoundSpot[] | "failed" | null>(null);
+
+  useEffect(() => {
+    const { playArea } = $doc.get();
+    if (settled.length < MIN_LETTERS || !playArea) return setSpots(null);
+    const request = new AbortController();
+    findSpots(settled, playArea, request.signal).then(setSpots, () => {
+      if (!request.signal.aborted) setSpots("failed");
+    });
+    return () => request.abort();
+  }, [settled]);
+
+  const choose = (spot: FoundSpot) => {
+    setText("");
+    setSpots(null);
+    aimAt(spot);
+  };
+
+  return (
+    <Command
+      shouldFilter={false}
+      label="Address or place"
+      className="relative w-56 max-md:w-full"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        if (text) setText("");
+        else focusMap();
+      }}
+    >
+      {spots && (
+        <Command.List
+          className={cn(
+            FLOATING,
+            "absolute inset-x-0 bottom-[calc(100%+12px)] max-h-64 overflow-y-auto p-1",
+          )}
+        >
+          {spots === "failed" || !spots.length ? (
+            <p role="status" className="px-2.5 py-2 text-muted-foreground">
+              {spots === "failed" ? "Search isn't answering." : "Nothing found here."}
+            </p>
+          ) : (
+            spots.map((spot) => (
+              <Command.Item
+                key={`${spot.lng},${spot.lat}`}
+                value={`${spot.lng},${spot.lat}`}
+                onSelect={() => choose(spot)}
+                className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 data-[selected=true]:bg-accent [@media(pointer:coarse)]:min-h-11"
+              >
+                <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0">
+                  <span className="block truncate">{spot.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{spot.where}</span>
+                </span>
+              </Command.Item>
+            ))
+          )}
+        </Command.List>
+      )}
+      <div className="flex h-9 items-center gap-2 rounded-lg border border-input bg-background/60 px-2.5 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/30 max-md:h-11">
+        <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <Command.Input
+          value={text}
+          onValueChange={setText}
+          placeholder="Address or place"
+          className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground max-md:text-base"
+        />
+      </div>
+    </Command>
+  );
+}

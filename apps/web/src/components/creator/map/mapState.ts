@@ -2,8 +2,8 @@ import type { Bounds } from "@searchlight/shared";
 import type * as L from "leaflet";
 import { atom } from "nanostores";
 
-import type { ItemRef } from "@/components/creator/map/items";
-import { hasSelection } from "@/components/creator/map/items";
+import { coveredBottom } from "@/components/creator/map/covered";
+import type { ItemRef, Spot } from "@/components/creator/map/items";
 import { MOBILE_BREAKPOINT } from "@/lib/context";
 import { $doc, $ui } from "@/lib/creator/state/store";
 
@@ -15,8 +15,8 @@ export const $hovered = atom<ItemRef | null>(null);
 /** Where the next pin goes, in pixels on the map. */
 export const $aim = atom<{ x: number; y: number } | null>(null);
 
-/** The item being dragged and where it is now, in world units. */
-export const $drag = atom<{ uid: string; x: number; y: number } | null>(null);
+/** The items being dragged and how far, in world units. */
+export const $drag = atom<{ uids: ReadonlySet<string>; dx: number; dy: number } | null>(null);
 
 /** The lasso or box being drawn, in pixels on the map. */
 export const $lasso = atom<readonly [x: number, y: number][] | null>(null);
@@ -24,28 +24,29 @@ export const $lasso = atom<readonly [x: number, y: number][] | null>(null);
 /** Where the user is. */
 export const $me = atom<{ lng: number; lat: number } | null>(null);
 
-/** Asks the card of the selected item to start naming it; each new object asks again. */
+/** An address or place searched for, for a pin to go there. */
+export const $found = atom<Spot | null>(null);
+
+/** Read out by screen readers. */
+export const $announcement = atom("");
+
+/** Moves the focus to the card of the selected item, to name it; each new object asks again. */
 export const $naming = atom<object | null>(null);
 
 export const isPhone = () => window.innerWidth < MOBILE_BREAKPOINT;
 export const isStill = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const MOST_COVERED = 0.65;
+
 /** How much of the map is covered on each side. */
 export function coveredEdges(): { left: number; top: number; right: number; bottom: number } {
-  const { sheet, selection, tool, panel } = $ui.get();
-  const started = $doc.get().playArea !== null;
+  const isEditing = $doc.get().playArea !== null || $ui.get().panel.id === "area";
   if (!isPhone()) {
-    const left = started || panel.id === "area" ? 372 : 600;
-    return { left, top: 72, right: 72, bottom: 84 };
+    return { left: isEditing ? 372 : 600, top: 72, right: 72, bottom: 84 };
   }
-  const { innerHeight } = window;
-  const top = 72;
-  if (!started && panel.id !== "area") {
-    return { left: 16, top: 24, right: 16, bottom: innerHeight * 0.6 };
-  }
-  const bottom =
-    hasSelection(selection) || tool.id !== "select" ? 240 : sheet === "peek" ? 92 : innerHeight / 2;
-  return { left: 16, top, right: 16, bottom };
+  // Something of the map must be left to show things in.
+  const bottom = Math.min(coveredBottom(), window.innerHeight * MOST_COVERED);
+  return { left: 16, top: isEditing ? 72 : 24, right: 16, bottom };
 }
 
 /** The middle of the uncovered part of the map. */

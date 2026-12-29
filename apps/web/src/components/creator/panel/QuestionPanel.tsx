@@ -39,7 +39,7 @@ function Question({ layer }: { layer: Layer }) {
             aria-label="Name of the question"
             value={layer.name}
             onSave={(name) => rename(layer, name)}
-            className="-ml-1 h-8 w-full truncate px-1"
+            className="-ml-1 h-8 w-full truncate px-1 max-md:h-11"
           />
         </>
       }

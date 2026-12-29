@@ -1,6 +1,7 @@
 import { useStore } from "@nanostores/react";
-import { type PointerEvent, type ReactNode, useRef } from "react";
+import { type PointerEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 
+import { coversMap } from "@/components/creator/map/covered";
 import { $ui, type CreatorUi } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +32,8 @@ export function Sheet({
   const drag = useRef<{ y: number; height: number; lastY: number; at: number; speed: number }>(
     null,
   );
+
+  useLayoutEffect(() => coversMap(ref.current), []);
 
   const start = (e: PointerEvent) => {
     if (!ref.current || (e.target as Element).closest("input, a, button:not([data-grip])")) return;

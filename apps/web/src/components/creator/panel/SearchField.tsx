@@ -29,7 +29,7 @@ export function SearchField({
         placeholder={label}
         autoComplete="off"
         spellCheck={false}
-        className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+        className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
         {...props}
       />
       {value && (

@@ -1,9 +1,11 @@
 import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 import { expect, it, vi } from "vitest";
 
-import { addToMap, mapFromFile, readRows } from "@/lib/creator/importApply";
-import type { ImportedFolder, ImportedRawFeature } from "@/lib/creator/importFile";
-import { circleOf, guessRows, type ImportRow } from "@/lib/creator/importGuess";
+import { addToMap, mapFromFile, readRows } from "@/lib/creator/import/apply";
+import { farPins, looksSwapped } from "@/lib/creator/import/doubts";
+import { contextOf, guessRows as guess, type ImportRow } from "@/lib/creator/import/guess";
+import { circleOf } from "@/lib/creator/import/outlines";
+import type { ImportedFolder, ImportedRawFeature } from "@/lib/creator/import/parsed";
 import { reduce } from "@/lib/creator/state/doc";
 
 import { box, pointAt } from "./helpers/creatorFixtures";
@@ -22,12 +24,8 @@ const pin = (name: string, lng: number, lat: number, extra?: Partial<ImportedRaw
 const folder = (name: string, ...features: ImportedRawFeature[]): ImportedFolder => ({
   name,
   features,
-  counts: {
-    points: features.filter((f) => f.family === "points").length,
-    lines: features.filter((f) => f.family === "lines").length,
-    polygons: features.filter((f) => f.family === "polygons").length,
-  },
 });
+const guessRows = (folders: ImportedFolder[]) => guess(folders, contextOf(folders));
 /** A circle as My Maps files have them: a closed line. */
 const circle = (name: string, lng: number, lat: number, meters: number) => {
   const ring = Array.from({ length: 33 }, (_, i): Position => {
@@ -95,7 +93,12 @@ it("makes a map of it: outline to area, circles to zone sizes, pins to questions
   const both = reduce(doc, addToMap(doc, readRows("Zürich", guessRows([myMap[1], myMap[2]]))));
   expect(both.radius).toBe(400);
   expect(both.stations).toHaveLength(6);
-  expect(both.stations[3].tier).toBe("400 m");
+  expect(both.stations[3].tier).toBeUndefined();
+  const other = addToMap(
+    { ...doc, radius: 500 },
+    readRows("Zürich", guessRows([myMap[1], myMap[2]])),
+  );
+  expect(reduce({ ...doc, radius: 500 }, other).stations[3].tier).toBe("400 m");
 });
 
 it("reads stations from circles alone, and draws the area along the regions they are in", () => {
@@ -115,6 +118,16 @@ it("reads stations from circles alone, and draws the area along the regions they
   expect([Math.min(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[0]))]).toEqual([
     8.5, 8.7,
   ]);
+});
+
+it("doubts pins far from all others, and swapped coordinates", () => {
+  const pins = [pin("A", 8.5, 47.3), pin("B", 8.6, 47.4), pin("C", 8.7, 47.3), pin("D", 8.4, 47.4)];
+  expect(farPins([folder("Stops", ...pins)]).size).toBe(0);
+  const far = farPins([folder("Stops", ...pins, pin("Null Island", 0, 0))]);
+  expect([...far].map((f) => f.name)).toEqual(["Null Island"]);
+  const isInMap = ([lng]: Position) => lng > 8 && lng < 9;
+  expect(looksSwapped([[47.3, 8.5]], isInMap)).toBe(true);
+  expect(looksSwapped([[8.5, 47.3]], isInMap)).toBe(false);
 });
 
 it("doesn't take regions for circles", () => {

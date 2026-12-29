@@ -1,9 +1,9 @@
 import { useState } from "react";
 
-import { TextField } from "@/components/creator/panel/fields";
+import { SizeField } from "@/components/creator/panel/fields";
 import { Segments } from "@/components/creator/panel/parts";
 import { radiusOf } from "@/lib/creator/derive";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { showDistance } from "@/lib/creator/distance";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
 import { sizeAction } from "@/lib/creator/zoneSizes";
 
@@ -43,17 +43,13 @@ export function SizeChoices({ uids }: { uids: readonly string[] }) {
         />
       </div>
       {isOther && (
-        <TextField
+        <SizeField
           aria-label="Other zone size"
-          value={showDistance(size, unit)}
-          onSave={(text) => {
-            const typed = readDistance(text, unit);
-            if (typed) save(typed);
-          }}
+          value={used.size === 1 ? size : null}
+          unit={unit}
+          onSave={save}
           autoFocus
-          onFocus={(e) => e.currentTarget.select()}
-          inputMode="decimal"
-          className="h-8 w-[4.5rem] border-input px-1.5 text-right font-semibold tabular-nums max-md:h-11"
+          className="h-8 border-input max-md:h-11"
         />
       )}
     </div>

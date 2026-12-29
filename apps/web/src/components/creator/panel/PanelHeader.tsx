@@ -12,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 
+import { openImport } from "@/components/creator/import/flow";
 import { TextField } from "@/components/creator/panel/fields";
 import { IconButton } from "@/components/creator/panel/parts";
 import {
@@ -24,7 +25,6 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { $game } from "@/lib/creator/derive";
 import { saveGameFile } from "@/lib/creator/exportActions";
-import { openImport } from "@/lib/creator/importFlow";
 import { $jobs } from "@/lib/creator/jobs";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import {
@@ -204,7 +204,7 @@ export function MapMenu() {
 }
 
 /** The current map stays in the list of recent ones, so there is nothing to confirm. */
-function newMap() {
+export function newMap() {
   openDoc(emptyDoc());
   window.history.replaceState(null, "", window.location.pathname);
 }

@@ -11,7 +11,7 @@ import {
   isTownIn,
 } from "@/lib/creator/areaOps";
 import type { Town } from "@/lib/creator/build/build";
-import { buildSurroundingPlayArea } from "@/lib/creator/importFile";
+import { buildSurroundingPlayArea } from "@/lib/creator/import/area";
 import { $doc } from "@/lib/creator/state/store";
 
 /** A shape about to be added to the area, or cut out of it. */
@@ -46,6 +46,8 @@ export type Level = "towns" | "districts" | "regions";
 export const $level = atom<Level>("towns");
 /** The towns, districts or regions a click picks; null while they load. */
 export const $towns = atom<readonly Town[] | null>(null);
+/** What was loaded to pick from, and for which area. */
+export const loadedTowns = new Map<Level, { area: Area; towns: readonly Town[] }>();
 export const $hoveredTown = atom<Town | null>(null);
 
 const outlineOf = (shape: NewShape): Area | null => {
@@ -76,6 +78,7 @@ export const $result = computed([$editing, $newOutline], ({ area, mode }, outlin
 /** Starts with the area there is, and maybe a shape. */
 export function startEditing(area: Area | null, shape: NewShape | null = null): void {
   $editing.set({ ...NOTHING, area, shape, mode: area ? "add" : "only" });
+  loadedTowns.clear();
   $hoveredTown.set(null);
 }
 

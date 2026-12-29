@@ -10,13 +10,14 @@ import {
   type Level,
   toggleTown,
 } from "@/components/creator/area/areaState";
-import { outlinePath } from "@/components/creator/panel/outlinePath";
 import { Count } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { type Area, isTownIn, playAreaFrom } from "@/lib/creator/areaOps";
 import type { Town } from "@/lib/creator/build/build";
 import { showArea } from "@/lib/creator/distance";
 import { normalizeMatchName } from "@/lib/creator/names";
+import { outlinePath } from "@/lib/creator/outlinePath";
+import { useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
 const NAMES: Record<Level, string> = { towns: "town", districts: "district", regions: "region" };
@@ -66,6 +67,7 @@ export function TownList({ hasFailed }: { hasFailed: boolean }) {
 }
 
 function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?: boolean }) {
+  const unit = useDoc((doc) => doc.unit);
   if (!towns.length) return null;
   return (
     <section>
@@ -89,7 +91,7 @@ function TownGroup({ title, towns, isIn }: { title: string; towns: Town[]; isIn?
               <Thumbnail town={town} isIn={isIn} />
               <span className="min-w-0 flex-1 truncate">{town.name}</span>
               <span className="text-xs tabular-nums text-muted-foreground">
-                {showArea(town.areaKm2)}
+                {showArea(town.areaKm2, unit)}
               </span>
               <span
                 className={cn(

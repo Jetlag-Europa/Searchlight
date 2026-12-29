@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { zoneCoverage } from "@/components/creator/panel/coverage";
-import { MODE_GROUPS, stationsByGroup, wouldAdd } from "@/components/creator/panel/modes";
 import { kindsFor, questionText } from "@/components/creator/panel/questionTexts";
-import { readDistance, showDistance } from "@/lib/creator/distance";
+import { checkDistance, readDistance, showArea, showDistance } from "@/lib/creator/distance";
+import { MODE_GROUPS, stationsByGroup, wouldAdd } from "@/lib/creator/modes";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce, type Station } from "@/lib/creator/state/doc";
 import { removeSizeAction, renameSizeAction, sizeAction } from "@/lib/creator/zoneSizes";
@@ -37,10 +37,25 @@ describe("distances", () => {
     expect(readDistance(text, unit)).toBe(value);
   });
 
-  it("reads a bare number in the map's unit and turns down the rest", () => {
-    expect(readDistance("1,5km", "meters")).toBe(1500);
-    expect(readDistance("0.5", "miles")).toBe(0.5);
-    for (const text of ["", "0", "-3", "far"]) expect(readDistance(text, "meters")).toBeNull();
+  it.each([
+    ["1,5km", "meters", 1500],
+    ["1,5", "meters", 1500],
+    ["1,500 m", "meters", 1500],
+    ["600", "meters", 600],
+    ["0.5", "miles", 0.5],
+  ] as const)("reads %j on a map in %s", (text, unit, value) => {
+    expect(checkDistance(text, unit)).toEqual({ value });
+  });
+
+  it("turns down what can't be a zone and says what can", () => {
+    for (const text of ["", "0", "-3", "far", "10 m", "100,000 km"]) {
+      expect(checkDistance(text, "meters")).toEqual({ problem: "Use 50 m to 50 km" });
+    }
+  });
+
+  it("shows areas in the map's unit", () => {
+    expect(showArea(1729)).toBe("1,729 km²");
+    expect(showArea(246, "miles")).toBe("95 mi²");
   });
 });
 
@@ -55,7 +70,7 @@ describe("question texts", () => {
     expect(questionText("measuring", layer("Airport", "points"))).toBe("Closer to an airport?");
     expect(questionText("tentacle", layer("IKEA", "points"))).toBe("Which IKEA is closest?");
     expect(questionText("measuring", layer("Kreis", "polygons"))).toBe("Closer to a Kreis border?");
-    const water = { ...layer("Body of Water", "polygons"), source: { key: "water" } };
+    const water = layer("Body of Water", "lines");
     expect(questionText("measuring", water)).toBe("Closer to a body of water?");
     expect(kindsFor(water, 5)).toEqual(["measuring"]);
   });

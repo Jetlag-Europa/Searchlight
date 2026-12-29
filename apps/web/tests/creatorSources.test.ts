@@ -2,14 +2,18 @@ import type { MultiPolygonGeometry } from "@searchlight/shared";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { categoryOf } from "@/lib/creator/catalogue";
-import { joinShapes, rankPlaces, withoutFarParts } from "@/lib/creator/sources/geocode";
+import { landInBox } from "@/lib/creator/geometry/land";
+import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { assembleLines } from "@/lib/creator/sources/lines";
+import { joinShapes, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
 import { withoutSharedStart } from "@/lib/creator/sources/regionNames";
 import { draftSets, findRegionSets, loadRegions } from "@/lib/creator/sources/regions";
-import { coreName, withoutDecoration, withoutTown } from "@/lib/creator/sources/stationNames";
-import { lineNames, loadStations } from "@/lib/creator/sources/stations";
+import { loadStations } from "@/lib/creator/sources/stations";
+import { cleanStopName, coreName, withoutTown } from "@/lib/creator/sources/stations/names";
+import { lineNames } from "@/lib/creator/sources/stations/osm";
 
+import photonCities from "./fixtures/photon-cities.json";
 import {
   areaOf,
   box,
@@ -20,10 +24,12 @@ import {
   qlever,
   stubServices,
   triangle,
-  zurich,
 } from "./helpers/creatorFixtures";
 
 afterEach(() => vi.restoreAllMocks());
+
+const ringArea = (ring: number[][]) =>
+  Math.abs(ring.slice(1).reduce((sum, [x, y], i) => sum + ring[i][0] * y - x * ring[i][1], 0)) / 2;
 
 // ── Places ─────────────────────────────────────────────────────────────────
 
@@ -134,10 +140,20 @@ it("drops the town from stop names, unless that leaves nothing to go by", () => 
     "London Bridge",
     "London Fields",
   ]);
-  expect(["U Bülowstr. (Berlin)", "U Street"].map(withoutDecoration)).toEqual([
-    "Bülowstr.",
-    "U Street",
-  ]);
+});
+
+it.each([
+  ["U Bülowstr. (Berlin)", "Bülowstr."],
+  ["U Street", "U Street"],
+  ["STATION ACADIE", "Acadie"],
+  ["Back Bay Station", "Back Bay"],
+  ["North Station", "North Station"],
+  ["Taipei Main Station", "Taipei Main Station"],
+  ["五条(京都府)", "五条"],
+  ["İSTANBUL(BAKIRKÖY)", "İstanbul(Bakırköy)"],
+  ["ETH", "ETH"],
+])("shows %s as %s", (name, shown) => {
+  expect(cleanStopName(name)).toBe(shown);
 });
 
 it("reads line names from routes", () => {
@@ -199,6 +215,33 @@ it("asks for the stops of a large area in parts", async () => {
   });
   await loadStations(fetchContext(), false);
   expect(calls.filter((c) => c.url.includes("transitous"))).toHaveLength(5);
+});
+
+it("knows a station by any of its names, and tells metros from trains", async () => {
+  const tagged = (id: number, lon: number, tags: object) =>
+    osmNode(id, lon, 47.38, { railway: "station", ...tags });
+  stubServices({
+    overpass: () => ({
+      elements: [
+        tagged(1, 8.52, { name: "Kamppi", station: "subway" }),
+        tagged(2, 8.54, { name: "臺北", "name:en": "Taipei", train: "yes", wikidata: "Q1" }),
+        tagged(3, 8.542, { name: "台北車站", station: "subway", wikidata: "Q1" }),
+        tagged(4, 8.56, { name: "Shut" }),
+        tagged(5, 8.57, { name: "Planned", construction: "yes" }),
+        tagged(6, 8.58, { name: "Later", opening_date: "2099-01-01" }),
+      ],
+    }),
+    other: () => [
+      timetable("Kampin metroasema", 8.521, 47.3805, ["REGIONAL_RAIL"], 0.01),
+      timetable("臺北", 8.54, 47.3801, ["LONG_DISTANCE"], 0.1),
+    ],
+  });
+  const stations = await loadStations(fetchContext({ englishNames: true }), false);
+  expect(stations.map((s) => [s.name, s.modes?.join(), s.unserved])).toEqual([
+    ["Kamppi", "metro", undefined],
+    ["Shut", "rail", true],
+    ["Taipei", "rail,metro", undefined],
+  ]);
 });
 
 // ── Regions ────────────────────────────────────────────────────────────────
@@ -274,11 +317,28 @@ it("keeps region names that say nothing without their start", () => {
   expect(withoutSharedStart(paris)).toEqual(paris);
 });
 
+// ── Coast ──────────────────────────────────────────────────────────────────
+
+it("makes land of a coastline, which has it on the left", () => {
+  const areas = (land: ReturnType<typeof landInBox>) =>
+    land && [land.land, land.sea].map((rings) => rings.map((r) => Math.round(ringArea(r) * 100)));
+  const box: [number, number, number, number] = [0, 0, 1, 1];
+  // Northward along the middle: land in the west, made of two pieces a little apart.
+  const coast = [pts("0.5,-0.5 0.5,0.4"), pts("0.5,0.40001 0.5,1.5")];
+  expect(areas(landInBox(coast, box))).toEqual([[50], []]);
+  const island = pts("0.7,0.4 0.8,0.4 0.8,0.5 0.7,0.5 0.7,0.4");
+  expect(areas(landInBox([...coast, island], box))).toEqual([[50, 1], []]);
+  // The other way round it is a bay of the sea.
+  expect(areas(landInBox([island.toReversed()], box))).toEqual([[100], [1]]);
+  expect(landInBox([], box)).toBeNull();
+  expect(landInBox([pts("0.5,-0.5 0.5,0.4")], box)).toBeNull();
+});
+
 // ── Lines ──────────────────────────────────────────────────────────────────
 
-it("joins the pieces of a line, cut to the play area with some room for its simplified border", () => {
+it("joins the pieces of a line, cut to the play area with some room for its simplified border", async () => {
   const piece = (line: string, path: string) => ({ ref: path, line, path: pts(path) });
-  const lines = assembleLines(
+  const lines = await assembleLines(
     [
       piece("Rail", "8.4,47.38 8.55,47.38"),
       piece("Rail", "8.55,47.38 8.7,47.38"),
@@ -286,7 +346,7 @@ it("joins the pieces of a line, cut to the play area with some room for its simp
       piece("Border River", "8.5997,47.36 8.6003,47.37 8.5997,47.38 8.6003,47.39 8.5997,47.4"),
       piece("Outside", "8.65,47.38 8.75,47.38"),
     ],
-    { playArea: zurich() },
+    fetchContext(),
     0,
   );
   expect(lines.map((l) => [l.name, l.geometry.type])).toEqual([
@@ -315,7 +375,48 @@ const found = (
   type,
   name,
   countrycode,
+  at: [8, 47] as [number, number],
   extent: [8, 47 + size, 8 + size, 47] as [number, number, number, number],
+});
+
+/** The first answers of the search for these names, from December 2026. */
+const PHOTON_ANSWERS: Record<string, unknown[][]> = photonCities;
+it.each([
+  ["lisbon", "Portugal"],
+  ["florence", "Tuscany, Italy"],
+  ["geneva", "Switzerland"],
+  ["athens", "Attica, Greece"],
+  ["gothenburg", "Sweden"],
+  ["cairo", "Egypt"],
+  ["rome", "Lazio, Italy"],
+  ["venice", "Veneto, Italy"],
+  ["warsaw", "Masovian Voivodeship, Poland"],
+  ["birmingham", "England, United Kingdom"],
+  ["alexandria", "Egypt"],
+  ["perth", "Western Australia, Australia"],
+  ["santiago", "Santiago Metropolitan Region, Chile"],
+  ["wellington", "New Zealand"],
+  ["ithaca", "New York, United States"],
+  ["zurich", "Switzerland"],
+  ["luzern", "Switzerland"],
+])("means the city in %s: %s", (query, where) => {
+  const places = PHOTON_ANSWERS[query].map(
+    ([id, osm_key, osm_value, type, name, countrycode, at, extent]) =>
+      ({
+        osm_type: String(id)[0],
+        osm_id: Number(String(id).slice(1)),
+        osm_key,
+        osm_value,
+        type,
+        name,
+        countrycode,
+        at,
+        extent: extent ?? undefined,
+      }) as FoundPlace,
+  );
+  const [{ suggestion }] = rankPlaces(query, places);
+  expect(suggestion.kind).toBe("City");
+  expect(where).toContain(new Intl.DisplayNames("en", { type: "region" }).of(suggestion.country!));
 });
 
 it("puts the city people mean first, not a village or canton of the same name", () => {
@@ -327,15 +428,54 @@ it("puts the city people mean first, not a village or canton of the same name", 
     found(5, "Zürich", "administrative", "city", 0.151, "CH"), // The same, as a municipality.
     found(6, "Zuera", "town", "city", 0.01, "ES"),
   ]);
-  expect(ranked.map((p) => [p.id, p.kind])).toEqual([
+  expect(ranked.map(({ suggestion: p }) => [p.id, p.kind])).toEqual([
     ["R4", "City"],
     ["R3", "Region"],
-    ["R2", "Village"],
     ["R1", "Village"],
+    ["R2", "Village"],
   ]);
   expect(
-    rankPlaces("switzerland", [found(7, "Schweiz", "country", "country", 4, "CH")])[0],
+    rankPlaces("switzerland", [found(7, "Schweiz", "country", "country", 4, "CH")])[0].suggestion,
   ).toEqual(expect.objectContaining({ name: "Switzerland", where: "" }));
+});
+
+const photon = (...places: ReturnType<typeof found>[]) => ({
+  features: places.map(({ at, ...properties }) => ({ properties, geometry: { coordinates: at } })),
+});
+
+it("says when a place is clearly meant, and decides between two cities by importance", async () => {
+  const known = (name: string, lon: number, importance: number) => ({
+    osm_type: "relation",
+    osm_id: 1,
+    name,
+    display_name: name,
+    lat: "47",
+    lon: String(lon),
+    importance,
+    boundingbox: ["47", "47.1", "8", "8.1"],
+  });
+  const spain = found(1, "Valencia", "city", "city", 0.2, "ES");
+  const at: [number, number] = [20, 47];
+  const venezuela = {
+    ...found(2, "Valencia", "city", "city", 0.2, "VE"),
+    at,
+    extent: [20, 47.2, 20.2, 47] as [number, number, number, number],
+  };
+  const search = (answers: unknown, important = 0.7) => {
+    stubServices({
+      other: (url) =>
+        url.includes("photon") ? answers : [known("a", 8, 0.65), known("b", 20, important)],
+    });
+    return suggestPlaces("valencia", { signal: new AbortController().signal });
+  };
+  const alone = await search(photon(spain));
+  expect(alone.map((p) => [p.id, p.isClear])).toEqual([
+    ["R1", true],
+    ["R1+", undefined],
+  ]);
+  const both = photon(spain, venezuela);
+  expect((await search(both))[0]).toMatchObject({ id: "R2", isClear: false });
+  expect((await search(both, 0.8))[0]).toMatchObject({ id: "R2", isClear: true });
 });
 
 it("leaves out parts of a place across an ocean, but not its islands", () => {

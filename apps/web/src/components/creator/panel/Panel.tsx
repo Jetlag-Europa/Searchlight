@@ -69,11 +69,22 @@ function usePage() {
 
 function AreaRow() {
   const playArea = useDoc((doc) => doc.playArea);
+  const unit = useDoc((doc) => doc.unit);
   const name = playArea?.features.map((f) => f.properties?.name).find(Boolean);
   return (
     <LinkRow
       icon={<Pentagon aria-hidden />}
-      detail={playArea && [name, showArea(areaKm2(playArea))].filter(Boolean).join(" · ")}
+      detail={
+        playArea && (
+          <span className="flex">
+            {name && <span className="truncate">{name}</span>}
+            <span className="shrink-0 whitespace-pre">
+              {name && " · "}
+              {showArea(areaKm2(playArea), unit)}
+            </span>
+          </span>
+        )
+      }
       onClick={() => openPanel({ id: "area" })}
       className="border-b"
     >
@@ -101,7 +112,7 @@ function PhonePanel() {
       hidden={busyOnMap}
       top={
         <div className="flex items-center gap-2 px-4 pb-3 pt-1">
-          <MapName className="-ml-1.5 h-10 min-w-0 flex-1 px-1.5 text-lg" />
+          <MapName className="-ml-1.5 h-11 min-w-0 flex-1 px-1.5 text-lg" />
           <Readiness compact />
           <MapMenu />
           <FinishButton />

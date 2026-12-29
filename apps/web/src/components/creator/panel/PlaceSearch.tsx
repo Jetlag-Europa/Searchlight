@@ -2,7 +2,8 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import { CornerDownLeft, LoaderCircle, Map as MapIcon, MapPin } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
-import { outlinePath } from "@/components/creator/panel/outlinePath";
+import { $map } from "@/components/creator/map/mapState";
+import { OutlineThumb } from "@/components/creator/panel/OutlineThumb";
 import { Chip } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -14,6 +15,7 @@ import {
 } from "@/lib/creator/build/build";
 import { areaKm2 } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
+import { outlinePath } from "@/lib/creator/outlinePath";
 import { $ui } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -23,21 +25,23 @@ const MIN_LETTERS = 2;
 
 type Results =
   | { state: "idle" | "searching" }
-  | { state: "found"; places: PlaceSuggestion[] }
+  | { state: "found"; query: string; places: PlaceSuggestion[] }
   | { state: "failed" };
 
 /** Finds a place while typing and shows its outline on the map; Enter starts there. */
 export function PlaceSearch() {
   const [text, setText] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [active, setActive] = useState(0);
+  /** The place pointed at; none while it isn't clear which one is meant. */
+  const [active, setActive] = useState<number | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const results = useSuggestions(text.trim(), attempt);
   const places = results.state === "found" ? results.places : [];
-  const outlines = useOutlinePreview(places[active]);
+  const chosen = active === null ? undefined : places[active];
+  const outlines = useOutlinePreview(chosen);
 
-  useEffect(() => setActive(0), [results]);
+  useEffect(() => setActive(places[0]?.isClear ? 0 : null), [results]);
 
   const start = async (place: PlaceSuggestion) => {
     setStarting(place.id);
@@ -54,13 +58,16 @@ export function PlaceSearch() {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (places.length === 0) return;
+    // Places found for the letters before the last ones aren't what Enter means.
+    if (results.state !== "found" || !places.length || results.query !== text.trim()) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : places.length - 1;
-      setActive((active + step) % places.length);
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      const from = active ?? (step === 1 ? -1 : 0);
+      setActive((from + step + places.length) % places.length);
     } else if (e.key === "Enter") {
-      void start(places[active]);
+      if (chosen) void start(chosen);
+      else setActive(0);
     }
   };
 
@@ -78,7 +85,7 @@ export function PlaceSearch() {
         role="combobox"
         aria-expanded={places.length > 0}
         aria-controls="places-found"
-        aria-activedescendant={places[active] && `place-${places[active].id}`}
+        aria-activedescendant={chosen && `place-${chosen.id}`}
         className="h-[52px] gap-3 rounded-xl px-3.5 text-base max-md:h-[52px]"
       />
       <div role="status" className="text-[13px]">
@@ -120,6 +127,12 @@ function Notice({ text, children }: { text: string; children?: React.ReactNode }
   );
 }
 
+/** Tells places with the same name apart when nothing else does. */
+function mapCenter(): [number, number] | undefined {
+  const center = $map.get()?.getCenter();
+  return center && [center.lng, center.lat];
+}
+
 function useSuggestions(text: string, attempt: number): Results {
   const settled = useDebounce(text, TYPING_MS);
   const [results, setResults] = useState<Results>({ state: "idle" });
@@ -132,8 +145,8 @@ function useSuggestions(text: string, attempt: number): Results {
     const { signal } = controller;
     // The places found so far stay until there are new ones.
     setResults((r) => (r.state === "found" ? r : { state: "searching" }));
-    suggestPlaces(settled, { signal }).then(
-      (places) => !signal.aborted && setResults({ state: "found", places }),
+    suggestPlaces(settled, { near: mapCenter(), signal }).then(
+      (places) => !signal.aborted && setResults({ state: "found", query: settled, places }),
       () => !signal.aborted && setResults({ state: "failed" }),
     );
     return () => controller.abort();
@@ -187,6 +200,7 @@ function PlaceOption({
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
+  const [, region, country] = /^(?:(.*), )?(.*)$/.exec(place.where) ?? [];
   const FallbackIcon = /country|region|state/i.test(place.kind) ? MapIcon : MapPin;
   return (
     <li
@@ -201,25 +215,19 @@ function PlaceOption({
         active && "bg-secondary",
       )}
     >
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-background/80 text-muted-foreground">
+      <OutlineThumb path={starting || !outline ? undefined : outlinePath(outline)}>
         {starting ? (
-          <LoaderCircle className="size-4 animate-spin" aria-label="Loading" />
-        ) : outline ? (
-          <svg viewBox="0 0 28 28" className="size-7" aria-hidden>
-            <path
-              d={outlinePath(outline, 28)}
-              className="fill-blue-500/20 stroke-blue-400"
-              strokeWidth={1.25}
-              strokeLinejoin="round"
-            />
-          </svg>
+          <LoaderCircle className="animate-spin" aria-label="Loading" />
         ) : (
-          <FallbackIcon className="size-4" aria-hidden />
+          <FallbackIcon aria-hidden />
         )}
-      </span>
+      </OutlineThumb>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold">{place.name}</span>
-        <span className="block truncate text-xs text-muted-foreground">{place.where}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {region && `${region}, `}
+          <span className="font-medium text-foreground/90">{country}</span>
+        </span>
       </span>
       <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
         <span className="block">{place.kind}</span>

@@ -2,7 +2,8 @@ import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
-import { simplifyPathMeters } from "@/lib/creator/osmGeometry";
+import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
+import { normalizeMatchName } from "@/lib/creator/names";
 import { defaultTolerance } from "@/lib/creator/sources/areaShape";
 import { polygonDifference, polygonIntersect, polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -145,4 +146,37 @@ export function neighborsOf<T extends { outline: Area }>(area: Area, towns: read
   return towns.filter(
     ({ outline }) => !isTownIn(area, outline) && polygonIntersect([reach, outline]) !== null,
   );
+}
+
+interface NamedTown {
+  name: string;
+  areaKm2: number;
+}
+
+const MORE = / \+ (\d+) \p{L}+$/u;
+
+/**
+ * The area's name once other towns are in it than `before`: "Boston + 3 towns".
+ * `noun` is what they are, such as "town".
+ */
+export function renameArea(
+  name: string,
+  before: readonly NamedTown[],
+  now: readonly NamedTown[],
+  noun: string,
+): string {
+  const base = name.replace(MORE, "");
+  const withMore = (main: string, count: number) =>
+    count > 0 ? `${main} + ${count} ${noun}${count === 1 ? "" : "s"}` : main;
+  // The one it is named after, in whatever language. None for a canton or a drawn shape.
+  const wanted = normalizeMatchName(base);
+  const main =
+    before.find((t) => normalizeMatchName(t.name) === wanted) ??
+    (before.length === 1 ? before[0] : undefined);
+  if (main && now.includes(main)) return withMore(base, now.length - 1);
+  if (now.length && (main || (now.length === 1 && before.length > 1))) {
+    const largest = now.reduce((a, b) => (b.areaKm2 > a.areaKm2 ? b : a));
+    return withMore(largest.name, now.length - 1);
+  }
+  return withMore(base, Number(MORE.exec(name)?.[1] ?? 0) + now.length - before.length);
 }

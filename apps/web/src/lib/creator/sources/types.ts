@@ -1,10 +1,11 @@
 import type {
   FeatureEnabledFor,
   FeatureIcon,
+  GeoJsonGeometry,
   PlayAreaFeatureCollection,
 } from "@searchlight/shared";
 
-import type { GeometryFamily } from "@/lib/creator/importFile";
+import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
 import type { Curated } from "@/lib/creator/state/curate";
 import type { Place, Station } from "@/lib/creator/state/doc";
@@ -27,6 +28,19 @@ export interface CreatorPointItem extends Curated {
   lines?: string[];
   /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
   unserved?: boolean;
+  /** Original feature id and properties preserved when loading an existing .game.json. */
+  originalId?: string | number;
+  originalProperties?: Record<string, unknown>;
+}
+
+export interface CreatorGeoFeatureItem extends Curated {
+  uid: string;
+  name: string;
+  geometry: GeoJsonGeometry;
+  /** Where it came from, such as "node/123". Edits survive a new download by it. */
+  ref?: string;
+  /** Doesn't look like the real thing (a clinic among hospitals): listed, but off unless switched on. */
+  extra?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */
   originalId?: string | number;
   originalProperties?: Record<string, unknown>;
@@ -68,6 +82,8 @@ export interface PlaceRule {
   bonus?: (place: OsmPlace) => number;
   /** Two with the same name within this distance are the same one. */
   sameWithinMeters: number;
+  /** Two with the same text are one, also at another address in town: a country's consulate. */
+  twinOf?: (place: OsmPlace) => string | undefined;
 }
 
 /** Downloads lines, shapes or anything else that isn't found by tags alone. */

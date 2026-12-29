@@ -5,14 +5,22 @@ import { layerIcon } from "@/components/creator/icons";
 import { CanvasLayer, type Draw } from "@/components/creator/map/CanvasLayer";
 import { LINE_WIDTH } from "@/components/creator/map/GroundLayer";
 import {
-  candidateAt,
-  candidatesFor,
   findItem,
   type ItemRef,
   onlySelected,
+  spotAt,
+  spotsFor,
 } from "@/components/creator/map/items";
 import { Labels } from "@/components/creator/map/labels";
-import { $aim, $drag, $hovered, $lasso, $me, isPhone } from "@/components/creator/map/mapState";
+import {
+  $aim,
+  $drag,
+  $found,
+  $hovered,
+  $lasso,
+  $me,
+  isPhone,
+} from "@/components/creator/map/mapState";
 import type { IconPictures } from "@/components/creator/map/PinIcons";
 import {
   hasIcons,
@@ -87,7 +95,8 @@ export function PointerLayer(props: Props) {
   }, [shapes, highlight]);
   const only = onlySelected(selection);
   const named = !drag && (hovered?.uid === only?.uid ? null : hovered);
-  const candidates = useMemo(() => candidatesFor(doc, tool), [doc, tool]);
+  const found = useStore($found);
+  const spots = useMemo(() => spotsFor(doc, tool, found), [doc, tool, found]);
 
   const draw = useCallback<Draw>(
     (ctx, view) => {
@@ -149,13 +158,18 @@ export function PointerLayer(props: Props) {
 
   const drawAim = useCallback<Draw>(
     (ctx, view) => {
+      if (found) {
+        const [x, y] = [screenX(view, worldX(found.lng)), screenY(view, worldY(found.lat))];
+        drawHalo(ctx, x, y, 5);
+        new Labels(ctx).pill(found.name, x, y + 27, HOVER_COLOR);
+      }
       if (!aim) return;
       const moving = tool.id === "move" ? only : null;
-      const known = candidateAt(candidates, view, aim);
+      const known = spotAt(spots, view, aim);
       const x = known ? screenX(view, worldX(known.lng)) : aim.x;
       const y = known ? screenY(view, worldY(known.lat)) : aim.y;
       if (tool.id === "station" || (moving && !moving.layerId)) {
-        const station = doc.stations.find((s) => s.uid === (known ?? moving)?.uid);
+        const station = doc.stations.find((s) => s.uid === (known?.uid ?? moving?.uid));
         drawAimedZone(ctx, view, x, y, doc, station);
         drawDot(ctx, x, y, { color: SELECTED_COLOR, radius: 8, ring: 2 });
       } else {
@@ -166,7 +180,7 @@ export function PointerLayer(props: Props) {
       }
       if (known) new Labels(ctx).pill(known.name, x, y + 27, SELECTED_COLOR);
     },
-    [aim, tool, only, candidates, doc, icons],
+    [aim, tool, only, spots, found, doc, icons],
   );
   return (
     <>

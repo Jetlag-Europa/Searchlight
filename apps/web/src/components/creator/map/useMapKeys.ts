@@ -6,13 +6,12 @@ import {
   hasSelection,
   itemsWhere,
   moveAction,
-  onlySelected,
   removal,
   selectedKinds,
 } from "@/components/creator/map/items";
 import { fitArea } from "@/components/creator/map/MapControls";
-import { $map, $naming, fitBounds, flyTo } from "@/components/creator/map/mapState";
-import { startPlacing } from "@/components/creator/map/placing";
+import { $aim, $map, $naming, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import { dropPin, isPlacing, moveAim, startPlacing } from "@/components/creator/map/placing";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import {
   $doc,
@@ -64,16 +63,16 @@ function fitSelected() {
 }
 
 function nudge([east, north]: [number, number], meters: number) {
-  const ref = onlySelected($ui.get().selection);
-  const found = ref && findItem($doc.get(), ref);
+  const { selection } = $ui.get();
+  const [first] = selectedKinds(selection);
+  const found = first && findItem($doc.get(), { ...first, uid: first.uids[0] });
   if (!found) return;
-  const [lng, lat] = found.at;
   const step = meters / METERS_PER_DEGREE;
-  const at: [number, number] = [
-    lng + (east * step) / Math.cos((lat * Math.PI) / 180),
-    lat + north * step,
+  const by: [number, number] = [
+    (east * step) / Math.cos((found.at[1] * Math.PI) / 180),
+    north * step,
   ];
-  dispatch(moveAction(ref, at), { group: `nudge:${ref.uid}` });
+  dispatch(moveAction(selection, { by }), { group: `nudge:${first.uids.join()}` });
 }
 
 /** Closes the card, then ends the tool. */
@@ -96,6 +95,9 @@ const LETTERS: Record<string, () => void> = {
   "0": fitSelected,
 };
 
+const isOnControl = (e: KeyboardEvent) =>
+  (e.target as Element).closest("button, a, [role]") !== null;
+
 /** What a key does on the map; false when nothing. */
 function press(e: KeyboardEvent): boolean | void {
   if (e.altKey && e.key in ARROWS) return nudge(ARROWS[e.key], e.shiftKey ? 100 : 10);
@@ -103,6 +105,14 @@ function press(e: KeyboardEvent): boolean | void {
     return e.key.toLowerCase() === "a" && !e.shiftKey ? selectVisible() : false;
   }
   if (e.altKey) return false;
+  if (isPlacing()) {
+    if (e.key in ARROWS) return moveAim(ARROWS[e.key], e.shiftKey ? 50 : 10);
+    // With the card of the last pin open, Enter is for its name.
+    const isAiming = $ui.get().tool.id === "move" || !hasSelection($ui.get().selection);
+    if (e.key === "Enter" && isAiming && !isOnControl(e)) {
+      return $aim.get() ? dropPin() : moveAim([0, 0], 0);
+    }
+  }
   switch (e.key) {
     case "Escape":
       return back();
@@ -111,7 +121,7 @@ function press(e: KeyboardEvent): boolean | void {
       return removeSelected();
     case "Enter":
       // On a button it presses the button.
-      if ((e.target as Element).closest("button, a, [role]")) return false;
+      if (isOnControl(e)) return false;
       return $naming.set({});
     case "F2":
       return $naming.set({});

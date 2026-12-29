@@ -1,13 +1,14 @@
 import { FolderOpen, Pencil, Pentagon, Sparkles } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
 
+import { openImport } from "@/components/creator/import/flow";
+import { coversMap } from "@/components/creator/map/covered";
 import { GamePicker } from "@/components/creator/panel/GamePicker";
 import { PlaceSearch } from "@/components/creator/panel/PlaceSearch";
 import { RecentMaps } from "@/components/creator/panel/RecentMaps";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { openImport } from "@/lib/creator/importFlow";
 import { $ui } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +30,7 @@ export function StartCard() {
         </div>
       )}
       <main
+        ref={isMobile ? coversMap : undefined}
         className={cn(
           "absolute z-[1005] flex flex-col",
           isMobile

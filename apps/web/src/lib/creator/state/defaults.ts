@@ -1,6 +1,6 @@
 import type { DistanceUnit } from "@searchlight/shared";
 
-import { MY_MAPS_MOBILE_MAX_LAYERS } from "@/lib/creator/kml";
+import { MY_MAPS_MOBILE_MAX_LAYERS } from "@/lib/creator/kmlPlan";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
 import type { StationRules } from "@/lib/creator/state/curate";
 import type { CreatorDoc } from "@/lib/creator/state/doc";

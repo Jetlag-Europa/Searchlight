@@ -3,12 +3,12 @@ import { Check, FileUp, LoaderCircle, MapPinPlus, Plus, Search } from "lucide-re
 import { type ReactNode, useEffect, useState } from "react";
 
 import { layerIcon } from "@/components/creator/icons";
+import { openImport } from "@/components/creator/import/flow";
 import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
 import { useRegionLevels } from "@/components/creator/panel/RegionLevels";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { countPlaces, knownCount, loadLayer } from "@/lib/creator/build/build";
 import { CATALOGUE, categoryOf, CUSTOM_PREFIX, searchCategories } from "@/lib/creator/catalogue";
-import { openImport } from "@/lib/creator/importFlow";
 import { $jobs } from "@/lib/creator/jobs";
 import { normalizeMatchName } from "@/lib/creator/names";
 import type { Category } from "@/lib/creator/sources/types";

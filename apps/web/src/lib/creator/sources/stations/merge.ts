@@ -1,0 +1,189 @@
+import type { StationTypeId } from "@/lib/creator/presets";
+import { Grid, metersBetween } from "@/lib/creator/sources/grid";
+import { coreName } from "@/lib/creator/sources/stations/names";
+import type { Line, Stop } from "@/lib/creator/sources/stations/source";
+
+/** The most important first: a train station with a tram stop is a train station. */
+export const MODE_PRIORITY: Record<StationTypeId, number> = {
+  rail: 6,
+  suburban: 5,
+  metro: 4,
+  tram: 3,
+  ferry: 2,
+  cable: 2,
+  bus: 1,
+};
+
+interface Member extends Stop {
+  /** What its names come down to. */
+  cores: Set<string>;
+  words: string[];
+  /** Trains or metros stop there. */
+  heavy: boolean;
+  /** Which source it is from: those of the first one are used for names and places. */
+  source: number;
+}
+
+export interface MergedStation {
+  /** The best one first. */
+  members: Member[];
+  lines: Set<string>;
+  /** Kinds of lines that stop there. */
+  lineModes: Set<StationTypeId>;
+}
+
+const SAME_NAME_METERS = 300;
+const SAME_BIG_STATION_METERS = 600;
+const ALIKE_METERS = 300;
+/** A metro stop of the timetable is the metro station this close, whatever it is called there. */
+const OTHER_SOURCE_METERS = 200;
+const OTHER_SOURCE_STOP_METERS = 60;
+/** Two stations this close are one to players: the train's and the metro's. */
+const SAME_SPOT_METERS = 80;
+
+/** Whether names say that two big stations are one: "Boston North Station" and "North Station". */
+function areAlike(a: Member, b: Member, meters: number): boolean {
+  const [short, long] = a.words.join("").length <= b.words.join("").length ? [a, b] : [b, a];
+  // 京阪山科 is the station of another company at 山科.
+  if (
+    long.words.length === 1 &&
+    meters < ALIKE_METERS / 2 &&
+    long.words[0].endsWith(short.words[0])
+  )
+    return short.words[0].length > 1;
+  const shared = short.words.filter((w) =>
+    long.words.some(
+      (x) => x === w || (w.length > 3 && x.startsWith(w)) || (x.length > 3 && w.startsWith(x)),
+    ),
+  );
+  if (shared.join("").length > 2 && shared.length === short.words.length) return true;
+  return meters < ALIKE_METERS / 2 && shared.length >= 2 && shared.length * 2 >= long.words.length;
+}
+
+/** Light rail for one source is a tram for another. */
+const stopAlike = (a: Member, b: Member) =>
+  a.modes.some(
+    (mode) => b.modes.includes(mode) || (mode === "suburban" && b.modes.includes("tram")),
+  );
+
+/** Whether two stops are one station: by their names, by where they are alone, or not at all. */
+function sameness(a: Member, b: Member): "name" | "place" | null {
+  const meters = metersBetween(a, b);
+  const sharesName =
+    [...a.cores].some((core) => b.cores.has(core)) ||
+    (a.wikidata !== undefined && a.wikidata === b.wikidata);
+  if (sharesName) {
+    const reach = a.heavy || b.heavy ? SAME_BIG_STATION_METERS : SAME_NAME_METERS;
+    if (meters <= reach) return "name";
+  }
+  if (a.source !== b.source && meters <= OTHER_SOURCE_STOP_METERS && stopAlike(a, b))
+    return "place";
+  if (!a.heavy || !b.heavy || meters > ALIKE_METERS) return null;
+  if (areAlike(a, b, meters)) return "name";
+  return meters <= (a.source === b.source ? SAME_SPOT_METERS : OTHER_SOURCE_METERS)
+    ? "place"
+    : null;
+}
+
+/** One entry per station from the stops of all sources, the most trusted source first. */
+export function mergeStops(sources: readonly (readonly Stop[])[]): MergedStation[] {
+  const members = sources
+    .flatMap((stops, source) =>
+      stops.map((stop): Member => {
+        const core = coreName(stop.name);
+        return {
+          ...stop,
+          cores: new Set([core, ...(stop.otherNames ?? []).map(coreName)]),
+          words: core.split(" "),
+          heavy: stop.modes.some((mode) => MODE_PRIORITY[mode] >= MODE_PRIORITY.metro),
+          source,
+        };
+      }),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.heavy) - Number(a.heavy) ||
+        a.source - b.source ||
+        (b.importance ?? 0) - (a.importance ?? 0) ||
+        a.name.length - b.name.length,
+    );
+  const merged: MergedStation[] = [];
+  const nearby = new Grid<MergedStation>(SAME_BIG_STATION_METERS);
+  for (const stop of members) {
+    let twin: MergedStation | undefined;
+    let least = Infinity;
+    for (const station of nearby.near(stop)) {
+      const meters = metersBetween(stop, station.members[0]);
+      // The one with the same name rather than one that is a little closer.
+      const cost = (same: "name" | "place") => meters + (same === "name" ? 0 : ALIKE_METERS);
+      if (meters > SAME_BIG_STATION_METERS || meters >= least) continue;
+      const same = station.members.map((m) => sameness(stop, m));
+      const best = same.includes("name") ? "name" : same.includes("place") ? "place" : null;
+      if (best && cost(best) < least) {
+        twin = station;
+        least = cost(best);
+      }
+    }
+    if (twin) {
+      twin.members.push(stop);
+    } else {
+      const station: MergedStation = { members: [stop], lines: new Set(), lineModes: new Set() };
+      merged.push(station);
+      nearby.add(stop, station);
+    }
+  }
+  return merged;
+}
+
+const LINE_REACH_METERS = 250;
+/** A tram's stop is rather the tram stop than the metro station a little closer. */
+const OTHER_MODE_METERS = 100;
+
+/** Notes on each station which lines stop there: each stop counts for the nearest station. */
+export function addLines(stations: readonly MergedStation[], lines: readonly Line[]): void {
+  const nearby = new Grid<{ stop: Member; station: MergedStation }>(LINE_REACH_METERS);
+  for (const station of stations) {
+    for (const stop of station.members) nearby.add(stop, { stop, station });
+  }
+  for (const { names, mode, stops } of lines) {
+    for (const at of stops) {
+      let nearest = LINE_REACH_METERS;
+      let served: MergedStation | undefined;
+      for (const { stop, station } of nearby.near(at)) {
+        const isOther = !stop.isVague && !stop.modes.includes(mode);
+        const meters = metersBetween(stop, at) + (isOther ? OTHER_MODE_METERS : 0);
+        if (meters < nearest) {
+          nearest = meters;
+          served = station;
+        }
+      }
+      for (const name of names) served?.lines.add(name);
+      served?.lineModes.add(mode);
+    }
+  }
+}
+
+/** What stops at a station, as its lines, timetables and tags don't always agree. */
+export function modesOf({ members, lineModes }: MergedStation): StationTypeId[] {
+  const scheduled = new Set(members.flatMap((m) => (m.isScheduled ? m.modes : [])));
+  const confirmed = new Set([...scheduled, ...lineModes]);
+  // The tag for light rail also stands for trams, and timetables call some metros trains.
+  const isTram = !scheduled.has("suburban") && (scheduled.has("tram") || scheduled.has("metro"));
+  const isMetroOnly =
+    !lineModes.has("rail") &&
+    members.some((m) => !m.isScheduled && m.modes.includes("metro")) &&
+    !members.some((m) => !m.isScheduled && m.modes.includes("rail"));
+  const modes = new Set(
+    members.flatMap((m) =>
+      m.modes.filter((mode) => {
+        if (mode === "rail" && isMetroOnly) return false;
+        if (m.isScheduled) return true;
+        if (mode === "suburban") return !isTram;
+        return mode !== "rail" || confirmed.size === 0 || confirmed.has("rail");
+      }),
+    ),
+  );
+  return [...(modes.size > 0 ? modes : confirmed)].sort(
+    (a, b) => MODE_PRIORITY[b] - MODE_PRIORITY[a],
+  );
+}

@@ -1,8 +1,8 @@
 import { normalizeMatchName } from "@/lib/creator/names";
 
-/** "Station" and the like, which some sources add to a name and others don't. */
+/** Words for a station that some sources add to a name and others don't. */
 const NOISE =
-  /\b(underground|tube|dlr|metro|railway|rail|train|tram)? ?(station|stop)\b|\b(bahnhof|bhf|ferry terminal|pier)\b|\bgare( de| du| des| d)?( la| l)?\b/g;
+  /\b((underground|tube|dlr|mrt|lrt|subway|metro|railway|rail|train|tram)? ?(station|stop)|bahnhof|bhf|ferry terminal|pier|metroasema|rautatieasema|asema|stasjon|tunnelbanestation|istasyonu|stacja|dworzec|nadrazi|palyaudvar|vasutallomas|estacion|estacao|stazione)\b|\bgare( de| du| des| d)?( la| l)?\b/g;
 
 const SHORT_FORMS: Record<string, string> = {
   avenue: "av",
@@ -89,32 +89,51 @@ const withoutNoise = (name: string) => shorten(wordsOf(name).replace(NOISE, " ")
 const GENERIC = new Set(
   `airport allee bahnhof bf bhf bridge business campus central centraal centrale centre centro center
   city common cross docks dorf east eastern est exhibition fields flughafen gare gate green grand hauptbahnhof
-  hb hbf hill hoofdstation junction lane main messe mitte nord north northern oost ost ouest park place
+  hb hbf hill hoofdstation junction lane main messe mitte nord north northern oost ost ouest park penn place
   port post road rathaus sentrum sentral south southern square stadium stadion stadt station street sud
-  sued süd sur terminal tor tower town university universität ville wall west western zentrum zoo zuid`
+  sued süd sur terminal tor tower town union university universität ville wall west western zentrum zoo zuid`
     .split(/\s+/)
     .map(normalizeMatchName),
 );
 
 const saysNothing = (name: string) =>
-  name.replace(/[^\p{L}]/gu, "").length < 3 ||
+  (/^[\P{L}\p{Script=Latin}]*$/u.test(name) && name.replace(/[^\p{L}]/gu, "").length < 3) ||
   normalizeMatchName(name)
     .split(" ")
     .every((word) => GENERIC.has(word) || /^\d+$/.test(word));
 
-/** "S Friedrichstraße" without the "S", but not "U Street". */
-export function withoutLineType(name: string): string {
-  const rest = name.replace(LINE_TYPE, "");
-  return saysNothing(rest) ? name : rest;
+const STATION_BEFORE = /^(station|estación|estação|stazione|stacja|métro|metro)( de| di)? /i;
+const STATION_AFTER =
+  /( (underground|dlr|mrt|lrt|subway|metro|railway|rail|train|tram))?( (station|stop|bhf\.?|metroasema|rautatieasema|stasjon|istasyonu)|駅)$/i;
+/** "(Berlin)", "(Elizabeth line)" and "(京都府)", which tell apart stations of a whole country. */
+const REMARK = /\s*\((Berlin|[^)]* line|\p{Script=Han}+[都道府県市営])\)$/u;
+
+function withoutCapitals(name: string): string {
+  const letters = name.replace(/[^\p{L}]/gu, "");
+  if (
+    letters.length < 5 ||
+    letters !== letters.toUpperCase() ||
+    letters === letters.toLowerCase()
+  ) {
+    return name;
+  }
+  const language = /[İŞĞ]/.test(name) ? "tr" : "en";
+  return name
+    .toLocaleLowerCase(language)
+    .replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toLocaleUpperCase(language));
 }
 
-/** A timetable's name for a station without what it adds to it. */
-export const withoutDecoration = (name: string): string =>
-  withoutLineType(name)
-    .replace(/\s+(Underground|DLR|Tram|Rail|Railway|Metro) (Station|Stop)$/i, "")
-    .replace(/\s+(Bhf|Station)\b\.?/, "")
-    .replace(/\s*\((Berlin|[^)]* line|東京都)\)/g, "")
-    .trim() || name;
+/** A name as on a map: "S Ostkreuz Bhf (Berlin)" is "Ostkreuz", but "Union Station" stays. */
+export function cleanStopName(name: string): string {
+  let clean = withoutCapitals(name);
+  for (const addition of [LINE_TYPE, REMARK, STATION_BEFORE, STATION_AFTER]) {
+    const rest = clean.replace(addition, "").trim();
+    const last = normalizeMatchName(rest).split(" ").at(-1) ?? "";
+    const isNeeded = saysNothing(rest) || (addition === STATION_AFTER && GENERIC.has(last));
+    if (!isNeeded) clean = rest;
+  }
+  return clean;
+}
 
 /**
  * Drops the town in front of stop names, as everything on the map is there:

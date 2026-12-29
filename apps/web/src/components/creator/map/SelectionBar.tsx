@@ -1,7 +1,7 @@
 import { useStore } from "@nanostores/react";
-import { CircleDot, Focus, Trash2, X } from "lucide-react";
+import { CircleDot, Focus, Merge, Trash2, X } from "lucide-react";
 
-import { countText, keepOnlyAction, selectedKinds } from "@/components/creator/map/items";
+import { countText, joining, keepOnlyAction, selectedKinds } from "@/components/creator/map/items";
 import { MapBar } from "@/components/creator/map/MapBar";
 import { SizeChoices } from "@/components/creator/map/SizeChoices";
 import { removeSelected } from "@/components/creator/map/useMapKeys";
@@ -22,6 +22,7 @@ import {
 export function SelectionBar({ selection }: { selection: Selection }) {
   const { tool } = useStore($ui, { keys: ["tool"] });
   const layers = useDoc((doc) => doc.layers);
+  const stations = useDoc((doc) => doc.stations);
   const kinds = selectedKinds(selection);
   const isStationsOnly = kinds.every((k) => !k.layerId);
 
@@ -30,6 +31,14 @@ export function SelectionBar({ selection }: { selection: Selection }) {
     const action = keepOnlyAction($doc.get(), selection);
     select(NOTHING_SELECTED);
     dispatchWithUndo(action, label);
+  };
+  const joined = joining({ stations }, selection);
+  const join = () => {
+    if (!joined) return;
+    const label = `${countText(selection)} joined`;
+    $ui.setKey("tool", { id: "select" });
+    select({ stations: [joined.kept.uid] });
+    dispatchWithUndo(joined.action, label);
   };
   const close = () => {
     select(NOTHING_SELECTED);
@@ -74,6 +83,11 @@ export function SelectionBar({ selection }: { selection: Selection }) {
               <SizeChoices uids={selection.stations} />
             </PopoverContent>
           </Popover>
+        )}
+        {joined && (
+          <Button variant="ghost" size="sm" onClick={join} className={BUTTON}>
+            <Merge /> Join
+          </Button>
         )}
         <Button variant="ghost" size="sm" onClick={keepOnly} className={BUTTON}>
           <Focus /> Keep only these

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { Chip } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
+import { count } from "@/lib/creator/checks/tip";
 import { $doc } from "@/lib/creator/state/store";
 import { matchStationNames, type StationNameMatches } from "@/lib/creator/stationNames";
 
@@ -11,31 +12,44 @@ export function KeepOnly() {
   const [text, setText] = useState("");
   const [matches, setMatches] = useState<StationNameMatches | null>(null);
 
-  const apply = () => {
-    const { stations } = $doc.get();
-    const next = matchStationNames(text, stations);
-    setMatches(next);
-    if (next.uids.size === 0) return;
-    const others = stations.filter((s) => s.enabled && !next.uids.has(s.uid)).map((s) => s.uid);
+  const keepOnly = (uids: ReadonlySet<string>) => {
+    const others = $doc
+      .get()
+      .stations.filter((s) => s.enabled && !uids.has(s.uid))
+      .map((s) => s.uid);
     dispatchWithUndo(
       {
         type: "all",
         actions: [
           { type: "stations/on", uids: others, on: false },
-          { type: "stations/on", uids: [...next.uids], on: true },
+          { type: "stations/on", uids: [...uids], on: true },
         ],
       },
-      `Kept ${next.uids.size} stations`,
+      `Kept ${count(uids.size, "station", "stations")}`,
     );
   };
 
-  const addNamed = (from: string, name: string) => {
+  const apply = () => {
+    const next = matchStationNames(text, $doc.get().stations);
+    setMatches(next);
+    if (next.uids.size > 0) keepOnly(next.uids);
+  };
+
+  const settle = (from: string, name: string, kept: ReadonlySet<string>) => {
     const uids = $doc
       .get()
       .stations.filter((s) => s.name === name)
       .map((s) => s.uid);
-    dispatchWithUndo({ type: "stations/on", uids, on: true }, `${name} added`);
-    setMatches((m) => m && { ...m, unsure: m.unsure.filter((u) => u.name !== from) });
+    if (kept.size === 0) keepOnly(new Set(uids));
+    else dispatchWithUndo({ type: "stations/on", uids, on: true }, `${name} added`);
+    setMatches(
+      (m) =>
+        m && {
+          ...m,
+          uids: new Set([...m.uids, ...uids]),
+          unsure: m.unsure.filter((u) => u.name !== from),
+        },
+    );
   };
 
   return (
@@ -57,7 +71,7 @@ export function KeepOnly() {
         type="submit"
         size="sm"
         variant="secondary"
-        className="mt-2 w-full"
+        className="mt-2 w-full max-md:h-11"
         disabled={!text.trim()}
       >
         Keep only these
@@ -71,10 +85,10 @@ export function KeepOnly() {
           )}
           {matches.unsure.map(({ name, options }) => (
             <div key={name}>
-              Which “{name}”?
+              {options.length === 1 ? `“${name}”: did you mean this one?` : `Which “${name}”?`}
               <div className="mt-1 flex flex-wrap gap-1">
                 {options.slice(0, 6).map((option) => (
-                  <Chip key={option} onClick={() => addNamed(name, option)}>
+                  <Chip key={option} onClick={() => settle(name, option, matches.uids)}>
                     {option}
                   </Chip>
                 ))}
