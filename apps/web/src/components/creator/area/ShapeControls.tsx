@@ -19,10 +19,10 @@ import { convertDistanceUnit } from "@/lib/creator/presets";
 import { useDoc } from "@/lib/creator/state/store";
 
 const TITLES: Record<NewShape["id"], string> = {
-  corners: "Your shape",
-  circle: "Everything within",
-  stations: "Around the stations",
-  file: "From the file",
+  corners: "Drawn shape",
+  circle: "Circle",
+  stations: "Around stations",
+  file: "From file",
 };
 /** Kilometers, or miles on a map in miles. */
 const STEPS = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100, 150, 200];
@@ -91,7 +91,7 @@ export function ShapeControls({ shape }: { shape: NewShape }) {
             disabled={isDrawing(shape)}
             className="flex-1 max-md:h-11"
           >
-            Use it
+            Apply
           </Button>
         )}
       </div>

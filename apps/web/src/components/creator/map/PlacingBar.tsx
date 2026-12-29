@@ -19,7 +19,7 @@ const BY_KEYBOARD = "Arrow keys move it, Enter places it";
 const HINTS: Partial<Record<Tool["id"], { desktop: string; phone: string }>> = {
   station: { desktop: "Click to add a station", phone: "Move the map under the pin" },
   place: { desktop: "Click to add a place", phone: "Move the map under the pin" },
-  move: { desktop: "Click where it belongs", phone: "Move the map under the pin" },
+  move: { desktop: "Click the new location", phone: "Move the map under the pin" },
   lasso: { desktop: "Draw around stations", phone: "Tap stations or circle them" },
 };
 

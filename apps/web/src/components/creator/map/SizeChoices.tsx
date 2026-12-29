@@ -42,7 +42,7 @@ export function SizeChoices({ uids }: { uids: readonly string[] }) {
     <div className="flex flex-wrap items-center gap-2">
       <div className="min-w-0 flex-1">
         <Segments
-          label="Zone size"
+          label="Hiding radius"
           value={isOther ? OTHER : used.size === 1 ? String(size) : ""}
           options={[
             ...sizes.map((v) => ({ value: String(v), name: showDistance(v, unit) })),
@@ -53,7 +53,7 @@ export function SizeChoices({ uids }: { uids: readonly string[] }) {
       </div>
       {isOther && (
         <SizeField
-          aria-label="Other zone size"
+          aria-label="Custom hiding radius"
           value={used.size === 1 ? size : null}
           unit={unit}
           onSave={save}

@@ -70,13 +70,14 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     {
       name: "Add a question",
       icon: Plus,
-      words: "place region line layer",
+      words: "place poi pois region line layer matching measuring tentacles",
       run: () => openPanel({ id: "add" }),
     },
     {
-      name: "Transport, spacing and zone size",
+      name: "Transport, spacing and hiding radius",
       icon: CircleDashed,
-      words: "hiding zones radius overlap fewer thin stations train metro tram bus boat cable car",
+      words:
+        "hiding zones radius size overlap fewer thin stations train metro tram bus boat cable car",
       run: () => showOnPanel("zones"),
       focus: focusOn("[data-opens=stations]"),
     },
@@ -105,7 +106,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     {
       name: "Add a place",
       icon: MapPin,
-      words: "put new pin",
+      words: "put new pin poi",
       keys: "P",
       run: () => startPlacing("place"),
       focus: focusMap,
@@ -137,9 +138,9 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     },
     { name: "New map", icon: FilePlus2, words: "start city create other", run: newMap },
     {
-      name: "Open a file",
+      name: "Import a file",
       icon: FolderOpen,
-      words: "import kml csv geojson my maps",
+      words: "open import kml kmz csv geojson my maps",
       run: () => openImport(),
     },
     {

@@ -109,7 +109,7 @@ function CommandBar() {
           />
           <CommandList className="max-h-[min(420px,50dvh)] p-1">
             <CommandEmpty className="py-8 text-muted-foreground">
-              {query.trim() ? "Nothing found" : "Finds places to move the map to"}
+              {query.trim() ? "Nothing found" : "Type a station, place, address, or action"}
             </CommandEmpty>
             {stations.length > 0 && (
               <CommandGroup heading="Stations">
@@ -159,7 +159,7 @@ function CommandBar() {
               </CommandGroup>
             )}
             {shown.length > 0 && (
-              <CommandGroup heading={query ? "Do" : undefined}>
+              <CommandGroup heading={query ? "Actions" : undefined}>
                 {shown.map(({ name, icon: Icon, keys, run: act, focus }) => (
                   <Entry
                     key={name}

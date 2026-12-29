@@ -66,12 +66,12 @@ function outdatedTip(ids: readonly string[], missing: readonly Missing[]): Tip {
   return {
     id: "outdated",
     level: "problem",
-    text: `${what} ${isOne ? "is" : "are"} still for the area before`,
+    text: `${what} ${isOne ? "is" : "are"} from the previous play area`,
     isWrong: true,
     fix: {
-      label: isOne ? "Leave it out" : "Leave them out",
+      label: "Remove",
       action: { type: "all", actions: ids.map((id) => ({ type: "layer/remove", id })) },
-      done: `${what} left out`,
+      done: `${what} removed`,
     },
   };
 }
@@ -94,7 +94,7 @@ function failedTips(doc: CreatorDoc, jobs: Record<string, Job>): Tip[] {
           tip(
             "failed:stations",
             "The stations",
-            doc.stations.length > 0 && "Those on the map are still for the area before",
+            doc.stations.length > 0 && "The stations shown are from the previous play area",
           ),
         ]
       : []),
@@ -117,7 +117,7 @@ function brokenTip(error: string): Tip {
   return {
     id: "id",
     level: "blocker",
-    text: "The name is too short to make an ID of",
+    text: "Map name is too short to create an ID",
     fix: { label: "Set ID", action: () => $ui.setKey("dialog", "finish") },
   };
 }

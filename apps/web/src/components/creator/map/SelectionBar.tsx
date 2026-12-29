@@ -35,7 +35,7 @@ export function SelectionBar({ selection }: { selection: Selection }) {
   const joined = joining({ stations }, selection);
   const join = () => {
     if (!joined) return;
-    const label = `${countText(selection)} joined`;
+    const label = `${countText(selection)} merged`;
     $ui.setKey("tool", { id: "select" });
     select({ stations: [joined.kept.uid] });
     dispatchWithUndo(joined.action, label);
@@ -76,7 +76,7 @@ export function SelectionBar({ selection }: { selection: Selection }) {
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="sm" className={BUTTON}>
-                <CircleDot /> Zone size
+                <CircleDot /> Radius
               </Button>
             </PopoverTrigger>
             <PopoverContent side="top">
@@ -86,7 +86,7 @@ export function SelectionBar({ selection }: { selection: Selection }) {
         )}
         {joined && (
           <Button variant="ghost" size="sm" onClick={join} className={BUTTON}>
-            <Merge /> Join
+            <Merge /> Merge
           </Button>
         )}
         <Button variant="ghost" size="sm" onClick={keepOnly} className={BUTTON}>

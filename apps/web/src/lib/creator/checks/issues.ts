@@ -41,7 +41,7 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     return {
       id: `gaps:${layer.id}`,
       level: "tip",
-      text: `${count(uids.length, "zone is", "zones are")} in no ${layer.name}`,
+      text: `${count(uids.length, "zone is", "zones are")} outside every ${layer.name}`,
       fix: { label: "Add “Rest of the map”", action: () => addRest(doc, layer) },
       shows: { uids },
     };
@@ -65,9 +65,9 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
   "repeated-names": (_, layer) => ({
     id: `parts:${layer.id}`,
     level: "problem",
-    text: `${layer.name}: some have the same name`,
+    text: `${layer.name}: duplicate region names`,
     fix: {
-      label: "Join them",
+      label: "Merge them",
       action: { type: "layer/shapes", id: layer.id, items: placesFrom(enabledPlaces(layer)) },
     },
   }),
@@ -97,8 +97,8 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     return {
       id: `swapped:${layer.id}`,
       level: "problem",
-      text: `${layer.name}: latitude and longitude are the wrong way round`,
-      fix: { label: "Switch them", action: { type: "layer/shapes", id: layer.id, items } },
+      text: `${layer.name}: latitude and longitude look swapped`,
+      fix: { label: "Swap them", action: { type: "layer/shapes", id: layer.id, items } },
     };
   },
 };
@@ -130,7 +130,7 @@ const ABOUT_MAP: Record<string, (doc: CreatorDoc) => Tip> = {
   "escaped-name": (doc) => ({
     id: "codes",
     level: "problem",
-    text: "Some names have codes in them, such as “&amp;”",
+    text: "Some names contain HTML codes like “&amp;”",
     fix: { label: "Clean them up", action: decodeNames(doc) },
   }),
   "over-limit": () => ({

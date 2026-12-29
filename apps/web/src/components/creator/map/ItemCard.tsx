@@ -229,7 +229,7 @@ function MoreMenu({ itemRef, item, layer }: OpenItem) {
       <DropdownMenuContent align="end">
         {item.originalName !== undefined && (
           <DropdownMenuItem onSelect={() => dispatch(renameAction(itemRef, null))}>
-            <Undo2 /> Name it {item.originalName}
+            <Undo2 /> Reset name to {item.originalName}
           </DropdownMenuItem>
         )}
         {others.length > 0 && (

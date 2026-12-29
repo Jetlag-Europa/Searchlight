@@ -57,7 +57,7 @@ export function SpotFinder({
       >
         {!spots ? null : spots === "failed" || !spots.length ? (
           <div role="status" className="flex items-center gap-3 px-2.5 py-2 text-muted-foreground">
-            {spots === "failed" ? "Search isn't answering." : "Nothing found here."}
+            {spots === "failed" ? "Search isn't responding." : "Nothing found here."}
             {searchMore && <Chip onClick={searchMore}>Search more</Chip>}
           </div>
         ) : (
