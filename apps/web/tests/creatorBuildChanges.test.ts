@@ -7,6 +7,7 @@ import {
   keepDownloading,
   loadLayer,
   retryJob,
+  setEnglishNames,
   setStationModes,
   startMap,
 } from "@/lib/creator/build/build";
@@ -530,6 +531,20 @@ it("downloads the buses for the step that has them, also when that is undone mea
   redo();
   await vi.advanceTimersByTimeAsync(60_000);
   expect($doc.get().stations.some((s) => s.modes?.includes("bus"))).toBe(true);
+});
+
+it("changes no name when those of the stations don't load, and says so", async () => {
+  await start();
+  const before = $doc.get();
+  world.isMapUp = false;
+  expect(await setEnglishNames(true)).toBeNull();
+  expect($doc.get()).toBe(before);
+  world.isMapUp = true;
+  world.bakeries = [bakery(60, 8.55), bakery(61, 8.56)];
+  await loadLayer(BAKERY);
+  world.bakeries = undefined;
+  expect(await setEnglishNames(true)).toEqual(["Bakery"]);
+  expect($doc.get().englishNames).toBe(true);
 });
 
 // ── Questions removed while they download ──────────────────────────────────

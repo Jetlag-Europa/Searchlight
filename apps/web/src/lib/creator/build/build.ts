@@ -564,10 +564,15 @@ export async function findStations(where: Pick<NewDownload, "ifHas" | "ifMode"> 
   await runStations(downloads);
 }
 
-/** Shows English or local names, and keeps the names given by hand. */
-export async function setEnglishNames(on: boolean): Promise<void> {
+/**
+ * Shows English or local names, and keeps the names given by hand. Resolves to the questions
+ * that keep theirs as they didn't load; to null when those of the stations didn't, or the area
+ * was changed meanwhile, and all stays as it was.
+ */
+export async function setEnglishNames(on: boolean): Promise<string[] | null> {
   const doc: CreatorDoc = $doc.get();
   const actions: CreatorAction[] = [{ type: "set", patch: { englishNames: on } }];
+  const failed: string[] = [];
   if (doc.playArea) {
     const downloads = downloadsFor(doc.playArea);
     const stations = (async (): Promise<CreatorAction | null> => {
@@ -590,24 +595,22 @@ export async function setEnglishNames(on: boolean): Promise<void> {
         return (change ? reduce(doc, change) : doc).stations;
       },
     });
-    const renamed = await Promise.allSettled([
-      stations,
-      ...doc.layers.flatMap(({ name, source }) =>
-        source && categoryOf(source.key)
-          ? [
-              loadWanted(downloads, { ...source, name }, ctx).then(
-                (layer) => layer && ({ type: "layer/fetched", layer, ifWanted: true } as const),
-              ),
-            ]
-          : [],
-      ),
-    ]);
-    if ($doc.get().playArea !== doc.playArea) return;
-    for (const result of renamed) {
-      if (result.status === "fulfilled" && result.value) actions.push(result.value);
-    }
+    const questions = doc.layers.map(async ({ name, source }) => {
+      if (!source || !categoryOf(source.key)) return;
+      try {
+        const layer = await loadWanted(downloads, { ...source, name }, ctx);
+        if (layer) actions.push({ type: "layer/fetched", layer, ifWanted: true });
+      } catch {
+        failed.push(name);
+      }
+    });
+    const change = await stations.catch(() => "failed" as const);
+    await Promise.all(questions);
+    if (change === "failed" || $doc.get().playArea !== doc.playArea) return null;
+    if (change) actions.splice(1, 0, change);
   }
   dispatch({ type: "all", actions });
+  return failed;
 }
 
 /** Tries a failed download again, or what was never downloaded for this play area. */
