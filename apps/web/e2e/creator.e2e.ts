@@ -47,6 +47,30 @@ async function savedCasino(page: Page): Promise<Point> {
   return hidingZones.features.features.find((f) => f.id === "casino")!.geometry.coordinates;
 }
 
+/** Drags one finger along these points, as the browser gets it from a touch screen. */
+async function swipe(page: Page, [from, ...path]: Point[], holdMs = 0) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: Point) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: at ? [{ x: at[0], y: at[1] }] : [],
+    });
+  await touch("touchStart", from);
+  await page.waitForTimeout(holdMs);
+  let [x, y] = from;
+  for (const [toX, toY] of path) {
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      await touch("touchMove", [x + ((toX - x) * i) / steps, y + ((toY - y) * i) / steps]);
+      await page.waitForTimeout(16);
+    }
+    [x, y] = [toX, toY];
+  }
+  // Or what was scrolled goes on by itself.
+  await page.waitForTimeout(100);
+  await touch("touchEnd");
+}
+
 // The map jumps instead of flying, so nothing has to wait for it.
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -408,5 +432,45 @@ test.describe("phone", () => {
     await expect.poll(position).not.toBe(before);
     await page.getByRole("button", { name: "Cancel" }).tap();
     await expect.poll(position).toBe(before);
+  });
+
+  test("scrolls over a slider without changing it", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: "Zones 8" }).tap();
+    const slider = page.getByRole("slider", { name: "Hiding radius" });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    const before = await slider.getAttribute("aria-valuetext");
+    const track = async (): Promise<[number, number, number]> => {
+      const box = (await slider.locator("../..").boundingBox())!;
+      return [box.x, box.y + box.height / 2, box.width];
+    };
+
+    const [x, y, width] = await track();
+    await swipe(page, [
+      [x + width * 0.8, y],
+      [x + width * 0.8 + 10, y - 150],
+    ]);
+    expect((await track())[1]).toBeLessThan(y - 50);
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(undo).toBeDisabled();
+
+    const now = (await track())[1];
+    await swipe(page, [
+      [x + width * 0.3, now],
+      [x + width * 0.9, now + 10],
+      [x + width - 1, now + 60],
+    ]);
+    await expect(slider).toHaveAttribute(
+      "aria-valuenow",
+      (await slider.getAttribute("aria-valuemax"))!,
+    );
+    await undo.tap();
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(undo).toBeDisabled();
+
+    await page.touchscreen.tap(x + 1, now);
+    await expect(slider).toHaveAttribute("aria-valuenow", "0");
+    await undo.tap();
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
   });
 });

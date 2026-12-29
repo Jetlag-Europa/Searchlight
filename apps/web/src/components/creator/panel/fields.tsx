@@ -155,7 +155,7 @@ export function StepSlider({
       max={steps.length - 1}
       value={[nearest]}
       onPointerDown={() => (burst.current = { id: ++bursts, isDrag: true, lastAt: 0 })}
-      onPointerUp={() => (burst.current.isDrag = false)}
+      onLostPointerCapture={() => (burst.current.isDrag = false)}
       onValueChange={([i]) => {
         const { isDrag, lastAt } = burst.current;
         const now = Date.now();
