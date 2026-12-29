@@ -184,6 +184,9 @@ const close = (a: [number, number], b: [number, number]) =>
 
 /** The uid a station has as a place of the rail station question. */
 export const railPlaceOf = (uid: string) => `rail_station-${uid}`;
+/** The question whose places are the train stations themselves. */
+export const railQuestion = (doc: Pick<CreatorDoc, "layers">): Layer | undefined =>
+  doc.layers.find((l) => l.source?.key === "rail_station");
 
 type Spot = Pick<Station, "name" | "lng" | "lat">;
 export const isSameStation = (a: Spot, b: Spot): boolean =>
@@ -454,7 +457,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       const isMoved = action.patch.at || action.patch.by;
       const next = isMoved ? curatedStations(doc, stations) : { ...doc, stations };
       // The same train stations are places of a question.
-      const trains = doc.layers.find((l) => l.source?.key === "rail_station");
+      const trains = railQuestion(doc);
       if (!trains) return next;
       const uids = action.uids.map(railPlaceOf);
       return reduce(next, { type: "places/edit", id: trains.id, uids, patch: action.patch });

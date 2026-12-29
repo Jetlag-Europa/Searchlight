@@ -3,7 +3,15 @@ import { PIN_RADIUS, SELECTED_RADIUS } from "@/components/creator/map/sprites";
 import { screenX, screenY, type View, worldX, worldY } from "@/components/creator/map/world";
 import { playedKinds } from "@/lib/creator/assemble";
 import { metersBetween } from "@/lib/creator/sources/grid";
-import type { CreatorAction, CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
+import {
+  type CreatorAction,
+  type CreatorDoc,
+  type Layer,
+  type Place,
+  railPlaceOf,
+  railQuestion,
+  type Station,
+} from "@/lib/creator/state/doc";
 import type { CreatorUi, Selection, Tool } from "@/lib/creator/state/store";
 
 /** A station, or with a `layerId` a place of that question. */
@@ -169,7 +177,26 @@ export function itemAt(
       consider(...placePosition(p), radius, handicap, { uid: p.uid, layerId: layer.id });
     }
   }
-  return nearest;
+  return nearest && (stationUnder(doc, ui, nearest) ?? nearest);
+}
+
+/**
+ * The station a place of the question about train stations is drawn around: both look like one
+ * pin, which is the station, unless its question is looked at or just the place is selected.
+ */
+function stationUnder(
+  doc: CreatorDoc,
+  ui: Shown & { selection: Selection },
+  ref: ItemRef,
+): ItemRef | null {
+  const trains = railQuestion(doc);
+  if (!trains || ref.layerId !== trains.id || focusedLayer(doc, ui) === trains) return null;
+  const station = doc.stations.find((s) => railPlaceOf(s.uid) === ref.uid);
+  if (!station || !isShownStation(station, ui)) return null;
+  const [lng, lat] = findItem(doc, ref)!.at;
+  if (station.lng !== lng || station.lat !== lat) return null;
+  const isJustPlace = isSelected(ui.selection, ref) && !isSelected(ui.selection, station);
+  return isJustPlace ? null : { uid: station.uid };
 }
 
 // ── Changes ────────────────────────────────────────────────────────────────
@@ -204,23 +231,29 @@ export function keepOnlyAction(doc: CreatorDoc, selection: Selection): CreatorAc
  * Puts what is selected at a place, or moves all of it `by` some degrees. Moved
  * by hand counts as chosen by hand, so no rule drops it for being too close to another.
  */
-export const moveAction = (
+export function moveAction(
+  doc: CreatorDoc,
   selection: Selection,
   patch: { at: Position } | { by: Position },
-): CreatorAction => ({
-  type: "all",
-  actions: selectedKinds(selection).flatMap(({ layerId, uids }): CreatorAction[] =>
-    layerId
-      ? [
-          { type: "places/edit", id: layerId, uids, patch },
-          { type: "places/on", id: layerId, uids, on: true },
-        ]
-      : [
-          { type: "stations/edit", uids, patch },
-          { type: "stations/on", uids, on: true },
-        ],
-  ),
-});
+): CreatorAction {
+  const trains = railQuestion(doc)?.id;
+  // Those go along with their stations already.
+  const along = new Set(selection.stations.map(railPlaceOf));
+  const actions = selectedKinds(selection).flatMap(({ layerId, uids }): CreatorAction[] => {
+    if (!layerId) {
+      return [
+        { type: "stations/edit", uids, patch },
+        { type: "stations/on", uids, on: true },
+      ];
+    }
+    const own = layerId === trains ? uids.filter((uid) => !along.has(uid)) : uids;
+    return [
+      { type: "places/edit", id: layerId, uids: own, patch },
+      { type: "places/on", id: layerId, uids, on: true },
+    ];
+  });
+  return { type: "all", actions };
+}
 
 /** Further apart than this, stations aren't parts of one. */
 const JOIN_WITHIN_METERS = 1000;

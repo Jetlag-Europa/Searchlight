@@ -29,7 +29,7 @@ import {
 import { boundsToShow, withoutFarIslands } from "@/lib/creator/playArea";
 import { mainTownIn } from "@/lib/creator/sources/mainTown";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
+import { type CreatorDoc, type Layer, railPlaceOf, reduce } from "@/lib/creator/state/doc";
 
 import { areaOf, box, stubFetch } from "./helpers/creatorFixtures";
 
@@ -173,6 +173,20 @@ const doc: CreatorDoc = {
   stations: [station("a", 8.51), station("b", 8.53), station("c", 8.57)],
   layers: [museums],
 };
+/** With a question whose places are the stations themselves. */
+const withTrains: CreatorDoc = {
+  ...doc,
+  layers: [
+    museums,
+    {
+      ...{ ...museums, id: "trains", name: "Rail Station", source: { key: "rail_station" } },
+      items: doc.stations.map(({ uid, name, lng, lat }) => ({
+        ...{ uid: railPlaceOf(uid), name, enabled: true },
+        geometry: { type: "Point", coordinates: [lng, lat] },
+      })),
+    },
+  ],
+};
 const home = {
   panel: { id: "home" },
   highlight: null,
@@ -222,6 +236,22 @@ describe("selecting on the map", () => {
     expect([8, 11].map((px) => beside(8.53, px, 10))).toEqual(["b", undefined]);
   });
 
+  it("takes a train station and its place in a question for one pin", () => {
+    const zoom = 15;
+    const scale = 2 ** zoom;
+    const view = { scale, zoom, left: worldX(8.5), top: worldY(47.4), width: 9000, height: 9000 };
+    const at = (px: number, more: object = {}) => {
+      const ui = { ...home, selection: { stations: [], places: {} }, ...more };
+      const x = (worldX(8.51) - view.left) * scale + px;
+      return itemAt(withTrains, ui, view, [x, (worldY(47.35) - view.top) * scale], 10)?.uid;
+    };
+    expect([0, 6, 9, 12].map((px) => at(px))).toEqual(["a", "a", "a", "a"]);
+    // Its question is about the places.
+    expect(at(9, { panel: { id: "question", layerId: "trains" } })).toBe(railPlaceOf("a"));
+    const selection = { stations: [], places: { trains: [railPlaceOf("a")] } };
+    expect(at(9, { selection })).toBe(railPlaceOf("a"));
+  });
+
   it("adds, toggles and counts", () => {
     const less = toggleSelected(west, { uid: "a" });
     expect(less.stations).toEqual(["b"]);
@@ -247,7 +277,7 @@ describe("changing several at once", () => {
   const all = { stations: ["a", "b"], places: { museums: ["m0"] } };
 
   it("moves them together", () => {
-    const next = reduce(doc, moveAction(all, { by: [0.01, -0.01] }));
+    const next = reduce(doc, moveAction(doc, all, { by: [0.01, -0.01] }));
     expect(next.stations.map((s) => [s.lng, s.lat])).toEqual([
       [8.52, 47.34],
       [8.54, 47.34],
@@ -256,10 +286,23 @@ describe("changing several at once", () => {
     expect(next.layers[0].items[0].geometry.coordinates).toEqual([8.53, 47.34]);
   });
 
+  it("moves the places of train stations along once, also when both are selected", () => {
+    const place = railPlaceOf("a");
+    const atOnce = { stations: ["a"], places: { trains: [place] } };
+    for (const selection of [atOnce, { ...atOnce, places: {} }]) {
+      const next = reduce(withTrains, moveAction(withTrains, selection, { by: [0.01, 0] }));
+      expect(next.stations[0].lng).toBe(8.52);
+      expect(next.layers[1].items[0].geometry.coordinates).toEqual([8.52, 47.35]);
+    }
+    const alone = { stations: ["b"], places: { trains: [place] } };
+    const next = reduce(withTrains, moveAction(withTrains, alone, { by: [0.01, 0] }));
+    expect(next.layers[1].items[0].geometry.coordinates).toEqual([8.52, 47.35]);
+  });
+
   it("keeps what is moved out of the play area, but not what the area leaves behind", () => {
-    const moved = reduce(doc, moveAction({ ...all, places: {} }, { by: [0.08, 0] }));
+    const moved = reduce(doc, moveAction(doc, { ...all, places: {} }, { by: [0.08, 0] }));
     expect(on(moved)).toEqual(["a", "b", "c"]);
-    const back = reduce(moved, moveAction({ ...all, places: {} }, { by: [-0.08, 0] }));
+    const back = reduce(moved, moveAction(moved, { ...all, places: {} }, { by: [-0.08, 0] }));
     const playArea = areaOf(box(8.55, 47.3, 8.6, 47.4));
     expect(on(reduce(back, { type: "area", playArea }))).toEqual(["c"]);
     expect(on(reduce(moved, { type: "area", playArea }))).toEqual(["a", "b", "c"]);

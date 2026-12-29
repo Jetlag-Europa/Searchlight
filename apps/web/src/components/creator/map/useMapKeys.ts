@@ -82,7 +82,7 @@ function nudge([east, north]: [number, number], meters: number) {
     (east * step) / Math.cos((found.at[1] * Math.PI) / 180),
     north * step,
   ];
-  dispatch(moveAction(selection, { by }), { group: `nudge:${first.uids.join()}` });
+  dispatch(moveAction($doc.get(), selection, { by }), { group: `nudge:${first.uids.join()}` });
 }
 
 /** Closes the card, then ends the tool; false when there is neither. */

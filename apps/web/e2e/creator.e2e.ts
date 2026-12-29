@@ -790,6 +790,10 @@ test.describe("phone", () => {
     const undo = page.getByRole("button", { name: "Undo", exact: true }).first();
     await swipe(page, circle([x, y]));
     await expect(undo).toBeDisabled();
+    // Picked up and put down again it is still selected.
+    await swipe(page, [[x, y]], 600);
+    await page.waitForTimeout(400);
+    await expect(selected).toBeVisible();
 
     await swipe(
       page,

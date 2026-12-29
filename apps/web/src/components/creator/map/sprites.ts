@@ -109,6 +109,8 @@ export function drawIconPin(
 export const SELECTED_COLOR = "#3b82f6";
 
 export const SELECTED_RADIUS = 9;
+/** While it is dragged, so that a finger that rested on one sees that it can move now. */
+export const LIFTED_RADIUS = 13;
 
 /** What is selected stands out by size, colour and a halo. */
 export function drawSelected(

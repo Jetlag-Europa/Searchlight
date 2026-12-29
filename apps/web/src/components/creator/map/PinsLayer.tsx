@@ -23,6 +23,7 @@ import {
   drawHollow,
   drawIconPin,
   drawSelected,
+  LIFTED_RADIUS,
   PIN_RADIUS,
   SELECTED_COLOR,
 } from "@/components/creator/map/sprites";
@@ -161,7 +162,7 @@ export function PinsLayer({
         ctx.globalAlpha = arrived * opacity;
         if (chosen.has(dot.uid)) {
           if (isMoving) drawHollow(ctx, x, top, radius);
-          else drawSelected(ctx, x, top);
+          else drawSelected(ctx, x, top, drag?.uids.has(dot.uid) ? LIFTED_RADIUS : undefined);
         } else {
           const color = colors.ofStation?.(dot.uid) ?? look.color;
           drawDot(ctx, x, top, { ...look, color, radius, ring: 2 * size });

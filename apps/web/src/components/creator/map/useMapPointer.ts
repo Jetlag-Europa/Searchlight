@@ -57,6 +57,8 @@ const DOUBLE_TAP_MS = 220;
 
 /** Something begun with the pointer down: a lasso, a box or a pin being dragged. */
 interface Gesture {
+  /** Picked up by resting on it. */
+  isHeld?: true;
   start: Point;
   move: (at: Point) => void;
   /** Not called when it was only a click. */
@@ -119,7 +121,7 @@ function dragGesture(map: L.Map, start: Point, ref: ItemRef): Gesture {
       const { dx, dy } = $drag.get()!;
       const by: [number, number] = [lngOf(worldX(lng) + dx) - lng, latOf(worldY(lat) + dy) - lat];
       const label = `${nameSelected($doc.get(), selection)} moved`;
-      dispatchWithUndo(moveAction(selection, { by }), label);
+      dispatchWithUndo(moveAction($doc.get(), selection, { by }), label);
       announce("Moved");
       $drag.set(null);
     },
@@ -192,7 +194,7 @@ export function useMapPointer(map: L.Map): void {
       const pickUp = () => {
         if (!findItem($doc.get(), ref)) return;
         const begun = dragGesture(map, at, ref);
-        follow(begun, e);
+        follow({ ...begun, isHeld: true }, e);
         begun.move(at);
         navigator.vibrate?.(10);
       };
@@ -241,17 +243,18 @@ export function useMapPointer(map: L.Map): void {
       const known = $hovered.get();
       if (ref?.uid !== known?.uid) $hovered.set(ref);
       if (isPanning) return;
-      const canDrag = !e.buttons && !e.shiftKey && grabbed(at, true);
+      const canDrag = ref && !e.shiftKey && grabbed(at, true);
       const isLasso = $ui.get().tool.id === "lasso";
       container.style.cursor = canDrag ? "move" : ref ? "pointer" : isLasso ? "crosshair" : "";
     };
     const onUp = (e: PointerEvent) => {
       wake();
       if (!gesture || e.pointerId !== gesture.pointerId) return;
-      const { hasMoved, end, cancel } = gesture;
+      const { hasMoved, isHeld, end, cancel } = gesture;
       stop();
+      // Held and let go again isn't a tap.
+      isAfterGesture = hasMoved || isHeld === true;
       if (e.type === "pointercancel" || !hasMoved) return cancel();
-      isAfterGesture = true;
       end();
     };
     // The other keys have to wait until it is let go.

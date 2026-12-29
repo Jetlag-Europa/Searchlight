@@ -73,7 +73,7 @@ export function dropPin(): void {
 
   if (tool.id === "move") {
     const ref = onlySelected(selection);
-    if (ref) dispatch(moveAction(selectionOf(ref), { at }));
+    if (ref) dispatch(moveAction(doc, selectionOf(ref), { at }));
     $ui.setKey("tool", { id: "select" });
     announce("Moved");
     return;
