@@ -12,7 +12,7 @@ import {
 } from "@/lib/creator/build/build";
 import { $missing } from "@/lib/creator/build/missing";
 import { assembleGame } from "@/lib/creator/derive";
-import { $jobs, $lateJobs, $openJobs, $replaced } from "@/lib/creator/jobs";
+import { $jobs, $lateJobs, $openJobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { findTips } from "@/lib/creator/readiness";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { $doc, $history, dispatch, openDoc, redo, undo } from "@/lib/creator/state/store";
@@ -153,6 +153,7 @@ beforeEach(() => {
   });
   services();
   $replaced.set(null);
+  $rechosen.set(null);
 });
 afterEach(() => {
   letGo();
@@ -202,11 +203,100 @@ const layerOf = (key: string) => $doc.get().layers.find((l) => l.source?.key ===
 const namesIn = (key: string) => layerOf(key)?.items.map((p) => p.name);
 const remove = (key: string) => dispatch({ type: "layer/remove", id: layerOf(key)!.id });
 const zones = (doc: CreatorDoc = $doc.get()) => doc.stations.filter((s) => s.enabled);
+const inCity = () =>
+  zones()
+    .filter((s) => s.lng < CITY[2])
+    .map((s) => s.uid)
+    .sort();
 const tips = () => {
   const doc = $doc.get();
   return findTips(doc, { game: assembleGame(doc), jobs: $jobs.get() });
 };
 const tipTexts = () => tips().map((t) => t.text);
+
+// ── Which stations become zones ────────────────────────────────────────────
+
+it("keeps the kinds of transport and the spacing when the area changes, also after another size was chosen", async () => {
+  await start();
+  const { modes, spacing } = $doc.get().stationRules;
+  expect(modes).toContain("tram");
+  const before = inCity();
+  // Large games draft without trams.
+  dispatch({ type: "set", patch: { size: "large" } });
+  changeArea(area(WIDER));
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ modes, spacing });
+  expect(inCity()).toEqual(expect.arrayContaining(before));
+  expect(zones().length).toBeGreaterThan(before.length);
+  expect($rechosen.get()).toBeNull();
+});
+
+it("adds no kinds of transport when an area shrinks: a tip says there are few zones", async () => {
+  await start();
+  changeArea(area([8.5, 47.35, 8.53, 47.38]));
+  await settled();
+  expect($doc.get().stationRules.modes).not.toContain("bus");
+  expect(zones().length).toBeGreaterThan(5);
+  expect(tipTexts()).toContain(`Only ${zones().length} hiding zones`);
+});
+
+it("goes on choosing for a first draft whose area changes before it is done", async () => {
+  world.stops = [
+    ...grid("train", 10, [8.5, 47.35, 8.52, 47.36]),
+    ...grid("bus", 100, [8.5, 47.35, 8.7, 47.42]),
+  ];
+  const release = holdBack("stations");
+  startMap("Zurich", area(CITY));
+  await pause();
+  changeArea(area(WIDER));
+  reopen();
+  release();
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ auto: true });
+  expect($doc.get().stationRules.modes).toContain("bus");
+  expect(zones().length).toBeGreaterThan(40);
+});
+
+it("chooses anew where nothing of the map is left, and says what changed", async () => {
+  world.stops = [...grid("tram", 100, CITY), ...grid("bus", 2000, [9.5, 47.35, 9.6, 47.42])];
+  await start();
+  changeArea(area([9.5, 47.35, 9.6, 47.42]));
+  await settled();
+  expect(zones().length).toBeGreaterThan(40);
+  expect($rechosen.get()).toEqual(["bus stops on"]);
+});
+
+it("leaves out buses the app had added where they would become far too many, and says so", async () => {
+  const town: Bounds = [8.5, 47.35, 8.54, 47.38];
+  const region: Bounds = [8.5, 47.35, 9.1, 47.7];
+  world.stops = [...grid("train", 10, region, 0.05), ...grid("bus", 1000, region, 0.012)];
+  await start(town);
+  expect($doc.get().stationRules.modes).toContain("bus");
+  changeArea(area(region));
+  await settled();
+  expect($doc.get().stationRules.modes).not.toContain("bus");
+  expect(zones().length).toBeGreaterThan(60);
+  expect(zones().length).toBeLessThanOrEqual(500);
+  expect($rechosen.get()).toEqual(["bus stops off"]);
+  undo();
+  expect($doc.get().stationRules.modes).toContain("bus");
+});
+
+it("never changes rules the user chose, whichever step the stations arrive in", async () => {
+  const release = holdBack("stations");
+  startMap("Zurich", area(CITY));
+  await pause();
+  dispatch({ type: "stations/rules", patch: { modes: ["metro"], spacing: 900 } });
+  undo();
+  release();
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ auto: true });
+  redo();
+  expect($doc.get().stationRules).toMatchObject({ modes: ["metro"], spacing: 900 });
+  changeArea(area(WIDER));
+  await settled();
+  expect($doc.get().stationRules).toMatchObject({ modes: ["metro"], spacing: 900 });
+});
 
 // ── Sources that don't answer ──────────────────────────────────────────────
 

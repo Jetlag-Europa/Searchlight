@@ -39,3 +39,6 @@ interface ReplacedRegions {
 
 /** To tell the user once; set back to null when shown. */
 export const $replaced = atom<ReplacedRegions | null>(null);
+
+/** How the app chose the stations differently for a changed play area: "bus stops off". To tell once. */
+export const $rechosen = atom<string[] | null>(null);

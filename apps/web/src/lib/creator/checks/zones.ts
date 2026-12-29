@@ -1,4 +1,5 @@
 import { findStations, setStationModes } from "@/lib/creator/build/build";
+import { MOST_ZONES } from "@/lib/creator/build/settings";
 import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
 import { zoneCoverage } from "@/lib/creator/coverage";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
@@ -10,7 +11,6 @@ import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib
 import { openPanel } from "@/lib/creator/state/store";
 
 const FEWEST_ZONES = 30;
-const MOST_ZONES = 500;
 /** Share of the play area in a zone, above which nowhere is out of play. Of 22 played maps, none has more. */
 const MOST_COVERED = 0.85;
 /** Share of zones that may have another one closer than their own size. Of 22 played maps, one has more. */

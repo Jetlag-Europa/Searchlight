@@ -19,11 +19,11 @@ import {
   loadWanted,
 } from "@/lib/creator/build/layers";
 import { $missing } from "@/lib/creator/build/missing";
-import { chooseStations, newDoc } from "@/lib/creator/build/settings";
+import { chooseStations, newDoc, rulesChanged, rulesForMore } from "@/lib/creator/build/settings";
 import { hasRoomFor } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
-import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
-import { $jobs, $replaced } from "@/lib/creator/jobs";
+import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
@@ -321,27 +321,43 @@ async function adaptToCountry(downloads: Downloads, doc: CreatorDoc): Promise<vo
 const asOnMap = (stations: readonly Station[]): FetchContext["onMap"] =>
   stations.flatMap(({ custom, osmId, modes }) => (custom ? [] : { ref: osmId, modes }));
 
-/** Downloads the stations, and chooses which of them are zones unless the user did. */
+/**
+ * Downloads the stations. The first time, the app chooses which of them are zones; after that
+ * only when there would be far too many, and never once the user did.
+ */
 function runStations(downloads: Downloads): Promise<void> {
   const ready = downloads.run(STATIONS.key, async (ctx) => {
+    const { area } = downloads;
     const doc = () => downloads.doc ?? $doc.get();
-    const { size, stationRules, unit, stations: old } = doc();
+    const { stationRules: before, stations: old, downloads: listed } = doc();
+    const isFirst = before.auto && listed?.some((d) => d.key === STATIONS.key && isDraft(d));
     let isPartial = false;
     const lacks = (source: string) => {
       isPartial = true;
       ctx.lacks(source);
     };
-    let buses = !stationRules.auto && stationRules.modes.includes("bus");
+    let buses = !isFirst && before.modes.includes("bus");
     for (;;) {
       const stations = await loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const actions: CreatorAction[] = [{ type: "stations/fetched", stations, isPartial }];
-      // Unless they were changed meanwhile.
-      const isAuto = doc().stationRules.auto;
-      const choice = isAuto && chooseStations(stations, size, downloads.area, buses, unit);
-      if (choice) actions.unshift({ type: "stations/rules", patch: choice.rules });
+      const { size, unit, ...now } = doc();
+      const fetched: CreatorAction = { type: "stations/fetched", stations, isPartial };
+      const after = reduce(doc(), fetched).stations;
+      // Unless the user changed them meanwhile.
+      const isAuto = now.stationRules.auto;
+      const choice = isFirst
+        ? chooseStations(stations, size, area, buses, unit)
+        : { rules: rulesForMore(now.stationRules, after, size, area, unit), needsBuses: false };
+      const actions: CreatorAction[] = [fetched];
+      if (isAuto) actions.unshift({ type: "stations/rules", patch: choice.rules, ifAuto: true });
       downloads.deliver({ type: "all", actions });
-      if (choice && choice.needsBuses) buses = true;
-      else return stations.length > 0 ? "done" : "none";
+      if (isAuto && choice.needsBuses) {
+        buses = true;
+        continue;
+      }
+      const news = isAuto ? rulesChanged(before, choice.rules, after, unit) : [];
+      // The first draft is all new.
+      if (news.length > 0 && old.some((s) => !s.custom) && downloads.isCurrent) $rechosen.set(news);
+      return stations.length > 0 ? "done" : "none";
     }
   });
   downloads.stationsReady = ready;
@@ -350,6 +366,21 @@ function runStations(downloads: Downloads): Promise<void> {
 
 const STATIONS: Download = { key: "stations", name: "Stations" };
 const REGIONS: Download = { key: REGIONS_KEY, name: "Regions" };
+
+/** For stations: the app still has to choose which ones are zones. */
+const isDraft = (d: Download) => Boolean(d.draft) && isToCome(d);
+
+/**
+ * The stations to download for an area. They are chosen as for a new map when that wasn't done
+ * yet, or when none of those the map has is in it.
+ */
+function stationsFor({ stations, downloads }: CreatorDoc, area: PlayAreaFeatureCollection) {
+  const isLeft = (s: Station) =>
+    s.enabled && !s.custom && !s.outside && pointInPlayAreaMask(s.lng, s.lat, area);
+  const isNew =
+    downloads?.some((d) => d.key === STATIONS.key && isDraft(d)) || !stations.some(isLeft);
+  return isNew ? { ...STATIONS, draft: true as const } : STATIONS;
+}
 
 /** Downloads what a map waits for: a new one, one with another play area, or one opened again. */
 async function runDownloads(
@@ -413,13 +444,14 @@ export function startMap(
     ...doc,
     stations,
     layers,
-    downloads: [...(stations.length ? [] : [STATIONS]), REGIONS, ...drafted],
+    downloads: [...(stations.length ? [] : [stationsFor(doc, doc.playArea!)]), REGIONS, ...drafted],
   });
 }
 
 /** Another play area for the current map, with a list of what has to be downloaded for it. */
 export function areaChange(playArea: PlayAreaFeatureCollection): CreatorAction {
-  const { layers, stations, playArea: old, downloads: before = [] } = $doc.get();
+  const doc = $doc.get();
+  const { layers, stations, playArea: old, downloads: before = [] } = doc;
   if (old) noteChange(old, playArea);
   const onMap = layers.flatMap(({ source, name }): Download[] =>
     source && categoryOf(source.key) ? [{ ...source, name }] : [],
@@ -431,7 +463,7 @@ export function areaChange(playArea: PlayAreaFeatureCollection): CreatorAction {
   // Stations from a file are the organiser's choice: nothing is added to them.
   const wantsStations = stations.length === 0 || stations.some((s) => !s.custom);
   const downloads = [
-    ...(wantsStations ? [STATIONS] : []),
+    ...(wantsStations ? [stationsFor(doc, playArea)] : []),
     ...(wantsRegions ? [REGIONS] : []),
     ...wanted
       .filter((w) => !isRegions(w.key))
@@ -464,7 +496,7 @@ export async function findStations(): Promise<void> {
   const doc = $doc.get();
   if (!doc.playArea) return;
   const downloads = downloadsFor(doc.playArea);
-  downloads.announce([STATIONS]);
+  downloads.announce([stationsFor(doc, doc.playArea)]);
   await runStations(downloads);
 }
 

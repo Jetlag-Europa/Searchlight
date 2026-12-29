@@ -13,7 +13,7 @@ import { ImportReview } from "@/components/creator/import/ImportReview";
 import { CreatorMap } from "@/components/creator/map/CreatorMap";
 import { SelectionCard } from "@/components/creator/map/SelectionCard";
 import { ToolBar } from "@/components/creator/map/ToolBar";
-import { tellReplacedRegions } from "@/components/creator/notify";
+import { tellAreaNews } from "@/components/creator/notify";
 import { Panel } from "@/components/creator/panel/Panel";
 import { StartCard } from "@/components/creator/panel/StartCard";
 import { stepBackThroughOpen } from "@/components/creator/stepBack";
@@ -34,7 +34,7 @@ export function GameCreator() {
   useEffect(() => {
     const stopSaving = startSaving();
     const stopDownloading = keepDownloading();
-    const stopTelling = tellReplacedRegions();
+    const stopTelling = tellAreaNews();
     void openFromAddress().finally(() => setReady(true));
     return () => {
       stopSaving();

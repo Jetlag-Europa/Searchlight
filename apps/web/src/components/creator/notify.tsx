@@ -1,6 +1,6 @@
 import { toast } from "react-toastify";
 
-import { $replaced } from "@/lib/creator/jobs";
+import { $rechosen, $replaced } from "@/lib/creator/jobs";
 import type { CreatorAction } from "@/lib/creator/state/doc";
 import { $stepCount, dispatch, undo, undoesArea } from "@/lib/creator/state/store";
 
@@ -47,14 +47,28 @@ export function offerUndo(label: string, onUndo: () => void = undo): void {
   };
 }
 
-/** Tells when a changed play area made other questions about regions necessary. Returns what stops it. */
-export const tellReplacedRegions = () =>
-  $replaced.subscribe((replaced) => {
+const tellAboutArea = (text: string) => (undoesArea() ? offerUndo(text) : void toast(text));
+
+/**
+ * Tells when a changed play area made other questions about regions necessary, or other
+ * stations. Returns what stops it.
+ */
+export function tellAreaNews(): () => void {
+  const stopRegions = $replaced.subscribe((replaced) => {
     if (!replaced) return;
     const { gone, instead } = replaced;
     const news = instead.length > 0 ? ` Now asking about ${instead.join(" and ")}.` : "";
-    const text = `${gone.join(" and ")} ${gone.length === 1 ? "doesn't" : "don't"} cover the new area.${news}`;
-    if (undoesArea()) offerUndo(text);
-    else toast(text);
+    const verb = gone.length === 1 ? "doesn't" : "don't";
+    tellAboutArea(`${gone.join(" and ")} ${verb} cover the new area.${news}`);
     $replaced.set(null);
   });
+  const stopStations = $rechosen.subscribe((changes) => {
+    if (!changes) return;
+    tellAboutArea(`Changed for the new area: ${changes.join(", ")}`);
+    $rechosen.set(null);
+  });
+  return () => {
+    stopRegions();
+    stopStations();
+  };
+}

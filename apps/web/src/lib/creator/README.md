@@ -29,7 +29,9 @@ the components are in `src/components/creator`.
    deleted, only switched off with a reason, and changes made by hand win.
 5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
 
-`changeArea` does the same for a changed area.
+`changeArea` does the same for a changed area. The kinds of transport and the spacing stay as
+they are. They are only chosen anew where none of the stations is left, and buses the app had
+added go where they would make over 500 zones; `$rechosen` tells the user.
 
 Until a question arrives for the new area it is `isOutdated`; `$missing` (`build/missing.ts`)
 lists those that failed, for the panel, the tips and Finish alike. `sources/parts.ts` sees to it

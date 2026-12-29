@@ -40,7 +40,7 @@ export interface StationRules {
   spacing: number;
   /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
   keepRail: boolean;
-  /** Chosen by the app for the area, so it may choose again when that changes. */
+  /** Chosen by the app, which may still change them; not once the user did. */
   auto?: boolean;
 }
 

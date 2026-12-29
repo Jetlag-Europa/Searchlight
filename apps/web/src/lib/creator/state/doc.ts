@@ -141,7 +141,8 @@ export type CreatorAction =
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
-  | { type: "stations/rules"; patch: Partial<StationRules> }
+  /** `ifAuto`: only where the user hasn't chosen any. */
+  | { type: "stations/rules"; patch: Partial<StationRules>; ifAuto?: boolean }
   /**
    * Adds the layer, or refreshes the one from the same source and keeps its edits.
    * `order` lists source keys, to put it before the ones that come after it there.
@@ -438,6 +439,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         editItems(doc.stations, action.uids, (s) => switched(s, action.on)),
       );
     case "stations/rules": {
+      if (action.ifAuto && !doc.stationRules.auto) return doc;
       const next = {
         ...doc,
         stationRules: { ...doc.stationRules, auto: undefined, ...action.patch },

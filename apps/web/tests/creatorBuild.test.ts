@@ -362,23 +362,6 @@ it("goes on with what a saved map still waited for, but not with what was stoppe
   expect($jobs.get()).toEqual({});
 });
 
-it("chooses stations anew for another area, unless the user chose how", async () => {
-  answers(() => museums);
-  startMap("Zurich", zurich());
-  await vi.waitFor(() => expect($doc.get().stations.length).toBe(50));
-  expect($doc.get().stationRules).toMatchObject({ auto: true });
-  const small = rectanglePlayArea([8.5, 47.35, 8.53, 47.38]);
-  changeArea(small);
-  await vi.waitFor(() => expect(stateOf("stations")).toBe("done"));
-  // Too few trams there, so more kinds of transport are let in.
-  expect($doc.get().stationRules.modes).toContain("bus");
-
-  dispatch({ type: "stations/rules", patch: { modes: ["tram"], spacing: 700 } });
-  changeArea(zurich());
-  await vi.waitFor(() => expect(stateOf("stations")).toBe("done"));
-  expect($doc.get().stationRules).toMatchObject({ modes: ["tram"], spacing: 700 });
-});
-
 it("keeps the kinds of transport chosen while the buses still load", async () => {
   answers(() => museums);
   const stop = $doc.listen(({ stations }) => {

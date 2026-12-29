@@ -1,6 +1,8 @@
 import type { DistanceUnit, PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { showDistance } from "@/lib/creator/distance";
+import { MODE_GROUPS, stopsOf } from "@/lib/creator/modes";
 import { playAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
 import { sideOf } from "@/lib/creator/sources/areaShape";
@@ -82,10 +84,11 @@ function thinned(
   stations: Station[],
   area: PlayAreaFeatureCollection,
   { least, most }: { least: number; most: number },
+  leftOut: StationRules["modes"] = ["bus", "tram"],
 ): StationRules {
   const count = (rules: StationRules) => zonesWith(stations, rules, area);
   let rules = chosen;
-  for (const mode of ["bus", "tram"] as const) {
+  for (const mode of leftOut) {
     if (count(rules) <= most) return rules;
     const without = { ...rules, modes: rules.modes.filter((m) => m !== mode) };
     if (count(without) >= least) rules = without;
@@ -109,6 +112,49 @@ interface StationChoice {
   rules: StationRules;
   /** There are too few stations without buses, which have to be downloaded first. */
   needsBuses: boolean;
+}
+
+/** From here on it is a lot of zones; those of played maps have up to 480. */
+export const MOST_ZONES = 500;
+
+/**
+ * The rules for a map whose area has changed: as before, unless that would make far too many
+ * zones. Then buses go, which are only there as the area was a small one, and the others are
+ * further apart. A kind of transport people play with never goes by itself.
+ */
+export function rulesForMore(
+  rules: StationRules,
+  stations: Station[],
+  size: GameScale,
+  area: PlayAreaFeatureCollection,
+  unit: DistanceUnit,
+): StationRules {
+  if (zonesWith(stations, rules, area) <= MOST_ZONES) return rules;
+  const { least } = ZONE_TARGETS[size];
+  const next = thinned(rules, stations, area, { least, most: MOST_ZONES }, ["bus"]);
+  const isSpaced = next.spacing !== rules.spacing;
+  return isSpaced && unit === "miles" ? { ...next, spacing: inRoundMiles(next.spacing) } : next;
+}
+
+/** What is different with other rules, for the user: "bus stops off". */
+export function rulesChanged(
+  before: StationRules,
+  after: StationRules,
+  stations: readonly Station[],
+  unit: DistanceUnit,
+): string[] {
+  const has = ({ modes }: StationRules, group: (typeof MODE_GROUPS)[number]) =>
+    group.modes.some((mode) => modes.includes(mode));
+  const switched = MODE_GROUPS.filter(
+    (group) =>
+      has(before, group) !== has(after, group) &&
+      stations.some((s) => s.off !== "area" && s.modes?.some((m) => group.modes.includes(m))),
+  ).map((group) => `${stopsOf(group)} ${has(after, group) ? "on" : "off"}`);
+  const apart = showDistance(convertDistanceUnit(after.spacing, "meters", unit), unit);
+  return [
+    ...switched,
+    ...(before.spacing !== after.spacing ? [`stations at least ${apart} apart`] : []),
+  ];
 }
 
 /** Which stations become zones: enough of them, not too many, and trains rather than buses. */
