@@ -1,3 +1,8 @@
+import {
+  simplifyPolygonLayerTopology,
+  type SimplifyRegionsRequest,
+} from "@/lib/creator/geometry/simplifyRegions";
+
 import type * as BufferGeometry from "./bufferGeometry";
 import type { BufferRequest, DistanceRequest } from "./bufferGeometry";
 import {
@@ -31,6 +36,7 @@ export type GeometryRequest =
   | LineVoronoiRequest
   | RegionOverlapsRequest
   | RemoveRegionOverlapsRequest
+  | SimplifyRegionsRequest
   | UnionRequest
   | VoronoiRequest;
 
@@ -55,6 +61,8 @@ export function calculateGeometry(
       return findRegionOverlaps(request);
     case "removeRegionOverlaps":
       return removeRegionOverlaps(request);
+    case "simplifyRegions":
+      return simplifyPolygonLayerTopology(request.items, request.toleranceMeters);
     case "union":
       return calculateUnion(request);
     case "voronoi":

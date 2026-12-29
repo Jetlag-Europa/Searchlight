@@ -23,6 +23,56 @@ body {
   height: 100%;
 }
 
+/* In the Map Creator toasts look like what else floats on the map. */
+.creator {
+  --toastify-color-light: hsl(var(--popover) / 0.95);
+  --toastify-text-color-light: hsl(var(--popover-foreground));
+  --toastify-toast-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.3);
+  --toastify-toast-bd-radius: 14px;
+  --toastify-toast-min-height: 52px;
+}
+/* Not nested: Safari 16.4 doesn't know that. */
+.creator .Toastify__toast {
+  font-family: inherit;
+  border: 1px solid hsl(var(--border) / 0.8);
+  font-size: 13px;
+}
+/* Not shown, but it has to run: a toast closes when it ends. Always, also
+   with the pointer over the toast or the window in the background. */
+.creator .Toastify__progress-bar--wrp {
+  opacity: 0;
+}
+.creator .Toastify__progress-bar {
+  animation-play-state: running !important;
+}
+.creator .Toastify__close-button {
+  color: hsl(var(--muted-foreground));
+}
+
+/* Beside the + button above the panel, where it hides no controls. */
+@media (width < 768px) {
+  .creator .Toastify__toast-container {
+    top: auto;
+    right: 72px;
+    bottom: var(--toast-bottom, 12px);
+    left: 12px;
+    width: auto;
+    padding: 0;
+  }
+  .creator:has([data-vaul-drawer]) .Toastify__toast-container {
+    top: 12px;
+    bottom: auto;
+  }
+  .creator .Toastify__toast {
+    border-radius: var(--toastify-toast-bd-radius);
+  }
+}
+
+/* The space around the toasts isn't theirs: what is below stays clickable. */
+.Toastify__toast-container {
+  pointer-events: none;
+}
+
 .Toastify__toast {
   /* A modal (the sidebar on phones) turns off pointer events outside it;
        toasts such as the Undo after a delete stay clickable. */

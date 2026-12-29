@@ -11,12 +11,9 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { gameLinkUrl } from "@/lib/manageGames";
 
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
-
-export function gameLinkUrl(token: string): string {
-  return `${window.location.origin}/play?token=${token}`;
-}
 
 async function errorMessage(res: Response): Promise<string> {
   const data = (await res.json().catch(() => ({}))) as { message?: string };

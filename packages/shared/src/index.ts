@@ -137,6 +137,8 @@ export interface GameImportResponse {
   gameId: string;
   gameKey: string;
   revision: number;
+  /** The id of the game's current revision after this; left out where a dry run would make a new one. */
+  revisionId?: string;
   checksum: string;
   errors: ValidationIssue[];
   warnings: ValidationIssue[];

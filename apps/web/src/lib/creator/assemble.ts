@@ -10,33 +10,47 @@ import {
   type GameFeature,
   type HidingZoneFeature,
   type PlayAreaFeatureCollection,
-  resolveGameDefinitionId,
 } from "@searchlight/shared";
 
-import type { GeometryFamily } from "@/lib/creator/importFile";
-import type { CreatorGeoFeatureItem } from "@/lib/creator/osmGeometry";
-import { type CreatorPointItem, expandBoundsKm, tryPlayAreaBounds } from "@/lib/creator/overpass";
+import { round6 } from "@/lib/creator/geometry/positions";
+import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
+import { boundsToShow, expandBoundsKm } from "@/lib/creator/playArea";
 import type { GameScale } from "@/lib/creator/presets";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
+import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
+/** Where a question's places or shapes come from. */
+export interface LayerSource {
+  /**
+   * What was downloaded; a map has at most one question per key. A category's
+   * id ("museum"), "regions:<level>", "osm:<tag filter>" or "file:<name>".
+   */
+  key: string;
+  /** How far the shapes may stray from the original, in meters. */
+  toleranceMeters?: number;
+  /** Also takes places this far outside the play area. */
+  marginKm?: number;
+}
+
+/** What a set of questions is about: museums, districts, a coastline. */
 export interface CreatorGeometryLayer {
   id: string;
   name: string;
   family: GeometryFamily;
+  /** The kinds of question asked about it. None: it stays on the map being made, but out of the game. */
   enabledFor: FeatureEnabledFor[];
   color: string;
-  /** Optional semantic POI icon stored in .game.json and mapped to My Maps icons on KML export. */
+  /** Stored in .game.json and mapped to a My Maps icon on KML export. */
   icon?: FeatureIcon;
-  selected: boolean;
   noOverlaps?: boolean;
-  sourceLabel: string;
-  /** Optional OSM POI filter metadata (enables single-layer OSM refresh). */
-  osmFilter?: string;
-  notableOnly?: boolean;
-  /** Engine that last successfully fetched this OSM layer (preserved on refresh). */
-  osmEngine?: "qlever" | "overpass";
-  /** Optional thematic group hint for Google My Maps KML auto-packing. */
+  source?: LayerSource;
+  /** Still what the play area before this one had: the download for this one is to come, or failed. */
+  isOutdated?: boolean;
+  /** Uses this many places at most, the best known first. */
+  limit?: number;
+  /** Which of a KML file's folders it shares when there are more questions than folders. */
   kmlGroup?: string;
-  /** Explicit KML folder name persisted in `.game.json` (e.g. "Public Amenities", "Provinces"). */
+  /** KML folder chosen by hand, kept in `.game.json`. */
   kmlFolder?: string;
   items: CreatorGeoFeatureItem[];
   vertexCount: number;
@@ -67,9 +81,10 @@ export interface CreatorDraftInput {
   /** Server/visibility/map metadata preserved when editing an existing .game.json. */
   preservedMetadata?: PreservedGameMetadata | null;
   layers: readonly CreatorGeometryLayer[];
+  /** Ids that no zone, or place of a layer (by its id), without one of its own may get. */
+  takenIds?: { zones: readonly (string | number)[]; places: Map<string, (string | number)[]> };
 }
 
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function slugify(text: string): string {
@@ -81,8 +96,35 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** A letter that `slugify` drops. Those of Latin names look like a typo, not like nothing. */
+const LOST_LETTER = /(?![\p{Script=Latin}\p{Lm}])\p{L}/u;
+
+/** Always the same few letters for the same text (FNV-1a). */
+function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
+  return (hash >>> 0).toString(36);
+}
+
+/** A game's id from its name: "zurich", "2026-1k2j3h" for "東京 2026". */
+function gameIdOf(name: string): string {
+  const slug = slugify(name);
+  if (slug && !LOST_LETTER.test(name)) return slug;
+  return `${slug || "game"}-${shortHash(name.normalize("NFC").toLowerCase())}`;
+}
+
 export function layerSlugOf(name: string): string {
   return slugify(name.trim());
+}
+
+/** The kinds of question about it that are in the game: none without places, no tentacles to shapes. */
+export function playedKinds({
+  family,
+  enabledFor,
+  items,
+}: Pick<CreatorGeometryLayer, "family" | "enabledFor" | "items">): FeatureEnabledFor[] {
+  if (!items.some((item) => item.enabled)) return [];
+  return enabledFor.filter((kind) => kind !== "tentacle" || family === "points");
 }
 
 /**
@@ -91,13 +133,13 @@ export function layerSlugOf(name: string): string {
  * and unique `(kind, slug)` question IDs across layers.
  */
 export function validateCreatorLayers(
-  layers: readonly Pick<CreatorGeometryLayer, "name" | "selected" | "enabledFor">[],
+  layers: readonly Pick<CreatorGeometryLayer, "name" | "enabledFor">[],
 ): string[] {
   const errors: string[] = [];
   const seenNames = new Set<string>();
   const seenQuestionIds = new Map<string, string>();
   for (const layer of layers) {
-    if (!layer.selected) continue;
+    if (layer.enabledFor.length === 0) continue;
     const trimmed = layer.name.trim();
     if (!trimmed) {
       errors.push('Layer "(unnamed)" must include at least one ASCII letter or digit (a–z, 0–9).');
@@ -113,9 +155,7 @@ export function validateCreatorLayers(
       errors.push(`Layer "${trimmed}" must include at least one ASCII letter or digit (a–z, 0–9).`);
       continue;
     }
-    const kinds: FeatureEnabledFor[] =
-      layer.enabledFor.length > 0 ? layer.enabledFor : ["matching"];
-    for (const kind of kinds) {
+    for (const kind of layer.enabledFor) {
       const qId = deriveFeatureQuestionId(kind, trimmed);
       const existing = seenQuestionIds.get(qId);
       if (existing && existing !== trimmed) {
@@ -141,6 +181,16 @@ function uniqueId(name: string, fallback: string, seen: Set<string>): string {
   return candidate;
 }
 
+/** So that nobody else gets the id of an item that is switched off, or gone. */
+function reserve(
+  ids: Set<string>,
+  items: readonly { originalId?: string | number }[],
+  taken: readonly (string | number)[] = [],
+): void {
+  for (const { originalId } of items) if (originalId !== undefined) ids.add(String(originalId));
+  for (const id of taken) ids.add(String(id));
+}
+
 /**
  * Assembles a canonical, schema-valid Searchlight GameDefinition from the
  * Map Creator's state. Only enabled stations and enabled features in selected
@@ -148,12 +198,9 @@ function uniqueId(name: string, fallback: string, seen: Set<string>): string {
  */
 export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition {
   const trimmedName = draft.name.trim() || "Untitled Game";
-  const resolvedId =
-    slugify(draft.id?.trim() || "") ||
-    resolveGameDefinitionId({ name: trimmedName }) ||
-    "custom-game";
+  const resolvedId = slugify(draft.id?.trim() || "") || gameIdOf(trimmedName);
 
-  const rawBounds = tryPlayAreaBounds(draft.playArea);
+  const rawBounds = boundsToShow(draft.playArea, draft.stations);
   const bounds: Bounds | undefined =
     draft.preservedMetadata?.bounds ?? (rawBounds ? expandBoundsKm(rawBounds, 0.5) : undefined);
   const center: [number, number] = draft.preservedMetadata?.center
@@ -187,6 +234,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
       stationResolvedOriginalIds.set(station, station.originalId);
     }
   }
+  reserve(zoneIds, draft.stations, draft.takenIds?.zones);
 
   for (const station of draft.stations) {
     if (!station.enabled) continue;
@@ -244,15 +292,9 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
   const seenQuestionIds = new Set<string>();
 
   for (const geoLayer of draft.layers) {
-    if (!geoLayer.selected) continue;
-    // Tentacles are only allowed on point layers.
-    const allowedKinds =
-      geoLayer.family === "points"
-        ? geoLayer.enabledFor
-        : geoLayer.enabledFor.filter((k) => k !== "tentacle");
+    const allowedKinds = playedKinds(geoLayer);
     if (allowedKinds.length === 0) continue;
     const activeItems = geoLayer.items.filter((item) => item.enabled);
-    if (activeItems.length === 0) continue;
     const layerName = geoLayer.name.trim();
     const layerSlug = slugify(layerName);
     if (!layerSlug || seenLayerNames.has(layerName)) continue;
@@ -271,9 +313,10 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
         preservedItemIds.set(item, item.originalId);
       }
     }
+    reserve(itemIds, geoLayer.items, draft.takenIds?.places.get(geoLayer.id));
     features.push({
       name: layerName,
-      enabledFor: [...allowedKinds],
+      enabledFor: allowedKinds,
       ...(geoLayer.family === "polygons" && geoLayer.noOverlaps && { noOverlaps: true }),
       ...(HEX_COLOR_RE.test(geoLayer.color) && { color: geoLayer.color }),
       ...(geoLayer.family === "points" && geoLayer.icon && { icon: geoLayer.icon }),

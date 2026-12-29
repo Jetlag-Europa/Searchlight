@@ -1,0 +1,105 @@
+# Map Creator
+
+Makes a game's map from a place name, a drawn area or a file. Everything runs in the browser;
+the components are in `src/components/creator`.
+
+## Parts
+
+| Where                             | What                                                                  |
+| --------------------------------- | --------------------------------------------------------------------- |
+| `state/`                          | The map (`CreatorDoc`), every change to it (`reduce`), undo, saving   |
+| `build/`                          | Downloads a draft for a play area and keeps it up to date             |
+| `catalogue.ts`                    | Everything there can be questions about                               |
+| `sources/`                        | Asks the map services and turns answers into stations, places, shapes |
+| `geometry/`                       | Cropping, simplifying and joining outlines                            |
+| `import/`                         | Reads KML, GeoJSON and CSV files                                      |
+| `checks/`, `readiness.ts`         | Tips on what could be better                                          |
+| `assemble.ts`, `kml.ts`, `kmz.ts` | Turns the map into a game file or a My Maps file                      |
+
+## From a name to a game
+
+1. `sources/geocode.ts` finds the place, `sources/outlines.ts` its border, without the sea.
+2. `startMap` (`build/build.ts`) opens a map with settings that suit the area and a list of what
+   to download (`doc.downloads`). The list is saved with the map, so it goes on after a reload.
+3. `keepDownloading`, started with the page, runs what the open map waits for. `Downloads`
+   (one per play area) tries again when a service is busy and reports to `$jobs`.
+4. Each result goes through `dispatch`, to every step of the history that has the play area it
+   was for. A question removed meanwhile is no longer in the `downloads` of that step, so it only
+   comes back when that is undone. `state/curate.ts` then decides what is in the game: nothing is
+   deleted, only switched off with a reason, and changes made by hand win.
+5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
+
+`changeArea` does the same for a changed area. The kinds of transport and the spacing stay as
+they are. Only while the user hasn't chosen them are they chosen anew where none of the stations is
+left, and thinned where there would be over 500 zones: buses the app had added go and the others are
+further apart, until the area is smaller again (`stationRules.unthinned`). `$rechosen` tells the
+user. Questions about regions that an area has none of stay listed as `none` and come back with an
+area that has them.
+
+A question that takes the place of another (`loadLayer` with `replaces`) isn't in `downloads`: the
+old one stays as it is until the new one is there, and a map opened again knows nothing of it.
+
+Until a question arrives for the new area it is `isOutdated`; `$missing` (`build/missing.ts`)
+lists those that failed, for the panel, the tips and Finish alike. `sources/parts.ts` sees to it
+that only the added part is asked for; the answers for the rest are kept by the browser for a day
+(`sources/net.ts`).
+
+## Services
+
+Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
+or fails (`firstAnswer`). Both ask for the same tags, from one list (`sources/osmTags.ts`).
+Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
+well known. Nominatim is only asked when the user presses a button, as its rules want it.
+
+**What a service didn't say is unknown, not "no".** Where a rule needs to know how well known a
+place is (`wikipedias`) and that couldn't be found out, the place stays as it was on the map, and a
+new one is listed as doubtful. Counts are kept per item, so a changed area asks only for new ones.
+A source that others can stand in for reports itself with `ctx.lacks(name)`, which is kept in
+`doc.downloads` and becomes a tip. None can stand in for the one the map's stations are from
+(`ctx.onMap`): they would get other names and ids. Then the download fails and the map stays.
+
+## Onto Searchlight
+
+`uploads.ts` adds a map to Searchlight or updates its game, one upload per map, also while another
+map is open. `doc.replaces` then says which game the map is. An update names the revision the map
+goes on from (`revisionId`), so it never replaces one its author hasn't seen.
+
+**Zones and places keep their ids once they are published** (`state/publishedIds.ts`): running
+sessions know switched off zones by them. So an id is never given to another zone, not even when
+its own is gone.
+
+## To add…
+
+**A category**: an entry in `CATALOGUE`; `place` and `line` fill in what most have. Its `source` is one of
+
+- `placeRule({ tags })`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps
+  ranking. Other tags they look at go in `reads`; reading any other one is a type error.
+  What names give away is in `sources/placeNames.ts`: add words there to judge a kind better.
+  `draftWhen` keeps it out of a first draft where there is nothing real: mountains in a flat city.
+- `{ ways, as }`: lines by a tag filter, all as one or each by its name.
+- `{ routes }`: transit lines.
+- `{ load }`: anything else, as a function.
+
+`draftIn` says for which sizes a new map has it.
+
+**A source of stations**: a `StationSource` (`sources/stations/source.ts`) in its own file, listed
+in `STATION_SOURCES`. If it knows `buses`, their `priority` says when it is asked. Stops of all sources are joined by `sources/stations/merge.ts`.
+
+**A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
+which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
+source of a category has to answer; when another one fails, a tip says so.
+
+**Regions** come in sets, one per admin level or kind of place (`sources/regions.ts`). A set with
+gaps is filled up with coarser regions (`sources/regionGaps.ts`), and a first draft never has one
+that leaves zones out.
+
+**What is special about a country's regions**: an entry in `sources/countries.ts`: what they are
+called (words in their own names come first), which level towns are, and official regions that OpenStreetMap lacks, such as UK wards.
+
+**A tip**: a function in `checks/` that returns a `Tip`, called from `findTips`. Give it a `fix`
+where one click can do it.
+
+## Names
+
+`names.ts` is the only place that compares names. `shareName` says whether two stations are the
+same one, whoever wrote the name; stations keep their other names in `altNames`.

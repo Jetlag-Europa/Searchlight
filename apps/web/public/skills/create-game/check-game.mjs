@@ -312,7 +312,7 @@ export function checkGame(def, { fileSize } = {}) {
   const errors = [];
   const warnings = [];
   const notes = [];
-  const err = (path, message) => errors.push({ path, message });
+  const err = (path, message, code) => errors.push({ path, message, code });
   const warn = (path, message, code) => warnings.push({ path, message, code });
   const note = (path, message, code) => notes.push({ path, message, code });
 
@@ -1106,6 +1106,7 @@ export function checkGame(def, { fileSize } = {}) {
     err(
       "/",
       `${mb.toFixed(1)} MB as compact JSON, over the ${IMPORT_LIMIT_MB} MB import limit; simplify boundaries and drop unused properties`,
+      "over-limit",
     );
   } else if (mb > LARGE_FILE_MB) {
     warn(

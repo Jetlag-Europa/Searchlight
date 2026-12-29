@@ -4,7 +4,6 @@ import {
   CASUAL_SERVER_ID,
   CASUAL_STORAGE_LIMIT_MB,
   type Game,
-  type GameDefinition,
   type GamesResponse,
   type GameStats,
   type GameStatsResponse,
@@ -19,15 +18,12 @@ import { RawInput } from "@/components/ui/input";
 import { formatGameExportJson } from "@/game-definition/export";
 import { verifiedUserId } from "@/lib/activeSession";
 import { saveCreatorOpenHandoff } from "@/lib/creator/handoff";
+import { canUpdateGame, fetchGameDefinition, gamesUrl, timeAgo } from "@/lib/manageGames";
 
 import { GameHistoryDialog } from "./GameHistoryDialog";
 import { GameLinksDialog } from "./GameLinksDialog";
 import { GameSettingsDialog } from "./GameSettingsDialog";
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
-
-// Unlike the session picker's catalog, this page lists unlisted games too.
-const gamesUrl = (serverId: string) =>
-  `${API_BASE}/games?serverId=${encodeURIComponent(serverId)}&includeUnlisted=true`;
 
 // Server admins (and global admins, on every server) see each game's usage.
 const GAME_PAGE_PERMISSIONS = ["games.create", "games.edit", "games.delete", "server.admin"];
@@ -38,16 +34,6 @@ const hasGamePermission = (server: ServerWithPermissions) =>
 // last update, and paging; shorter ones look as they always did.
 const LONG_SECTION = 10;
 const PAGE_SIZE = 20;
-
-const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-
-function timeAgo(iso: string): string {
-  const minutes = Math.round((Date.parse(iso) - Date.now()) / 60_000);
-  if (minutes > -60) return relativeTime.format(minutes, "minute");
-  const hours = Math.round(minutes / 60);
-  if (hours > -24) return relativeTime.format(hours, "hour");
-  return relativeTime.format(Math.round(hours / 24), "day");
-}
 
 function Stat({ label, value, title }: { label: string; value: string | number; title: string }) {
   return (
@@ -149,11 +135,7 @@ function GameRow({
     : ["games.create", "games.edit", "games.delete", "server.admin"].some((p) =>
         permissions.includes(p),
       );
-  // Same check as the API's (canUpdate in import-service.ts): games.edit or
-  // server.admin, or on Casual Games the creator while they hold games.create.
-  const canUpdate =
-    ["games.edit", "server.admin"].some((p) => permissions.includes(p)) ||
-    (casual && ownGame && permissions.includes("games.create"));
+  const canUpdate = canUpdateGame(game, permissions, userId);
   // A settings edit or Creator load needs a revision to build on.
   const canEditSettings = canUpdate && !!game.currentRevisionId;
   const canExport = canManage || !casual;
@@ -207,18 +189,14 @@ function GameRow({
     setError(null);
     setOpeningCreator(true);
     try {
-      const res = await fetch(`${API_BASE}/games/${encodeURIComponent(game.id)}/export`, {
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(`Couldn't load game definition (${res.status})`);
-      const raw = (await res.json()) as GameDefinition;
-      const definition: GameDefinition = raw.id ? raw : { id: game.gameKey, ...raw };
+      const { definition, revisionId } = await fetchGameDefinition(game);
       const openId = await saveCreatorOpenHandoff(
         canUpdate
           ? {
               mode: "edit",
               definition,
               replaceGameId: game.id,
+              replaceRevisionId: revisionId,
               sourceGameName: game.name,
             }
           : {

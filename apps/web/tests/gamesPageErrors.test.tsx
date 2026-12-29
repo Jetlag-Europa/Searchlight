@@ -82,7 +82,9 @@ const serve = (servers: ServerWithPermissions[], games: Record<string, Game[]>) 
     const url = new URL(u);
     if (url.pathname === "/servers") return json({ servers });
     if (url.pathname === "/games") return json({ games: games[url.searchParams.get("serverId")!] });
-    if (url.pathname === "/games/g1/export") return json(def);
+    if (url.pathname === "/games/g1/export") {
+      return Response.json(def, { headers: { "X-Revision-Id": "r2" } });
+    }
     if (init?.method === "DELETE") return new Response(null, { status: 204 });
     return json({}, 404);
   });
@@ -220,7 +222,14 @@ describe("games and import load errors", () => {
       "games.edit",
       "Edit in Creator",
       "Open in Creator",
-      { mode: "edit", definition: def, replaceGameId: "g1", sourceGameName: "Stockholm" },
+      {
+        mode: "edit",
+        definition: def,
+        replaceGameId: "g1",
+        // The one that was sent, not the one listed when the page was opened.
+        replaceRevisionId: "r2",
+        sourceGameName: "Stockholm",
+      },
     ],
     [
       "games.create",

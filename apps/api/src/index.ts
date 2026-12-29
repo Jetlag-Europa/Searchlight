@@ -16,7 +16,7 @@ import { authRoutes } from "./routes/auth.js";
 import { meRoute } from "./routes/me.js";
 import { serverRoutes } from "./routes/servers.js";
 import { gameRoutes } from "./routes/games.js";
-import { gameImportRoutes } from "./routes/game-imports.js";
+import { gameImportRoutes, REVISION_ID_HEADER } from "./routes/game-imports.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { sessionContentRoutes } from "./routes/session-content.js";
 import { eventRoutes } from "./routes/events.js";
@@ -64,6 +64,7 @@ await app.register(fastifyCors, {
   // Without this a browser re-asks permission (OPTIONS) before a write to the
   // same URL after 5 s. Browsers cap it: Firefox 24 h, Chromium 2 h, Safari 10 min.
   maxAge: 86400,
+  exposedHeaders: [REVISION_ID_HEADER],
 });
 
 await registerCompression(app);

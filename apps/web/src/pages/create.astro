@@ -3,7 +3,7 @@ import Layout from "@/layouts/Layout.astro";
 import { GameCreator } from "@/components/GameCreator";
 ---
 
-<Layout>
+<Layout className="creator" title="Map Creator · Searchlight">
     <!--
         Client-side OpenStreetMap game creator: runs fully in the browser
         without requiring Discord sign-in. Searchlight's API only counts uses.
@@ -11,7 +11,18 @@ import { GameCreator } from "@/components/GameCreator";
     <GameCreator client:only="react" />
 </Layout>
 
+<div id="creator-failed" hidden>
+    <div class="fixed inset-0 grid place-content-center justify-items-center gap-4 p-6 text-center">
+        <p role="alert">The Map Creator didn't load. Your maps are still saved.</p>
+        <a href="" class="rounded-md bg-primary px-4 py-2.5 font-medium text-primary-foreground">Try again</a>
+    </div>
+</div>
+
 <script>
     import { countUsage } from "@/lib/usage";
+    // Its code didn't arrive, as on a bad connection.
+    document.addEventListener("astro:hydration-error", () => {
+        document.getElementById("creator-failed")!.hidden = false;
+    });
     countUsage("creator:opened");
 </script>

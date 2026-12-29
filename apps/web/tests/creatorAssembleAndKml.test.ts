@@ -1,4 +1,4 @@
-import { validateGameDefinition } from "@searchlight/shared";
+import { type GameDefinition, validateGameDefinition } from "@searchlight/shared";
 import { expect, it } from "vitest";
 
 import { compileGameDefinition } from "@/game-definition/compile";
@@ -9,14 +9,15 @@ import {
   validateCreatorLayers,
 } from "@/lib/creator/assemble";
 import { sanitizeDefinitionForCreatorCopy } from "@/lib/creator/handoff";
-import { buildGameKml, hexToKmlColor, planKmlFolders } from "@/lib/creator/kml";
+import { buildGameKml, hexToKmlColor } from "@/lib/creator/kml";
+import { type KmlFolderPlan, leftOutOfMyMaps, planKmlFolders } from "@/lib/creator/kmlPlan";
 
 import {
-  areaOf,
   box,
   draft,
   expectText,
   layer,
+  many,
   poi,
   pts,
   station,
@@ -25,6 +26,9 @@ import {
 
 const strictIssues = async (def: Parameters<typeof checkGameQuality>[0]) =>
   (await checkGameQuality(def)).filter((i) => i.level === "error" || i.strict);
+/** The questions in each folder. */
+const contents = (folders: KmlFolderPlan[]) =>
+  Object.fromEntries(folders.map((f) => [f.name, f.parts.map((p) => p.layer?.name).join()]));
 const zurichPolygon = zurich().features[0].geometry;
 
 it("assembles a valid, compilable, check-game-clean GameDefinition", async () => {
@@ -46,7 +50,7 @@ it("assembles a valid, compilable, check-game-clean GameDefinition", async () =>
             poi("Science Hall", 8.555, 47.38),
             poi("Excluded Museum", 8.53, 47.36, false),
           ],
-          { enabledFor: ["matching", "measuring", "tentacle"], osmFilter: '["tourism"="museum"]' },
+          { enabledFor: ["matching", "measuring", "tentacle"] },
         ),
       ],
     }),
@@ -64,12 +68,12 @@ it("assembles a valid, compilable, check-game-clean GameDefinition", async () =>
 
 it("validateCreatorLayers flags empty-slug and colliding question ids, but not distinct question kinds", () => {
   const l = (name: string, extra = {}) =>
-    ({ name, selected: true, enabledFor: ["matching"], ...extra }) as CreatorGeometryLayer;
+    ({ name, enabledFor: ["matching"], ...extra }) as CreatorGeometryLayer;
   const errors = validateCreatorLayers([
     l("博物館"),
     l("Cafe"),
     l("Café"),
-    l("博物館", { selected: false }),
+    l("博物館", { enabledFor: [] }),
   ]);
   expect(errors).toEqual([expect.stringContaining("ASCII"), expect.stringContaining("collides")]);
   expect(validateCreatorLayers([l("Café"), l("Cafe", { enabledFor: ["measuring"] })])).toEqual([]);
@@ -162,7 +166,7 @@ it("hexToKmlColor converts hex colors to KML aabbggrr", () => {
   expect(hexToKmlColor("#112233", "22")).toBe("22332211");
 });
 
-it("the KML escapes XML, combines POIs for My Maps, emits zone circles and warns past 9 layers", () => {
+it("the KML escapes XML, combines POIs for My Maps, emits zone circles and tells what My Maps leaves out", () => {
   const def = assembleGameDefinition(
     draft({
       name: "Zurich & Friends",
@@ -180,17 +184,20 @@ it("the KML escapes XML, combines POIs for My Maps, emits zone circles and warns
     }),
   );
   // Play Area + Stations + Circles = 3, plus 10 POI categories packed into 6 folders.
-  const both = buildGameKml(def, { combinePoisForMyMaps: true, includeHidingZoneCircles: true });
-  expect(both).toMatchObject({ folderCount: 9, myMapsWarnings: [] });
+  const both = buildGameKml(def, { includeHidingZoneCircles: true });
+  expect(both.folderCount).toBe(9);
+  expect(leftOutOfMyMaps(both.plan)).toBeNull();
   expectText(both.kml, [
     "Zurich &amp; Friends",
     "Main &lt;HB&gt;",
     "Art &amp; Craft &lt;1&gt;",
     "<name>Hiding Zone Circles</name>",
   ]);
-  const split = buildGameKml(def, { combinePoisForMyMaps: false, includeHidingZoneCircles: false });
-  expect(split.folderCount).toBe(12); // Play Area + Stations + 10 layers
-  expect(split.myMapsWarnings[0]).toContain("9 layers");
+  // Each in a folder chosen by hand: Play Area + Stations + 10 layers.
+  const own = def.features?.map((f) => ({ ...f, kmlFolder: f.name }));
+  const folders = planKmlFolders({ ...def, features: own });
+  expect(folders).toHaveLength(12);
+  expect(leftOutOfMyMaps(folders)).toContain("Category 9 and Category 10");
 });
 
 it("planKmlFolders keeps polygon and line layers in their own folders and honours manual folder overrides", () => {
@@ -224,39 +231,60 @@ it("planKmlFolders keeps polygon and line layers in their own folders and honour
     includePlayArea: false,
     includeHidingZoneCircles: true,
   });
-  expect(plan).toMatchObject({ totalFolders: 9, warnings: [] });
+  expect(plan).toHaveLength(9);
   for (const name of ["Province", "Municipality", "Coastline", "Train Line"])
-    expect(plan.layerAssignments[name]).toBe(name);
+    expect(contents(plan)[name]).toBe(name);
   const lines = "Lines & Transit";
-  const overridden = planKmlFolders(def, {
-    maxLayers: 8,
-    includePlayArea: false,
-    includeHidingZoneCircles: true,
-    layerFolderOverrides: { Coastline: lines, "Train Line": lines, Airport: lines },
-  });
-  expect(overridden.layerAssignments).toMatchObject({
-    Coastline: lines,
-    "Train Line": lines,
-    Airport: lines,
-  });
-  expect(overridden.totalFolders).toBeLessThanOrEqual(8);
+  const together = ["Coastline", "Train Line", "Airport"];
+  const overridden = planKmlFolders(
+    {
+      ...def,
+      features: def.features?.map((f) =>
+        together.includes(f.name) ? { ...f, kmlFolder: lines } : f,
+      ),
+    },
+    { maxLayers: 8, includePlayArea: false, includeHidingZoneCircles: true },
+  );
+  expect(contents(overridden)[lines]).toBe(together.join());
+  expect(overridden.length).toBeLessThanOrEqual(8);
+});
+
+it("no folder has more things than My Maps takes", () => {
+  const made = (...layers: CreatorGeometryLayer[]) => assembleGameDefinition(draft({ layers }));
+  const sizes = (def: GameDefinition, maxLayers: number) =>
+    planKmlFolders(def, { maxLayers }).map((f) => [f.name, f.featureCount]);
+  // As in Switzerland: by theme, stations and hospitals would be too many together.
+  const country = [many("Rail Station", 1736), many("Hospital", 476), many("Museum", 624)];
+  expect(sizes(made(...country), 4)).toEqual([
+    ["Play Area", 1],
+    ["Stations", 1],
+    ["Rail Station", 1736],
+    ["Places of Interest", 1100],
+  ]);
+  const def = made(many("Rail Station", 2100), many("Museum", 2));
+  expect(sizes(def, 9).slice(2)).toEqual([
+    ["Rail Station", 2000],
+    ["Rail Station 2", 100],
+    ["Museum", 2],
+  ]);
 });
 
 it("the KML handles a __proto__ layer, writes no HTML descriptions, and makes outer rings CCW", () => {
-  const clockwise = areaOf(pts("8.5,47.35 8.5,47.42 8.6,47.42 8.6,47.35 8.5,47.35"));
+  const clockwise = {
+    type: "Polygon" as const,
+    coordinates: [pts("8.5,47.35 8.5,47.42 8.6,47.42 8.6,47.35 8.5,47.35")],
+  };
   const def = assembleGameDefinition(
     draft({
       radars: false,
       thermometer: false,
-      playArea: clockwise,
-      layers: [layer("__proto__", [poi("<b>Spot</b>", 8.55, 47.38)])],
+      layers: [
+        layer("__proto__", [poi("<b>Spot</b>", 8.55, 47.38)]),
+        layer("Ward", [["A", clockwise]]),
+      ],
     }),
   );
-  const { kml } = buildGameKml(def, {
-    maxLayers: 9,
-    layerColors: {},
-    layerFolderOverrides: { __proto__: "POIs" },
-  });
+  const { kml } = buildGameKml(def);
   expectText(kml, ["8.5,47.35 8.6,47.35 8.6,47.42"], ["<description>"]);
 });
 
@@ -329,4 +357,29 @@ it("assembling stores layer color, icon and folder in the definition and emits M
   const amenities = only("Public Amenities");
   expect(amenities.folderCount).toBe(1);
   expectText(amenities.kml, ["<name>Public Amenities</name>", HOSPITAL_ICON], ["icon-1739-1A237E"]);
+});
+
+it("gives maps with names in any script an id of their own", () => {
+  const names = [
+    "東京",
+    "京都",
+    "Київ",
+    "東京 2026",
+    "京都 2026",
+    "東京 (Copy)",
+    "Київ (Copy)",
+    "🎲",
+    "!",
+  ];
+  const defs = names.map((name) => assembleGameDefinition(draft({ name })));
+  expect(new Set(defs.map((d) => d.id)).size).toBe(names.length);
+  for (const def of defs) expect(validateGameDefinition(def).valid).toBe(true);
+  const idOf = (name: string) => assembleGameDefinition(draft({ name })).id;
+  expect(idOf("東京")).toBe(defs[0].id);
+  expect(["Zürich 2026", "København", "Oʻahu", ""].map(idOf)).toEqual([
+    "zurich-2026",
+    "k-benhavn",
+    "o-ahu",
+    "untitled-game",
+  ]);
 });

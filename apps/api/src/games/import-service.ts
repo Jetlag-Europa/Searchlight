@@ -441,6 +441,7 @@ async function importDefinition(
         gameId: game.id,
         gameKey,
         revision,
+        revisionId,
         checksum: ctx.checksum,
         errors: [],
         warnings: validation.warnings,
@@ -541,7 +542,7 @@ async function importRevision(
     const cur = locked.currentRevisionId
       ? await tx.gameRevision.findUnique({
           where: { id: locked.currentRevisionId },
-          select: { checksum: true, revision: true },
+          select: { id: true, checksum: true, revision: true },
         })
       : null;
     const existing = compareWithExisting(
@@ -559,6 +560,7 @@ async function importRevision(
         gameId: game.id,
         gameKey,
         revision: cur.revision,
+        revisionId: cur.id,
         checksum: cur.checksum,
         errors: [],
         warnings,
@@ -578,6 +580,7 @@ async function importRevision(
         gameId: game.id,
         gameKey,
         revision: cur.revision,
+        revisionId: cur.id,
         checksum,
         errors: [],
         warnings,
@@ -683,7 +686,7 @@ async function importRevision(
       }
     };
 
-    return result;
+    return { ...result, revisionId: revId };
   });
   announce?.();
   return imported;

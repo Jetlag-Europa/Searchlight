@@ -1,61 +1,84 @@
-import type {
-  Bounds,
-  GeoJsonGeometry,
-  LineStringGeometry,
-  MultiLineStringGeometry,
-  MultiPolygonGeometry,
-  PlayAreaFeatureCollection,
-  PolygonGeometry,
-  Position,
-} from "@searchlight/shared";
+import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 
-import {
-  buildPlayAreaMask,
-  countGeometryVertices,
-  type CreatorGeoFeatureItem,
-  cropLineToPlayAreaMask,
-  cropRegionToPlayAreaMask,
-  type LineFetchResult,
-  maskQueryBounds,
-  MIN_LINE_CROP_BUFFER_KM,
-  pointInPlayAreaMask,
-  type RegionFetchResult,
-  simplifyLineLayerTopology,
-  simplifyPolygonLayerTopology,
-} from "@/lib/creator/osmGeometry";
-import {
-  type CreatorPointItem,
-  dedupePointItems,
-  parseSimpleOsmFilter,
-  playAreaBounds,
-} from "@/lib/creator/overpass";
+import { round6 } from "@/lib/creator/geometry/positions";
+import { parseSimpleOsmFilter } from "@/lib/creator/overpass";
+import { ask, SourceError } from "@/lib/creator/sources/net";
 
-export const QLEVER_OSM_ENDPOINT = "https://qlever.dev/api/osm-planet";
-export const QLEVER_WEB_UI_URL = "https://qlever.dev/osm-planet";
-
+const QLEVER_URL = "https://qlever.dev/api";
 const OSM_KEY_PREFIX = "https://www.openstreetmap.org/wiki/Key:";
-const OSM_NAME_EN_IRI = "<https://www.openstreetmap.org/wiki/Key:name:en>";
-const OSM2RDF_KEY_PREFIX = "https://osm2rdf.cs.uni-freiburg.de/rdf/key#";
 
-// The first fetch of a common tag over a country-sized area can take over a
-// minute. QLever doesn't cache aborted queries, so a shorter timeout plus a
-// retry never finishes.
-const QLEVER_LAYER_TIMEOUT_MS = 120_000;
+const PREFIXES = `PREFIX osmkey: <${OSM_KEY_PREFIX}>
+PREFIX osm: <https://www.openstreetmap.org/>
+PREFIX osmrel: <https://www.openstreetmap.org/relation/>
+PREFIX osmtag: <https://osm2rdf.cs.uni-freiburg.de/rdf/key#>
+PREFIX rdf: <https://osm2rdf.cs.uni-freiburg.de/rdf#>
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
+PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+`;
 
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+/** One row of an answer: the values by variable name, without quotes and types. */
+export type SparqlRow = Record<string, string | undefined>;
 
-interface SparqlBindingValue {
-  type: string;
-  value: string;
-  datatype?: string;
+const UNESCAPED: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+
+function parseTsv(text: string): SparqlRow[] {
+  const [head, ...lines] = text.split("\n");
+  if (!head.startsWith("?")) throw new SourceError(`QLever: ${text.slice(0, 200)}`);
+  const columns = head.split("\t").map((c) => c.slice(1));
+  return lines.filter(Boolean).map((line) => {
+    const row: SparqlRow = {};
+    line.split("\t").forEach((raw, i) => {
+      const literal = /^"(.*)"(?:\^\^\S+|@[\w-]+)?$/.exec(raw);
+      if (literal) row[columns[i]] = literal[1].replace(/\\(.)/g, (_, c) => UNESCAPED[c] ?? c);
+      else if (raw) row[columns[i]] = raw.replace(/^<|>$/g, "");
+    });
+    return row;
+  });
 }
 
-interface SparqlJsonResponse {
-  results?: {
-    bindings?: Array<Record<string, SparqlBindingValue | undefined>>;
-  };
-  exception?: string;
-}
+/** Asks QLever, which answers from a copy of the whole of OpenStreetMap (or Wikidata). */
+export const askQlever = (
+  query: string,
+  signal: AbortSignal,
+  { dataset = "osm-planet", timeoutMs }: { dataset?: string; timeoutMs?: number } = {},
+): Promise<SparqlRow[]> =>
+  ask(`${QLEVER_URL}/${dataset}`, {
+    form: { query: PREFIXES + query },
+    accept: "text/tab-separated-values",
+    signal,
+    timeoutMs,
+    read: parseTsv,
+  });
+
+/** "relation/123" from an item's address. */
+export const osmRef = (uri = "") => /(?:node|way|relation)\/\d+$/.exec(uri)?.[0] ?? uri;
+
+/** Keeps `?s` whose shape, bound to `?wkt`, touches the area. */
+export const touching = (areaWkt: string) =>
+  `?s geo:hasGeometry/geo:asWKT ?wkt . FILTER(geof:sfIntersects(?wkt, "${areaWkt}"^^geo:wktLiteral))`;
+
+const tagVariable = (key: string) => `tag_${key.replace(/\W/g, "_")}`;
+
+/** Asks for these tags of `subject`, whichever it has. `tagsOf` reads them from a row. */
+export const optionalTags = (keys: readonly string[], subject = "?s") => ({
+  variables: keys.map((key) => `?${tagVariable(key)}`).join(" "),
+  patterns: keys
+    .map((key) => `OPTIONAL { ${subject} ${osmKeyIri(key)} ?${tagVariable(key)} }`)
+    .join("\n"),
+});
+
+export const tagsOf = <Key extends string>(
+  row: SparqlRow,
+  keys: readonly Key[],
+): Partial<Record<Key, string>> =>
+  Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = row[tagVariable(key)];
+      return value ? [[key, value]] : [];
+    }),
+  ) as Partial<Record<Key, string>>;
 
 function escapeSparqlString(value: string): string {
   return value
@@ -69,7 +92,7 @@ function isSafeOsmKey(key: string): boolean {
   return key.length > 0 && !/[\s<>"{}|^`\\]/.test(key);
 }
 
-function osmKeyIri(key: string): string {
+export function osmKeyIri(key: string): string {
   return `<${OSM_KEY_PREFIX}${key}>`;
 }
 
@@ -79,14 +102,6 @@ function sparqlTagLiteral(key: string, value: string): string {
     return String(Number(value));
   }
   return `"${escapeSparqlString(value)}"`;
-}
-
-function bboxToWktPolygon(bounds: Bounds): string {
-  const w = Math.max(-180, Math.min(180, round6(bounds[0])));
-  const s = Math.max(-89.9, Math.min(89.9, round6(bounds[1])));
-  const e = Math.max(-180, Math.min(180, round6(bounds[2])));
-  const n = Math.max(-89.9, Math.min(89.9, round6(bounds[3])));
-  return `POLYGON((${w} ${s}, ${e} ${s}, ${e} ${n}, ${w} ${n}, ${w} ${s}))`;
 }
 
 /**
@@ -134,7 +149,7 @@ export function osmFilterToSparqlPatterns(osmFilter: string): string | null {
   return lines.join("\n");
 }
 
-// ── Lightweight WKT parser (POINT, LINESTRING, POLYGON, MULTI*) ──────────────
+// ── WKT ─────────────────────────────────────────────────────────────────────
 
 function parseCoordinateSequence(text: string): Position[] {
   const out: Position[] = [];
@@ -231,17 +246,15 @@ export function parseWktGeometry(wkt: string): GeoJsonGeometry | null {
       .filter((l) => l.length >= 2);
     if (lines.length === 0) return null;
     return lines.length === 1
-      ? ({ type: "LineString", coordinates: lines[0] } satisfies LineStringGeometry)
-      : ({ type: "MultiLineString", coordinates: lines } satisfies MultiLineStringGeometry);
+      ? { type: "LineString", coordinates: lines[0] }
+      : { type: "MultiLineString", coordinates: lines };
   }
 
   if (type === "POLYGON") {
     const rings = splitTopLevelGroups(body)
       .map((g) => closeRing(parseCoordinateSequence(g)))
       .filter((r): r is Position[] => r !== null);
-    return rings.length > 0
-      ? ({ type: "Polygon", coordinates: rings } satisfies PolygonGeometry)
-      : null;
+    return rings.length > 0 ? { type: "Polygon", coordinates: rings } : null;
   }
 
   if (type === "MULTIPOLYGON") {
@@ -254,414 +267,9 @@ export function parseWktGeometry(wkt: string): GeoJsonGeometry | null {
       .filter((rings) => rings.length > 0);
     if (polys.length === 0) return null;
     return polys.length === 1
-      ? ({ type: "Polygon", coordinates: polys[0] } satisfies PolygonGeometry)
-      : ({ type: "MultiPolygon", coordinates: polys } satisfies MultiPolygonGeometry);
+      ? { type: "Polygon", coordinates: polys[0] }
+      : { type: "MultiPolygon", coordinates: polys };
   }
 
   return null;
-}
-
-// ── SPARQL runner ────────────────────────────────────────────────────────────
-
-export async function runQleverQuery(
-  query: string,
-  {
-    signal,
-    timeoutMs = 25_000,
-  }: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-  } = {},
-): Promise<Array<Record<string, SparqlBindingValue | undefined>>> {
-  const attemptAbort = new AbortController();
-  let timedOut = false;
-  const onCallerAbort = () => attemptAbort.abort();
-  if (signal?.aborted) {
-    throw new DOMException("Aborted", "AbortError");
-  }
-  signal?.addEventListener("abort", onCallerAbort, { once: true });
-  const timer = setTimeout(() => {
-    timedOut = true;
-    attemptAbort.abort();
-  }, timeoutMs);
-
-  try {
-    const res = await fetch(QLEVER_OSM_ENDPOINT, {
-      method: "POST",
-      mode: "cors",
-      credentials: "omit",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        Accept: "application/sparql-results+json",
-      },
-      body: new URLSearchParams({ query }),
-      signal: attemptAbort.signal,
-    });
-    if (!res.ok) {
-      const snippet = (await res.text().catch(() => "")).slice(0, 160);
-      throw new Error(`QLever returned HTTP ${res.status}${snippet ? `: ${snippet}` : ""}`);
-    }
-    const data = (await res.json()) as SparqlJsonResponse;
-    if (data.exception) {
-      throw new Error(`QLever query error: ${data.exception.slice(0, 160)}`);
-    }
-    return Array.isArray(data.results?.bindings) ? data.results.bindings : [];
-  } catch (err: unknown) {
-    if (signal?.aborted) {
-      throw err instanceof DOMException ? err : new DOMException("Aborted", "AbortError");
-    }
-    if (timedOut) {
-      throw new Error(
-        `QLever timed out after ${Math.round(timeoutMs / 1000)}s. Try a smaller play area or Overpass.`,
-      );
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onCallerAbort);
-  }
-}
-
-function osmIdFromUri(uri: string | undefined, fallbackIdx: number): string {
-  if (!uri) return `qlever/${fallbackIdx}`;
-  const match = /openstreetmap\.org\/(node|way|relation)\/(\d+)$/.exec(uri);
-  return match ? `${match[1]}/${match[2]}` : uri;
-}
-
-function pickBindingName(
-  row: Record<string, SparqlBindingValue | undefined>,
-  preferEnglishName: boolean,
-): string | null {
-  const local = row.name?.value?.trim();
-  const en = row.name_en?.value?.trim();
-  const chosen = preferEnglishName ? en || local : local || en;
-  return chosen || null;
-}
-
-// ── POI fetching via QLever ──────────────────────────────────────────────────
-
-export function buildQleverPoiQuery({
-  osmFilter,
-  bounds,
-  notableOnly = false,
-  preferEnglishName = false,
-}: {
-  osmFilter: string;
-  bounds: Bounds;
-  notableOnly?: boolean;
-  preferEnglishName?: boolean;
-}): string | null {
-  const tagPatterns = osmFilterToSparqlPatterns(osmFilter);
-  if (!tagPatterns) return null;
-
-  const box = bboxToWktPolygon(bounds);
-  const notableClause = notableOnly
-    ? `  OPTIONAL { ?s <${OSM2RDF_KEY_PREFIX}wikidata> ?_wd . }\n  OPTIONAL { ?s <${OSM2RDF_KEY_PREFIX}wikipedia> ?_wp . }\n  FILTER(BOUND(?_wd) || BOUND(?_wp))\n`
-    : "";
-  const enSelect = preferEnglishName ? " ?name_en" : "";
-  const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
-
-  // Filter by bbox: QLever's OSM index has no precomputed ogc:sf* relations
-  // since 2026-12-07. fetchPoiLayerFromQlever then drops points outside the
-  // play-area mask.
-  return `PREFIX osmkey: <${OSM_KEY_PREFIX}>
-PREFIX geo: <http://www.opengis.net/ont/geosparql#>
-PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT DISTINCT ?s ?name${enSelect} (geof:centroid(?wkt) AS ?c) WHERE {
-${tagPatterns}
-  ?s osmkey:name ?name ;
-     geo:hasGeometry/geo:asWKT ?wkt .
-${enOptional}${notableClause}  FILTER(geof:sfIntersects(?wkt, "${box}"^^geo:wktLiteral))
-}`;
-}
-
-export async function fetchPoiLayerFromQlever({
-  id,
-  name,
-  osmFilter,
-  notableOnly = false,
-  playArea,
-  bufferKm = 0,
-  preferEnglishName = false,
-  signal,
-  onStatus,
-}: {
-  id: string;
-  name: string;
-  osmFilter: string;
-  notableOnly?: boolean;
-  playArea: PlayAreaFeatureCollection;
-  bufferKm?: number;
-  preferEnglishName?: boolean;
-  signal?: AbortSignal;
-  onStatus?: (message: string) => void;
-}): Promise<{ items: CreatorPointItem[]; endpoint: string }> {
-  const mask = buildPlayAreaMask(playArea, bufferKm);
-  const bounds = bufferKm > 0 ? maskQueryBounds(mask) : playAreaBounds(playArea);
-  const query = buildQleverPoiQuery({ osmFilter, bounds, notableOnly, preferEnglishName });
-  if (!query) {
-    throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
-  }
-  onStatus?.(`Querying QLever for ${name}…`);
-  const rows = await runQleverQuery(query, { signal, timeoutMs: QLEVER_LAYER_TIMEOUT_MS });
-  const raw: CreatorPointItem[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const label = pickBindingName(row, preferEnglishName);
-    const wkt = row.c?.value;
-    if (!label || !wkt) continue;
-    const pt = parseWktPoint(wkt);
-    if (!pt) continue;
-    if (!pointInPlayAreaMask(pt[0], pt[1], mask)) continue;
-    const osmId = osmIdFromUri(row.s?.value, i);
-    raw.push({
-      uid: `poi-${id}-${osmId}`,
-      name: label,
-      lng: pt[0],
-      lat: pt[1],
-      enabled: true,
-      osmId,
-    });
-  }
-
-  const { items } = dedupePointItems(raw, {
-    sameNameMeters: 150,
-    nearCoordMeters: 20,
-  });
-  items.sort((a, b) => a.name.localeCompare(b.name));
-  return { items, endpoint: QLEVER_OSM_ENDPOINT };
-}
-
-// ── Admin Region Polygons via QLever ─────────────────────────────────────────
-
-export function buildQleverAdminRegionsQuery({
-  adminLevel,
-  bounds,
-  preferEnglishName = false,
-}: {
-  adminLevel: number;
-  bounds: Bounds;
-  preferEnglishName?: boolean;
-}): string {
-  const box = bboxToWktPolygon(bounds);
-  const enSelect = preferEnglishName ? " ?name_en" : "";
-  const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
-  return `PREFIX osmkey: <${OSM_KEY_PREFIX}>
-PREFIX osm: <https://www.openstreetmap.org/>
-PREFIX geo: <http://www.opengis.net/ont/geosparql#>
-PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT DISTINCT ?s ?name${enSelect} ?wkt WHERE {
-  ?s a osm:relation ;
-     osmkey:type "boundary" ;
-     osmkey:boundary "administrative" ;
-     osmkey:admin_level ${Math.trunc(adminLevel)} ;
-     osmkey:name ?name ;
-     geo:hasGeometry/geo:asWKT ?wkt .
-${enOptional}  FILTER(geof:sfIntersects(?wkt, "${box}"^^geo:wktLiteral))
-}`;
-}
-
-export async function fetchAdminRegionsFromQlever({
-  adminLevel,
-  playArea,
-  bufferKm = 0,
-  toleranceMeters = 15,
-  preferEnglishName = false,
-  signal,
-  onStatus,
-}: {
-  adminLevel: number;
-  playArea: PlayAreaFeatureCollection;
-  bufferKm?: number;
-  toleranceMeters?: number;
-  preferEnglishName?: boolean;
-  signal?: AbortSignal;
-  onStatus?: (message: string) => void;
-}): Promise<RegionFetchResult> {
-  const mask = buildPlayAreaMask(playArea, bufferKm);
-  const bounds = bufferKm > 0 ? maskQueryBounds(mask) : playAreaBounds(playArea);
-  const query = buildQleverAdminRegionsQuery({ adminLevel, bounds, preferEnglishName });
-  onStatus?.(`Querying QLever for admin_level=${adminLevel} boundaries…`);
-  const rows = await runQleverQuery(query, { signal, timeoutMs: 30_000 });
-
-  onStatus?.("Cropping and simplifying region polygons…");
-  const rawItems: CreatorGeoFeatureItem[] = [];
-  const seenIds = new Set<string>();
-  let skippedOutside = 0;
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const label = pickBindingName(row, preferEnglishName);
-    const wkt = row.wkt?.value;
-    if (!label || !wkt) continue;
-    const osmId = osmIdFromUri(row.s?.value, i);
-    if (seenIds.has(osmId)) continue;
-
-    const geom = parseWktGeometry(wkt);
-    if (!geom || (geom.type !== "Polygon" && geom.type !== "MultiPolygon")) continue;
-
-    const cropped = cropRegionToPlayAreaMask(geom, mask);
-    if (!cropped) {
-      skippedOutside++;
-      continue;
-    }
-
-    seenIds.add(osmId);
-    rawItems.push({
-      uid: `osm-rel-${osmId}`,
-      name: label,
-      geometry: cropped,
-      enabled: true,
-    });
-  }
-
-  rawItems.sort((a, b) => a.name.localeCompare(b.name));
-  const simplified = simplifyPolygonLayerTopology(rawItems, toleranceMeters);
-  return {
-    items: simplified.items,
-    vertexCount: simplified.vertexCount,
-    skippedOutside,
-    endpoint: QLEVER_OSM_ENDPOINT,
-  };
-}
-
-// ── Line Layers via QLever ───────────────────────────────────────────────────
-
-export function buildQleverLineQuery({
-  osmFilter,
-  bounds,
-  preferEnglishName = false,
-}: {
-  osmFilter: string;
-  bounds: Bounds;
-  preferEnglishName?: boolean;
-}): string | null {
-  const tagPatterns = osmFilterToSparqlPatterns(osmFilter);
-  if (!tagPatterns) return null;
-
-  const box = bboxToWktPolygon(bounds);
-  const enSelect = preferEnglishName ? " ?name_en" : "";
-  const enOptional = preferEnglishName ? `  OPTIONAL { ?s ${OSM_NAME_EN_IRI} ?name_en . }\n` : "";
-
-  return `PREFIX osmkey: <${OSM_KEY_PREFIX}>
-PREFIX osm: <https://www.openstreetmap.org/>
-PREFIX geo: <http://www.opengis.net/ont/geosparql#>
-PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-SELECT DISTINCT ?s ?name${enSelect} ?ref ?wkt WHERE {
-  ?s a osm:way .
-${tagPatterns}
-  ?s geo:hasGeometry/geo:asWKT ?wkt .
-  OPTIONAL { ?s osmkey:name ?name . }
-  OPTIONAL { ?s osmkey:ref ?ref . }
-${enOptional}  FILTER(geof:sfIntersects(?wkt, "${box}"^^geo:wktLiteral))
-}`;
-}
-
-export async function fetchLineLayerFromQlever({
-  layerName,
-  osmFilter,
-  playArea,
-  bufferKm = 0,
-  toleranceMeters = 15,
-  groupByName = true,
-  preferEnglishName = false,
-  signal,
-  onStatus,
-}: {
-  layerName: string;
-  osmFilter: string;
-  playArea: PlayAreaFeatureCollection;
-  bufferKm?: number;
-  toleranceMeters?: number;
-  groupByName?: boolean;
-  preferEnglishName?: boolean;
-  signal?: AbortSignal;
-  onStatus?: (message: string) => void;
-}): Promise<LineFetchResult> {
-  const mask = buildPlayAreaMask(playArea, Math.max(bufferKm, MIN_LINE_CROP_BUFFER_KM));
-  const bounds = maskQueryBounds(mask);
-  const query = buildQleverLineQuery({ osmFilter, bounds, preferEnglishName });
-  if (!query) {
-    throw new Error(`Unsupported OSM filter for QLever: ${osmFilter}`);
-  }
-  onStatus?.(`Querying QLever for ${layerName}…`);
-  const rows = await runQleverQuery(query, { signal, timeoutMs: QLEVER_LAYER_TIMEOUT_MS });
-
-  onStatus?.("Cropping and simplifying line features…");
-  const seenIds = new Set<string>();
-  const rawSegments: Array<{ id: string; name: string; lines: Position[][] }> = [];
-
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const wkt = row.wkt?.value;
-    if (!wkt) continue;
-    const osmId = osmIdFromUri(row.s?.value, i);
-    if (seenIds.has(osmId)) continue;
-
-    const geom = parseWktGeometry(wkt);
-    if (!geom || (geom.type !== "LineString" && geom.type !== "MultiLineString")) continue;
-
-    const cropped = cropLineToPlayAreaMask(geom, mask);
-    if (!cropped) continue;
-
-    seenIds.add(osmId);
-    const label = pickBindingName(row, preferEnglishName) || row.ref?.value?.trim() || layerName;
-    const lines = cropped.type === "LineString" ? [cropped.coordinates] : cropped.coordinates;
-    rawSegments.push({ id: osmId, name: label, lines });
-  }
-
-  let items: CreatorGeoFeatureItem[];
-  if (groupByName) {
-    const grouped = new Map<string, Position[][]>();
-    for (const seg of rawSegments) {
-      const existing = grouped.get(seg.name);
-      if (existing) existing.push(...seg.lines);
-      else grouped.set(seg.name, [...seg.lines]);
-    }
-    items = [...grouped.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, lines], idx) => ({
-        uid: `osm-line-${idx}-${name}`,
-        name,
-        geometry:
-          lines.length === 1
-            ? ({ type: "LineString", coordinates: lines[0] } satisfies LineStringGeometry)
-            : ({ type: "MultiLineString", coordinates: lines } satisfies MultiLineStringGeometry),
-        enabled: true,
-      }));
-  } else {
-    items = rawSegments.map((seg) => ({
-      uid: `osm-way-${seg.id}`,
-      name: seg.name,
-      geometry:
-        seg.lines.length === 1
-          ? ({ type: "LineString", coordinates: seg.lines[0] } satisfies LineStringGeometry)
-          : ({ type: "MultiLineString", coordinates: seg.lines } satisfies MultiLineStringGeometry),
-      enabled: true,
-    }));
-  }
-
-  const simplified = simplifyLineLayerTopology(items, toleranceMeters);
-  const finalItems: CreatorGeoFeatureItem[] = [];
-  for (const item of simplified.items) {
-    if (
-      toleranceMeters > 0 &&
-      (item.geometry.type === "LineString" || item.geometry.type === "MultiLineString")
-    ) {
-      const reclipped = cropLineToPlayAreaMask(item.geometry, mask);
-      if (!reclipped) continue;
-      finalItems.push({ ...item, geometry: reclipped });
-    } else {
-      finalItems.push(item);
-    }
-  }
-  const vertexCount = finalItems.reduce(
-    (sum, item) => sum + countGeometryVertices(item.geometry),
-    0,
-  );
-  return {
-    items: finalItems,
-    vertexCount,
-    endpoint: QLEVER_OSM_ENDPOINT,
-  };
 }

@@ -68,6 +68,8 @@ export default defineConfig({
           // it (and its client bundle) out of the offline PWA precache.
           "create/**",
           "_astro/GameCreator*.js",
+          "_astro/Creator*.js",
+          "_astro/creator*.js",
           // The browser itself fetches these, to install the app
           "*-512x512.png",
         ],

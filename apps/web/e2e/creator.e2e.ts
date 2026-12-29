@@ -1,0 +1,809 @@
+import { readFile } from "node:fs/promises";
+
+import type { Page } from "@playwright/test";
+
+import { mockApi, mockServices } from "./creatorServices";
+import { expect, test } from "./fixtures";
+import { desktop, phone } from "./sessions";
+
+/**
+ * The Map Creator from a town's name to a game file. The public services it asks are mocked,
+ * and so is Searchlight's API where it's needed, so this needs only the web app.
+ */
+
+type Point = [lng: number, lat: number];
+
+const CASINO: Point = [8.5152, 47.1623];
+
+/** Picks Zug and waits until its game is built. */
+async function buildZug(page: Page) {
+  await mockServices(page);
+  await page.goto("/create");
+  await page.getByPlaceholder("City, region or country").fill("Zug");
+  await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+  await expect(page.getByRole("button", { name: /^Museum/ }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+}
+
+interface SavedGame {
+  hidingZones: { features: { features: { id: string; geometry: { coordinates: Point } }[] } };
+  features: { name: string; data: { features: { properties: { name: string } }[] } }[];
+}
+
+/** The game in the file that Finish saves. */
+async function savedGame(page: Page): Promise<SavedGame> {
+  await page.getByRole("button", { name: "Finish" }).click();
+  const dialog = page.getByRole("dialog");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  const file = await readFile(await (await download).path(), "utf8");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  return JSON.parse(file) as SavedGame;
+}
+
+async function savedCasino(page: Page): Promise<Point> {
+  const { hidingZones } = await savedGame(page);
+  return hidingZones.features.features.find((f) => f.id === "casino")!.geometry.coordinates;
+}
+
+/** Drags one finger along these points, as the browser gets it from a touch screen. */
+async function swipe(page: Page, [from, ...path]: Point[], holdMs = 0) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: Point) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: at ? [{ x: at[0], y: at[1] }] : [],
+    });
+  await touch("touchStart", from);
+  await page.waitForTimeout(holdMs);
+  let [x, y] = from;
+  for (const [toX, toY] of path) {
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      await touch("touchMove", [x + ((toX - x) * i) / steps, y + ((toY - y) * i) / steps]);
+      await page.waitForTimeout(16);
+    }
+    [x, y] = [toX, toY];
+  }
+  // Or what was scrolled goes on by itself.
+  await page.waitForTimeout(100);
+  await touch("touchEnd");
+}
+
+/** Finds the Casino with the command bar: it is selected and in the middle of the free map then. */
+async function selectCasino(page: Page) {
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Casino");
+  await page.getByRole("option", { name: "Casino" }).click();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Casino");
+}
+
+// The map jumps instead of flying, so nothing has to wait for it.
+test.use({ contextOptions: { reducedMotion: "reduce" } });
+
+test.describe("desktop", () => {
+  test.use(desktop);
+
+  test("builds a town, moves a pin, saves the file and opens as it was left", async ({ page }) => {
+    await buildZug(page);
+
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Casino");
+    await page.getByRole("option", { name: "Casino" }).click();
+    const card = page.getByRole("textbox", { name: "Name", exact: true });
+    await expect(card).toHaveValue("Casino");
+    await expect(card).toBeFocused();
+    // Found stations come to the middle of what the panels leave free.
+    const pin = { x: 790, y: 354 };
+    await page.mouse.move(pin.x, pin.y);
+    await page.mouse.down();
+    await page.mouse.move(pin.x - 100, pin.y, { steps: 5 });
+    await page.mouse.up();
+
+    const moved = await savedCasino(page);
+    expect(moved[0]).toBeLessThan(CASINO[0] - 0.005);
+    expect(moved[1]).toBeCloseTo(CASINO[1], 3);
+
+    await page.keyboard.press("Control+z");
+    expect(await savedCasino(page)).toEqual(CASINO);
+
+    await page.reload();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+    expect(await savedCasino(page)).toEqual(CASINO);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await savedCasino(page)).toEqual(moved);
+  });
+
+  test("drags the pin that is grabbed, not one nearby, and offers to take it back", async ({
+    page,
+  }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const pin = { x: 790, y: 354 };
+    const drag = async (dx: number, isCancelled = false) => {
+      await page.mouse.move(pin.x + dx, pin.y);
+      await page.mouse.down();
+      await page.mouse.move(pin.x + dx + 60, pin.y + 60, { steps: 5 });
+      if (isCancelled) await page.keyboard.press("Escape");
+      await page.mouse.up();
+    };
+    const undo = page.getByRole("alert").getByRole("button", { name: "Undo" });
+
+    await drag(0, true);
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+    await drag(0);
+    await expect(page.getByText("Casino moved")).toBeVisible();
+    await undo.click();
+    expect(await savedCasino(page)).toEqual(CASINO);
+
+    await drag(12);
+    await expect(page.getByRole("button", { name: "Undo", exact: true }).first()).toBeDisabled();
+    expect(await savedCasino(page)).toEqual(CASINO);
+  });
+
+  test("moves a lassoed group by its pins only", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    await page.getByRole("button", { name: "Lasso select" }).click();
+    const map = page.locator(".leaflet-container");
+    const draw = async (from: Point, ...path: Point[]) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      for (const to of path) await page.mouse.move(...to, { steps: 5 });
+      await page.mouse.up();
+    };
+    const around: Point[] = [
+      [700, 300],
+      [880, 300],
+      [880, 500],
+      [700, 500],
+    ];
+    const selected = page.getByLabel("Selection", { exact: true });
+    await draw([700, 480], ...around);
+    await expect(selected).toContainText("2 stations");
+
+    // Beside a pin another lasso begins.
+    await page.mouse.move(776, 354);
+    await expect(map).toHaveCSS("cursor", "crosshair");
+    await draw([776, 354], ...around);
+    await expect(selected).toContainText("2 stations");
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+
+    await page.mouse.move(790, 354);
+    await expect(map).toHaveCSS("cursor", "move");
+    await draw([790, 354], [850, 354]);
+    await expect(page.getByText("2 stations moved")).toBeVisible();
+    await expect(selected).toContainText("2 stations");
+  });
+
+  test("grabs a pin with an icon by all of it", async ({ page }) => {
+    await buildZug(page);
+    await page
+      .getByRole("button", { name: /^Museum/ })
+      .first()
+      .click();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Museum Burg");
+    await page.getByRole("option", { name: "Museum Burg Zug" }).click();
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(/Burg/);
+    const map = page.locator(".leaflet-container");
+    const drag = async (dx: number) => {
+      await page.mouse.down();
+      await page.mouse.move(790 + dx, 414, { steps: 5 });
+      // Or the map goes on by itself.
+      await page.waitForTimeout(100);
+      await page.mouse.up();
+    };
+    await page.mouse.move(790 - 17, 354);
+    await expect(map).not.toHaveCSS("cursor", "move");
+    await drag(-17);
+    // The map went along, by 60 pixels.
+    await page.mouse.move(790 - 11, 414);
+    await expect(map).toHaveCSS("cursor", "move");
+    await expect(page.getByText("Museum Burg Zug moved")).toBeHidden();
+    await drag(-60);
+    await expect(page.getByText("Museum Burg Zug moved")).toBeVisible();
+  });
+
+  test("lets go of a slider when a pen is lifted beside it", async ({ page }) => {
+    await buildZug(page);
+    const slider = page.getByRole("slider", { name: "Hiding radius" });
+    const before = await slider.getAttribute("aria-valuetext");
+    const box = (await slider.locator("../..").boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const pen = (type: "mousePressed" | "mouseMoved" | "mouseReleased", dx: number, dy: number) =>
+      cdp.send("Input.dispatchMouseEvent", {
+        type,
+        x: box.x + dx,
+        y: box.y + box.height / 2 + dy,
+        button: type === "mouseMoved" ? "none" : "left",
+        buttons: type === "mouseMoved" && dy === 0 ? 0 : 1,
+        clickCount: 1,
+        pointerType: "pen",
+      });
+    await pen("mousePressed", 30, 0);
+    await pen("mouseMoved", 32, -60);
+    await pen("mouseReleased", 32, -60);
+    for (const dx of [40, 80, 120]) await pen("mouseMoved", dx, 0);
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  });
+
+  test("shows what the tool does again after a pin was undone", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: "Station", exact: true }).click();
+    await page.mouse.click(900, 300);
+    await expect(page.getByText("Click to add a station")).toBeHidden();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Click to add a station")).toBeVisible();
+  });
+
+  test("gives the focus back after dialogs", async ({ page }) => {
+    await buildZug(page);
+    const isBack = async (name: string | RegExp, key = "Enter") => {
+      const button = page.getByRole("button", { name }).first();
+      await button.focus();
+      await page.keyboard.press(key);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    };
+    await isBack("Finish");
+    await isBack("Search or do anything");
+    await isBack("Finish", "Control+k");
+    await isBack(/to fix|Ready to play/);
+  });
+
+  test("closes a panel with Escape", async ({ page }) => {
+    await buildZug(page);
+    const opener = page.locator('[data-opens="radar"]');
+    await opener.press("Enter");
+    await expect(opener).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+    await page.getByRole("button", { name: /^Play area/ }).press("Enter");
+    await expect(page.getByRole("region", { name: "Play area" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeVisible();
+  });
+
+  test("leaves out the bad rows of a table, and says which", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Open a file" }).click();
+    const csv = [
+      "name,latitude,longitude",
+      "Zug,47.1737,8.515",
+      "Casino,47.1623,8.5152",
+      "Oberwil,47.1477,8.5099",
+      "Nowhere,0,0",
+      "Broken,95,8.5",
+    ].join("\n");
+    await page
+      .getByLabel("Files to open")
+      .setInputFiles({ name: "odd.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Nowhere (line 5)");
+    await expect(dialog).toContainText("outside the world (line 6)");
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    expect(await savedCasino(page)).toEqual(CASINO);
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByRole("dialog")).toContainText(/3\s*hiding zones/);
+  });
+
+  test("says so when a file's play area can't be used", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Open a file" }).click();
+    const placemark = (name: string, geometry: string) =>
+      `<Folder><name>${name}</name><Placemark><name>${name}</name>${geometry}</Placemark></Folder>`;
+    // There and back again.
+    const corners = "<coordinates>8.5,47.1 8.55,47.15 8.6,47.2 8.5,47.1</coordinates>";
+    const area = placemark(
+      "Play area",
+      `<Polygon><outerBoundaryIs><LinearRing>${corners}</LinearRing></outerBoundaryIs></Polygon>`,
+    );
+    const pin = `<Point><coordinates>${CASINO.join()}</coordinates></Point>`;
+    const open = (...folders: string[]) =>
+      page.getByLabel("Files to open").setInputFiles({
+        name: "map.kml",
+        mimeType: "application/vnd.google-earth.kml+xml",
+        buffer: Buffer.from(`<kml><Document>${folders.join("")}</Document></kml>`),
+      });
+    const dialog = page.getByRole("dialog");
+    const button = dialog.getByRole("button", { name: "Open", exact: true });
+    const problem = "Not usable as play area, encloses nothing: Play area";
+
+    await open(area);
+    await expect(dialog).toContainText(problem);
+    await expect(button).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Open a file" }).click();
+    await open(area, placemark("Stations", pin));
+    await expect(dialog).toContainText(problem);
+    await expect(dialog).toContainText("The play area can't be used: it will go around the pins.");
+    await expect(button).toBeEnabled();
+  });
+
+  test("draws an area with the keyboard", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Draw area" }).focus();
+    await page.keyboard.press("Enter");
+    const said = page.getByRole("region", { name: "Map" }).getByRole("status");
+    for (const [i, key] of ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"].entries()) {
+      await page.keyboard.press(`Shift+${key}`);
+      await page.keyboard.press(i % 2 ? "Space" : "Enter");
+      await expect(said).toContainText(`${i + 1} corner`);
+    }
+    await page.keyboard.press("Backspace");
+    await expect(said).toHaveText("3 corners");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(said).toHaveText("Shape closed");
+    await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
+  });
+
+  test("draws an area with the mouse", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Draw area" }).click();
+    const said = page.getByRole("region", { name: "Map" }).getByRole("status");
+    const corners = [
+      { x: 700, y: 300 },
+      { x: 900, y: 300 },
+      { x: 900, y: 500 },
+    ];
+    for (const [i, { x, y }] of corners.entries()) {
+      await page.mouse.click(x, y);
+      await expect(said).toContainText(`${i + 1} corner`);
+      // Any faster would be a double click.
+      await page.waitForTimeout(400);
+    }
+    await page.mouse.click(corners[0].x, corners[0].y);
+    await expect(said).toHaveText("Shape closed");
+    await page.keyboard.press("Control+z");
+    await expect(page.getByText("Click the first corner to finish")).toBeVisible();
+    // Or with a double click at the last one.
+    await page.mouse.dblclick(700, 500);
+    await expect(page.getByText(/Drag the corners/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
+  });
+
+  test("opens the place chosen once, whatever is pointed at or clicked meanwhile", async ({
+    page,
+  }) => {
+    await mockServices(page);
+    await page.route("https://qlever.dev/**", async (route) => {
+      const query = new URLSearchParams(route.request().postData() ?? "").get("query");
+      // An outline.
+      if (query?.includes(" geo:hasGeometry/geo:asWKT ?wkt }"))
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      await route.fallback();
+    });
+    await page.goto("/create");
+    const search = page.getByPlaceholder("City, region or country");
+    await search.fill("Zug");
+    const zug = page.getByRole("option", { name: /^Zug Switzerland/ });
+    const around = page.getByRole("option", { name: /^Zug and around/ });
+    // Long enough for the outline to be asked for by pointing at it.
+    await zug.hover();
+    await page.waitForTimeout(400);
+    await zug.dblclick();
+    await around.hover();
+    await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("New map");
+    await page.getByRole("option", { name: "New map" }).click();
+    const recent = page.getByRole("region", { name: "Recent maps" });
+    await expect(recent).toContainText("Zug");
+    await expect(recent.getByRole("button", { name: /more$/ })).toBeHidden();
+
+    // Typing on leaves the place that was chosen.
+    await search.fill("Zug");
+    await around.click();
+    await search.fill("Zu");
+    await page.waitForTimeout(2500);
+    await expect(search).toHaveValue("Zu");
+    await expect(page.getByText("Couldn't get the outline")).toBeHidden();
+  });
+
+  test("offers a way on when there is no outline", async ({ page }) => {
+    await mockServices(page);
+    let isOut = true;
+    await page.route(/qlever\.dev|nominatim/, (route) =>
+      isOut ? route.abort() : route.fallback(),
+    );
+    await page.goto("/create");
+    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+    const problem = page
+      .getByRole("status")
+      .filter({ hasText: "Couldn't get the outline of Zug." });
+    await expect(problem.getByRole("button", { name: "Draw area" })).toBeVisible({
+      timeout: 20_000,
+    });
+    isOut = false;
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+  });
+
+  test("makes no step of neighbours that aren't there", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: /^Play area/ }).click();
+    const neighbours = page.getByRole("button", { name: "All neighbors" });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(page.getByRole("checkbox", { name: "Baar" })).toBeVisible();
+    await neighbours.click();
+    await expect(page.getByRole("checkbox", { name: "Baar" })).toBeChecked();
+    await expect(neighbours).toBeEnabled();
+    await neighbours.click();
+    await expect(page.getByText("There are no other towns next to it.")).toBeVisible();
+    await undo.click();
+    await expect(undo).toBeDisabled();
+  });
+
+  test("keeps what was edited and the region questions when the play area changes", async ({
+    page,
+  }) => {
+    await buildZug(page);
+    await expect(page.getByRole("button", { name: /^Borough 4/ })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Casino");
+    await page.getByRole("option", { name: "Casino" }).click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill("Kasino");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(name).toBeHidden();
+
+    await page.getByRole("button", { name: /^Play area/ }).click();
+    await page.getByRole("checkbox", { name: "Baar" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Hiding zones 9/ })).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox").fill("Casino");
+    await expect(page.getByRole("option", { name: "Kasino" })).toBeVisible();
+    await page.getByRole("combobox").fill("Baar");
+    await expect(page.getByRole("option", { name: "Baar" }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await expect(page.getByRole("status").getByText("Saved")).toBeVisible();
+    const { features } = await savedGame(page);
+    const districts = features.find((f) => f.name === "Borough")!.data.features;
+    expect(districts.map((f) => f.properties.name)).toEqual(
+      expect.arrayContaining(["Nordost", "Nordwest", "Südost", "Südwest"]),
+    );
+  });
+});
+
+test.describe("going back", () => {
+  for (const [name, device] of Object.entries({ desktop, phone })) {
+    test.describe(name, () => {
+      test.use(device);
+
+      test("closes what is open, one at a time, and then leaves", async ({ page }) => {
+        await page.goto("/privacy");
+        await buildZug(page);
+        const museums = page.getByRole("button", { name: /^Museum/ }).first();
+        const home = page.getByLabel("Name of the map");
+        const isAt = async (text: string) => {
+          await expect(page.getByText(text).first()).toBeVisible();
+          await page.goBack();
+          await expect(page.getByText(text).first()).toBeHidden();
+          await expect(page).toHaveURL(/map=/);
+        };
+
+        await museums.click();
+        await page.getByRole("button", { name: "Add on map" }).click();
+        await isAt(name === "phone" ? "Move the map under the pin" : "Click to add a place");
+        await isAt("In the game");
+        await expect(home).toBeVisible();
+        await page.goForward();
+        await expect(home).toBeVisible();
+
+        // Closed in another way, it leaves no step behind.
+        await museums.click();
+        await page.getByRole("button", { name: "Back" }).click();
+        await page.getByRole("button", { name: "Finish" }).click();
+        await isAt("Rules for players");
+
+        await page.goBack();
+        await expect(page).toHaveURL(/privacy/);
+      });
+    });
+  }
+});
+
+test.describe("adding it to Searchlight", () => {
+  test.use(desktop);
+
+  test("adds the game, then updates it after a change", async ({ page }) => {
+    const { imports } = await mockApi(page);
+    await buildZug(page);
+    await page.getByRole("button", { name: "Finish" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByRole("status").getByText("Zug is on Searchlight")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("switch", { name: "Thermometer" }).click();
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(dialog).toContainText("Thermometer");
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("status").getByText("Zug is on Searchlight")).toBeVisible();
+    expect(imports).toEqual(["/games/import", "/games/g1/import"]);
+  });
+
+  test("asks before it overwrites what somebody else changed", async ({ page }) => {
+    const api = await mockApi(page);
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    const thermometer = page.getByRole("switch", { name: "Thermometer" });
+    await finish.click();
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // Uploaded files have no revision number.
+    delete api.game!.revision;
+
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    await page.getByRole("button", { name: "Edit a game" }).click();
+    await page.getByRole("button", { name: /^Zug Club/ }).click();
+    await expect(thermometer).toBeChecked();
+    api.game = { ...api.game, thermometer: false };
+    api.revision++;
+
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Zug was updated since you opened it");
+    expect(api.imports).toHaveLength(1);
+
+    // Goes on from their version, without being asked again.
+    await dialog.getByRole("button", { name: "Open the latest" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(thermometer).not.toBeChecked();
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+    expect(api.game).toMatchObject({ thermometer: false });
+    expect(api.imports).toHaveLength(2);
+  });
+
+  test("asks as well when the game was opened from the list of games", async ({ page }) => {
+    const api = await mockApi(page);
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    await finish.click();
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+
+    await page.goto("/games");
+    await page.getByRole("button", { name: "Edit in Creator" }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+    api.revision++;
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Zug was updated since you opened it");
+    expect(api.imports).toHaveLength(1);
+  });
+
+  test("an upload goes on without its dialog, and is that of its own map", async ({ page }) => {
+    const api = await mockApi(page);
+    let arrive = () => {};
+    api.until = new Promise((resolve) => (arrive = resolve));
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    const add = dialog.getByRole("button", { name: "Add to Searchlight" });
+    await finish.click();
+    await add.click();
+    await page.keyboard.press("Escape");
+    await finish.click();
+    await expect(add).toBeDisabled();
+    await page.keyboard.press("Escape");
+
+    // Another map, open when the first one arrives.
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+    await expect(finish).toBeEnabled();
+    await page.getByLabel("Name of the map").fill("Other");
+    await page.keyboard.press("Enter");
+    arrive();
+    await expect.poll(() => api.imports).toHaveLength(1);
+    await finish.click();
+    await expect(add).toBeEnabled();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeHidden();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    const recent = page.getByRole("region", { name: "Recent maps" });
+    await recent.getByRole("button", { name: "1 more" }).click();
+    await recent.getByRole("button", { name: /^Zug/ }).click();
+    await finish.click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+  });
+});
+
+test.describe("phone", () => {
+  test.use(phone);
+
+  test("places a station", async ({ page }) => {
+    await buildZug(page);
+    await expect(page.getByRole("button", { name: "Zones 8" })).toBeVisible();
+    await page.getByLabel("Add", { exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Station" }).tap();
+    const search = await page.getByPlaceholder("Address or place").locator("..").boundingBox();
+    expect(search!.x + search!.width).toBeLessThan(page.viewportSize()!.width);
+    await page.getByRole("button", { name: "Place here" }).tap();
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Guthirt");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Zones 9" })).toBeVisible();
+  });
+
+  test("keeps the map where it was when placing is cancelled", async ({ page }) => {
+    await buildZug(page);
+    const pane = page.locator(".leaflet-map-pane");
+    const position = () => pane.evaluate((el) => getComputedStyle(el).transform);
+    const before = await position();
+    await page.getByLabel("Add", { exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Station" }).tap();
+    await expect.poll(position).not.toBe(before);
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await expect.poll(position).toBe(before);
+  });
+
+  test("shows the panel again when a new pin is undone", async ({ page }) => {
+    await buildZug(page);
+    await page.getByLabel("Add", { exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Station" }).tap();
+    await page.getByRole("button", { name: "Place here" }).tap();
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).tap();
+    await expect(page.getByRole("button", { name: "Zones 8" })).toBeInViewport();
+    await page.getByRole("button", { name: "Finish" }).tap();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("scrolls over a slider without changing it", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: "Zones 8" }).tap();
+    const slider = page.getByRole("slider", { name: "Hiding radius" });
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    const before = await slider.getAttribute("aria-valuetext");
+    const track = async (): Promise<[number, number, number]> => {
+      const box = (await slider.locator("../..").boundingBox())!;
+      return [box.x, box.y + box.height / 2, box.width];
+    };
+
+    const [x, y, width] = await track();
+    await swipe(page, [
+      [x + width * 0.8, y],
+      [x + width * 0.8 + 10, y - 150],
+    ]);
+    expect((await track())[1]).toBeLessThan(y - 50);
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(undo).toBeDisabled();
+
+    const now = (await track())[1];
+    await swipe(page, [
+      [x + width * 0.3, now],
+      [x + width * 0.9, now + 10],
+      [x + width - 1, now + 60],
+    ]);
+    await expect(slider).toHaveAttribute(
+      "aria-valuenow",
+      (await slider.getAttribute("aria-valuemax"))!,
+    );
+    await undo.tap();
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(undo).toBeDisabled();
+
+    await page.touchscreen.tap(x + 1, now);
+    await expect(slider).toHaveAttribute("aria-valuenow", "0");
+    await undo.tap();
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+  });
+
+  test("moves a pin with a finger on it, and the map beside it", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const canvas = page.locator(".leaflet-container");
+    const pin = (): Promise<Point> =>
+      canvas.evaluate((el) => {
+        const card = document.querySelector('[role="group"][aria-label="Casino"]')!;
+        return [el.clientWidth / 2, (72 + card.getBoundingClientRect().top) / 2];
+      });
+    const by = ([x, y]: Point, dx: number, dy: number): Point => [x + dx, y + dy];
+    const at = await pin();
+    const undo = page.getByRole("button", { name: "Undo", exact: true }).first();
+    const moved = page.getByText("Casino moved");
+
+    await swipe(page, [at, by(at, 60, 60)]);
+    await expect(moved).toBeVisible();
+    await undo.tap();
+    await expect(undo).toBeDisabled();
+    await expect(moved).toBeHidden();
+
+    await swipe(page, [by(at, 18, 0), by(at, 78, 60)], 600);
+    await expect(moved).toBeVisible();
+    await undo.tap();
+    await expect(undo).toBeDisabled();
+    await expect(moved).toBeHidden();
+
+    const pane = page.locator(".leaflet-map-pane");
+    const position = () => pane.evaluate((el) => getComputedStyle(el).transform);
+    const before = await position();
+    await swipe(page, [by(at, 10, 0), by(at, 70, 60)]);
+    expect(await position()).not.toBe(before);
+    await expect(undo).toBeDisabled();
+
+    // Two fingers zoom, wherever the second one lands.
+    await swipe(page, [by(at, 70, 60), by(at, 10, 0)]);
+    const cdp = await page.context().newCDPSession(page);
+    const first = { x: at[0] - 100, y: at[1], id: 0 };
+    const second = { x: at[0], y: at[1], id: 1 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [first, second],
+    });
+    for (let i = 1; i <= 8; i++) {
+      const touchPoints = [first, { ...second, x: second.x + i * 8 }];
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(moved).toBeHidden();
+    await expect(undo).toBeDisabled();
+  });
+
+  test("moves circled stations by holding one of them", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const card = (await page.getByRole("group", { name: "Casino" }).boundingBox())!;
+    const [x, y] = [page.viewportSize()!.width / 2, (72 + card.y) / 2];
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Zones 8" }).tap();
+    await page.getByRole("button", { name: "Select multiple" }).tap();
+    const circle = (from: Point): Point[] => [
+      from,
+      [x + 60, y - 40],
+      [x + 60, y + 130],
+      [x - 60, y + 130],
+      [x - 60, y - 40],
+    ];
+    await swipe(page, circle([x - 60, y - 30]));
+    const selected = page.getByText("2 stations", { exact: true });
+    await expect(selected).toBeVisible();
+    await expect(page.getByText("Hold one to move")).toBeVisible();
+    const undo = page.getByRole("button", { name: "Undo", exact: true }).first();
+    await swipe(page, circle([x, y]));
+    await expect(undo).toBeDisabled();
+    // Picked up and put down again it is still selected.
+    await swipe(page, [[x, y]], 600);
+    await page.waitForTimeout(400);
+    await expect(selected).toBeVisible();
+
+    await swipe(
+      page,
+      [
+        [x + 12, y],
+        [x + 60, y - 40],
+      ],
+      600,
+    );
+    await expect(page.getByText("2 stations moved")).toBeVisible();
+    await expect(selected).toBeVisible();
+  });
+});

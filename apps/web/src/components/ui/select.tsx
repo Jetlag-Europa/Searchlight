@@ -16,7 +16,7 @@ const Select = <T extends string>({
   disabled?: boolean;
   // On the trigger, for a <Label htmlFor>.
   id?: string;
-  trigger: string | Record<"className" | "placeholder", string>;
+  trigger: string | (Record<"className" | "placeholder", string> & { "aria-label"?: string });
   options?: Options<T>;
   groups?: Record<string, { disabled: boolean; options: Options<T> } | Options<T>>;
   // A muted note after an option, in the list only (not the trigger).
@@ -28,7 +28,7 @@ const Select = <T extends string>({
   // pick one. That takes focus, so they aren't needed before it.
   const [used, setUsed] = React.useState(false);
   const use = () => setUsed(true);
-  const { placeholder, className } =
+  const { placeholder, ...triggerProps } =
     typeof trigger == "string" ? { placeholder: trigger } : trigger;
   const mapObj = <T,>(
     obj: Partial<Record<string, T>>,
@@ -56,7 +56,7 @@ const Select = <T extends string>({
   })();
   return (
     <SelectPrimitive.Root {...rest} onOpenChange={use}>
-      <SelectTrigger {...{ className, id }} onFocus={use}>
+      <SelectTrigger {...triggerProps} id={id} onFocus={use}>
         <SelectValue placeholder={placeholder}>{currentLabel}</SelectValue>
       </SelectTrigger>
       {used && (

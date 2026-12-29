@@ -8,11 +8,12 @@ import { pwaInfo } from "virtual:pwa-info";
 
 export interface Props {
     className?: string;
+    title?: string;
     /** False on a page without islands, which then loads no React. */
     toasts?: boolean;
 }
 
-const { className, toasts = true } = Astro.props;
+const { className, title = "Custom Map Generator for JLTG H&S", toasts = true } = Astro.props;
 ---
 
 <!doctype html>
@@ -88,7 +89,7 @@ const { className, toasts = true } = Astro.props;
         />
         <meta name="generator" content={Astro.generator} />
         <!-- HTML Meta Tags -->
-        <title>Custom Map Generator for JLTG H&S</title>
+        <title>{title}</title>
         <meta
             name="description"
             content="A custom H&S webapp based on Tailbeled's tool, which we've added our own custom additions to. Simple login to the app and have your H&S tool dreams come true."
@@ -97,7 +98,7 @@ const { className, toasts = true } = Astro.props;
         <!-- Facebook Meta Tags -->
         <meta property="og:url" content="https://searchlight.jetlageuropa.org" />
         <meta property="og:type" content="website" />
-        <meta property="og:title" content="Custom Map Generator for JLTG H&S" />
+        <meta property="og:title" content={title} />
         <meta
             property="og:description"
             content="A custom H&S webapp based on Tailbeled's tool, which we've added our own custom additions to. Simple login to the app and have your H&S tool dreams come true."
@@ -107,7 +108,7 @@ const { className, toasts = true } = Astro.props;
         <meta name="twitter:card" content="summary" />
         <meta property="twitter:domain" content="searchlight.jetlageuropa.org" />
         <meta property="twitter:url" content="https://searchlight.jetlageuropa.org" />
-        <meta name="twitter:title" content="Custom Map Generator for JLTG H&S" />
+        <meta name="twitter:title" content={title} />
         <meta
             name="twitter:description"
             content="A custom H&S webapp based on Tailbeled's tool, which we've added our own custom additions to. Simple login to the app and have your H&S tool dreams come true."

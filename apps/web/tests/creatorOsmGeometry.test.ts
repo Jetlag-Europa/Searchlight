@@ -2,19 +2,12 @@ import type { Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 import { expect, it } from "vitest";
 
-import {
-  assembleAdminRelations,
-  assembleLineWays,
-  buildAdminRegionsQuery,
-  type CreatorGeoFeatureItem,
-  cropLineToPlayAreaMask,
-  cropRegionToPlayAreaMask,
-  type OverpassGeomElement,
-  simplifyLineLayerTopology,
-  simplifyPathMeters,
-  simplifyPolygonLayerTopology,
-  stitchWaysToRings,
-} from "@/lib/creator/osmGeometry";
+import { cropLineToPlayAreaMask, cropRegionToPlayAreaMask } from "@/lib/creator/geometry/crop";
+import { shapeFromWays, stitchWaysToRings } from "@/lib/creator/geometry/rings";
+import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
+import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
+import { simplifyPolygonLayerTopology } from "@/lib/creator/geometry/simplifyRegions";
+import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 
 import { areaOf, box, pts } from "./helpers/creatorFixtures";
 
@@ -61,85 +54,19 @@ it("stitchWaysToRings stitches ways in either direction, keeps closed rings and 
   expect(stitchWaysToRings([triangle, pts("5,5 6,6")])).toEqual([triangle]);
 });
 
-it("assembleAdminRelations simplifies shared borders identically, assigns holes and skips far regions", () => {
-  // Way 100 runs north-south at lng 8.54 with two ~1 m wiggles and a ~370 m bend.
-  const shared = "8.54,47.36 8.54251,47.37 8.545,47.38 8.54251,47.39 8.54,47.4";
-  const way = (ref: number, coords: string, role = "outer") => ({
-    type: "way",
-    ref,
-    role,
-    geometry: nodes(coords),
-  });
-  const relation = (id: number, name: string, ...members: ReturnType<typeof way>[]) => ({
-    type: "relation",
-    id,
-    tags: { name },
-    members,
-  });
-  const boxed = (w: number, s: number, e: number, n: number) => box(w, s, e, n).join(" ");
-  const elements = [
-    relation(
-      1,
-      "West District",
-      way(100, shared),
-      way(101, "8.54,47.4 8.5,47.4 8.5,47.36 8.54,47.36"),
-      way(102, boxed(8.51, 47.375, 8.52, 47.385), "inner"),
-    ),
-    relation(
-      2,
-      "East District",
-      way(100, shared.split(" ").reverse().join(" ")),
-      way(201, "8.54,47.36 8.58,47.36 8.58,47.4 8.54,47.4"),
-    ),
-    relation(3, "Far Away", way(301, boxed(7, 46, 7.1, 46.1))),
-  ] as OverpassGeomElement[];
-
-  const result = assembleAdminRelations(elements, {
-    playArea: areaOf(box(8.48, 47.35, 8.6, 47.42)),
-    toleranceMeters: 25,
-  });
-  expect(result.skippedOutside).toBe(1);
-  expect(result.items.map((i) => [i.name, i.geometry.type])).toEqual([
-    ["East District", "Polygon"],
-    ["West District", "Polygon"],
+it("shapeFromWays joins a region's border ways and puts holes in the shell around them", () => {
+  const way = (coords: string, role = "outer") => ({ role, geometry: nodes(coords) });
+  const shape = shapeFromWays([
+    way("0,0 4,0 4,4"),
+    way("0,0 0,4 4,4"),
+    way("5,0 6,0 6,1 5,0"),
+    way("1,1 2,1 2,2 1,1", "inner"),
+    way("9,9 10,10"),
   ]);
-  const [east, west] = result.items.map((i) => i.geometry);
-  expect(west.coordinates).toHaveLength(2); // outer ring + hole
-  for (const outer of [ring(east), ring(west)]) {
-    expect(outer).toContainEqual([8.545, 47.38]);
-    expect(outer).not.toContainEqual([8.54251, 47.37]);
-  }
-});
-
-it("assembleLineWays groups named ways and gathers unnamed ones under the layer name", () => {
-  const way = (id: number, tags: Record<string, string>, coords: string) => ({
-    type: "way" as const,
-    id,
-    tags,
-    geometry: nodes(coords),
-  });
-  const elements = [
-    way(1, { name: "Limmat" }, "8.54,47.37 8.53,47.38"),
-    way(2, { name: "Limmat" }, "8.53,47.38 8.52,47.39"),
-    way(3, {}, "8.55,47.36 8.55,47.37"),
-  ];
-  const assemble = (groupByName: boolean) =>
-    assembleLineWays(elements, { layerName: "River", toleranceMeters: 0, groupByName });
-  const grouped = assemble(true);
-  expect(grouped.items.map((i) => [i.name, i.geometry.type])).toEqual([
-    ["Limmat", "MultiLineString"],
-    ["River", "LineString"],
-  ]);
-  expect(grouped.vertexCount).toBe(6);
-  expect(assemble(false).items).toHaveLength(3);
-});
-
-it("buildAdminRegionsQuery selects by bbox and by the enclosing area", () => {
-  const q = buildAdminRegionsQuery(6, [8.5, 47.35, 8.6, 47.41]);
-  const admin6 = '["boundary"="administrative"]["admin_level"="6"]["name"]';
-  expect(q).toContain("is_in(47.38,8.55)->.containing;");
-  expect(q).toContain(`relation(pivot.containing)${admin6};`);
-  expect(q).toContain(`relation${admin6}(47.35,8.5,47.41,8.6);`);
+  expect(shape?.type).toBe("MultiPolygon");
+  // The smallest first; only the large one has the hole.
+  expect((shape!.coordinates as Position[][][]).map((rings) => rings.length)).toEqual([1, 2]);
+  expect(shapeFromWays([way("0,0 1,1")])).toBeNull();
 });
 
 it("topology simplification treats a border shared by two polygons identically, leaving no gap", () => {
