@@ -1,21 +1,22 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
-import { useMemo, useRef, useState } from "react";
+import { type ComponentProps, useMemo, useRef, useState } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
 import { FilePreview } from "@/components/creator/import/FilePreview";
 import { finishImport, type Review as ReviewState } from "@/components/creator/import/flow";
 import { Problems } from "@/components/creator/import/Problems";
-import { RowEditor } from "@/components/creator/import/RowEditor";
+import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
 import { KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import { regionsAsArea } from "@/lib/creator/import/apply";
-import { isUnsure } from "@/lib/creator/import/guess";
+import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
+import { ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import { useDoc } from "@/lib/creator/state/store";
 
 /** What each part of the file was taken for, to correct before it goes on the map. */
 export function Review(state: ReviewState) {
-  const { rows, context } = state;
+  const { rows, context, where } = state;
   const isEmpty = useDoc((doc) => doc.playArea === null);
   const list = useRef<HTMLUListElement>(null);
   const [pointedAt, setPointedAt] = useState<string | null>(null);
@@ -64,20 +65,15 @@ export function Review(state: ReviewState) {
       <div className="space-y-3 px-5 pb-3">
         <Problems {...state} />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+          {where?.near && `Near ${where.near}. `}
           {unsure ? "Say what the ones with a yellow frame are." : "Is this right?"}
           {used.some((r) => r.use === "question") && <KindLegend />}
         </div>
       </div>
       <div className="flex min-h-0 flex-1 gap-4 px-5 max-md:flex-col md:overflow-hidden">
         <ul ref={list} className="min-w-0 flex-1 divide-y md:overflow-y-auto">
-          {rows.map((row, i) => (
-            <RowEditor
-              key={row.id}
-              row={row}
-              size={state.size}
-              isFirstOfFolder={rows.findIndex((r) => r.folder === row.folder) === i}
-              onPoint={setPointedAt}
-            />
+          {[...Map.groupBy(rows, (r) => r.folder)].map(([folder, same]) => (
+            <Folder key={folder} rows={same} size={state.size} onPoint={setPointedAt} />
           ))}
         </ul>
         <FilePreview folders={state.folders} rows={rows} pointedAt={pointedAt} />
@@ -101,6 +97,28 @@ export function Review(state: ReviewState) {
         {isMap ? buttons.reverse() : buttons}
       </footer>
     </>
+  );
+}
+
+/** The rows of a folder, under its name when it was split up. */
+function Folder({
+  rows,
+  ...rest
+}: { rows: ImportRow[] } & Omit<ComponentProps<typeof RowEditor>, "row">) {
+  const editors = rows.map((row) => <RowEditor key={row.id} row={row} {...rest} />);
+  const { folder, isSplit } = rows.find((r) => r.isSplit) ?? rows[0];
+  if (!isSplit) return editors;
+  const name = folder === ROOT_FOLDER ? "Without a folder" : folder;
+  return (
+    <li className="py-2">
+      <div className="flex items-baseline gap-3 text-[13px]">
+        <h3 className="min-w-0 break-words font-semibold">{name}</h3>
+        <SplitButton folder={folder} isSplit />
+      </div>
+      <ul aria-label={name} className="ml-1 mt-1 border-l pl-3">
+        {editors}
+      </ul>
+    </li>
   );
 }
 

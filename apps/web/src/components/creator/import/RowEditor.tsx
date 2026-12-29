@@ -9,7 +9,6 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { type ImportRow, kindsFor, kindsOf, type Use } from "@/lib/creator/import/guess";
 import { enclosedArea } from "@/lib/creator/import/outlines";
-import { ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import type { GameScale } from "@/lib/creator/presets";
 import { cn } from "@/lib/utils";
 
@@ -38,12 +37,10 @@ function countOf({ features, use }: ImportRow): string {
 export function RowEditor({
   row,
   size,
-  isFirstOfFolder,
   onPoint,
 }: {
   row: ImportRow;
   size: GameScale;
-  isFirstOfFolder: boolean;
   onPoint: (id: string | null) => void;
 }) {
   const { id, label, features, use, isSplit } = row;
@@ -69,19 +66,8 @@ export function RowEditor({
           {label}
         </span>
         <span className="flex gap-1.5 text-xs text-muted-foreground">
-          <span className="truncate">
-            {countOf(row)}
-            {isSplit && row.folder !== ROOT_FOLDER && ` in ${row.folder}`}
-          </span>
-          {isSplit !== undefined && isFirstOfFolder && (
-            <button
-              type="button"
-              className="shrink-0 rounded underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => splitFolder(row.folder, !isSplit)}
-            >
-              {isSplit ? "Make it one question" : "Split it up"}
-            </button>
-          )}
+          <span className="truncate">{countOf(row)}</span>
+          {isSplit === false && <SplitButton folder={row.folder} isSplit={false} />}
         </span>
       </span>
       <span className="flex w-[372px] items-center gap-1.5 max-md:w-full max-md:flex-wrap max-md:pl-6">
@@ -104,6 +90,16 @@ export function RowEditor({
     </li>
   );
 }
+
+export const SplitButton = ({ folder, isSplit }: { folder: string; isSplit: boolean }) => (
+  <button
+    type="button"
+    className="shrink-0 rounded text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:py-3"
+    onClick={() => splitFolder(folder, !isSplit)}
+  >
+    {isSplit ? "Make it one question" : "Split it up"}
+  </button>
+);
 
 function QuestionField({ row: { id, question, label } }: { row: ImportRow }) {
   return (

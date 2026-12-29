@@ -166,7 +166,10 @@ function sameAnswerTip(
   const finer =
     current &&
     levels.find(
-      (l) => l.count > current.count && !doc.layers.some((other) => other.source?.key === l.key),
+      (l) =>
+        l.count > current.count &&
+        l.outside === 0 &&
+        !doc.layers.some((other) => other.source?.key === l.key),
     );
   const biggest = split.groups[0];
   return {

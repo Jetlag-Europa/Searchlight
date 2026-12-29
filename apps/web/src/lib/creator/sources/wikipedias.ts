@@ -36,31 +36,25 @@ interface WikidataPages {
   query: { pages: { title: string; pageprops?: { "wb-sitelinks"?: string } }[] };
 }
 
-/** Wikidata itself takes only 50 at a time. */
+/** Wikidata itself takes only 50 at a time, and refuses who sends many requests at once. */
 async function wikipediasFromWikidata(items: string[], signal: AbortSignal) {
-  const batches: string[][] = [];
+  const counts = new Map<string, number>();
   for (let i = 0; i < items.length; i += WIKIDATA_BATCH) {
-    batches.push(items.slice(i, i + WIKIDATA_BATCH));
+    const params = new URLSearchParams({
+      action: "query",
+      prop: "pageprops",
+      ppprop: "wb-sitelinks",
+      titles: items.slice(i, i + WIKIDATA_BATCH).join("|"),
+      format: "json",
+      formatversion: "2",
+      origin: "*",
+    });
+    const pages = await ask(`${WIKIDATA_URL}?${params}`, {
+      signal,
+      timeoutMs: 6000,
+      read: (text) => (JSON.parse(text) as WikidataPages).query.pages,
+    });
+    for (const p of pages) counts.set(p.title, Number(p.pageprops?.["wb-sitelinks"]) || 0);
   }
-  const pages = await Promise.all(
-    batches.map((batch) => {
-      const params = new URLSearchParams({
-        action: "query",
-        prop: "pageprops",
-        ppprop: "wb-sitelinks",
-        titles: batch.join("|"),
-        format: "json",
-        formatversion: "2",
-        origin: "*",
-      });
-      return ask(`${WIKIDATA_URL}?${params}`, {
-        signal,
-        timeoutMs: 6000,
-        read: (text) => (JSON.parse(text) as WikidataPages).query.pages,
-      });
-    }),
-  );
-  return new Map(
-    pages.flat().map((p) => [p.title, Number(p.pageprops?.["wb-sitelinks"]) || 0] as const),
-  );
+  return counts;
 }

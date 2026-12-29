@@ -159,9 +159,9 @@ const answers = (overpass: () => unknown[] | undefined) =>
           : undefined,
   });
 const museums = [
-  osmNode(1, 8.54, 47.37, { tourism: "museum", name: "Kunsthaus" }),
+  osmNode(1, 8.54, 47.37, { tourism: "museum", name: "Kunstmuseum" }),
   osmNode(2, 8.55, 47.38, { tourism: "museum", name: "Landesmuseum" }),
-  osmNode(3, 8.65, 47.38, { tourism: "museum", name: "Further away" }),
+  osmNode(3, 8.65, 47.38, { tourism: "museum", name: "Further away", website: "x" }),
 ];
 const stateOf = (key: string) => $jobs.get()[key]?.state;
 const layerNames = () => $doc.get().layers.map((l) => l.name);

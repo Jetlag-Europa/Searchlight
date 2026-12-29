@@ -24,6 +24,7 @@ import {
   townSet,
 } from "@/lib/creator/sources/osmRegions";
 import { fromParts } from "@/lib/creator/sources/parts";
+import { fillGaps, zonesOutside } from "@/lib/creator/sources/regionGaps";
 import {
   countyLevel,
   regionWord,
@@ -34,8 +35,6 @@ import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
-import { polygonDifference } from "@/maps/geo-utils/polygonOps";
-import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** A set of regions that divides the play area. */
 export interface RegionSet {
@@ -43,6 +42,10 @@ export interface RegionSet {
   name: string;
   /** How many there are in the play area. */
   count: number;
+  /** Zones that are in none of them, unless they are too few to matter. */
+  outside: number;
+  /** The share of the zones that are in the largest one. */
+  largest: number;
 }
 
 const areaOf = (shape: Shape) => turf.area({ type: "Feature", properties: {}, geometry: shape });
@@ -89,63 +92,58 @@ async function fitRegions(
   return { items, covered: sum / total };
 }
 
-const GAP_WORTH_FILLING = 0.0005;
-/** With more to choose from, the gap is rather sea than an odd borough. */
-const MOST_FILLERS = 60;
-
-/**
- * Fills holes with regions of other levels: the City of London is a county
- * of its own between boroughs.
- */
-async function fillGaps(
-  fitted: FittedRegions,
-  level: number,
-  ctx: FetchContext,
-): Promise<FittedRegions> {
-  const total = sideOf(ctx.playArea) ** 2;
-  const gapArea = (1 - fitted.covered) * total;
-  if (fitted.items.length === 0 || gapArea < total * GAP_WORTH_FILLING) return fitted;
-  const [first] = buildPlayAreaMask(ctx.playArea).features;
-  const listed = await listRegions(ctx.playArea, ctx.signal);
-  const refs = listed
-    .filter(
-      (r) =>
-        r.level !== level &&
-        Math.abs(r.level - level) <= 2 &&
-        r.area < gapArea * 1.1 &&
-        r.area > total * GAP_WORTH_FILLING,
-    )
-    .map((r) => r.ref);
-  if (refs.length === 0 || refs.length > MOST_FILLERS) return fitted;
-  const gaps = polygonDifference([first.geometry, ...fitted.items.map((i) => i.geometry as Shape)]);
-  if (!gaps) return fitted;
-  const candidates = await askRegions({ refs }, areaQuery(ctx.playArea, FOR_REGIONS), ctx.signal);
-  const gapMask: PlayAreaFeatureCollection = {
-    type: "FeatureCollection",
-    features: [{ type: "Feature", properties: null, geometry: gaps.geometry as Shape }],
-  };
-  const fits = candidates.filter(({ shape }) => {
-    const inGap = cropRegionToPlayAreaMask(shape, gapMask);
-    return inGap && areaOf(inGap) > areaOf(shape) * 0.9;
-  });
-  const extra = await fitRegions(fits, ctx);
-  return { items: [...fitted.items, ...extra.items], covered: fitted.covered + extra.covered };
-}
-
 /** Looking at which sets there are and then adding one shouldn't cut them to size twice. */
 const fittedSets = new WeakMap<PlayAreaFeatureCollection, Map<string, Promise<FittedRegions>>>();
 
-function loadFitted(id: RegionSetId, ctx: FetchContext): Promise<FittedRegions> {
-  let known = fittedSets.get(ctx.playArea);
-  if (!known) fittedSets.set(ctx.playArea, (known = new Map()));
-  const key = `${id} ${ctx.englishNames}`;
-  let fitted = known.get(key);
+function remembered(
+  key: string,
+  { playArea, englishNames }: FetchContext,
+  load: () => Promise<FittedRegions>,
+): Promise<FittedRegions> {
+  let known = fittedSets.get(playArea);
+  if (!known) fittedSets.set(playArea, (known = new Map()));
+  const full = `${key} ${englishNames}`;
+  let fitted = known.get(full);
   if (!fitted) {
-    known.set(key, (fitted = fitSet(id, ctx)));
-    fitted.catch(() => known.delete(key));
+    known.set(full, (fitted = load()));
+    fitted.catch(() => known.delete(full));
   }
   return fitted;
 }
+
+/** The regions as they are mapped, cut to the play area. */
+const loadMapped = (id: RegionSetId, ctx: FetchContext) =>
+  remembered(`mapped ${id}`, ctx, () => fitSet(id, ctx));
+
+/** They are filled up to cover the area when at least this share of the zones is in them. */
+const LEAST_INSIDE = 0.25;
+
+/** The regions, with coarser ones wherever there are none. */
+const loadFitted = (id: RegionSetId, ctx: FetchContext) =>
+  remembered(id, ctx, async () => {
+    const mapped = await loadMapped(id, ctx);
+    if (id.startsWith(TOWNS) || mapped.items.length === 0) return mapped;
+    const zones = await zonesOf(ctx);
+    const inside = zones.length - zonesOutside(zones, mapped.items).length;
+    if (inside < zones.length * LEAST_INSIDE) return mapped;
+    const listed = await listRegions(ctx.playArea, ctx.signal);
+    // Districts mapped as places, or by an office, are finer than any admin level of towns.
+    const level = Number(id) || FINEST;
+    const coarser = [...new Set(listed.map((r) => r.level))]
+      .filter((other) => other < level && other > COUNTRY)
+      .sort((a, b) => b - a)
+      .map((other) => async () => (await loadMapped(String(other), ctx)).items);
+    const items = await fillGaps(mapped.items, ctx.playArea, zones, coarser);
+    const covered = items.reduce((sum, i) => sum + areaOf(i.geometry as Shape), 0);
+    return { items, covered: covered / sideOf(ctx.playArea) ** 2 };
+  });
+
+const COUNTRY = 2;
+const FINEST = 10;
+
+/** The hiding zones; none when they aren't known. */
+const zonesOf = async (ctx: FetchContext) =>
+  (await ctx.stations().catch(() => [])).filter((s) => s.enabled);
 
 const askSet = (id: RegionSetId, query: AreaQuery, signal: AbortSignal): Promise<Region[]> =>
   OWN_REGIONS.get(id)?.load(query.box, signal) ?? askRegions(id, query, signal);
@@ -158,8 +156,7 @@ async function fitSet(id: RegionSetId, ctx: FetchContext): Promise<FittedRegions
   const regions = id.startsWith(TOWNS)
     ? await askPart(playArea)
     : await fromParts(playArea, askPart, (region) => region.ref);
-  const fitted = await fitRegions(regions, ctx);
-  return /^\d+$/.test(id) ? fillGaps(fitted, Number(id), ctx) : fitted;
+  return fitRegions(regions, ctx);
 }
 
 /** A set of regions, cut to the play area. */
@@ -180,6 +177,10 @@ const MOST_REGIONS = 3000;
 /** Up to here the outlines are downloaded to look at them; above, sizes must do. */
 const MOST_CHECKED = 400;
 const COVERS = 0.9;
+/** A station right on the border can end up just outside. */
+const FEW = 0.01;
+/** With more of the zones in no region, it isn't offered. */
+const MOST_OUTSIDE = 0.4;
 const OVERLAPS = 1.03;
 /** Less than this can't hold all stations, however much of the area is sea. */
 const LEAST_REACH = 0.1;
@@ -192,19 +193,31 @@ const countryOf = (listed: readonly ListedRegion[]) =>
 
 /**
  * The sets of regions that divide the play area, coarse to fine. A set counts when
- * it has two regions or more that cover the area, or at least all the stations.
+ * it has two regions or more that cover the area, or at least most of the zones.
  */
 export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
   const listed = await listRegions(ctx.playArea, ctx.signal);
   const country = countryOf(listed);
   const total = sideOf(ctx.playArea) ** 2;
+  const zones = await zonesOf(ctx);
   const byLevel = Map.groupBy(listed, (r) => r.level);
 
   const check = async (id: RegionSetId, types: string[] = []): Promise<RegionSet[]> => {
     const { items, covered } = await loadFitted(id, ctx);
     if (items.length < 2 || covered > OVERLAPS) return [];
-    if (covered < COVERS && !(await coversStations(items, ctx))) return [];
-    return [{ id, name: regionWord(id.replace(TOWNS, ""), country, types), count: items.length }];
+    // By the first region they are in; -1 for none.
+    const regionOf = zones.map((zone) =>
+      items.findIndex((i) => zonesOutside([zone], [i]).length === 0),
+    );
+    const zonesIn = Map.groupBy(regionOf, (index) => index);
+    const missed = zonesIn.get(-1)?.length ?? 0;
+    const outside = missed > zones.length * FEW ? missed : 0;
+    if (zones.length > 0 ? outside > zones.length * MOST_OUTSIDE : covered < COVERS) return [];
+    const name = regionWord(id.replace(TOWNS, ""), country, types);
+    zonesIn.delete(-1);
+    const largest =
+      Math.max(0, ...[...zonesIn.values()].map((z) => z.length)) / (zones.length || 1);
+    return [{ id, name, count: items.length, outside, largest }];
   };
 
   const levels = [...byLevel]
@@ -218,7 +231,7 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
       if (regions.length <= MOST_CHECKED) return check(String(level), types);
       if (regions.length > MOST_REGIONS) return [];
       const name = regionWord(String(level), country, types);
-      return [{ id: String(level), name, count: regions.length }];
+      return [{ id: String(level), name, count: regions.length, outside: 0, largest: 0 }];
     });
   const own = (COUNTRIES[country ?? ""]?.sets ?? [])
     .filter((set) => sideOf(ctx.playArea) < set.widest)
@@ -232,32 +245,29 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
   }
 
   // New York's counties are its boroughs: the finer level has the names people use.
-  const distinct = sets.filter((set, i) => !sets[i + 1] || sets[i + 1].count > set.count * 1.2);
-  if (distinct.some((set) => set.count >= MIN_USEFUL)) return distinct;
-  // Some cities, such as Amsterdam, have their districts mapped as places instead.
+  const distinct = sets.filter((set, i) => {
+    const finer = sets.at(i + 1);
+    return !finer || finer.count > set.count * 1.2 || finer.outside > set.outside;
+  });
+  if (distinct.some(isUseful)) return distinct;
+  // Some cities, such as Amsterdam and Boston, have their districts mapped as places instead.
   const places = await Promise.all([check("suburb"), check("quarter"), check("neighbourhood")]);
   return [...distinct, ...places.flat()];
 }
 
-const MIN_USEFUL = 3;
+/** Nearly everyone giving the same answer isn't worth a question. */
+const isUseful = ({ count, largest }: RegionSet) => count >= 3 && largest <= 0.8;
 
-async function coversStations(items: readonly Place[], ctx: FetchContext): Promise<boolean> {
-  const stations = (await ctx.stations()).filter((s) => s.enabled);
-  const shapes = items.map((i) => i.geometry as Shape);
-  const outside = stations.filter(
-    ({ lng, lat }) => !shapes.some((s) => pointInArea([lng, lat], s)),
-  );
-  return stations.length > 0 && outside.length <= stations.length * 0.03;
-}
-
-/** The sets worth having in a first draft: `most` at most, those with about a dozen regions first. */
+/**
+ * The sets worth having in a first draft: `most` at most, those with about a dozen regions
+ * first. Never one that leaves zones without an answer.
+ */
 export function draftSets(sets: readonly RegionSet[], most: number): RegionSet[] {
-  const useful = sets.filter((s) => s.count >= MIN_USEFUL && s.count <= 250);
+  const complete = sets.filter((s) => s.count <= 250 && s.outside === 0);
+  const useful = complete.filter(isUseful);
   const offBy = (set: RegionSet) => Math.abs(Math.log(set.count / 12));
   const chosen = new Set(
-    (useful.length > 0 ? useful : sets.filter((s) => s.count <= 250))
-      .toSorted((a, b) => offBy(a) - offBy(b))
-      .slice(0, most),
+    (useful.length > 0 ? useful : complete).toSorted((a, b) => offBy(a) - offBy(b)).slice(0, most),
   );
   return sets.filter((s) => chosen.has(s));
 }

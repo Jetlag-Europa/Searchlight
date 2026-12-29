@@ -25,6 +25,7 @@ import {
   renameArea,
   simplifyArea,
 } from "@/lib/creator/areaOps";
+import { boundsToShow } from "@/lib/creator/playArea";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
@@ -343,4 +344,17 @@ it("lets new stations arrive from the middle outwards, and known ones stay", () 
   expect(arrivals.isMoving(5010)).toBe(true);
   expect(arrivals.isMoving(9000)).toBe(false);
   vi.unstubAllGlobals();
+});
+
+it("shows the land with the stations rather than islands far away", () => {
+  const island = box(4, 0, 4.1, 0.1);
+  const taiwan = areaOf(box(9, 0, 10, 3), island);
+  expect(boundsToShow(taiwan)).toEqual([9, 0, 10, 3]);
+  const zones = Array.from({ length: 9 }, () => ({ lng: 9.5, lat: 1, enabled: true }));
+  const harbour = { lng: 4.05, lat: 0.05, enabled: true };
+  expect(boundsToShow(taiwan, [...zones, { ...harbour, enabled: false }])).toEqual([9, 0, 10, 3]);
+  // A tenth of the zones is too much to leave out.
+  expect(boundsToShow(taiwan, [...zones, harbour])).toEqual([4, 0, 10, 3]);
+  // Close by, all of it fits.
+  expect(boundsToShow(areaOf(box(9, 0, 10, 3), box(8, 0, 8.1, 0.1)))).toEqual([8, 0, 10, 3]);
 });

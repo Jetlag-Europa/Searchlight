@@ -106,6 +106,31 @@ it("CSV import reads tables as Excel writes them in Europe, and coordinates in o
   expect(stationsOf(swapped)).toMatchObject([{ lat: 35.681, lng: 139.767 }]);
 });
 
+it("CSV import never lets one odd row change the others", () => {
+  const boston = readText(
+    [
+      "latitude,longitude,no,stop",
+      "42.35,-71.06,1,South",
+      "42.36,-71.07,2,North",
+      "95,-71,n/a,Impossible",
+    ].join("\n"),
+    "odd.csv",
+  );
+  expect(boston).not.toHaveProperty("wasSwapped");
+  expect(stationsOf(boston)).toMatchObject([
+    { name: "South", lat: 42.35, lng: -71.06 },
+    { name: "North", lat: 42.36, lng: -71.07 },
+  ]);
+  expect(problems(boston)).toEqual(["1 row with coordinates outside the world (line 4)"]);
+  // Nor does a good one keep the others from being switched.
+  const japan = readText("lat,lon,no,x\n139.7,35.6,1,A\n135.5,34.7,2,B\n35.6,139.7,z,C", "jp.csv");
+  expect(stationsOf(japan).map((s) => s.lat)).toEqual([35.6, 34.7]);
+  // "z" doesn't make the numbers names.
+  expect(readText("lat,lon,no,what\n1,2,1,A\n1,3,z,B\n1,4,3,C", "n.csv")).toMatchObject({
+    folders: [{ features: [{ name: "A" }, { name: "B" }, { name: "C" }] }],
+  });
+});
+
 it("explains what is wrong with a file", () => {
   const errorOf = (text: string, name = "a.csv") => {
     const res = readText(text, name);

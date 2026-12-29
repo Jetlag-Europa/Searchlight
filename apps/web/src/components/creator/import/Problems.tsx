@@ -6,16 +6,24 @@ import {
 import { Button } from "@/components/ui/button";
 
 /** What is odd about the file: skipped rows, swapped coordinates, pins far away. */
-export function Problems({ problems, looksSwapped, far }: ReviewState) {
-  if (!problems.length && !looksSwapped && !far.length) return null;
+export function Problems({ problems, looksSwapped, far, where }: ReviewState) {
+  const isNowhere = where?.near === null;
+  if (!problems.length && !looksSwapped && !far.length && !isNowhere) return null;
   return (
     <div
       role="status"
       className="space-y-1.5 rounded-xl border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-[13px]"
     >
-      {looksSwapped && (
+      {isNowhere && !where.switchedNear && (
+        <p>There is no town anywhere near this. Are the coordinates right?</p>
+      )}
+      {(looksSwapped || (isNowhere && where.switchedNear)) && (
         <Doubt
-          text="Latitude and longitude look the wrong way round."
+          text={
+            isNowhere && where.switchedNear
+              ? `There is no town anywhere near this. With latitude and longitude switched, it is near ${where.switchedNear}.`
+              : "Latitude and longitude look the wrong way round."
+          }
           button="Switch them"
           onClick={swapCoordinates}
         />

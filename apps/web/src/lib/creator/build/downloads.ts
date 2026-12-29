@@ -4,8 +4,9 @@ import { categoryOf } from "@/lib/creator/catalogue";
 import { $jobs, isOpen, type Job } from "@/lib/creator/jobs";
 import { isWide } from "@/lib/creator/sources/areaShape";
 import { sleep, SourceError } from "@/lib/creator/sources/net";
+import type { LoadedPlaces } from "@/lib/creator/sources/places";
 import type { FetchContext } from "@/lib/creator/sources/types";
-import type { CreatorAction, Download, Place, Station } from "@/lib/creator/state/doc";
+import type { CreatorAction, Download, Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch } from "@/lib/creator/state/store";
 
 type Work = (signal: AbortSignal) => Promise<"done" | "none">;
@@ -22,7 +23,7 @@ const NEEDS_STATIONS = "The stations didn't load";
 export class Downloads {
   jobs: Record<string, Job> = {};
   /** All kinds of places come with one download; kept to add another kind at once. */
-  places = new Map<string, Promise<Map<string, Place[]>>>();
+  places = new Map<string, Promise<LoadedPlaces>>();
   counts = new Map<string, number>();
   /** Settles when the stations are there, or can't be had. */
   stationsReady: Promise<unknown> = Promise.resolve();

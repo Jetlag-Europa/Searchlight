@@ -1,4 +1,6 @@
 import type { GeoJsonGeometry, Position } from "@searchlight/shared";
+import type { AllGeoJSON } from "@turf/turf";
+import * as turf from "@turf/turf";
 
 export const METERS_PER_DEGREE = (6371008.8 * Math.PI) / 180;
 
@@ -27,3 +29,6 @@ export function countGeometryVertices(geom: GeoJsonGeometry): number {
       );
   }
 }
+
+/** With latitude and longitude switched. */
+export const flipAxes = <T extends object>(shape: T): T => turf.flip(shape as AllGeoJSON) as T;

@@ -64,10 +64,10 @@ const myMap = [
 it("tells what each part of a My Maps file is, the unsure ones first", () => {
   expect(uses(guessRows(myMap))).toEqual([
     "Purple: ",
+    "Museum: Museum",
     "Play Area: area",
     "Hiding Zones: stations",
     "Circles: sizes",
-    "Museum: Museum",
   ]);
 });
 
@@ -128,6 +128,10 @@ it("doubts pins far from all others, and swapped coordinates", () => {
   const isInMap = ([lng]: Position) => lng > 8 && lng < 9;
   expect(looksSwapped([[47.3, 8.5]], isInMap)).toBe(true);
   expect(looksSwapped([[8.5, 47.3]], isInMap)).toBe(false);
+  // One odd pin changes nothing, and nobody means Antarctica.
+  const mostSwapped: Position[] = [[47.3, 8.5], [47.4, 8.6], [8.5, 47.3]]; // prettier-ignore
+  expect(looksSwapped(mostSwapped, isInMap)).toBe(true);
+  expect(looksSwapped([[-71.06, 42.35]], ([, lat]) => lat < -56)).toBe(false);
 });
 
 it("doesn't take regions for circles", () => {

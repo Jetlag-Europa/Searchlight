@@ -10,7 +10,7 @@ import { $isClose, $map, CLOSE_ZOOM, fitBounds, flyTo } from "@/components/creat
 import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
-import { tryPlayAreaBounds } from "@/lib/creator/playArea";
+import { boundsToShow } from "@/lib/creator/playArea";
 import { $doc, $ui } from "@/lib/creator/state/store";
 import { retryTilesWhenOnline } from "@/lib/retryTiles";
 import { cn } from "@/lib/utils";
@@ -93,7 +93,7 @@ function MapBehavior() {
     else flyTo(fit.at);
   }, [fit]);
   useEffect(() => {
-    const bounds = preview && tryPlayAreaBounds(preview);
+    const bounds = preview && boundsToShow(preview);
     if (bounds) fitBounds(bounds);
   }, [preview]);
   return null;

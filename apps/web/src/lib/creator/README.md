@@ -34,7 +34,7 @@ added part is asked for; the answers for the rest are kept by the browser for a 
 ## Services
 
 Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
-or fails (`firstAnswer`). Both must read the same tags: list new ones where the query is made.
+or fails (`firstAnswer`). Both must read the same tags, so those a rule looks at are listed with it.
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
 well known. Nominatim is only asked when the user presses a button, as its rules want it.
 
@@ -43,6 +43,7 @@ well known. Nominatim is only asked when the user presses a button, as its rules
 **A category**: an entry in `CATALOGUE`. Its `source` is one of
 
 - `{ tags }`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps ranking.
+  Other tags they look at go in `reads`: they see no others.
 - `{ ways, as }`: lines by a tag filter, all as one or each by its name.
 - `{ routes }`: transit lines.
 - `{ load }`: anything else, as a function.
@@ -52,7 +53,13 @@ well known. Nominatim is only asked when the user presses a button, as its rules
 **A source of stations**: a `StationSource` (`sources/stations/source.ts`) in its own file, listed
 in `STATION_SOURCES`. Stops of all sources are joined by `sources/stations/merge.ts`.
 
-**A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`.
+**A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
+which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
+source of a category has to answer, the others may fail.
+
+**Regions** come in sets, one per admin level or kind of place (`sources/regions.ts`). A set with
+gaps is filled up with coarser regions (`sources/regionGaps.ts`), and a first draft never has one
+that leaves zones out.
 
 **What is special about a country's regions**: an entry in `sources/countries.ts`: what they are
 called, which level towns are, and official regions that OpenStreetMap lacks, such as UK wards.

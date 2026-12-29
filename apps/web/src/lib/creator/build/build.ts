@@ -123,7 +123,7 @@ export async function findNearest(
   const areas = buildPlayAreaMask(playArea).features as Feature<Polygon | MultiPolygon>[];
   const ctx = downloadsFor(playArea).context({ signal });
   for (const within of LOOKED_WITHIN_KM) {
-    const found = (await loadPlaces([category], ctx, within)).get(categoryId) ?? [];
+    const found = (await loadPlaces([category], ctx, { marginKm: within })).get(categoryId);
     const places = found.flatMap(({ name, extra, geometry }) => {
       if (extra || geometry.type !== "Point") return [];
       const { coordinates: at } = geometry;
@@ -143,6 +143,8 @@ export interface RegionLevel {
   key: string;
   name: string;
   count: number;
+  /** Zones that are in none of them. */
+  outside: number;
 }
 
 /** The sets of regions this play area can be divided into, coarse to fine. */
@@ -150,7 +152,7 @@ export async function findRegionLevels(
   playArea: PlayAreaFeatureCollection,
 ): Promise<RegionLevel[]> {
   const sets = await findRegionSets(downloadsFor(playArea).context());
-  return sets.map(({ id, name, count }) => ({ key: REGIONS_PREFIX + id, name, count }));
+  return sets.map(({ id, ...set }) => ({ ...set, key: REGIONS_PREFIX + id }));
 }
 
 async function regionSetName(downloads: Downloads, key: string): Promise<string | null> {

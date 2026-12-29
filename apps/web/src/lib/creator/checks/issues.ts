@@ -1,4 +1,4 @@
-import type { GameDefinition, Position } from "@searchlight/shared";
+import type { GameDefinition } from "@searchlight/shared";
 
 import type { QualityIssue } from "@/game-definition/inspect";
 import {
@@ -9,8 +9,9 @@ import {
   makeLighter,
   removeOverlaps,
 } from "@/lib/creator/checks/fixes";
+import { zonesOutside } from "@/lib/creator/checks/place";
 import { count, type Tip } from "@/lib/creator/checks/tip";
-import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { flipAxes } from "@/lib/creator/geometry/positions";
 import type { Shape } from "@/lib/creator/geometry/shapes";
 import { placesFrom } from "@/lib/creator/import/items";
 import { suggestSingularLayerName } from "@/lib/creator/import/names";
@@ -89,10 +90,7 @@ const ABOUT_LAYER: Record<string, (doc: CreatorDoc, layer: Layer) => Tip> = {
     };
   },
   "layer-coordinates-swapped": (_, layer) => {
-    const items = layer.items.map((p) => {
-      const [lng, lat] = p.geometry.coordinates as Position;
-      return { ...p, geometry: { type: "Point" as const, coordinates: [lat, lng] as Position } };
-    });
+    const items = layer.items.map((p) => ({ ...p, geometry: flipAxes(p.geometry) }));
     return {
       id: `swapped:${layer.id}`,
       level: "problem",
@@ -123,28 +121,7 @@ function zonesInTwo({ stations }: CreatorDoc, layer: Layer): string[] {
 
 /** What its codes about the whole map mean. */
 const ABOUT_MAP: Record<string, (doc: CreatorDoc) => Tip> = {
-  "zones-outside-play-area": ({ stations, playArea }) => {
-    const uids = stations
-      .filter((s) => s.enabled && !pointInPlayAreaMask(s.lng, s.lat, playArea!))
-      .map((s) => s.uid);
-    const isAll = uids.length === stations.filter((s) => s.enabled).length;
-    return {
-      id: "zones-outside",
-      level: "problem",
-      text: isAll
-        ? "Every zone is outside the play area"
-        : `${count(uids.length, "zone is", "zones are")} outside`,
-      // A play area that leaves out everything is more likely the wrong one.
-      ...(!isAll && {
-        fix: {
-          label: "Remove",
-          action: { type: "stations/on", uids, on: false },
-          done: `${count(uids.length, "station", "stations")} removed`,
-        },
-      }),
-      shows: { uids },
-    };
-  },
+  "zones-outside-play-area": zonesOutside,
   "center-outside-play-area": opensElsewhere,
   "bounds-too-large": opensElsewhere,
   "escaped-name": (doc) => ({
@@ -211,17 +188,18 @@ export function issueTips(
   issues: readonly QualityIssue[],
 ): Tip[] {
   const tips = new Map<string, Tip>();
-  for (const { code = "", path, message, level, strict } of issues) {
+  for (const { code = "", path, message, level: found, strict } of issues) {
     const name = definition.features?.[Number(/^\/features\/(\d+)/.exec(path)?.[1])]?.name;
     const layer = doc.layers.find((l) => l.name.trim() === name);
-    const isWrong = strict || level === "error";
-    const isHarmless = code === "heavy-geometry" && level === "note";
+    const isWrong = strict || found === "error";
+    const isHarmless = code === "heavy-geometry" && found === "note";
     const tip =
       ABOUT_MAP[code]?.(doc) ??
       (layer && !isHarmless ? ABOUT_LAYER[code]?.(doc, layer) : undefined) ??
       (isWrong ? { id: `check:${code}${path}`, level: "problem" as const, text: message } : null);
     if (!tip || tips.has(tip.id)) continue;
-    tips.set(tip.id, isWrong ? { ...tip, level: "problem", isWrong } : tip);
+    const level = tip.level === "blocker" ? tip.level : "problem";
+    tips.set(tip.id, isWrong ? { ...tip, level, isWrong } : tip);
   }
   return [...tips.values()];
 }

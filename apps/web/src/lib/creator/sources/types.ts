@@ -56,16 +56,26 @@ export interface FetchContext {
   stations: () => Promise<readonly Station[]>;
 }
 
-/** One OpenStreetMap place as every place rule sees it. */
-export interface OsmPlace {
-  /** "node/123" */
+/** A place as a source has it. */
+export interface FoundPlace {
+  /** Unique over all sources: "node/123" in OpenStreetMap. */
   ref: string;
   name: string;
+  /** Which name is shown can change later. */
+  nameEn?: string;
   lng: number;
   lat: number;
-  tags: Record<string, string>;
   /** Square meters; 0 for a single point. */
   area: number;
+  /** Its item in Wikidata, such as "Q123", to tell how well known it is. */
+  wikidata?: string;
+  /** Its tags in OpenStreetMap, by which the rule judges it. What another source sends counts. */
+  tags?: Record<string, string>;
+}
+
+/** One OpenStreetMap place as every place rule sees it. */
+export interface OsmPlace extends FoundPlace {
+  tags: Record<string, string>;
   /** In how many languages Wikipedia has it. */
   wikipedias: number;
 }
@@ -76,6 +86,8 @@ export interface PlaceRule {
   tags: Record<string, readonly string[]>;
   /** A tag filter such as `["shop"="bakery"]["wheelchair"="yes"]`, instead of `tags`. */
   filter?: string;
+  /** Other tags `judge`, `bonus` and `twinOf` look at: they only see those listed. */
+  reads?: readonly string[];
   /** Whether it is the real thing, listed as an extra (off unless switched on), or neither. */
   judge?: (place: OsmPlace) => "yes" | "extra" | "no";
   /** Points on top of how well known it is, for ranking. */
@@ -86,17 +98,16 @@ export interface PlaceRule {
   twinOf?: (place: OsmPlace) => string | undefined;
 }
 
-/** Before ranking: with both names, as which one is shown can change later. */
-export type FoundPlace = Omit<OsmPlace, "wikipedias"> & { nameEn?: string };
-
 /** Somewhere places come from. To add one, write it in a file of its own and list it in `places.ts`. */
 export interface PlaceSource {
-  /** Everything any of the rules asks for, with one download. What it finds has OpenStreetMap's tags. */
+  /** Whether it knows any of this kind. */
+  has: (category: PlaceCategory) => boolean;
+  /** The places by category id, with as few downloads as possible. */
   find: (
-    rules: readonly PlaceRule[],
+    categories: readonly PlaceCategory[],
     area: PlayAreaFeatureCollection,
     signal: AbortSignal,
-  ) => Promise<FoundPlace[]>;
+  ) => Promise<Map<string, FoundPlace[]>>;
 }
 
 /** Ways found by a tag filter: each a line by its own name, or all of them one called `as`. */
@@ -142,3 +153,6 @@ export interface Category {
   kmlGroup: string;
   source: PlaceRule | LineRule | RouteRule | RegionRule | CustomSource;
 }
+
+/** A category whose places are found one by one. */
+export type PlaceCategory = Category & { source: PlaceRule };

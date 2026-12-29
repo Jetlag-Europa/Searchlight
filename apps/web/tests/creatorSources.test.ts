@@ -10,12 +10,19 @@ import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/source
 import { assembleLines, loadLines } from "@/lib/creator/sources/lines";
 import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
+import { fillGaps } from "@/lib/creator/sources/regionGaps";
 import { withoutSharedStart } from "@/lib/creator/sources/regionNames";
-import { draftSets, findRegionSets, loadRegions } from "@/lib/creator/sources/regions";
+import {
+  draftSets,
+  findRegionSets,
+  loadRegions,
+  type RegionSet,
+} from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
 import { cleanStopName, withoutTown } from "@/lib/creator/sources/stations/names";
 import { lineNames } from "@/lib/creator/sources/stations/osm";
-import type { LineRule } from "@/lib/creator/sources/types";
+import type { LineRule, PlaceSource } from "@/lib/creator/sources/types";
+import type { Place, Station } from "@/lib/creator/state/doc";
 
 import photonCities from "./fixtures/photon-cities.json";
 import {
@@ -26,8 +33,10 @@ import {
   osmWay,
   pts,
   qlever,
+  station,
   stubServices,
   triangle,
+  zurich,
 } from "./helpers/creatorFixtures";
 
 afterEach(() => vi.restoreAllMocks());
@@ -110,9 +119,44 @@ it("fails with the wait a service asked for when no source answers", async () =>
   stubServices({
     qlever: () => new Response("busy", { status: 429, headers: { "Retry-After": "18" } }),
   });
-  await expect(loadPlaces(categories("museum"), fetchContext())).rejects.toMatchObject({
-    retryAfter: 18,
+  const failed = await loadPlaces(categories("museum"), fetchContext());
+  expect(() => failed.get("museum")).toThrow(expect.objectContaining({ retryAfter: 18 }));
+});
+
+it("takes places from several sources, and does without one that fails", async () => {
+  const at = { lng: 8.55, lat: 47.38, area: 0 };
+  const register: PlaceSource = {
+    has: ({ id }) => id !== "castle",
+    // Whatever another source calls a museum is one: it has no tags to judge by.
+    find: async () => new Map([["museum", [{ ref: "city/1", name: "Old Mill", ...at }]]]),
+  };
+  const broken: PlaceSource = { has: () => true, find: () => Promise.reject(new Error("down")) };
+  const wanted = categories("museum", "castle");
+  const load = (...sources: PlaceSource[]) => loadPlaces(wanted, fetchContext(), { sources });
+
+  const found = await load(register, broken);
+  expect(shown(found.get("museum"))).toEqual(["Old Mill"]);
+  expect(() => found.get("castle")).toThrow("down");
+  // The first source is the one that counts.
+  const other = await load(broken, register);
+  expect(() => other.get("museum")).toThrow("down");
+});
+
+it.each([
+  ["museum", { name: "Museum" }, true],
+  ["museum", { name: "Bay State Model Railroad Museum", website: "x" }, true],
+  ["museum", { name: "Phillips School" }, true],
+  ["museum", { name: "Uhrenmuseum" }, false],
+  ["library", { name: "Boston Latin High School Library" }, true],
+  ["hospital", { name: "Bolton Hospice" }, true],
+  ["hospital", { name: "臺北市立聯合醫院" }, false],
+])("has %s %j as an extra: %s", async (id, tags, isExtra) => {
+  const kind = { museum: "tourism", library: "amenity", hospital: "amenity" }[id]!;
+  stubServices({
+    overpass: () => ({ elements: [osmNode(1, 8.54, 47.37, { [kind]: id, ...tags })] }),
   });
+  const [place] = (await loadPlaces(categories(id), fetchContext())).get(id);
+  expect(Boolean(place.extra)).toBe(isExtra);
 });
 
 // ── Stations ───────────────────────────────────────────────────────────────
@@ -327,7 +371,7 @@ it("cuts regions to the play area, fills the hole between them and shortens thei
       ].map((el) => ({ ...el, type: "relation" })),
     }),
     qlever: (query) =>
-      query.includes("osmrel:9")
+      query.includes("admin_level 6")
         ? qlever({ s: "relation/9", name: "City of London", wkt: wkt(8.58, 47.4, 8.6, 47.42) })
         : qlever(
             { s: "relation/1", name: "Borough of Camden", wkt: wkt(8.5, 47.35, 8.54, 47.42) },
@@ -367,14 +411,53 @@ it("offers the sets that cover the area, named as in the country", async () => {
             { s: "relation/5", name: "City", wkt: wkt(8.52, 47.35, 8.55, 47.42) },
           ),
   });
-  expect(await findRegionSets(fetchContext())).toEqual([{ id: "9", name: "Kreis", count: 2 }]);
+  const sets = async (zones: Station[]) =>
+    (await findRegionSets(fetchContext({ stations: async () => zones }))).map(
+      ({ name, count, outside }) => [name, count, outside],
+    );
+  // Where there are no quarters, the Kreis is one of them.
+  expect(await sets([])).toEqual([
+    ["Kreis", 2, 0],
+    ["Quartier", 3, 0],
+  ]);
+  const enge = station("a", "Enge", 8.51, 47.38);
+  const altstetten = station("b", "Altstetten", 8.58, 47.38);
+  expect(await sets([enge, altstetten])).toEqual([
+    ["Kreis", 2, 0],
+    ["Quartier", 3, 0],
+  ]);
+  // Most zones would be in no quarter, which makes it the same question again.
+  const others = Array.from({ length: 4 }, (_, i) => ({ ...altstetten, uid: `${i}` }));
+  expect(await sets([enge, ...others])).toEqual([["Kreis", 2, 0]]);
 });
 
-it("drafts with sets of about a dozen regions", () => {
-  const set = (id: string, count: number) => ({ id, name: id, count });
+it("gives zones without a region the town around them, or the rest of it", async () => {
+  const region = (name: string, w: number, e: number): Place => {
+    const [{ geometry }] = areaOf(box(w, 47.35, e, 47.42)).features;
+    return { uid: name, ref: name, name, geometry, enabled: true };
+  };
+  const zones = [8.51, 8.54, 8.58].map((lng, i) => station(`${i}`, "", lng, 47.38));
+  const towns = async () => [region("Zurich", 8.5, 8.56), region("Uster", 8.56, 8.6)];
+  const unused = () => Promise.reject(new Error("nobody needs a canton"));
+  const filled = await fillGaps([region("Enge", 8.5, 8.53)], zurich(), zones, [towns, unused]);
+  expect(filled.map((r) => r.name)).toEqual(["Enge", "Rest of Zurich", "Uster"]);
+  expect(turf.bbox(filled[1].geometry as never)[0]).toBeCloseTo(8.53);
+});
+
+it("drafts with sets of about a dozen regions that leave no zone out", () => {
+  const set = (id: string, count: number, outside = 0, largest = 0.5) => ({
+    id,
+    name: id,
+    count,
+    outside,
+    largest,
+  });
   const sets = [set("4", 2), set("6", 12), set("8", 135), set("10", 2131)];
-  expect(draftSets(sets, 2).map((s) => s.id)).toEqual(["6", "8"]);
-  expect(draftSets([set("7", 2)], 2)).toHaveLength(1);
+  const draft = (...from: RegionSet[]) => draftSets(from, 2).map((s) => s.id);
+  expect(draft(...sets)).toEqual(["6", "8"]);
+  expect(draft(set("7", 2))).toEqual(["7"]);
+  expect(draft(set("8", 11), set("9", 47, 24))).toEqual(["8"]);
+  expect(draft(set("8", 3, 0, 0.9), set("10", 28))).toEqual(["10"]);
 });
 
 it("keeps region names that say nothing without their start", () => {

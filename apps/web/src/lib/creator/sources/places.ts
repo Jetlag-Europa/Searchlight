@@ -11,45 +11,63 @@ import type {
   FetchContext,
   FoundPlace,
   OsmPlace,
+  PlaceCategory,
   PlaceRule,
   PlaceSource,
 } from "@/lib/creator/sources/types";
 import { askWikipedias } from "@/lib/creator/sources/wikipedias";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
-/** A category whose places are found by their tags. */
-type PlaceCategory = Category & { source: PlaceRule };
-
 export const isPlaceCategory = (category: Category): category is PlaceCategory =>
   "tags" in category.source;
 
-/** Where places come from; those that several have are joined. */
+/**
+ * Where places come from. Places that several have are joined. A kind can't be had when the
+ * first source that has it fails; it is done without the others.
+ */
 const SOURCES: readonly PlaceSource[] = [openStreetMap];
-
-const wikidataOf = (place: { tags: Record<string, string> }) =>
-  /Q\d+/.exec(place.tags.wikidata ?? "")?.[0];
 
 // ── Judging ────────────────────────────────────────────────────────────────
 
 const GONE =
   /\((historical|closed|demolished|defunct)\)|^(ehemalige[rs]?|former|voormalige?|ancien(ne)?) /i;
 
-const isOpen = ({ name, tags }: OsmPlace) =>
+/** As the rules want it: `tags` is empty when the source has none. */
+interface Rated extends OsmPlace {
+  isTagged: boolean;
+}
+
+/** What to judge a place by: a source without tags vouches for what it sends. */
+const rulesFor = (place: Rated, { judge, bonus, twinOf }: PlaceRule) =>
+  place.isTagged ? { judge, bonus, twinOf } : {};
+
+const isOpen = ({ name, tags }: Rated) =>
   !/^(private|no)$/.test(tags.access ?? "") &&
   tags.disused !== "yes" &&
   tags.abandoned !== "yes" &&
   !GONE.test(name);
 
+const NAMELESS = new Set(
+  `museum museo museu musee muzeum museet library libraries biblioteca bibliothek bibliotheek
+  bibliotheque biblioteka mediateca mediatheque hospital hopital krankenhaus ospedale szpital
+  cinema cine kino park parque parc zoo aquarium 博物館 博物馆 美術館 図書館 附属図書館 圖書館 图书馆 病院 医院 醫院 公園 公园`.split(
+    /\s+/,
+  ),
+);
+/** Just called "Museum": nobody could tell which one is meant. */
+const isNameless = ({ name, wikidata }: Rated) =>
+  !wikidata && NAMELESS.has(normalizeMatchName(name).replace(/^the /, ""));
+
 /** How well known a place is, then how large, then signs that it can be visited. */
-const scoreOf = ({ wikipedias, tags, area }: OsmPlace): number =>
+const scoreOf = ({ wikipedias, wikidata, tags, area }: Rated): number =>
   10 * Math.log2(1 + wikipedias) +
-  (tags.wikidata ? 4 : 0) +
+  (wikidata ? 4 : 0) +
   (tags.wikipedia ? 4 : 0) +
   Math.min(15, 5 * Math.log10(1 + area / 1000)) +
   (tags.website ? 2 : 0) +
   (tags.opening_hours ? 2 : 0);
 
-interface Ranked extends OsmPlace {
+interface Ranked extends Rated {
   score: number;
   extra: boolean;
 }
@@ -58,7 +76,8 @@ interface Ranked extends OsmPlace {
 const TWIN_METERS = 5000;
 
 /** One entry per place, the best first: places are often mapped as several parts. */
-function withoutTwins(places: Ranked[], { sameWithinMeters, twinOf }: PlaceRule): Ranked[] {
+function withoutTwins(places: Ranked[], rule: PlaceRule): Ranked[] {
+  const { sameWithinMeters } = rule;
   const kept: Ranked[] = [];
   const known = new Map<string, Ranked[]>();
   const nearby = new Grid<Ranked>(1500);
@@ -73,9 +92,9 @@ function withoutTwins(places: Ranked[], { sameWithinMeters, twinOf }: PlaceRule)
   };
   for (const p of places.toSorted((a, b) => b.score - a.score || b.area - a.area)) {
     const name = `name ${normalizeMatchName(p.name)}`;
-    const item = wikidataOf(p);
+    const item = p.wikidata;
     const sameName = known.get(name) ?? [];
-    const twin = twinOf?.(p);
+    const twin = rulesFor(p, rule).twinOf?.(p);
     const sameTwin = (twin && known.get(twin)) || [];
     const sameItem = (item && known.get(item)) || [];
     const isTwin =
@@ -95,21 +114,18 @@ function withoutTwins(places: Ranked[], { sameWithinMeters, twinOf }: PlaceRule)
   return kept;
 }
 
-const belongs = (place: OsmPlace, { tags, filter }: PlaceRule) =>
-  filter !== undefined ||
-  Object.entries(tags).some(([key, values]) => values.includes(place.tags[key]));
-
 async function placesOf(
   { id, source: rule }: PlaceCategory,
-  found: readonly OsmPlace[],
+  found: readonly Rated[],
   ctx: FetchContext,
 ): Promise<Place[]> {
   const ranked = await mapInSlices(found, ctx.signal, (place): Ranked[] => {
-    if (!belongs(place, rule) || !isOpen(place)) return [];
-    const verdict = rule.judge?.(place) ?? "yes";
+    if (!isOpen(place)) return [];
+    const { judge, bonus } = rulesFor(place, rule);
+    const verdict = judge?.(place) ?? "yes";
     if (verdict === "no") return [];
-    const extra = verdict === "extra";
-    const score = scoreOf(place) + (rule.bonus?.(place) ?? 0) - (extra ? 1000 : 0);
+    const extra = verdict === "extra" || isNameless(place);
+    const score = scoreOf(place) + (bonus?.(place) ?? 0) - (extra ? 1000 : 0);
     return [{ ...place, score, extra }];
   });
   const places = withoutTwins(ranked.flat(), rule);
@@ -147,51 +163,106 @@ async function distinctNames(places: readonly Ranked[], ctx: FetchContext): Prom
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
-function insideArea(
-  found: FoundPlace[],
-  area: PlayAreaFeatureCollection,
-  marginKm: number,
-): FoundPlace[] {
-  const mask = buildPlayAreaMask(area, marginKm);
-  return found.filter((p) => pointInPlayAreaMask(p.lng, p.lat, mask));
+interface Answers {
+  found: Map<string, FoundPlace[]>;
+  /** Why a kind can't be had, by category id. */
+  failed: Map<string, unknown>;
 }
 
-/** The places of all these categories with one download, by category id, the best first. */
+/** What the sources have of each category, each source on its own. */
+async function askSources(
+  categories: readonly PlaceCategory[],
+  area: PlayAreaFeatureCollection,
+  signal: AbortSignal,
+  sources: readonly PlaceSource[],
+): Promise<Answers> {
+  const answers = await Promise.allSettled(
+    sources.map(async (source) => {
+      const own = categories.filter((c) => source.has(c));
+      if (own.length === 0) return new Map<string, FoundPlace[]>();
+      const places = await fromParts(
+        area,
+        async (part) =>
+          [...(await source.find(own, part, signal))].flatMap(([id, found]) =>
+            found.map((place) => ({ id, place })),
+          ),
+        ({ id, place }) => `${id} ${place.ref}`,
+      );
+      return new Map(
+        own.map(({ id }) => [id, places.flatMap((p) => (p.id === id ? p.place : []))]),
+      );
+    }),
+  );
+  signal.throwIfAborted();
+  const found = new Map<string, FoundPlace[]>();
+  const failed = new Map<string, unknown>();
+  for (const category of categories) {
+    const own = answers.filter((_, i) => sources[i].has(category));
+    if (own[0]?.status === "rejected") failed.set(category.id, own[0].reason);
+    else {
+      const places = own.flatMap((a) =>
+        a.status === "fulfilled" ? a.value.get(category.id)! : [],
+      );
+      found.set(category.id, places);
+    }
+  }
+  return { found, failed };
+}
+
+/** Places by category; asking for a kind that couldn't be had throws why. */
+export class LoadedPlaces {
+  constructor(
+    readonly byCategory: ReadonlyMap<string, Place[]>,
+    readonly failed: ReadonlyMap<string, unknown>,
+  ) {}
+
+  get(categoryId: string): Place[] {
+    if (this.failed.has(categoryId)) throw this.failed.get(categoryId);
+    return this.byCategory.get(categoryId) ?? [];
+  }
+}
+
+/** The places of all these categories with one download, the best first. */
 export async function loadPlaces(
   categories: readonly PlaceCategory[],
   ctx: FetchContext,
-  marginKm = 0,
-): Promise<Map<string, Place[]>> {
-  const rules = categories.map((c) => c.source);
-  const found = await fromParts(
-    marginKm ? buildPlayAreaMask(ctx.playArea, marginKm) : ctx.playArea,
-    async (part) => {
-      const answers = SOURCES.map((source) => source.find(rules, part, ctx.signal));
-      return (await Promise.all(answers)).flat();
-    },
-    (place) => place.ref,
+  { marginKm = 0, sources = SOURCES } = {},
+): Promise<LoadedPlaces> {
+  const mask = buildPlayAreaMask(ctx.playArea, marginKm);
+  const area = marginKm ? mask : ctx.playArea;
+  const { found, failed } = await askSources(categories, area, ctx.signal, sources);
+  const inside = new Map(
+    [...found].map(([id, places]) => [
+      id,
+      places
+        .filter((p) => pointInPlayAreaMask(p.lng, p.lat, mask))
+        .map(
+          (p): Rated => ({
+            ...p,
+            tags: p.tags ?? {},
+            isTagged: p.tags !== undefined,
+            wikipedias: 0,
+          }),
+        ),
+    ]),
   );
-  const inside = insideArea(found, ctx.playArea, marginKm);
   // The likely known ones first, as not all may be looked up.
-  const chances = inside.flatMap((p) => {
-    const item = wikidataOf(p);
-    if (!item) return [];
-    return [
-      { item, chance: scoreOf({ ...p, wikipedias: 0 }) + (parseFloat(p.tags.ele) || 0) / 400 },
-    ];
+  const chances = [...inside.values()].flat().flatMap((p) => {
+    const chance = scoreOf(p) + (parseFloat(p.tags.ele) || 0) / 400;
+    return p.wikidata ? [{ item: p.wikidata, chance }] : [];
   });
   const items = new Set(chances.sort((a, b) => b.chance - a.chance).map((c) => c.item));
   const wikipedias = await askWikipedias([...items], ctx.signal);
-  const places = inside.map(
-    ({ nameEn, ...p }): OsmPlace => ({
+  const byCategory = new Map<string, Place[]>();
+  for (const category of categories) {
+    const places = inside.get(category.id)?.map((p) => ({
       ...p,
-      name: ((ctx.englishNames && nameEn) || p.name).split(";")[0].trim(),
+      name: ((ctx.englishNames && p.nameEn) || p.name).split(";")[0].trim(),
       lng: round6(p.lng),
       lat: round6(p.lat),
-      wikipedias: wikipedias.get(wikidataOf(p) ?? "") ?? 0,
-    }),
-  );
-  const byCategory = new Map<string, Place[]>();
-  for (const c of categories) byCategory.set(c.id, await placesOf(c, places, ctx));
-  return byCategory;
+      wikipedias: wikipedias.get(p.wikidata ?? "") ?? 0,
+    }));
+    if (places) byCategory.set(category.id, await placesOf(category, places, ctx));
+  }
+  return new LoadedPlaces(byCategory, failed);
 }

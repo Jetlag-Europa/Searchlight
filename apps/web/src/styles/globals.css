@@ -25,7 +25,6 @@ body {
 
 /* In the Map Creator toasts look like what else floats on the map. */
 .creator {
-  --toastify-font-family: inherit;
   --toastify-color-light: hsl(var(--popover) / 0.95);
   --toastify-text-color-light: hsl(var(--popover-foreground));
   --toastify-toast-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.3);
@@ -33,6 +32,7 @@ body {
   --toastify-toast-min-height: 52px;
 
   .Toastify__toast {
+    font-family: inherit;
     border: 1px solid hsl(var(--border) / 0.8);
     font-size: 13px;
   }

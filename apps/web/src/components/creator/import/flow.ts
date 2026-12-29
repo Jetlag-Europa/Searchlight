@@ -4,6 +4,7 @@ import { dispatchWithUndo } from "@/components/creator/notify";
 import { changeArea, startMap } from "@/lib/creator/build/build";
 import { sizeOf } from "@/lib/creator/build/settings";
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { flipAxes } from "@/lib/creator/geometry/positions";
 import { addToMap, mapFromFile, readRows } from "@/lib/creator/import/apply";
 import { farPins, looksSwapped } from "@/lib/creator/import/doubts";
 import { readFile, withoutExtension } from "@/lib/creator/import/file";
@@ -20,6 +21,7 @@ import {
   type ParsedFolders,
   type ParsedImportFile,
 } from "@/lib/creator/import/parsed";
+import { findWhereabouts, type Whereabouts } from "@/lib/creator/import/whereabouts";
 import type { GameScale } from "@/lib/creator/presets";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import { $doc, openDoc, openPanel } from "@/lib/creator/state/store";
@@ -39,6 +41,8 @@ export interface Review {
   looksSwapped: boolean;
   /** Names of pins much further away than all others. */
   far: string[];
+  /** Once it is known. */
+  where?: Whereabouts;
 }
 
 export type ImportState =
@@ -128,6 +132,7 @@ function review(
   const { playArea, size } = $doc.get();
   const made = playArea ? null : readRows(name, rows, context.settings);
   const area = made && (made.area ?? made.makeArea());
+  void locate(folders);
   $import.set({
     step: "review",
     name,
@@ -142,6 +147,14 @@ function review(
       playArea && (([lng, lat]) => pointInPlayAreaMask(lng, lat, playArea)),
     ),
   });
+}
+
+/** Says where in the world the file is, to notice when that's wrong. */
+async function locate(folders: ImportedFolder[]): Promise<void> {
+  // It works without, for example offline.
+  const where = await findWhereabouts(folders, new AbortController().signal).catch(() => undefined);
+  const state = $import.get();
+  if (state?.step === "review" && state.folders === folders) $import.set({ ...state, where });
 }
 
 /** Changes what is in the file, and looks at it anew. */
@@ -159,18 +172,17 @@ export const leaveOutFar = () =>
     return folders.map((f) => ({ ...f, features: f.features.filter((pin) => !far.has(pin)) }));
   });
 
-/** Turns latitude and longitude of all pins around. */
+/** Turns latitude and longitude of all pins around, or of the shapes in a file without any. */
 export const swapCoordinates = () =>
-  changeFolders((folders) =>
-    folders.map((folder) => ({
+  changeFolders((folders) => {
+    const hasPins = folders.some((f) => f.features.some((one) => one.family === "points"));
+    return folders.map((folder) => ({
       ...folder,
-      features: folder.features.map((f) => {
-        if (f.geometry.type !== "Point") return f;
-        const [lng, lat] = f.geometry.coordinates;
-        return { ...f, geometry: { type: "Point", coordinates: [lat, lng] } };
-      }),
-    })),
-  );
+      features: folder.features.map((f) =>
+        hasPins && f.family !== "points" ? f : { ...f, geometry: flipAxes(f.geometry) },
+      ),
+    }));
+  });
 
 const MY_MAPS_LINK = /google\.[a-z.]+\/maps\/(?:d\/|\w+\/)*\w*\??.*[?&]mid=([\w-]+)/i;
 

@@ -4,6 +4,7 @@ import { atom, computed, onMount } from "nanostores";
 import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
 import { findRegionLevels, type RegionLevel, retryJob } from "@/lib/creator/build/build";
 import { issueTips } from "@/lib/creator/checks/issues";
+import { nowhereTip } from "@/lib/creator/checks/place";
 import { questionTips } from "@/lib/creator/checks/questions";
 import { namingTips } from "@/lib/creator/checks/sameness";
 import type { Tip } from "@/lib/creator/checks/tip";
@@ -28,8 +29,6 @@ const LAST = [
   "zones-twins",
   "plural",
 ];
-/** Good advice nobody reads is no advice. */
-const MOST_TIPS = 6;
 const CHECK_DELAY_MS = 400;
 
 const failedTips = (jobs: Record<string, Job>): Tip[] => {
@@ -73,7 +72,9 @@ export function findTips(
   { game, issues = [], jobs = {}, levels = [] }: Findings,
 ): Tip[] {
   if (!doc.playArea) return [];
+  const nowhere = nowhereTip(doc);
   const tips = [
+    ...(nowhere ? [nowhere] : []),
     ...zoneTips(doc),
     ...namingTips(doc),
     ...failedTips(jobs),
@@ -112,16 +113,17 @@ export function dismissTip(id: string): void {
 
 /** What could be better, worst first. Kept up to date shortly after each change. */
 export const $tips = computed([$allTips, $dismissed], (tips, dismissed) =>
-  (tips ?? [])
-    .filter(
-      (t) =>
-        t.level === "blocker" ||
-        t.isWrong ||
-        dismissed.mapId !== $doc.get().mapId ||
-        !dismissed.ids.includes(t.id),
-    )
-    .slice(0, MOST_TIPS),
+  (tips ?? []).filter(
+    (t) =>
+      t.level === "blocker" ||
+      t.isWrong ||
+      dismissed.mapId !== $doc.get().mapId ||
+      !dismissed.ids.includes(t.id),
+  ),
 );
+
+/** Whether something stops it from being a game that can be played. */
+export const $isBlocked = computed($tips, (tips) => tips.some((t) => t.level === "blocker"));
 
 /** The sets of regions to choose from, looked up once a set turns out too coarse. */
 let levels: { area: CreatorDoc["playArea"]; found: RegionLevel[] } = { area: null, found: [] };

@@ -2,11 +2,11 @@ import { useStore } from "@nanostores/react";
 import { Check, LoaderCircle, X } from "lucide-react";
 import { useState } from "react";
 
-import { TipRow } from "@/components/creator/finish/TipRow";
+import { TipList } from "@/components/creator/finish/TipList";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { stopBuild } from "@/lib/creator/build/build";
 import { $jobs, $openJobs } from "@/lib/creator/jobs";
-import { $isChecked, $tips } from "@/lib/creator/readiness";
+import { $isBlocked, $isChecked, $tips } from "@/lib/creator/readiness";
 import { cn } from "@/lib/utils";
 
 const PILL =
@@ -61,7 +61,7 @@ const Checking = ({ compact }: { compact?: boolean }) => (
 function Tips({ compact }: { compact?: boolean }) {
   const tips = useStore($tips);
   const [open, setOpen] = useState(false);
-  const isBlocked = tips.some((t) => t.level === "blocker");
+  const isBlocked = useStore($isBlocked);
   const problems = tips.filter((t) => t.level === "problem").length;
 
   const badge = "grid size-6 shrink-0 place-items-center rounded-full text-xs tabular-nums";
@@ -113,17 +113,14 @@ function Tips({ compact }: { compact?: boolean }) {
         onOpenAutoFocus={(e) => e.preventDefault()}
         className="w-[min(460px,calc(100vw-1rem))] p-1.5"
       >
-        <ul aria-label="What could be better">
-          {tips.map((tip) => (
-            <TipRow
-              key={tip.id}
-              tip={tip}
-              // The offer to undo comes up where the tips are.
-              onDone={(how) => (how === "shown" || tip.fix?.done) && setOpen(false)}
-              className="rounded-lg py-1.5 pl-2.5 pr-1 hover:bg-accent/50"
-            />
-          ))}
-        </ul>
+        <TipList
+          tips={tips}
+          most={6}
+          // The offer to undo comes up where the tips are.
+          onDone={(how, tip) => (how === "shown" || tip.fix?.done) && setOpen(false)}
+          className="max-h-[60vh] overflow-y-auto"
+          rowClassName="rounded-lg py-1.5 pl-2.5 pr-1 hover:bg-accent/50"
+        />
       </PopoverContent>
     </Popover>
   );

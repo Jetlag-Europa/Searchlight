@@ -24,7 +24,15 @@ const knownOr =
     place.tags.wikidata || isReal(place) ? "yes" : "extra";
 
 const HOSPITAL_NAME =
-  /hosp|h[oô]pital|kliniek|klinik|spital|ziekenhuis|病院|krankenhaus|ospedale|sjukhus|sykehus|nemocnice|infirmary|szpital/i;
+  /hosp|h[oô]pital|kliniek|klinik|spital|ziekenhuis|病院|krankenhaus|ospedale|sjukhus|sykehus|nemocnice|infirmary|szpital|醫院|医院|병원|больниц|госпит|νοσοκομ|hastane|โรงพยาบาล|bệnh viện|مستشفى|בית חולים/i;
+const NOT_HOSPITAL =
+  /hospi(ce|z)\b|動物|animal|veterin|tierklinik|out-?patient|consulting|group practice|(health|medical|wellbeing) cent(re|er)|\bCLSC\b|consultas externas/i;
+const MUSEUM_NAME =
+  /mus(e|é|ée|eo|eu)|muz[eé]|müze|múze|μουσε|музе|博物|美術|美术|資料館|記念館|紀念館|歴史館|gallery|galer|박물관|미술관|พิพิธ|bảo tàng|متحف|מוזיאון/i;
+const NOT_MUSEUM = /\b(club|shop|store)\b|\bmodel (rail|train)|modell?(eisen)?bahn|modelspoor/i;
+/** Those of schools and hospitals aren't open to everyone. */
+const CLOSED_LIBRARY =
+  /(elementary|primary|middle|high|secondary) (school|&)|hospital library|corrections|prison|(?<!hoch)schulb(ibliothek|ücherei)|國小|國中|高中|小学校|中学校|高校/i;
 const LIBRARY_NAME =
   /librar(y|ies)|bib(li|l[ií])|büche|medi[aá]t|médiat|knihovn|kirjasto|raamat|kütüphan|könyvt|книг|библ|βιβλ|도서|図書|图书|圖書|مكتب|ספרי|ห้องสมุด|thư viện/i;
 const BOOK_BOX =
@@ -52,12 +60,17 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Places of Interest",
     source: {
       tags: { tourism: ["museum", "gallery", "attraction"] },
-      judge: ({ tags, wikipedias }) =>
-        tags.tourism === "museum" ||
-        (tags.tourism === "gallery" && wikipedias >= 3) ||
-        (tags.tourism === "attraction" && tags.museum)
-          ? "yes"
-          : "no",
+      reads: ["museum"],
+      judge: ({ name, tags, area, wikipedias }) => {
+        const isMuseum =
+          tags.tourism === "museum" ||
+          (tags.tourism === "gallery" && wikipedias >= 3) ||
+          (tags.tourism === "attraction" && tags.museum);
+        if (!isMuseum) return "no";
+        if (tags.wikidata) return "yes";
+        const isKnown = MUSEUM_NAME.test(name) || tags.website || tags.opening_hours || area > 0;
+        return isKnown && !NOT_MUSEUM.test(name) ? "yes" : "extra";
+      },
       bonus: ({ tags }) => (tags.tourism === "gallery" ? -4 : 0),
       sameWithinMeters: 200,
     },
@@ -80,7 +93,7 @@ export const CATALOGUE: readonly Category[] = [
       judge: ({ name, tags, area }) =>
         BOOK_BOX.test(name)
           ? "no"
-          : LIBRARY_NAME.test(name) || tags.wikidata || area > 0
+          : tags.wikidata || (!CLOSED_LIBRARY.test(name) && (LIBRARY_NAME.test(name) || area > 300))
             ? "yes"
             : "extra",
       sameWithinMeters: 150,
@@ -101,6 +114,8 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Places of Interest",
     source: {
       tags: { amenity: ["cinema"] },
+      reads: ["brand"],
+      judge: ({ name }) => (/\bsex|erotic/i.test(name) ? "no" : "yes"),
       bonus: ({ tags }) => (tags.brand ? 4 : 0),
       sameWithinMeters: 200,
     },
@@ -120,9 +135,12 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Public Amenities",
     source: {
       tags: { amenity: ["hospital"] },
+      reads: ["healthcare", "emergency"],
       judge: ({ name, tags, area }) =>
         (tags.healthcare ?? "hospital") === "hospital" &&
-        (area > 2000 || tags.emergency === "yes" || tags.wikidata || HOSPITAL_NAME.test(name))
+        (tags.emergency === "yes" ||
+          tags.wikidata ||
+          (!NOT_HOSPITAL.test(name) && (HOSPITAL_NAME.test(name) || area > 8000)))
           ? "yes"
           : "extra",
       bonus: ({ tags }) => (tags.emergency === "yes" ? 16 : 0),
@@ -163,6 +181,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Places of Interest",
     source: {
       tags: { tourism: ["zoo"] },
+      reads: ["zoo"],
       judge: (place) =>
         /aviary|birds/.test(place.tags.zoo ?? "") ||
         (place.wikipedias < 3 &&
@@ -205,6 +224,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Places of Interest",
     source: {
       tags: { tourism: ["theme_park"] },
+      reads: ["garden:type"],
       judge: (place) =>
         place.tags["garden:type"] ? "extra" : knownOr(({ area }) => area > 50_000)(place),
       sameWithinMeters: 500,
@@ -224,6 +244,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Nature & Leisure",
     source: {
       tags: { leisure: ["golf_course"] },
+      reads: ["golf"],
       judge: ({ name, tags, area }) =>
         tags.golf === "driving_range" ||
         /driving range|practice|indoor|simulator|mini.?golf|pitch ?(&|and) ?putt/i.test(name) ||
@@ -248,6 +269,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Public Amenities",
     source: {
       tags: { diplomatic: ["consulate", "embassy"] },
+      reads: ["embassy", "consulate", "country"],
       judge: ({ name, tags }) =>
         /^(mission|delegation|residence|trade)/.test(tags.embassy ?? "") ||
         /consular_office|honorary/.test(tags.consulate ?? "") ||
@@ -273,6 +295,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Public Amenities",
     source: {
       tags: { aeroway: ["aerodrome"] },
+      reads: ["iata", "aerodrome:type"],
       judge: ({ name, tags }) =>
         !tags.iata ||
         /military|private|gliding/.test(tags["aerodrome:type"] ?? "") ||
@@ -297,6 +320,7 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Nature & Leisure",
     source: {
       tags: { natural: ["peak", "volcano"] },
+      reads: ["ele"],
       bonus: ({ tags }) => Math.min(8, (parseFloat(tags.ele) || 0) / 400),
       sameWithinMeters: 400,
     },
@@ -512,6 +536,7 @@ export const CATALOGUE: readonly Category[] = [
       keywords: ["observation", "tv tower"],
       source: {
         tags: { man_made: ["tower"] },
+        reads: ["tourism"],
         judge: ({ tags }) => (tags.wikidata || tags.tourism ? "yes" : "no"),
         sameWithinMeters: 150,
       },

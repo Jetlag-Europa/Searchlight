@@ -12,6 +12,8 @@ export interface Tip {
   id: string;
   level: "blocker" | "problem" | "tip";
   text: string;
+  /** What to know before fixing it. */
+  note?: string;
   /** What fixes it with one click. */
   fix?: Fix;
   /** What it means to wave the tip away, when that is a choice too: "Keep both". */

@@ -7,7 +7,7 @@ import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
 import { loadLines } from "@/lib/creator/sources/lines";
-import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
+import { isPlaceCategory, type LoadedPlaces, loadPlaces } from "@/lib/creator/sources/places";
 import { loadRegions } from "@/lib/creator/sources/regions";
 import type { Category, FetchContext } from "@/lib/creator/sources/types";
 import type { Download, Layer, Place } from "@/lib/creator/state/doc";
@@ -32,7 +32,7 @@ export const countOf = (items: readonly Place[]) => items.filter((p) => !p.extra
 const PLACE_CATEGORIES = CATALOGUE.filter(isPlaceCategory);
 
 /** Places of every kind in the catalogue, downloaded together once. */
-export function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<Map<string, Place[]>> {
+export function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<LoadedPlaces> {
   const key = `${ctx.englishNames}`;
   let places = downloads.places.get(key);
   if (!places) {
@@ -40,7 +40,8 @@ export function allPlaces(downloads: Downloads, ctx: FetchContext): Promise<Map<
     downloads.places.set(key, places);
     places.then(
       (found) => {
-        for (const [id, items] of found) downloads.counts.set(id, countOf(items));
+        for (const [id, items] of found.byCategory) downloads.counts.set(id, countOf(items));
+        if (found.failed.size > 0) downloads.places.delete(key);
       },
       () => downloads.places.delete(key),
     );
@@ -60,8 +61,8 @@ function itemsFor(
   if ("ways" in source || "routes" in source) return loadLines(source, ctx, toleranceMeters);
   if (!isPlaceCategory(category)) throw new Error(`Nothing finds ${category.id}`);
   const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
-  const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, marginKm);
-  return places.then((found) => found.get(category.id) ?? []);
+  const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, { marginKm });
+  return places.then((found) => found.get(category.id));
 }
 
 /** Up to here, regions are checked and mended so that none overlap, which makes the game faster. */

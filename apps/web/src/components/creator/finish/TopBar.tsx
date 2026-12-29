@@ -6,12 +6,12 @@ import { Readiness } from "@/components/creator/finish/Readiness";
 import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
-import { $tips } from "@/lib/creator/readiness";
+import { $isBlocked } from "@/lib/creator/readiness";
 import { cn } from "@/lib/utils";
 
 /** Top right: whether the map is ready, a test game, and what to do with it. On phones the sheet has these. */
 export function TopBar() {
-  const isBlocked = useStore($tips).some((t) => t.level === "blocker");
+  const isBlocked = useStore($isBlocked);
   const { busy, tryIt } = useTryIt();
   return (
     <div

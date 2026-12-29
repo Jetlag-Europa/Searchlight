@@ -3,7 +3,14 @@ import type { FeatureEnabledFor, Position } from "@searchlight/shared";
 import { CATALOGUE } from "@/lib/creator/catalogue";
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import { colorName } from "@/lib/creator/import/colorName";
-import { BY_STYLE, groupBy, kindFieldOf, sharedKind } from "@/lib/creator/import/groups";
+import {
+  BY_STYLE,
+  groupBy,
+  isMost,
+  kindFieldOf,
+  sharedKind,
+  usualStyle,
+} from "@/lib/creator/import/groups";
 import { asQuestionName, withFoundNames } from "@/lib/creator/import/names";
 import { circleOf, enclosedArea } from "@/lib/creator/import/outlines";
 import {
@@ -59,14 +66,14 @@ function useFor(name: string, features: ImportedRawFeature[], file: FileContext)
   if (file.settings?.questions.some((q) => q.name === name)) return "question";
   if (isStart(name)) return "skip";
   if (first.family === "points") {
-    const { icon } = parseMyMapsStyleUrl(first.styleUrl);
+    const { icon } = parseMyMapsStyleUrl(usualStyle(features));
     const isStation = STATION_NAME.test(name) || (icon === "station" && !file.hasStations);
     return isStation ? "stations" : "question";
   }
   if (AREA_NAME.test(name) && enclosedArea(first)) return "area";
   if (features.length > 1 || CIRCLE_NAME.test(name)) {
-    const circles = features.filter((f) => circleOf(f));
-    if (circles.length > features.length / 2) return file.hasStations ? "sizes" : "stations";
+    if (isMost(features, (f) => circleOf(f) !== null))
+      return file.hasStations ? "sizes" : "stations";
   }
   const around =
     !file.hasArea && features.length === 1 && file.points.length > 1 && enclosedArea(first);
@@ -92,7 +99,8 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
   const isTelling = isNamed && !(file.isNamedAfterFile && families.length > 1);
 
   return families.flatMap((list): ImportRow[] => {
-    const [{ family, styleUrl }] = list;
+    const [{ family }] = list;
+    const styleUrl = usualStyle(list);
     const use = useFor(isNamed ? folder.name : "", list, file);
     const about = (name: string, style?: string): Pick<ImportRow, "question" | "kinds"> => {
       const setting = file.settings?.questions.find((q) => q.name === name);
@@ -144,8 +152,9 @@ export function guessRows(folders: readonly ImportedFolder[], file: FileContext)
   const isLoneList = rows.length === 1 && rows[0].features[0].family === "points";
   // A file with nothing but pins is a station list, unless its name says something else.
   if (isLoneList && !knownSubject(rows[0].folder)) rows[0].use = "stations";
-  // Those only the user can tell come first.
-  return rows.sort((a, b) => Number(isUnsure(b)) - Number(isUnsure(a)));
+  // Those only the user can tell come first, with the others of their folder behind them.
+  const unsureFirst = (a: ImportRow, b: ImportRow) => Number(isUnsure(b)) - Number(isUnsure(a));
+  return [...Map.groupBy(rows.sort(unsureFirst), (r) => r.folder).values()].flat();
 }
 
 export function contextOf(

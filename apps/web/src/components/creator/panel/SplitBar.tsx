@@ -13,7 +13,7 @@ export const VERDICTS: Record<Split["verdict"], string> = {
   same: "Nearly always the same",
 };
 
-/** More would be thinner than a pixel. */
+/** More could not be told apart: the smallest ones after that are drawn as one. */
 const MAX_BLOCKS = 80;
 
 /** How a question divides the hiding zones; follows edits when there is time for it. */
@@ -23,7 +23,7 @@ export function useSplit(layer: Layer): Split | null {
   return useMemo(() => stations && splitOf({ stations }, settled), [stations, settled]);
 }
 
-/** One block per possible answer, as wide as the number of zones with it. */
+/** One block per possible answer, exactly as wide as its share of the zones. */
 export function SplitBar({
   split,
   color,
@@ -36,27 +36,67 @@ export function SplitBar({
 }) {
   const answers = split?.groups.filter((g) => g.count > 0) ?? [];
   const blocks = answers.slice(0, MAX_BLOCKS);
+  const rest = answers.length - blocks.length;
+  let end = 0;
+  const ends = blocks.map((g) => (end += g.count));
+  const total = split?.total ?? 1;
   return (
-    <div
+    <span
       role="img"
       aria-label={
         split
           ? `${answers.length} ${answers.length === 1 ? "answer" : "answers"}, the most common for ${answers[0].count} of ${split.total} zones`
           : "Not known yet"
       }
-      className={cn("flex h-[5px] gap-[1.5px] overflow-hidden rounded-full", className)}
+      className={cn("relative block h-[5px] overflow-hidden rounded-full", className)}
     >
-      {blocks.map((g, i) => (
-        <i
-          key={g.uid}
-          className="min-w-px rounded-[1px]"
-          style={{
-            flexGrow: g.count,
-            background: color ? onPanel(color) : g.color,
-            opacity: color && 1 - (0.65 * i) / blocks.length,
-          }}
-        />
-      ))}
-    </div>
+      <svg
+        viewBox={`0 0 ${total} 1`}
+        preserveAspectRatio="none"
+        className="absolute inset-0 size-full"
+      >
+        {blocks.map((g, i) => (
+          <rect
+            key={g.uid}
+            x={ends[i] - g.count}
+            width={g.count}
+            height="1"
+            fill={color ? onPanel(color) : g.color}
+            opacity={color && 1 - (0.65 * i) / blocks.length}
+          />
+        ))}
+        {/* Lines between them, but not where they would hide the blocks. */}
+        {ends.map(
+          (at, i) =>
+            blocks[i].count / total > 0.02 &&
+            at < total && (
+              <path
+                key={at}
+                d={`M${at} 0V1`}
+                className="stroke-background"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            ),
+        )}
+        {rest > 0 && (
+          <rect
+            x={end}
+            width={total - end}
+            height="1"
+            fill={color ? onPanel(color) : "currentColor"}
+            opacity="0.25"
+          />
+        )}
+      </svg>
+      {rest > 0 && !color && (
+        <span
+          className="absolute inset-y-0 right-0 grid place-items-center truncate text-xs tabular-nums"
+          style={{ left: `${(100 * end) / total}%` }}
+        >
+          +{rest} more
+        </span>
+      )}
+    </span>
   );
 }

@@ -162,10 +162,15 @@ it("tells stations with the same name apart by where they are", async () => {
   const nameThem = async (d: CreatorDoc) => {
     const tip = (await tipsFor(d)).find((t) => t.id === "zones-twins")!;
     const { stations: named } = await applied(d, tip.fix!);
-    return [named[0].name, named[39].name];
+    const names = [named[0].name, named[39].name];
+    expect(tip.note).toContain(`As ${names.join(" and ")}`);
+    expect(tip.fix!.done).toBe(`Now called ${names.join(" and ")}`);
+    expect(tip.note!.includes("name length")).toBe(d.stationNameLength);
+    return names;
   };
-  const wards = layer("Ward", [region("West", 8.5, 8.55), region("East", 8.55, 8.6)]);
-  expect(await nameThem(doc({ stations, layers: [wards] }))).toEqual([
+  const wards = layer("Ward", [region("West Ward", 8.5, 8.55), region("East", 8.55, 8.6)]);
+  const stationNameLength = true;
+  expect(await nameThem(doc({ stations, layers: [wards], stationNameLength }))).toEqual([
     "Central (West)",
     "Central (East)",
   ]);
@@ -173,6 +178,42 @@ it("tells stations with the same name apart by where they are", async () => {
     "Central (near Stop 1)",
     "Central (near Stop 38)",
   ]);
+});
+
+it("stops a map in the wrong place from being finished", async () => {
+  const first = async (d: CreatorDoc) => (await tipsFor(d))[0];
+  const far = station("x", "Far", 9.9, 47.36);
+  expect(await first(doc({ stations: [...grid, far] }))).toMatchObject({
+    level: "blocker",
+    text: "1 zone is far outside the play area",
+    fix: { label: "Remove" },
+  });
+  const flippedGrid = grid.map((s) => ({ ...s, lng: s.lat, lat: s.lng }));
+  const elsewhere = await first(doc({ stations: flippedGrid }));
+  expect(elsewhere).toMatchObject({ id: "zones-outside", level: "blocker" });
+  const { stations } = await applied(doc({ stations: flippedGrid }), elsewhere.fix!);
+  expect(stations).toEqual(grid);
+
+  // As if every latitude and longitude of Boston had been switched.
+  const antarctica = doc({
+    playArea: {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Polygon", coordinates: [box(42.3, -71.1, 42.4, -71)] },
+        },
+      ],
+    },
+    stations: [station("a", "South", 42.35, -71.06)],
+    layers: [],
+  });
+  const nowhere = await first(antarctica);
+  expect(nowhere).toMatchObject({ id: "nowhere", level: "blocker" });
+  const boston = await applied(antarctica, nowhere.fix!);
+  expect(boston.stations).toMatchObject([{ lng: -71.06, lat: 42.35 }]);
+  expect((await tipsFor(boston)).map((t) => t.id)).not.toContain("nowhere");
 });
 
 it("asks for names of pins, and to pick among doubtful places", async () => {
@@ -233,4 +274,21 @@ it("counts zones in no region or in several", async () => {
   ]);
   const texts = (await tipsFor(doc({ layers: [wards] }))).map((t) => t.text);
   expect(texts).toEqual(["5 zones are in more than one Ward", "10 zones are in no Ward"]);
+});
+
+it("offers finer regions only when every zone is in one", async () => {
+  const canton = layer("Canton", [region("West", 8.4, 8.59), region("East", 8.59, 8.7)], {
+    source: { key: "regions:4" },
+  });
+  const map = doc({ layers: [canton] });
+  const game = assembleGame(map);
+  const level = (key: string, count: number, outside: number) => ({
+    key: `regions:${key}`,
+    name: key,
+    count,
+    outside,
+  });
+  const levels = [level("4", 2, 0), level("8", 11, 24), level("9", 30, 0)];
+  const tip = findTips(map, { game, levels }).find((t) => t.id === "same:Canton");
+  expect(tip?.fix?.label).toBe("Use 9");
 });

@@ -1,5 +1,9 @@
 import type { ImportedRawFeature } from "@/lib/creator/import/parsed";
 
+/** What a file means is told by most of its rows: a single odd one never changes the others. */
+export const isMost = <T>(all: readonly T[], test: (one: T) => boolean): boolean =>
+  all.filter(test).length * 2 > all.length;
+
 /** Splits pins by how they are drawn. */
 export const BY_STYLE = "(style)";
 /** Splits by the first tag that says what something is, as in files made from OpenStreetMap. */
@@ -42,6 +46,11 @@ export function groupBy(features: readonly ImportedRawFeature[], field: string):
   }
   return [...groups].map(([key, list]) => ({ key, features: list }));
 }
+
+/** The style most of them have. */
+export const usualStyle = (features: readonly ImportedRawFeature[]): string | undefined =>
+  groupBy(features, BY_STYLE).reduce((a, b) => (b.features.length > a.features.length ? b : a))
+    .key || undefined;
 
 /** What all things in a folder are, when a field says the same of each. */
 export function sharedKind(features: readonly ImportedRawFeature[]): string | undefined {

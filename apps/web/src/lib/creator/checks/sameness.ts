@@ -54,9 +54,14 @@ function hintsFor(doc: CreatorDoc, stations: readonly Station[]): ((s: Station) 
   const regions = doc.layers.flatMap((layer) => {
     const split = layer.family === "polygons" && splitOf(doc, layer);
     if (!split) return [];
-    const names = new Map(split.groups.map((g) => [g.uid, g.uid ? g.name : ""]));
+    // "Ukyō" rather than "Ukyō Ward", for a set called "Ward".
+    const word = ` ${layer.name.toLowerCase()}`;
+    const short = (name: string) =>
+      name.toLowerCase().endsWith(word) ? name.slice(0, -word.length) : name;
+    const names = new Map(split.groups.map((g) => [g.uid, g.uid ? short(g.name) : ""]));
     return [(s: Station) => names.get(split.answerOf.get(s.uid) ?? null) ?? ""];
   });
+  const line = ({ lines = [] }: Station) => lines[0] ?? "";
   const kind = ({ modes = [] }: Station) =>
     MODE_GROUPS.find((g) => g.modes.includes(modes[0]))?.name.toLowerCase() ?? "";
   const nextTo = (s: Station) => {
@@ -67,7 +72,7 @@ function hintsFor(doc: CreatorDoc, stations: readonly Station[]): ((s: Station) 
     const next = others.reduce((a, b) => (metersBetween(s, b) < metersBetween(s, a) ? b : a));
     return `near ${next.name}`;
   };
-  return [...regions, kind, nextTo];
+  return [...regions, line, kind, nextTo];
 }
 
 /** Which way each lies from the middle of them: "north" and "south". */
@@ -81,21 +86,37 @@ function directionsOf(same: readonly Station[]): string[] {
   });
 }
 
+interface Renaming {
+  uid: string;
+  name: string;
+}
+
 /** Names that tell stations called the same apart: "Central (Leeds)". */
-function distinctNames(
-  same: readonly Station[],
-  hints: ReturnType<typeof hintsFor>,
-): CreatorAction[] {
+function distinctNames(same: readonly Station[], hints: ReturnType<typeof hintsFor>): Renaming[] {
   for (const texts of [...hints.map((hint) => same.map(hint)), directionsOf(same)]) {
     if (texts.every(Boolean) && new Set(texts).size === same.length) {
-      return same.map((s, i) => ({
-        type: "stations/edit",
-        uids: [s.uid],
-        patch: { name: `${s.name} (${texts[i]})` },
-      }));
+      return same.map(({ uid, name }, i) => ({ uid, name: `${name} (${texts[i]})` }));
     }
   }
   return [];
+}
+
+function renamingFix(doc: CreatorDoc, renamings: readonly Renaming[]): Pick<Tip, "note" | "fix"> {
+  if (!renamings.length) return {};
+  const more = renamings.length - 2;
+  const names = renamings.slice(0, 2).map((r) => r.name);
+  const examples = more ? `${names.join(", ")} and ${more} more` : names.join(" and ");
+  const actions = renamings.map(
+    ({ uid, name }): CreatorAction => ({ type: "stations/edit", uids: [uid], patch: { name } }),
+  );
+  return {
+    note: `As ${examples}${doc.stationNameLength ? ". This changes their station name length." : ""}`,
+    fix: {
+      label: "Tell them apart",
+      action: { type: "all", actions },
+      done: `Now called ${examples}`,
+    },
+  };
 }
 
 function sameNameTips(doc: CreatorDoc, stations: readonly Station[]): Tip[] {
@@ -123,7 +144,7 @@ function sameNameTips(doc: CreatorDoc, stations: readonly Station[]): Tip[] {
   }
   if (twins.length) {
     const hints = hintsFor(doc, stations);
-    const actions = twins.flatMap((same) => distinctNames(same, hints));
+    const renamings = twins.flatMap((same) => distinctNames(same, hints));
     const [first] = twins;
     tips.push({
       id: "zones-twins",
@@ -132,9 +153,7 @@ function sameNameTips(doc: CreatorDoc, stations: readonly Station[]): Tip[] {
         twins.length === 1
           ? `${first.length === 2 ? "Two" : first.length} stations are called ${first[0].name}`
           : `${twins.flat().length} stations share a name with another`,
-      ...(actions.length > 0 && {
-        fix: { label: "Tell them apart", action: { type: "all", actions } },
-      }),
+      ...renamingFix(doc, renamings),
       shows: { uids: twins.flat().map((s) => s.uid) },
     });
   }

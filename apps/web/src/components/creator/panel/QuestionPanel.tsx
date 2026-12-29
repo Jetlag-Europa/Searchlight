@@ -56,7 +56,7 @@ function Question({ layer }: { layer: Layer }) {
               biggest group {split.groups[0].count} of {split.total}
             </span>
           </div>
-          <SplitBar split={split} className="h-[26px] gap-0.5 rounded-md" />
+          <SplitBar split={split} className="h-[26px] rounded-md" />
         </Section>
       )}
       <Section className="py-1.5">

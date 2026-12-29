@@ -15,7 +15,7 @@ import { AddToSearchlight } from "@/components/creator/finish/AddToSearchlight";
 import { DialogOrSheet } from "@/components/creator/finish/DialogOrSheet";
 import { MyMapsRow } from "@/components/creator/finish/MyMapsRow";
 import { DoneButton, Row } from "@/components/creator/finish/parts";
-import { TipRow } from "@/components/creator/finish/TipRow";
+import { TipList } from "@/components/creator/finish/TipList";
 import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { TextField } from "@/components/creator/panel/fields";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import { $game, areaKm2, questionCount, zoneCount } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
 import { gameFileName, type ReadyGame, saveGameFile } from "@/lib/creator/exportActions";
 import { $lateJobs, $openJobs } from "@/lib/creator/jobs";
-import { $tips } from "@/lib/creator/readiness";
+import { $isBlocked, $tips } from "@/lib/creator/readiness";
 import { rulesText } from "@/lib/creator/rulesText";
 import { $ui, dispatch, useDoc } from "@/lib/creator/state/store";
 
@@ -39,19 +39,21 @@ export function FinishDialog() {
 function Finish() {
   const doc = useDoc((d) => d);
   const game = useStore($game);
-  const [tip] = useStore($tips);
+  const tips = useStore($tips);
+  const isBlocked = useStore($isBlocked);
   const open = useStore($openJobs);
+  const canFinish = game.ok && !isBlocked;
   const name = doc.name || "Your map";
   return (
     <DialogOrSheet
       title={
-        game.ok ? (
+        canFinish ? (
           <span className="flex">
             <span className="truncate">{name}</span>
             <span className="shrink-0 whitespace-pre">
               {open > 0
                 ? " is still being built"
-                : tip?.level === "problem"
+                : tips[0]?.level === "problem"
                   ? " is almost ready"
                   : " is ready"}
             </span>
@@ -64,19 +66,20 @@ function Finish() {
     >
       <div className="space-y-3 px-5 pb-5">
         <Numbers />
-        {tip && (
-          <ul className="rounded-xl border border-amber-400/30 bg-amber-400/5">
-            <TipRow
-              tip={tip}
-              onDone={(how) => how === "shown" && close()}
-              className="py-2 pl-3 pr-1.5"
-            />
-          </ul>
+        {tips.length > 0 && (
+          <TipList
+            tips={tips}
+            most={4}
+            isCompact
+            onDone={(how) => how === "shown" && close()}
+            className="rounded-xl border border-amber-400/30 bg-amber-400/5 py-1"
+            rowClassName="py-1 pl-3 pr-1.5"
+          />
         )}
         {open > 0 ? <StillBuilding open={open} /> : <StillLoading />}
-        {game.ok && !open && <AddToSearchlight game={game} />}
+        {canFinish && !open && <AddToSearchlight game={game} />}
       </div>
-      {game.ok
+      {canFinish
         ? !open && (
             <div className="divide-y border-t">
               <TryRow />
@@ -86,6 +89,7 @@ function Finish() {
             </div>
           )
         : // A name too short for an ID is the one thing no tip can fix.
+          !game.ok &&
           game.errors[0].startsWith("/id") && (
             <div className="border-t px-5 py-3">
               <GameId placeholder="my-map" />

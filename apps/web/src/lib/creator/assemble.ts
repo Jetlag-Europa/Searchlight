@@ -14,7 +14,7 @@ import {
 } from "@searchlight/shared";
 
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
-import { expandBoundsKm, tryPlayAreaBounds } from "@/lib/creator/playArea";
+import { boundsToShow, expandBoundsKm } from "@/lib/creator/playArea";
 import type { GameScale } from "@/lib/creator/presets";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
@@ -173,7 +173,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
     resolveGameDefinitionId({ name: trimmedName }) ||
     "custom-game";
 
-  const rawBounds = tryPlayAreaBounds(draft.playArea);
+  const rawBounds = boundsToShow(draft.playArea, draft.stations);
   const bounds: Bounds | undefined =
     draft.preservedMetadata?.bounds ?? (rawBounds ? expandBoundsKm(rawBounds, 0.5) : undefined);
   const center: [number, number] = draft.preservedMetadata?.center

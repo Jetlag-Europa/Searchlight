@@ -6,7 +6,7 @@ import { layerIcon } from "@/components/creator/icons";
 import { openImport } from "@/components/creator/import/flow";
 import { NearestPlace } from "@/components/creator/panel/NearestPlace";
 import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
-import { useRegionLevels } from "@/components/creator/panel/RegionLevels";
+import { useRegionLevels, zonesOutside } from "@/components/creator/panel/RegionLevels";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { countPlaces, knownCount, loadLayer } from "@/lib/creator/build/build";
 import { CATALOGUE, categoryOf, CUSTOM_PREFIX, searchCategories } from "@/lib/creator/catalogue";
@@ -21,6 +21,8 @@ const GROUPS: readonly Category["group"][] = ["Places", "Borders", "Nature", "Tr
 
 interface Entry extends Pick<Category, "id" | "name" | "group"> {
   count: number | null;
+  /** What to know before adding it. */
+  note?: string;
 }
 
 /** Everything there can be questions about, with how many of each this map has. */
@@ -34,7 +36,13 @@ export function AddPanel() {
   const entries: Entry[] = [
     ...levels
       .filter((l) => normalizeMatchName(l.name).includes(normalizeMatchName(query)))
-      .map((l) => ({ id: l.key, name: l.name, group: "Borders" as const, count: l.count })),
+      .map((l) => ({
+        id: l.key,
+        name: l.name,
+        group: "Borders" as const,
+        count: l.count,
+        note: l.outside > 0 ? zonesOutside(l) : undefined,
+      })),
     ...(query.trim() ? searchCategories(query) : CATALOGUE).map((c) => ({
       ...c,
       count: knownCount(c.id),
@@ -136,7 +144,7 @@ function ActionRow({
 
 /** Adds the subject, or opens its question when it is on the map. */
 function EntryRow({
-  entry: { id, name, count },
+  entry: { id, name, count, note },
   icon,
   opens,
 }: {
@@ -170,6 +178,7 @@ function EntryRow({
         {icon ? <IconTile>{icon}</IconTile> : <LayerTile layer={{ ...category, name }} />}
         <span className="truncate">{name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs font-normal text-muted-foreground [&_svg]:size-4">
+          {note}
           {state === "failed" ? "Didn't load" : shown !== null && <Count>{shown}</Count>}
           {layer ? (
             <Check className="text-emerald-400" aria-label="On the map" />

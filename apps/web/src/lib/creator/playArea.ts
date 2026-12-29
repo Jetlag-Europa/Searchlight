@@ -2,6 +2,8 @@ import type { Bounds, PlayAreaFeatureCollection, PlayAreaGeometry } from "@searc
 import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
+import { pointInArea } from "@/maps/geo-utils/ringRuns";
+
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
@@ -43,6 +45,45 @@ export function tryPlayAreaBounds(playArea: PlayAreaFeatureCollection): Bounds |
 /** Computes `[west, south, east, north]` of a PlayAreaFeatureCollection. */
 export function playAreaBounds(playArea: PlayAreaFeatureCollection): Bounds {
   return tryPlayAreaBounds(playArea) ?? [-180, -85, 180, 85];
+}
+
+/** Fewer of the stations, or less of the land, may be out of view. */
+const MOST_IN_VIEW = 0.95;
+
+/**
+ * What to show of a play area: all of it, but for small islands that would push the part with
+ * the stations to a corner, such as Kinmen on a map of Taiwan.
+ */
+export function boundsToShow(
+  playArea: PlayAreaFeatureCollection,
+  stations: readonly { lng: number; lat: number; enabled: boolean }[] = [],
+): Bounds | null {
+  const whole = tryPlayAreaBounds(playArea);
+  const polygons = playArea.features.flatMap(({ geometry: g }) =>
+    g.type === "Polygon" ? [g.coordinates] : g.coordinates,
+  );
+  if (!whole || polygons.length < 2) return whole;
+  const zones = stations.filter((s) => s.enabled);
+  const parts = polygons
+    .map((coordinates) => {
+      const shape = { type: "Polygon" as const, coordinates };
+      const inside = zones.filter((s) => pointInArea([s.lng, s.lat], shape)).length;
+      return { box: turf.bbox(shape), weight: zones.length ? inside : turf.area(shape) };
+    })
+    .sort((a, b) => b.weight - a.weight);
+  const enough = MOST_IN_VIEW * parts.reduce((sum, p) => sum + p.weight, 0);
+  let shown = 0;
+  const main = turf.bbox(
+    turf.featureCollection(
+      parts.flatMap(({ box, weight }) => {
+        if (shown >= enough) return [];
+        shown += weight;
+        return [turf.bboxPolygon(box)];
+      }),
+    ),
+  ) as Bounds;
+  const areaOf = (box: Bounds) => turf.area(turf.bboxPolygon(box));
+  return areaOf(whole) > 2 * areaOf(main) ? main : whole;
 }
 
 function roundRing(coords: number[][]): [number, number][] {

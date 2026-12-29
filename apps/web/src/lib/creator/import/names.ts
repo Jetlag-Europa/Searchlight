@@ -1,3 +1,4 @@
+import { isMost } from "@/lib/creator/import/groups";
 import { type ImportedRawFeature, SUBFOLDER } from "@/lib/creator/import/parsed";
 import { decodeImportedText } from "@/lib/creator/import/text";
 
@@ -31,7 +32,7 @@ const PLACEHOLDER =
 export const isPlaceholder = (name = "") => PLACEHOLDER.test(name.trim());
 
 /**
- * Takes names from another field for features without one. `areSeparate`: all
+ * Takes names from another field for features without one. `areSeparate`: most
  * names are such, and then equal ones don't mean parts of one thing.
  */
 export function withFoundNames(features: ImportedRawFeature[]): {
@@ -46,7 +47,7 @@ export function withFoundNames(features: ImportedRawFeature[]): {
       const name = f.unnamed && f.attributes?.[field];
       return name ? { ...f, name, unnamed: undefined } : f;
     }),
-    areSeparate: unnamed.length === features.length,
+    areSeparate: isMost(features, (f) => f.unnamed === true),
   };
 }
 

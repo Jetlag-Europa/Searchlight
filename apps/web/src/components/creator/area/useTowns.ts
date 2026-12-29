@@ -2,21 +2,11 @@ import { useStore } from "@nanostores/react";
 import { useEffect, useRef, useState } from "react";
 
 import { $editing, $level, $towns, loadedTowns } from "@/components/creator/area/areaState";
-import { type Area, areaKm2, playAreaFrom } from "@/lib/creator/areaOps";
+import { type Area, playAreaFrom, reachesBeyond } from "@/lib/creator/areaOps";
 import { loadTowns } from "@/lib/creator/build/build";
-import { playAreaBounds } from "@/lib/creator/playArea";
 
-/** Asks again for towns further out once the area has grown this much. */
-const GROWTH = 1.5;
-
-/** Whether the towns loaded for one area are also those around another. */
-function isStillAround(area: Area, loadedFor: Area): boolean {
-  const [west, south, east, north] = playAreaBounds(playAreaFrom(area, ""));
-  const box = playAreaBounds(playAreaFrom(loadedFor, ""));
-  const [lng, lat] = [(west + east) / 2, (south + north) / 2];
-  const isInside = lng > box[0] && lng < box[2] && lat > box[1] && lat < box[3];
-  return isInside && areaKm2(area) < areaKm2(loadedFor) * GROWTH;
-}
+/** Several towns clicked one after the other are one change. */
+const CLICKS_MS = 400;
 
 /** Loads what a click picks, for the area and what is around it. Returns whether that failed. */
 export function useTowns(): boolean {
@@ -33,20 +23,25 @@ export function useTowns(): boolean {
     if (!around) return $towns.set([]);
     const loaded = loadedTowns.get(level);
     $towns.set(loaded?.towns ?? null);
-    if (loaded && isStillAround(around, loaded.area)) return;
+    // The towns around an added town are neighbours now, too.
+    if (loaded && !reachesBeyond(around, loaded.area)) return;
     const request = new AbortController();
-    loadTowns(playAreaFrom(around, ""), level, request.signal).then(
-      (towns) => {
+    const load = async () => {
+      try {
+        const towns = await loadTowns(playAreaFrom(around, ""), level, request.signal);
         loadedTowns.set(level, { area: around, towns });
         $towns.set(towns);
-      },
-      () => {
+      } catch {
         if (request.signal.aborted) return;
         setFailed(true);
         $towns.set(loaded?.towns ?? []);
-      },
-    );
-    return () => request.abort();
+      }
+    };
+    const timer = setTimeout(() => void load(), loaded ? CLICKS_MS : 0);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
   }, [level, area]);
   return hasFailed;
 }

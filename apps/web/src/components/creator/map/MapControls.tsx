@@ -21,13 +21,13 @@ import {
 } from "@/components/creator/map/mapState";
 import { FLOATING } from "@/components/creator/ui";
 import { Tooltip } from "@/components/ui/tooltip";
-import { tryPlayAreaBounds } from "@/lib/creator/playArea";
+import { boundsToShow } from "@/lib/creator/playArea";
 import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
 export function fitArea(animate = true): void {
-  const { playArea } = $doc.get();
-  const bounds = playArea && tryPlayAreaBounds(playArea);
+  const { playArea, stations } = $doc.get();
+  const bounds = playArea && boundsToShow(playArea, stations);
   if (bounds) fitBounds(bounds, animate);
 }
 

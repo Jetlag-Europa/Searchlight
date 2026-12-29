@@ -4,6 +4,7 @@ import * as turf from "@turf/turf";
 import { newDoc } from "@/lib/creator/build/settings";
 import { type Shape, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
+import { usualStyle } from "@/lib/creator/import/groups";
 import { type ImportRow, kindsOf, type Use } from "@/lib/creator/import/guess";
 import { placesFrom } from "@/lib/creator/import/items";
 import { type Circle, circleOf, enclosedArea } from "@/lib/creator/import/outlines";
@@ -104,12 +105,12 @@ function layersOf(rows: readonly ImportRow[], size: GameScale, settings?: KmlSet
   return [...byQuestion.values()].map((same, i) => {
     const [row] = same;
     const name = row.question.trim();
-    const [{ family, styleUrl }] = row.features;
+    const [{ family }] = row.features;
     const items = placesFrom(
       same.flatMap((r) => r.features),
       row.areSeparate,
     ).map((item) => ({ ...item, pinned: true }));
-    const style = parseMyMapsStyleUrl(styleUrl);
+    const style = parseMyMapsStyleUrl(usualStyle(row.features));
     const known = settings?.questions.find((q) => q.name === name);
     // So that a file for My Maps keeps the folders it came with.
     const isShared =

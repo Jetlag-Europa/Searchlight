@@ -2,6 +2,7 @@ import type { Position } from "@searchlight/shared";
 
 import { familyOf } from "@/lib/creator/geometry/shapes";
 import { normalizeAnyGeometry, validPosition } from "@/lib/creator/import/geometry";
+import { isMost } from "@/lib/creator/import/groups";
 import { isPlaceholder } from "@/lib/creator/import/names";
 import {
   type ImportedRawFeature,
@@ -130,11 +131,11 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
   }
   const places = [lat, lng, both, wkt, tier];
   const isText = (cell?: string) => Boolean(cell?.trim()) && readDegrees(cell!) === null;
-  // Else the first column with texts in it.
+  // Else the first column that mostly has texts in it.
   const name =
     column("name") >= 0
       ? column("name")
-      : header.findIndex((_, c) => !places.includes(c) && rows.some((r) => isText(r.cells[c])));
+      : header.findIndex((_, c) => !places.includes(c) && isMost(rows, (r) => isText(r.cells[c])));
 
   const skipped = skipList("row");
   const found: { row: Row; at: [lat: number, lng: number] | null; geometry?: unknown }[] = [];
@@ -156,10 +157,10 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
     }
   }
 
-  // Beyond 90° only longitudes go, so then the columns are the wrong way round.
+  // Beyond 90° only longitudes go: when most latitudes are, the columns are the wrong way round.
   const points = found.flatMap(({ at }) => (at ? [at] : []));
   const fits = ([y, x]: [number, number]) => Math.abs(y) <= 90 && Math.abs(x) <= 180;
-  const wasSwapped = !points.every(fits) && points.every(([y, x]) => fits([x, y]));
+  const wasSwapped = isMost(points, ([y, x]) => !fits([y, x]) && fits([x, y]));
 
   const features: ImportedRawFeature[] = [];
   for (const { row, at, geometry } of found) {

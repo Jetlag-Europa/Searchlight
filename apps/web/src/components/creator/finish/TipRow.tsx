@@ -17,10 +17,13 @@ const LOOKS = {
 /** Something to improve, with the button that does it. Pointing at it shows it on the map. */
 export function TipRow({
   tip,
+  isCompact,
   onDone,
   className,
 }: {
   tip: Tip;
+  /** Leaves out "Show" beside a fix, to fit on one line. */
+  isCompact?: boolean;
   /** After it was fixed or shown on the map. */
   onDone?: (how: "fixed" | "shown") => void;
   className?: string;
@@ -38,9 +41,12 @@ export function TipRow({
       className={cn("group flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]", className)}
     >
       <Icon className={cn("size-4 shrink-0", color)} aria-hidden />
-      <span className="min-w-0 flex-1 basis-36 leading-snug">{tip.text}</span>
+      <span className="min-w-0 flex-1 basis-36 leading-snug">
+        {tip.text}
+        {tip.note && <span className="block text-xs text-muted-foreground">{tip.note}</span>}
+      </span>
       <span className="ml-auto flex items-center gap-1">
-        {shows && !tip.asksName && (
+        {shows && !tip.asksName && !(isCompact && fix) && (
           <Button
             variant="ghost"
             size="sm"
