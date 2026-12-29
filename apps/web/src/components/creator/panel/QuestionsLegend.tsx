@@ -3,6 +3,7 @@ import { CircleHelp, X } from "lucide-react";
 import { useState } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
+import { isPhone } from "@/components/creator/map/mapState";
 import { IconButton } from "@/components/creator/panel/parts";
 import { KIND_NAMES, KINDS } from "@/components/creator/panel/questionTexts";
 import { readStorage, writeStorage } from "@/lib/safeStorage";
@@ -17,7 +18,8 @@ const SEEN = "creator-questions-explained";
 
 /** Says what the buttons of the question list stand for, and explains them and the bars the first time. */
 export function QuestionsLegend() {
-  const [open, setOpen] = useState(() => !readStorage("localStorage", SEEN));
+  // On phones it would leave no room for the questions.
+  const [open, setOpen] = useState(() => !isPhone() && !readStorage("localStorage", SEEN));
   const show = (next: boolean) => {
     setOpen(next);
     if (!next) writeStorage("localStorage", SEEN, "yes");

@@ -92,7 +92,8 @@ export function PointerLayer(props: Props) {
     return shapes.filter((s) => marked.has(s.uid));
   }, [shapes, highlight]);
   const only = onlySelected(selection);
-  const named = !drag && (hovered?.uid === only?.uid ? null : hovered);
+  const isMoving = tool.id === "move";
+  const named = !drag && !isMoving && (hovered?.uid === only?.uid ? null : hovered);
   const found = useStore($found);
   const spots = useMemo(() => spotsFor(doc, tool, found), [doc, tool, found]);
 
@@ -149,7 +150,7 @@ export function PointerLayer(props: Props) {
       const over = named && findItem(doc, named);
       if (over) labels.pill(over.item.name, ...drawAgain(over, false), HOVER_COLOR);
       // Elsewhere the card beside it has the name.
-      const open = only && isPhone() && !drag && tool.id !== "move" && findItem(doc, only);
+      const open = only && isPhone() && !drag && !isMoving && findItem(doc, only);
       if (open) {
         const x = screenX(view, worldX(open.at[0]));
         labels.pill(open.item.name, x, screenY(view, worldY(open.at[1])) + 27, SELECTED_COLOR);
@@ -168,7 +169,7 @@ export function PointerLayer(props: Props) {
       named,
       only,
       drag,
-      tool,
+      isMoving,
       lasso,
     ],
   );

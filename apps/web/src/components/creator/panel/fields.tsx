@@ -1,5 +1,5 @@
 import type { DistanceUnit } from "@searchlight/shared";
-import { type ComponentProps, useId, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -29,6 +29,12 @@ export function TextField({
   const [refused, setRefused] = useState<Refused | null>(null);
   // Undo may have changed the value since.
   const problem = refused?.value === value ? refused : null;
+  // Once left, the field has its old text back.
+  useEffect(() => {
+    if (!refused || document.activeElement?.getAttribute("aria-describedby") === id) return;
+    const timer = setTimeout(() => setRefused(null), REFUSED_MS);
+    return () => clearTimeout(timer);
+  }, [refused, id]);
   return (
     <>
       <input
@@ -65,6 +71,9 @@ export function TextField({
     </>
   );
 }
+
+/** How long it says why the text wasn't taken. */
+const REFUSED_MS = 5000;
 
 interface Refused {
   /** What the field had, and still has. */

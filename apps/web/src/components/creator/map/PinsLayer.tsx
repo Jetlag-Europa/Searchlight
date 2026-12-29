@@ -5,7 +5,7 @@ import { layerIcon } from "@/components/creator/icons";
 import { CanvasLayer, type Draw } from "@/components/creator/map/CanvasLayer";
 import { placePosition } from "@/components/creator/map/items";
 import { Labels } from "@/components/creator/map/labels";
-import { $drag, CLOSE_ZOOM } from "@/components/creator/map/mapState";
+import { $drag, CLOSE_ZOOM, isPhone } from "@/components/creator/map/mapState";
 import { type Arrivals, DROP_MS, eased, Glide } from "@/components/creator/map/motion";
 import type { IconPictures } from "@/components/creator/map/PinIcons";
 import {
@@ -137,6 +137,7 @@ export function PinsLayer({
             drawIconPin(ctx, x, y, color, icon);
           } else if (isChosen) drawSelected(ctx, x, y, 7);
           else drawDot(ctx, x, y, { color: colors.ofPlace(layer, place.uid), radius, ring: 1.25 });
+          if (isChosen && isPhone()) continue;
           const name = () => labels.name(place.name, x, y + radius + 8);
           if (isFocused && isNamed) names.push(name);
           else if (view.zoom >= CLOSE_ZOOM && !focused) placeNames.push(name);
@@ -165,7 +166,9 @@ export function PinsLayer({
           const color = colors.ofStation?.(dot.uid) ?? look.color;
           drawDot(ctx, x, top, { ...look, color, radius, ring: 2 * size });
         }
-        if (isNamed && !focused) stationNames.push(() => labels.name(dot.name, x, y + radius + 8));
+        const hasPill = chosen.has(dot.uid) && (isMoving || isPhone());
+        if (isNamed && !focused && !hasPill)
+          stationNames.push(() => labels.name(dot.name, x, y + radius + 8));
       }
       ctx.globalAlpha = 1;
       for (const question of questions) if (question.layer === focused) drawPlaces(question);
