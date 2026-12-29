@@ -1,8 +1,8 @@
-import { toast } from "react-toastify";
+import { type Id, toast } from "react-toastify";
 
 import { $rechosen, $replaced } from "@/lib/creator/jobs";
 import type { CreatorAction } from "@/lib/creator/state/doc";
-import { $stepCount, dispatch, undo, undoesArea } from "@/lib/creator/state/store";
+import { $doc, $stepCount, dispatch, undo, undoesArea } from "@/lib/creator/state/store";
 
 /** Changes the map and offers to take it back, for when something disappears from view. */
 export function dispatchWithUndo(action: CreatorAction, label: string): void {
@@ -11,6 +11,8 @@ export function dispatchWithUndo(action: CreatorAction, label: string): void {
 }
 
 let takeAway: (() => void) | undefined;
+/** What the offer on screen says, and what it takes back. */
+let offered: { id: Id; label: string; onUndo: () => void; area: unknown } | undefined;
 
 /** Takes the offer away early, when a dialog opens where it is. */
 export const withdrawUndo = () => takeAway?.();
@@ -20,7 +22,7 @@ export function offerUndo(label: string, onUndo: () => void = undo): void {
   takeAway?.();
   const id = toast(
     <div className="flex w-full items-center justify-between gap-3">
-      <span>{label}</span>
+      <span className="whitespace-pre-line">{label}</span>
       <button
         type="button"
         className="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
@@ -39,15 +41,23 @@ export function offerUndo(label: string, onUndo: () => void = undo): void {
       className: "md:mt-14",
     },
   );
+  offered = { id, label, onUndo, area: $doc.get().playArea };
   const stop = $stepCount.listen(() => takeAway?.());
   takeAway = () => {
     stop();
     takeAway = undefined;
+    offered = undefined;
     toast.dismiss(id);
   };
 }
 
-const tellAboutArea = (text: string) => (undoesArea() ? offerUndo(text) : void toast(text));
+/** Tells about the changed area, below what was told about it before. */
+function tellAboutArea(text: string): void {
+  if (!undoesArea()) return void toast(text);
+  const { id, label, onUndo, area } = offered ?? {};
+  const isAboutIt = id && toast.isActive(id) && onUndo === undo && area === $doc.get().playArea;
+  offerUndo(isAboutIt ? `${label}\n${text}` : text);
+}
 
 /**
  * Tells when a changed play area made other questions about regions necessary, or other
