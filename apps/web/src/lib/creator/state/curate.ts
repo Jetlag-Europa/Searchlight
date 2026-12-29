@@ -2,6 +2,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
+import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import { hubsOf, isHeavy, thinStationsBySpacing } from "@/lib/creator/spacing";
 
@@ -83,11 +84,18 @@ export function curateStations(
   if (respace && rules.spacing > 0) {
     // One taken out by hand keeps its place, or the next best would turn up there.
     const index = stations.flatMap((_, i) => (reasons[i] && reasons[i] !== "user" ? [] : [i]));
-    const hubs = hubsOf(index.map((i) => stations[i]));
+    const isKept = (s: CreatorPointItem) => rules.keepRail && isHeavy(s);
+    const near = new Grid<CreatorPointItem>(rules.spacing / 2);
+    for (const i of index) if (isKept(stations[i])) near.add(stations[i], stations[i]);
+    const isBeside = (s: CreatorPointItem) =>
+      near.near(s).some((other) => metersBetween(s, other) < rules.spacing / 2);
+    // The busiest of those that could go, without the tram stop in front of a train station.
+    const others = index.map((i) => stations[i]).filter((s) => !isKept(s));
+    const hubs = new Set([...hubsOf(others)].filter((s) => !isBeside(s)));
     const thinned = thinStationsBySpacing(
       index.map((i) => {
         const s = stations[i];
-        const keep = s.custom || s.pinned || hubs.has(s) || (rules.keepRail && isHeavy(s));
+        const keep = s.custom || s.pinned || hubs.has(s) || isKept(s);
         return { ...s, enabled: true, custom: keep };
       }),
       rules.spacing,

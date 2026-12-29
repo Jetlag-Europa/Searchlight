@@ -312,8 +312,11 @@ export const CATALOGUE: readonly Category[] = [
       tags: { aeroway: ["aerodrome"] },
       reads: ["iata", "aerodrome:type"],
       judge: ({ name, tags }) => {
-        if (!tags.iata || /military|private|gliding/.test(tags["aerodrome:type"] ?? ""))
-          return "no";
+        const type = tags["aerodrome:type"] ?? "";
+        // Bangkok's Don Mueang is "military/public".
+        const isClosed =
+          /military|private|gliding/.test(type) && !/public|international/.test(type);
+        if (!tags.iata || isClosed) return "no";
         const { real, doubtful } = PLACE_NAMES.airport;
         return real.test(name) && !doubtful.test(name) ? "yes" : "extra";
       },

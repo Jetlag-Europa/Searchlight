@@ -80,7 +80,8 @@ function usePage() {
 function AreaRow() {
   const playArea = useDoc((doc) => doc.playArea);
   const unit = useDoc((doc) => doc.unit);
-  const name = playArea?.features.map((f) => f.properties?.name).find(Boolean);
+  const names = new Set(playArea?.features.flatMap((f) => f.properties?.name || []));
+  const [name] = names;
   return (
     <LinkRow
       icon={<Pentagon aria-hidden />}
@@ -89,6 +90,7 @@ function AreaRow() {
           <span className="flex">
             {name && <span className="truncate">{name}</span>}
             <span className="shrink-0 whitespace-pre">
+              {names.size > 1 && ` +${names.size - 1}`}
               {name && " · "}
               {showArea(areaKm2(playArea), unit)}
             </span>

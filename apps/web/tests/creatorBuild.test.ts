@@ -123,6 +123,33 @@ it("keeps the metros of a big city: trams go first, and then never the busiest",
   expect(chosen.length).toBeLessThan(300);
 });
 
+it("keeps the busiest tram stops, but not those beside a train station", () => {
+  const stop = (uid: string, lng: number, importance: number, mode: "rail" | "tram") => ({
+    ...row(mode, 1, 47.38)[0],
+    ...{ uid, name: uid, lng, importance },
+  });
+  // Trams stop at each of them, too.
+  const trains = Array.from({ length: 30 }, (_, i) => ({
+    ...stop(`rail${i}`, 8.4 + i * 0.01, 99, "rail"),
+    modes: ["rail" as const, "tram" as const],
+  }));
+  const trams = Array.from({ length: 30 }, (_, i) =>
+    stop(`tram${i}`, 8.4 + i * 0.01 + 0.006, 1, "tram"),
+  );
+  const all = [
+    ...trains,
+    ...trams,
+    stop("beside", 8.4005, 50, "tram"),
+    stop("busy", 8.4145, 40, "tram"),
+  ];
+  const rules = { modes: ["rail" as const, "tram" as const], spacing: 600, keepRail: true };
+  const chosen = curateStations(all, rules, null).filter(
+    (s) => s.enabled && !s.modes?.includes("rail"),
+  );
+  expect(chosen.map((s) => s.uid)).toContain("busy");
+  expect(chosen.map((s) => s.uid)).not.toContain("beside");
+});
+
 it("switches zones and train stations between English and local names together", async () => {
   const stops = Array.from({ length: 12 }, (_, i) =>
     osmNode(i, 8.505 + i * 0.007, 47.36 + (i % 4) * 0.015, {
@@ -401,7 +428,12 @@ it("finds the nearest airport outside", async () => {
   const airport = { aeroway: "aerodrome", iata: "ZRH", name: "Zurich Airport" };
   answers(() => []);
   startMap("Zurich", zurich());
-  stubServices({ overpass: () => ({ elements: [osmNode(1, 8.7, 47.38, airport)] }) });
+  const military = { ...airport, name: "Dübendorf Airport", "aerodrome:type": "military" };
+  const elements = [
+    osmNode(1, 8.7, 47.38, { ...airport, "aerodrome:type": "military/public" }),
+    osmNode(2, 8.65, 47.38, military),
+  ];
+  stubServices({ overpass: () => ({ elements }) });
   const nearest = await findNearest("airport", new AbortController().signal);
   expect(nearest).toMatchObject({ name: "Zurich Airport", marginKm: 9 });
   expect(nearest?.km).toBeCloseTo(7.5, 1);

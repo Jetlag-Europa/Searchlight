@@ -33,6 +33,11 @@ export function DialogOrSheet({
     if (!open) onClose?.();
   };
   const returnFocus = useReturnFocus();
+  const close = onClose && (
+    <IconButton label="Close" onClick={onClose}>
+      <X />
+    </IconButton>
+  );
   if (useIsMobile()) {
     return (
       <Drawer
@@ -48,7 +53,10 @@ export function DialogOrSheet({
           overlayClassName="bg-black/50"
           className="max-h-[92dvh] rounded-t-[20px] outline-none"
         >
-          <DrawerTitle className={cn(TITLE, "px-5 pb-3 pt-4 leading-tight")}>{title}</DrawerTitle>
+          <div className="flex shrink-0 items-center justify-between gap-3 pb-2 pl-5 pr-3 pt-3">
+            <DrawerTitle className={cn(TITLE, "leading-tight")}>{title}</DrawerTitle>
+            {close}
+          </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
             {children}
           </div>
@@ -71,11 +79,7 @@ export function DialogOrSheet({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 py-4 pl-5 pr-3">
           <DialogTitle className={cn(TITLE, "min-w-0 truncate")}>{title}</DialogTitle>
-          {onClose && (
-            <IconButton label="Close" onClick={onClose}>
-              <X />
-            </IconButton>
-          )}
+          {close}
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>
       </DialogContent>
