@@ -82,7 +82,7 @@ it("makes a map of it: outline to area, circles to zone sizes, pins to questions
     ["Enge", undefined],
     ["Zoo", "600 m"],
   ]);
-  expect(doc.playArea?.features[0].geometry.type).toBe("MultiPolygon");
+  expect(doc.playArea?.features[0].geometry.type).toBe("Polygon");
   // A single place only answers how far away it is.
   expect(doc.layers.map((l) => [l.name, l.icon, l.enabledFor.length])).toEqual([
     ["Castle", "pin", 1],
