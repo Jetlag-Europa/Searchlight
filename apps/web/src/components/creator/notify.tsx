@@ -1,8 +1,12 @@
 import { type Id, toast } from "react-toastify";
 
-import { $rechosen, $replaced } from "@/lib/creator/jobs";
+import { $exchanged, $rechosen, $replaced } from "@/lib/creator/jobs";
 import type { CreatorAction } from "@/lib/creator/state/doc";
 import { $doc, $stepCount, dispatch, undo, undoesArea } from "@/lib/creator/state/store";
+
+const list = new Intl.ListFormat("en-GB");
+/** "Ward, Borough and County" */
+export const inWords = (names: readonly string[]) => list.format(names);
 
 /** Changes the map and offers to take it back, for when something disappears from view. */
 export function dispatchWithUndo(action: CreatorAction, label: string): void {
@@ -22,7 +26,11 @@ export function offerUndo(label: string, onUndo: () => void = undo): void {
   takeAway?.();
   const id = toast(
     <div className="flex w-full items-center justify-between gap-3">
-      <span className="whitespace-pre-line">{label}</span>
+      <div className="grid gap-1.5">
+        {label.split("\n").map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
       <button
         type="button"
         className="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
@@ -60,16 +68,16 @@ function tellAboutArea(text: string): void {
 }
 
 /**
- * Tells when a changed play area made other questions about regions necessary, or other
- * stations. Returns what stops it.
+ * Tells what the app changed by itself: other questions about regions or other stations for a
+ * changed play area, and a question that took the place of another. Returns what stops it.
  */
-export function tellAreaNews(): () => void {
+export function tellNews(): () => void {
   const stopRegions = $replaced.subscribe((replaced) => {
     if (!replaced) return;
     const { gone, instead } = replaced;
-    const news = instead.length > 0 ? ` Now asking about ${instead.join(" and ")}.` : "";
+    const news = instead.length > 0 ? ` Now asking about ${inWords(instead)}.` : "";
     const verb = gone.length === 1 ? "doesn't" : "don't";
-    tellAboutArea(`${gone.join(" and ")} ${verb} cover the new area.${news}`);
+    tellAboutArea(`${inWords(gone)} ${verb} cover the new area.${news}`);
     $replaced.set(null);
   });
   const stopStations = $rechosen.subscribe((changes) => {
@@ -77,8 +85,15 @@ export function tellAreaNews(): () => void {
     tellAboutArea(`Changed for the new area: ${changes.join(", ")}`);
     $rechosen.set(null);
   });
+  const stopExchanges = $exchanged.subscribe((exchange) => {
+    if (!exchange) return;
+    const { gone, instead } = exchange;
+    offerUndo(gone === instead ? `${gone} replaced` : `${gone} replaced by ${instead}`);
+    $exchanged.set(null);
+  });
   return () => {
     stopRegions();
     stopStations();
+    stopExchanges();
   };
 }

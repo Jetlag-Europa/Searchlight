@@ -13,7 +13,7 @@ import {
 } from "@/lib/creator/build/build";
 import { $missing } from "@/lib/creator/build/missing";
 import { assembleGame } from "@/lib/creator/derive";
-import { $jobs, $lateJobs, $openJobs, $rechosen, $replaced } from "@/lib/creator/jobs";
+import { $exchanged, $jobs, $lateJobs, $openJobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { findTips } from "@/lib/creator/readiness";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { $doc, $history, dispatch, openDoc, redo, undo } from "@/lib/creator/state/store";
@@ -76,6 +76,7 @@ const world = {
   areBusesMapped: true,
   areTimetablesUp: true,
   areRegionsUp: true,
+  country: undefined as string | undefined,
   /** Undefined: the service doesn't answer for them. */
   bakeries: [] as ReturnType<typeof osmNode>[] | undefined,
   hold: {} as Partial<Record<"places" | "stations" | "regions" | "bakeries", Promise<void>>>,
@@ -115,7 +116,10 @@ function services() {
         ? undefined
         : qlever({ s: "node/0" }),
     other: (url) => {
-      if (url.includes("photon")) return { features: [] };
+      if (url.includes("photon")) {
+        const { country: countrycode } = world;
+        return { features: countrycode ? [{ properties: { countrycode } }] : [] };
+      }
       if (!url.includes("transitous") || !world.areTimetablesUp) return undefined;
       const params = new URL(url).searchParams;
       const [s, w] = params.get("min")!.split(",").map(Number);
@@ -164,12 +168,14 @@ beforeEach(() => {
     areBusesMapped: true,
     areTimetablesUp: true,
     areRegionsUp: true,
+    country: undefined,
     bakeries: [],
     hold: {},
   });
   services();
   $replaced.set(null);
   $rechosen.set(null);
+  $exchanged.set(null);
 });
 afterEach(() => {
   letGo();
@@ -688,6 +694,22 @@ it("asks about the same regions again after an area that has none", async () => 
   expect(regions().sort()).toEqual(["regions:10", "regions:8"]);
 });
 
+it("keeps the unit and the radius while the regions wait for an area that has them", async () => {
+  world.country = "US";
+  await start();
+  expect($doc.get().unit).toBe("miles");
+  dispatch({ type: "unit", unit: "meters" });
+  dispatch({ type: "set", patch: { radius: 333 } });
+  // Then nothing the app downloaded is on the map.
+  remove("museum");
+  changeArea(area([8.502, 47.355, 8.511, 47.415]));
+  await settled();
+  expect($doc.get().layers).toEqual([]);
+  changeArea(area(CITY));
+  await settled();
+  expect($doc.get()).toMatchObject({ unit: "meters", radius: 333 });
+});
+
 // ── One question in place of another ───────────────────────────────────────
 
 const switchTo = (key: string, from: string) => loadLayer(key, { replaces: layerOf(from)!.id });
@@ -704,6 +726,7 @@ it("changes two questions as one step, and only when the other one is there", as
   release();
   expect(await done).toBe(layerOf("regions:10")!.id);
   expect(keysNow()).toEqual(["museum", "regions:10"]);
+  expect($exchanged.get()).toEqual({ gone: "Borough", instead: "Ward" });
   undo();
   expect(keysNow()).toEqual(["regions:8", "museum"]);
   await settled();

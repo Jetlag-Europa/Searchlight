@@ -40,5 +40,8 @@ interface ReplacedRegions {
 /** To tell the user once; set back to null when shown. */
 export const $replaced = atom<ReplacedRegions | null>(null);
 
+/** A question that has just taken the place of another. To tell once. */
+export const $exchanged = atom<{ gone: string; instead: string } | null>(null);
+
 /** How the app chose the stations differently for a changed play area: "bus stops off". To tell once. */
 export const $rechosen = atom<string[] | null>(null);

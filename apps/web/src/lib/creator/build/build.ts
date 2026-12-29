@@ -23,7 +23,7 @@ import { chooseStations, newDoc, rulesChanged, rulesForMore } from "@/lib/creato
 import { hasRoomFor } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
-import { $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
+import { $exchanged, $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
@@ -161,13 +161,16 @@ export async function loadLayer(
     const doc = $doc.get();
     if (replaces) {
       const isChosen = downloads.replacements.get(replaces) === key && !ctx.signal.aborted;
-      if (isChosen && downloads.isCurrent && doc.layers.some((l) => l.id === replaces)) {
+      const old = doc.layers.find((l) => l.id === replaces);
+      if (isChosen && downloads.isCurrent && old) {
         downloads.replacements.delete(replaces);
         const actions: CreatorAction[] = [
           { type: "layer/remove", id: replaces },
           { type: "layer/fetched", layer },
         ];
         dispatch({ type: "all", actions });
+        // It may have been edited or forgotten about since, as when this is tried again much later.
+        $exchanged.set({ gone: old.name, instead: lastLayerWith(key, downloads)?.name ?? name });
       }
       // Steps that have it anyway get it like any other.
       downloads.deliver(action);
@@ -451,7 +454,9 @@ async function runDownloads(
   downloads.expect(wanted);
   const { signal } = downloads;
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
-  const isNew = isWanted(REGIONS) && !doc.layers.some((l) => l.source);
+  // One whose questions about regions wait for an area that has them isn't.
+  const isNew =
+    isWanted(REGIONS) && !doc.layers.some((l) => l.source) && regionsBefore(downloads).length === 0;
   if (isNew) await adaptToCountry(downloads, doc);
   if (signal.aborted) return;
   const questions = wanted.filter((w) => categoryOf(w.key));

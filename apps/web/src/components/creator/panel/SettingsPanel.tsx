@@ -3,7 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "react-toastify";
 
-import { dispatchWithUndo } from "@/components/creator/notify";
+import { dispatchWithUndo, inWords } from "@/components/creator/notify";
 import { SwitchRow } from "@/components/creator/panel/fields";
 import { Section, Segments, SubPanel } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
@@ -96,17 +96,17 @@ function Unit() {
   );
 }
 
-const inWords = new Intl.ListFormat("en-GB");
-
 function EnglishNames() {
   const on = useDoc((doc) => doc.englishNames);
   const [wanted, setWanted] = useState<boolean | null>(null);
   const change = async (next: boolean) => {
     setWanted(next);
+    const { mapId } = $doc.get();
     const failed = await setEnglishNames(next);
     setWanted(null);
-    if (!failed) toast.error("The names didn't load. Try again later.");
-    else if (failed.length > 0) toast.error(`The names for ${inWords.format(failed)} didn't load`);
+    if ($doc.get().mapId !== mapId) return;
+    if (!failed) toast.error("The names stay as they are for now. Try again later.");
+    else if (failed.length > 0) toast.error(`The names for ${inWords(failed)} didn't load`);
   };
   return (
     <Section className="py-1.5">
