@@ -32,17 +32,25 @@ function wasSaved(history: History, rev: string): void {
   channel?.postMessage({ mapId: history.doc.mapId, rev } satisfies Notice);
 }
 
+let isSaving = false;
+
+/** One at a time: a second one would take the first for another tab's. */
 async function save(): Promise<void> {
   timer = undefined;
   const history = $history.get();
-  if (!needsSaving(history)) return;
-  const rev = crypto.randomUUID();
+  if (isSaving || !needsSaving(history)) return;
+  isSaving = true;
+  const [rev, before] = [crypto.randomUUID(), saved];
   const result = await saveMap(history, rev, saved.rev);
-  const isOpen = $history.get().doc.mapId === history.doc.mapId;
-  if (!isOpen) return;
-  if (result === "elsewhere") $isElsewhere.set(true);
-  if (result === "saved") wasSaved(history, rev);
-  if ($history.get().doc === history.doc) $saveState.set(result === "failed" ? "failed" : "saved");
+  isSaving = false;
+  const isLatest = $history.get().doc === history.doc;
+  // Unless meanwhile it was saved at once, or another map was opened.
+  if (saved === before) {
+    if (result === "elsewhere") $isElsewhere.set(true);
+    if (result === "saved") wasSaved(history, rev);
+    if (isLatest) $saveState.set(result === "failed" ? "failed" : "saved");
+  }
+  if (!isLatest) void save();
 }
 
 function flush(history: History): void {
