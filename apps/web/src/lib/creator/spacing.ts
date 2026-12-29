@@ -51,6 +51,10 @@ export function hubsOf(stations: readonly CreatorPointItem[]): Set<CreatorPointI
 /** Two directions of one line can go by two names. */
 const FEWEST_LINES = 3;
 
+/** "C", "85" or "K.M.": bus stops whose name nobody can find them by. */
+const saysLittle = (s: CreatorPointItem): boolean =>
+  !isHeavy(s) && /^[\p{Script=Latin}\P{L}]*$/u.test(s.name) && !/\p{L}{3}/u.test(s.name);
+
 function isAllCapsName(name: string): boolean {
   const letters = name.replace(/[^\p{L}]/gu, "");
   return letters.length >= 4 && letters === letters.toUpperCase();
@@ -70,6 +74,7 @@ export function thinStationsBySpacing(
       (a, b) =>
         Number(Boolean(b.s.custom)) - Number(Boolean(a.s.custom)) ||
         Math.min(b.s.modePriority ?? 0, HEAVY) - Math.min(a.s.modePriority ?? 0, HEAVY) ||
+        Number(saysLittle(a.s)) - Number(saysLittle(b.s)) ||
         byImportance(a.s, b.s) ||
         (b.s.modePriority ?? 0) - (a.s.modePriority ?? 0) ||
         Number(isAllCapsName(a.s.name)) - Number(isAllCapsName(b.s.name)) ||

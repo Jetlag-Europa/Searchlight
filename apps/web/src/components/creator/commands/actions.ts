@@ -113,7 +113,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     {
       name: "Space out stations",
       icon: CircleDashed,
-      words: "spacing overlap thin fewer",
+      words: "spacing overlap thin fewer zone size radius",
       run: () => openPanel({ id: "stations" }),
     },
     {
@@ -126,7 +126,7 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     {
       name: "Finish",
       icon: Flag,
-      words: "export share publish done add searchlight",
+      words: "export share publish done add searchlight rules text copy",
       run: () => $ui.setKey("dialog", "finish"),
     },
     { name: "Try it", icon: Play, words: "test play", run: withGame(tryIt) },

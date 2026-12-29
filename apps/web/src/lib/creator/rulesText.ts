@@ -78,8 +78,10 @@ function stationsThatCount(doc: CreatorDoc): string | null {
   const count = doc.stations.filter((s) => s.enabled).length;
   if (!count) return null;
   const { how } = stationChoice(doc);
+  const byHand = doc.stations.some((s) => s.custom || s.pinned || s.removed);
+  const why = isRuled(doc) && how ? `: ${how}${byHand ? ", with changes by hand" : ""}` : "";
   const only = count === 1 ? "station" : `${count.toLocaleString("en")} stations`;
-  return `• Only the ${only} on the map ${count === 1 ? "counts" : "count"}${isRuled(doc) && how ? `: ${how}` : ""}`;
+  return `• Only the ${only} on the map ${count === 1 ? "counts" : "count"}${why}`;
 }
 
 /** With at most so many names in each list. */

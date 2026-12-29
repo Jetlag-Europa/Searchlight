@@ -134,3 +134,12 @@ it("thins dense stops by spacing, favouring rail and tram hubs, importance and m
   expect(kept(200)).toEqual(["tram-1", "bus-3", "manual-1"]);
   expect(kept(400)).toEqual(["tram-1", "manual-1"]);
 });
+
+it("rather keeps a bus stop whose name says something", () => {
+  const bus = (name: string, importance: number) =>
+    station(name, name, 8.54, 47.37, { modes: ["bus"], modePriority: 1, importance });
+  const best = (...stops: ReturnType<typeof bus>[]) =>
+    thinStationsBySpacing(stops, 400).find((s) => s.enabled)?.name;
+  expect(best(bus("85", 0.9), bus("K.M.", 0.8), bus("Kenyatta Road", 0.1))).toBe("Kenyatta Road");
+  expect(best(bus("渋谷", 0.9), bus("Kenyatta Road", 0.1))).toBe("渋谷");
+});
