@@ -10,7 +10,6 @@ import {
   type GameFeature,
   type HidingZoneFeature,
   type PlayAreaFeatureCollection,
-  resolveGameDefinitionId,
 } from "@searchlight/shared";
 
 import { round6 } from "@/lib/creator/geometry/positions";
@@ -95,6 +94,23 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** A letter that `slugify` drops. Those of Latin names look like a typo, not like nothing. */
+const LOST_LETTER = /(?![\p{Script=Latin}\p{Lm}])\p{L}/u;
+
+/** Always the same few letters for the same text (FNV-1a). */
+function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
+  return (hash >>> 0).toString(36);
+}
+
+/** A game's id from its name: "zurich", "2026-1k2j3h" for "東京 2026". */
+export function gameIdOf(name: string): string {
+  const slug = slugify(name);
+  if (slug && !LOST_LETTER.test(name)) return slug;
+  return `${slug || "game"}-${shortHash(name.normalize("NFC").toLowerCase())}`;
+}
+
 export function layerSlugOf(name: string): string {
   return slugify(name.trim());
 }
@@ -170,10 +186,7 @@ function uniqueId(name: string, fallback: string, seen: Set<string>): string {
  */
 export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition {
   const trimmedName = draft.name.trim() || "Untitled Game";
-  const resolvedId =
-    slugify(draft.id?.trim() || "") ||
-    resolveGameDefinitionId({ name: trimmedName }) ||
-    "custom-game";
+  const resolvedId = slugify(draft.id?.trim() || "") || gameIdOf(trimmedName);
 
   const rawBounds = boundsToShow(draft.playArea, draft.stations);
   const bounds: Bounds | undefined =

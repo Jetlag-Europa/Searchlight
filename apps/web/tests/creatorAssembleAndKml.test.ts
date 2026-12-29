@@ -358,3 +358,28 @@ it("assembling stores layer color, icon and folder in the definition and emits M
   expect(amenities.folderCount).toBe(1);
   expectText(amenities.kml, ["<name>Public Amenities</name>", HOSPITAL_ICON], ["icon-1739-1A237E"]);
 });
+
+it("gives maps with names in any script an id of their own", () => {
+  const names = [
+    "東京",
+    "京都",
+    "Київ",
+    "東京 2026",
+    "京都 2026",
+    "東京 (Copy)",
+    "Київ (Copy)",
+    "🎲",
+    "!",
+  ];
+  const defs = names.map((name) => assembleGameDefinition(draft({ name })));
+  expect(new Set(defs.map((d) => d.id)).size).toBe(names.length);
+  for (const def of defs) expect(validateGameDefinition(def).valid).toBe(true);
+  const idOf = (name: string) => assembleGameDefinition(draft({ name })).id;
+  expect(idOf("東京")).toBe(defs[0].id);
+  expect(["Zürich 2026", "København", "Oʻahu", ""].map(idOf)).toEqual([
+    "zurich-2026",
+    "k-benhavn",
+    "o-ahu",
+    "untitled-game",
+  ]);
+});
