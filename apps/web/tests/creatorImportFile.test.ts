@@ -142,7 +142,7 @@ it("explains what is wrong with a file", () => {
   );
   expect(errorOf("name,x,y\nHB,2683190,1248070")).toContain("aren't latitude and longitude");
   expect(errorOf('{"type":"FeatureCollection"', "a.geojson")).toContain("damaged or incomplete");
-  expect(errorOf("\x89PNG", "a.png")).toContain("no KML");
+  expect(errorOf("\x89PNG", "a.png")).toContain("a KML");
 });
 
 // #162: a My Maps file's zone radii survive the import as tier radii.

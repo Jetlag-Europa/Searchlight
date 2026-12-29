@@ -2,6 +2,7 @@ import { MapPinPlus } from "lucide-react";
 import { useEffect } from "react";
 
 import { KIND_ICONS } from "@/components/creator/icons";
+import { fitAreaIfAway } from "@/components/creator/map/MapControls";
 import { startPlacing } from "@/components/creator/map/placing";
 import { SwitchRow, TextField } from "@/components/creator/panel/fields";
 import { HowMany } from "@/components/creator/panel/HowMany";
@@ -25,6 +26,7 @@ export function QuestionPanel({ layerId }: { layerId: string }) {
   useEffect(() => {
     if (!layer) openPanel({ id: "home" });
   }, [layer]);
+  useEffect(fitAreaIfAway, [layerId]);
   return layer ? <Question key={layerId} layer={layer} /> : null;
 }
 

@@ -180,7 +180,7 @@ function EntryRow({
         <span className="truncate">{name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs font-normal text-muted-foreground [&_svg]:size-4">
           {note}
-          {state === "failed" ? "Didn't load" : shown !== null && <Count>{shown}</Count>}
+          {state === "failed" && !layer ? "Didn't load" : shown !== null && <Count>{shown}</Count>}
           {layer ? (
             <Check className="text-emerald-400" aria-label="On the map" />
           ) : busy ? (

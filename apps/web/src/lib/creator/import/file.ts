@@ -11,7 +11,7 @@ export const withoutExtension = (name: string) => name.replace(/(\.game)?\.\w+$/
 
 const UNKNOWN: ParsedImportFile = {
   ok: false,
-  error: "This is no KML, KMZ, GeoJSON, CSV or Searchlight game.",
+  error: "This isn't a KML, KMZ, GeoJSON, CSV or Searchlight game file.",
 };
 
 /** Text as it was meant: Excel still writes CSV files in the old Windows encoding. */

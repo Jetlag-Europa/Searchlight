@@ -21,7 +21,7 @@ import {
 } from "@/components/creator/map/mapState";
 import { FLOATING } from "@/components/creator/ui";
 import { Tooltip } from "@/components/ui/tooltip";
-import { boundsToShow } from "@/lib/creator/playArea";
+import { boundsToShow, playAreaBounds } from "@/lib/creator/playArea";
 import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +29,19 @@ export function fitArea(animate = true): void {
   const { playArea, stations } = $doc.get();
   const bounds = playArea && boundsToShow(playArea, stations);
   if (bounds) fitBounds(bounds, animate);
+}
+
+/** Brings the play area back when none of it is on screen. */
+export function fitAreaIfAway(): void {
+  const { playArea } = $doc.get();
+  const seen = $map.get()?.getBounds();
+  if (!playArea || !seen) return;
+  const [west, south, east, north] = playAreaBounds(playArea);
+  const isSeen = seen.intersects([
+    [south, west],
+    [north, east],
+  ]);
+  if (!isSeen) fitArea();
 }
 
 /** Zoom, the whole play area, and where the user is. */

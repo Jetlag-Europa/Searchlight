@@ -13,8 +13,8 @@ const INPUT =
 /**
  * Text that turns into a field when clicked. Saves on Enter or on leaving it,
  * Escape brings the old text back. `onSave` returns why it can't use the text,
- * if so: then it stays, to be corrected. Uncontrolled, so typing never redraws
- * the panel.
+ * if so: Enter then stays in the field, to correct it, and leaving brings the
+ * old text back. Uncontrolled, so typing never redraws the panel.
  */
 export function TextField({
   value,
@@ -43,7 +43,7 @@ export function TextField({
           const input = e.currentTarget;
           const text = input.value.trim();
           const reason = text && text !== value && onSave(text);
-          if (!reason) input.value = value;
+          input.value = reason || !text ? value : text;
           setRefused(reason ? { value, reason } : null);
         }}
         onKeyDown={(e) => {
@@ -51,7 +51,13 @@ export function TextField({
             e.stopPropagation();
             e.currentTarget.value = value;
           }
-          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+          const input = e.currentTarget;
+          const typed = input.value.trim();
+          if (e.key === "Escape" || e.key === "Enter") input.blur();
+          if (e.key === "Enter" && typed && input.value !== typed) {
+            input.value = typed;
+            input.focus();
+          }
         }}
         {...props}
       />
