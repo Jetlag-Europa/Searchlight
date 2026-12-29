@@ -4,6 +4,7 @@ import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import { withoutStart } from "@/lib/creator/sources/stations/names";
 import type { Line, Stop } from "@/lib/creator/sources/stations/source";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 /** The most important first: a train station with a tram stop is a train station. */
 export const MODE_PRIORITY: Record<StationTypeId, number> = {
@@ -40,6 +41,10 @@ export interface MergedStation {
 const SAME_NAME_METERS = 300;
 /** From the main hall of a large station to its metro: Taipei's are 190 m apart, Châtelet's 500. */
 const SAME_BIG_STATION_METERS = 600;
+/** Stations of one name with items of their own, such as Bethnal Green's, 500 m apart. */
+const OTHER_ITEM_METERS = 300;
+/** Metros need no second station for an interchange: New York's 23rd Streets are 270 m apart. */
+const OTHER_METRO_METERS = 200;
 /** With names that are only alike, as "Boston North Station" and "North Station". */
 const ALIKE_METERS = 300;
 /** And with names that share just some words, or start alike like two stops of one line. */
@@ -96,6 +101,20 @@ function alikeReach(a: Member, b: Member): number {
 const haveSameItem = (a: Member, b: Member) =>
   a.wikidata !== undefined && a.wikidata === b.wikidata;
 
+const shareCore = (a: Member, b: Member) => [...a.cores].some((core) => b.cores.has(core));
+
+const haveOtherItems = (a: Member, b: Member) =>
+  a.wikidata !== undefined && b.wikidata !== undefined && a.wikidata !== b.wikidata;
+
+const isMetroOnly = ({ modes }: Member) => modes.length === 1 && modes[0] === "metro";
+
+/** How far apart two stops with the same name may be and still be one station. */
+function sameNameReach(a: Member, b: Member): number {
+  if (!a.heavy && !b.heavy) return SAME_NAME_METERS;
+  if (!haveOtherItems(a, b)) return SAME_BIG_STATION_METERS;
+  return isMetroOnly(a) && isMetroOnly(b) ? OTHER_METRO_METERS : OTHER_ITEM_METERS;
+}
+
 /** Light rail for one source is a tram for another. */
 const stopAlike = (a: Member, b: Member) => {
   const kindsOf = ({ modes }: Member) => modes.map((m) => (m === "suburban" ? "tram" : m));
@@ -105,10 +124,7 @@ const stopAlike = (a: Member, b: Member) => {
 /** Whether two stops are one station: by their names, by where they are alone, or not at all. */
 function sameness(a: Member, b: Member): "name" | "place" | null {
   const meters = metersBetween(a, b);
-  if ([...a.cores].some((core) => b.cores.has(core))) {
-    const reach = a.heavy || b.heavy ? SAME_BIG_STATION_METERS : SAME_NAME_METERS;
-    if (meters <= reach) return "name";
-  }
+  if (shareCore(a, b) && meters <= sameNameReach(a, b)) return "name";
   if (a.source !== b.source && meters <= OTHER_SOURCE_STOP_METERS && stopAlike(a, b))
     return "place";
   if (haveSameItem(a, b) && meters <= SAME_SPOT_METERS) return "place";
@@ -134,7 +150,7 @@ export async function mergeStops(
     ({ stop, source }): Member => ({
       ...stop,
       cores: coreNamesOf(stop).add(coreName(withoutTown(stop.name))),
-      words: coreName(stop.name).split(" "),
+      words: coreName(withoutTown(stop.name)).split(" "),
       heavy: stop.modes.some((mode) => MODE_PRIORITY[mode] >= MODE_PRIORITY.metro),
       source,
     }),
@@ -148,7 +164,7 @@ export async function mergeStops(
   );
   const merged: MergedStation[] = [];
   const nearby = new Grid<MergedStation>(SAME_BIG_STATION_METERS);
-  await mapInSlices(members, signal, (stop) => {
+  const twinOf = (stop: Member): MergedStation | undefined => {
     let twin: MergedStation | undefined;
     let least = Infinity;
     for (const station of nearby.near(stop)) {
@@ -163,6 +179,19 @@ export async function mergeStops(
         least = cost(best);
       }
     }
+    return twin;
+  };
+  const byItem = groupedBy(members, (m) => m.wikidata);
+  /** The station another end of a stop belongs to: only one of Montparnasse's metros is near its trains. */
+  const twinOfOtherEnd = (stop: Member) => {
+    const others = stop.wikidata && stop.heavy ? byItem.get(stop.wikidata)! : [];
+    for (const other of others) {
+      const twin = other !== stop && sameness(stop, other) === "name" && twinOf(other);
+      if (twin && metersBetween(stop, twin.members[0]) <= SAME_BIG_STATION_METERS) return twin;
+    }
+  };
+  await mapInSlices(members, signal, (stop) => {
+    const twin = twinOf(stop) ?? twinOfOtherEnd(stop);
     if (twin) {
       twin.members.push(stop);
     } else {

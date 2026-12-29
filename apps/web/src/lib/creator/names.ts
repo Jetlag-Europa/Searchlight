@@ -84,11 +84,14 @@ export function coreName(name: string): string {
     .replace(LINE_TYPE, "")
     .replace(METRO_LINES, "")
     .trim();
-  const japanese = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶケ・]+/u.exec(
-    plain,
-  );
+  // "西11丁目" and "米歇尔-昂热-欧特伊站" go on behind the digits and hyphens.
+  const japanese =
+    /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶケ・][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶケ・·\p{Nd}\p{Pd}]*/u.exec(
+      plain,
+    );
   if (japanese) {
     return japanese[0]
+      .replace(/[・·\p{Pd}]+$/u, "")
       .replace(/(?<=.)(駅|火?[車车]站|站)$/, "")
       .replace(/臺/g, "台")
       .replace(/ヶ/g, "ケ")

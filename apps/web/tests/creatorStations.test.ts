@@ -86,6 +86,63 @@ describe("one station from several stops", () => {
     ]);
   });
 
+  it("London, Oslo, Paris: stations of one name that are a walk apart, and two metros of one", async () => {
+    const stations = await merged(
+      "",
+      [
+        ["Bethnal Green", -0.0596, 51.5239, ["rail"], { wikidata: "Q2700931" }],
+        ["Bethnal Green", -0.0548, 51.5272, ["metro"], { wikidata: "Q831397" }],
+        ["Nydalen", 10.7717, 59.9518, ["rail"], { wikidata: "Q3915455" }],
+        ["Nydalen", 10.7662, 59.9493, ["metro"], { wikidata: "Q7071036" }],
+        ["23rd Street", -73.98929, 40.74111, ["metro"], { wikidata: "Q1" }],
+        ["23rd Street", -73.98659, 40.73986, ["metro"], { wikidata: "Q2" }],
+        // Two items, but one station.
+        ["Invalides", 2.313837, 48.862826, ["rail"], { wikidata: "Q2208443" }],
+        ["Invalides", 2.314497, 48.860172, ["metro"], { wikidata: "Q1528456" }],
+      ],
+      [
+        ["Bethnal Green Underground Station", -0.0555, 51.5272, ["metro"]],
+        ["Bethnal Green", -0.0596, 51.5239, ["rail"]],
+      ],
+    );
+    expect(namesIn(stations).map((names) => names.sort())).toEqual([
+      ["Nydalen"],
+      ["Nydalen"],
+      ["Invalides", "Invalides"],
+      ["23rd Street"],
+      ["23rd Street"],
+      ["Bethnal Green", "Bethnal Green"],
+      ["Bethnal Green", "Bethnal Green Underground Station"],
+    ]);
+  });
+
+  it("Paris: Montparnasse with its far metro, but not the two Michel-Ange", async () => {
+    const stations = await merged(
+      "Paris",
+      [
+        ["Paris Montparnasse", 2.3191, 48.8401, ["rail"], { wikidata: "Q631114" }],
+        ["Montparnasse-Bienvenüe", 2.3241, 48.8439, ["metro"], { wikidata: "Q764465" }],
+        ["Montparnasse-Bienvenüe", 2.3203, 48.8421, ["metro"], { wikidata: "Q764465" }],
+        [
+          "Michel-Ange - Molitor",
+          2.2611,
+          48.845,
+          ["metro"],
+          { altNames: ["米歇尔-昂热-莫利托站"] },
+        ],
+        [
+          "Michel-Ange - Auteuil",
+          2.2642,
+          48.848,
+          ["metro"],
+          { altNames: ["米歇尔-昂热-欧特伊站"] },
+        ],
+      ],
+      [["Gare Montparnasse", 2.3193, 48.8407, ["rail", "metro"]]],
+    );
+    expect(stations.map((s) => s.names.length).sort()).toEqual([1, 1, 4]);
+  });
+
   it("Kraków: the poles of a stop", async () => {
     const others = Array.from(
       "abcdefghij",

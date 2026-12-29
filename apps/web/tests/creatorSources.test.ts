@@ -359,8 +359,17 @@ it.each([
   ["Zürich, Kreuzplatz", "Kreuzplatz"],
   ["Gare d'Austerlitz", "Austerlitz"],
   ["Adliswil, Bahnhof", "Adliswil"],
+  ["西11丁目駅", "西11丁目"],
 ])("%s and %s are the same station", (a, b) => {
   expect(coreName(a)).toBe(coreName(b));
+});
+
+it.each([
+  ["西11丁目", "西18丁目"],
+  ["米歇尔-昂热-欧特伊站", "米歇尔-昂热-莫利托站"],
+  ["夏尔·米歇尔站", "夏尔·戴高乐站"],
+])("%s and %s are two stations", (a, b) => {
+  expect(coreName(a)).not.toBe(coreName(b));
 });
 
 /** A stop's name and what else it is called → what the map shows. */
