@@ -1,6 +1,7 @@
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { round6 } from "@/lib/creator/geometry/positions";
 import { normalizeMatchName } from "@/lib/creator/names";
+import type { StationTypeId } from "@/lib/creator/presets";
 import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import {
@@ -100,11 +101,22 @@ const byNumber = new Intl.Collator("en", { numeric: true });
 const isTrainStation = ({ members }: MergedStation) =>
   members.some((m) => m.modes.some((mode) => mode === "rail" || mode === "suburban"));
 
+/** Its stops, without those of buses: they don't make a tram stop more important. */
+function mainStops({ members }: MergedStation): Stop[] {
+  const others = members.filter((m) => m.modes.some((mode) => mode !== "bus"));
+  return others.length > 0 ? others : members;
+}
+
+const isMapped = ({ members }: MergedStation) => members.some((m) => !m.isScheduled);
+const isScheduled = (station: MergedStation) => mainStops(station).some((m) => m.isScheduled);
+
 /** Whose service the sources know, so that a station without any has none. */
 interface Known {
   lines: boolean;
   /** Timetables have most train stations. */
   trains: boolean;
+  /** The map has most train stations. */
+  mapped: boolean;
   buses: boolean;
 }
 
@@ -112,10 +124,19 @@ function toStation(station: MergedStation, englishNames: boolean, known: Known):
   const { members, lines, lineModes } = station;
   const [best] = members;
   const english = englishNames && members.find((m) => m.nameEn)?.nameEn;
-  const modes = modesOf(station);
   // A train without a number that no timetable has is for tourists: Puffing Billy near Melbourne.
   const isOnLine = lineModes.size > 0 && !(known.trains && station.isUnnumbered);
-  const isServed = isOnLine || members.some((m) => m.isScheduled);
+  // A train's stop that the map lacks is a junction or a signal: "Km 11,000 +0,010" in Prague.
+  const isDoubtful = known.mapped && isTrainStation(station) && !isMapped(station);
+  const isServed = isOnLine || (isScheduled(station) && !isDoubtful);
+  const main = mainStops(station);
+  const buses = members.filter((m) => m.modes.includes("bus"));
+  // Where buses run instead of the trams, it is a bus stop.
+  const isBusStop = buses.length > 0 && (main === members || (known.lines && !isServed));
+  const modes: StationTypeId[] = isBusStop ? ["bus"] : modesOf(station);
+  const isUnserved = isBusStop
+    ? known.buses && !buses.some((m) => m.isScheduled)
+    : known.lines && !isServed;
   return {
     uid: `st-${best.ref}`,
     osmId: best.ref,
@@ -125,9 +146,9 @@ function toStation(station: MergedStation, englishNames: boolean, known: Known):
     enabled: true,
     modes,
     modePriority: MODE_PRIORITY[modes[0]],
-    importance: Math.max(...members.map((m) => m.importance ?? 0)),
+    importance: Math.max(...(isBusStop ? buses : main).map((m) => m.importance ?? 0)),
     ...(lines.size > 0 && { lines: [...lines].sort(byNumber.compare) }),
-    ...((modes[0] === "bus" ? known.buses : known.lines) && !isServed && { unserved: true }),
+    ...(isUnserved && { unserved: true }),
   };
 }
 
@@ -171,11 +192,13 @@ export async function loadStations(
   const lines = data.flatMap((d) => d.lines ?? []);
   await addLines(merged, lines, ctx.signal);
   // A station that no line or timetable has is a museum railway's or closed, if they have the others.
-  const areScheduled = (all: readonly MergedStation[]) =>
-    all.filter((m) => m.members.some((s) => s.isScheduled)).length > all.length / 2;
+  const areMost = (all: readonly MergedStation[], are: (station: MergedStation) => boolean) =>
+    all.filter(are).length > all.length / 2;
+  const trains = merged.filter(isTrainStation);
   const known: Known = {
-    lines: lines.length > 0 || areScheduled(merged),
-    trains: areScheduled(merged.filter(isTrainStation)),
+    lines: lines.length > 0 || areMost(merged, isScheduled),
+    trains: areMost(trains, isScheduled),
+    mapped: areMost(trains, isMapped),
     // Only timetables have the lines of buses.
     buses: buses.some((stop) => stop.isScheduled),
   };
@@ -188,8 +211,8 @@ export async function loadStations(
     isHeavy: isHeavy(stations[i]),
   }));
   const names = await namesOnMap(stops, towns, ctx.signal);
-  const itemsOf = ({ members }: MergedStation) =>
-    members.flatMap((m) => /Q\d+/.exec(m.wikidata ?? "")?.[0] ?? []);
+  const itemsOf = (station: MergedStation) =>
+    mainStops(station).flatMap((m) => /Q\d+/.exec(m.wikidata ?? "")?.[0] ?? []);
   const served = merged.filter((_, i) => !stations[i].unserved);
   const wikipedias = await askStationWikipedias(
     [...new Set(served.flatMap(itemsOf))].sort(),

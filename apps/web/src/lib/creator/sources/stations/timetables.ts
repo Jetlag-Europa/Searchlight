@@ -34,10 +34,6 @@ interface TransitousStop {
   modes?: string[];
 }
 
-/** Signals and test tracks in the timetables of railways: "Praha HN Lc105-Lc102", "V01435 …". */
-const TECHNICAL = /\b\p{Lu}\d{4,}\b|\bLc?\d{3}|\b\d{4}\/\d{4}\b/u;
-const RAILWAYS: readonly StationTypeId[] = ["rail", "suburban"];
-
 /** "Arenal Grande y Uruguay" */
 const CROSSING = /\S (y|&) \p{L}/u;
 /** "A.GDE.Y URUGUAY", "C.MA. RAMIREZ" */
@@ -111,7 +107,6 @@ async function stopsFromTimetables(
       ...new Set(modes.flatMap((m) => (wanted.includes(m) ? TIMETABLE_MODES[m] : []))),
     ];
     if (!name?.trim() || known.length === 0) return [];
-    if (TECHNICAL.test(name) && known.some((mode) => RAILWAYS.includes(mode))) return [];
     return [
       {
         ref: `transitous:${stopId}`,

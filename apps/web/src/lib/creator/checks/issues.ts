@@ -130,6 +130,12 @@ const ABOUT_MAP: Record<string, (doc: CreatorDoc) => Tip> = {
     text: "Some names have codes in them, such as “&amp;”",
     fix: { label: "Clean them up", action: decodeNames(doc) },
   }),
+  "over-limit": () => ({
+    id: "over-limit",
+    level: "problem",
+    text: "Too large to add to Searchlight, which takes up to 10 MB",
+    note: "Fewer stations or places make it smaller",
+  }),
   "large-file": ({ layers }) => {
     const shapes = layers.filter((l) => l.family !== "points");
     const [heaviest] = shapes.sort((a, b) => b.vertexCount - a.vertexCount);

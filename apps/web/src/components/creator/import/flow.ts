@@ -250,7 +250,7 @@ export async function openMyMapsLink(text: string): Promise<void> {
   }
 }
 
-export type RowPatch = Partial<Pick<ImportRow, "use" | "question" | "kinds">>;
+type RowPatch = Partial<Pick<ImportRow, "use" | "question" | "kinds">>;
 
 export function changeRow(id: string, patch: RowPatch): void {
   const state = $import.get();

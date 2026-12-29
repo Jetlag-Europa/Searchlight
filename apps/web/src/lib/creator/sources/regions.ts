@@ -3,6 +3,7 @@ import * as turf from "@turf/turf";
 
 import { cropRegionToPlayAreaMask } from "@/lib/creator/geometry/crop";
 import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
+import type { Shape } from "@/lib/creator/geometry/shapes";
 import {
   areaBox,
   type AreaQuery,
@@ -19,7 +20,6 @@ import {
   listRegions,
   type Region,
   type RegionSetId,
-  type Shape,
   TOWNS,
   townSet,
 } from "@/lib/creator/sources/osmRegions";

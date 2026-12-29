@@ -47,7 +47,7 @@ A source that others can stand in for reports itself with `ctx.lacks(name)`, whi
 
 ## To add…
 
-**A category**: an entry in `CATALOGUE`. Its `source` is one of
+**A category**: an entry in `CATALOGUE`; `place` and `line` fill in what most have. Its `source` is one of
 
 - `placeRule({ tags })`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps
   ranking. Other tags they look at go in `reads`; reading any other one is a type error.

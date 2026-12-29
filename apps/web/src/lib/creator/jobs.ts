@@ -34,7 +34,7 @@ export const $lateJobs = computed($jobs, (jobs) =>
 );
 
 /** Questions about regions that couldn't cover a changed play area, and what came instead. */
-export interface ReplacedRegions {
+interface ReplacedRegions {
   gone: string[];
   instead: string[];
 }

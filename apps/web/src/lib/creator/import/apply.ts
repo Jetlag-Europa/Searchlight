@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 
 import { newDoc } from "@/lib/creator/build/settings";
 import { areaKm2 } from "@/lib/creator/derive";
-import { type Shape, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
+import { polygonsOf, type Shape, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
 import { mainGroup } from "@/lib/creator/import/doubts";
 import { usualStyle } from "@/lib/creator/import/groups";
@@ -69,9 +69,7 @@ export function regionsAsArea(rows: readonly ImportRow[]): ImportRow | null {
 function withoutSpecks(area: PlayAreaFeatureCollection): PlayAreaFeatureCollection {
   const isLarge = (ring: Position[]) => turf.area(turf.polygon([ring])) > 100_000;
   const features = area.features.map((f) => {
-    const polygons =
-      f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates;
-    const kept = polygons
+    const kept = polygonsOf(f.geometry)
       .filter(([outer]) => isLarge(outer))
       .map(([outer, ...holes]) => [outer, ...holes.filter(isLarge)]);
     return kept.length

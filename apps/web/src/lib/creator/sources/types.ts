@@ -135,12 +135,12 @@ export interface RouteRule {
 }
 
 /** A set of regions that divides the play area; see `RegionSetId`. */
-export interface RegionRule {
+interface RegionRule {
   regions: string;
 }
 
 /** Anything that isn't found by tags alone. */
-export interface CustomSource {
+interface CustomSource {
   /** Whether what was found is worth a question in a first draft, on a map so many meters wide. */
   draftWhen?: (items: readonly Place[], side: number) => boolean;
   load: (ctx: FetchContext, toleranceMeters?: number) => Promise<Place[]>;

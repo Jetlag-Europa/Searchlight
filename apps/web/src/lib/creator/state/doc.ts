@@ -80,7 +80,7 @@ export interface Download extends LayerSource {
   none?: boolean;
 }
 
-export interface ReplacedGame extends CreatorReplaceTarget {
+interface ReplacedGame extends CreatorReplaceTarget {
   /** The map as it was opened, to tell what updating the game changes. */
   before?: CreatorDoc;
 }
@@ -104,7 +104,7 @@ type Settings = Pick<
 >;
 
 /** What can be changed on a station or place by hand. */
-export interface ItemPatch {
+interface ItemPatch {
   /** `null` brings back the original one. */
   name?: string | null;
   at?: [lng: number, lat: number];

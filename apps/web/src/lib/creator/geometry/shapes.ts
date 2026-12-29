@@ -1,4 +1,4 @@
-import type { GeoJsonGeometry } from "@searchlight/shared";
+import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 
 import { countGeometryVertices } from "@/lib/creator/geometry/positions";
 
@@ -17,3 +17,13 @@ export type Shape = Extract<GeoJsonGeometry, { type: "Polygon" | "MultiPolygon" 
 
 export const isShape = (geometry: GeoJsonGeometry): geometry is Shape =>
   familyOf(geometry) === "polygons";
+
+export const polygonsOf = (shape: Shape): Position[][][] =>
+  shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
+
+/** The lines to draw it with; none for a point. */
+export function linesOf(geometry: GeoJsonGeometry): Position[][] {
+  if (isShape(geometry)) return polygonsOf(geometry).flat();
+  if (geometry.type === "Point") return [];
+  return geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
+}

@@ -6,18 +6,13 @@ import { layerIcon } from "@/components/creator/icons";
 import { hasSelection } from "@/components/creator/map/items";
 import { MapBar } from "@/components/creator/map/MapBar";
 import { $byKeyboard } from "@/components/creator/map/mapState";
-import {
-  aimAt,
-  dropPin,
-  isPlacing,
-  NEW_QUESTION,
-  placeInto,
-} from "@/components/creator/map/placing";
+import { aimAt, dropPin, isPlacing, placeInto } from "@/components/creator/map/placing";
 import { SpotFinder } from "@/components/creator/map/SpotFinder";
 import { IconTile } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { NEW_QUESTION } from "@/lib/creator/state/defaults";
 import { $doc, $ui, type Tool, useDoc } from "@/lib/creator/state/store";
 
 const BY_KEYBOARD = "Arrow keys move it, Enter places it";

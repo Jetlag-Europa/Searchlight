@@ -1,10 +1,10 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
-import type { MultiPolygon, Polygon } from "geojson";
 
 import type { LayerSource } from "@/lib/creator/assemble";
 import { type Downloads } from "@/lib/creator/build/downloads";
 import { kindsThatSuit } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
+import { withoutOverlaps } from "@/lib/creator/geometry/overlaps";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
 import { sideOf } from "@/lib/creator/sources/areaShape";
@@ -14,9 +14,8 @@ import { loadRegions } from "@/lib/creator/sources/regions";
 import type { Category, FetchContext } from "@/lib/creator/sources/types";
 import type { Download, Layer, Place } from "@/lib/creator/state/doc";
 import { $doc } from "@/lib/creator/state/store";
-import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
-type LayerOptions = Omit<LayerSource, "key">;
+export type LayerOptions = Omit<LayerSource, "key">;
 
 export const isRegions = (key: string) => key.startsWith(REGIONS_PREFIX);
 
@@ -84,22 +83,10 @@ async function suitDraft(
 /** Up to here, regions are checked and mended so that none overlap, which makes the game faster. */
 const MOST_MENDED = 400;
 
-async function withoutOverlaps(items: Place[]): Promise<{ items: Place[]; noOverlaps: boolean }> {
+async function mend(items: Place[]): Promise<{ items: Place[]; noOverlaps: boolean }> {
   if (items.length > MOST_MENDED) return { items, noOverlaps: false };
   try {
-    const regions = items.map(({ name, geometry }) => ({
-      type: "Feature" as const,
-      properties: { name },
-      geometry: geometry as Polygon | MultiPolygon,
-    }));
-    const mended = await requestGeometry({ kind: "removeRegionOverlaps", regions });
-    return {
-      items: items.map((item, i) => ({
-        ...item,
-        geometry: mended[i].geometry as Place["geometry"],
-      })),
-      noOverlaps: true,
-    };
+    return { items: await withoutOverlaps(items), noOverlaps: true };
   } catch {
     return { items, noOverlaps: false };
   }
@@ -121,9 +108,7 @@ export async function loadWanted(
   const found = await itemsFor(downloads, category, ctx, source);
   if (found.length === 0) return null;
   const { items, noOverlaps } =
-    category.family === "polygons"
-      ? await withoutOverlaps(found)
-      : { items: found, noOverlaps: false };
+    category.family === "polygons" ? await mend(found) : { items: found, noOverlaps: false };
   // Which kinds of question suit depends on the zones.
   await ctx.stations().catch(() => []);
   const { size, layers } = $doc.get();

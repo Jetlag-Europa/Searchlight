@@ -2,12 +2,12 @@ import type { FeatureEnabledFor, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import type { Fix } from "@/lib/creator/checks/tip";
+import { withoutOverlaps } from "@/lib/creator/geometry/overlaps";
 import type { Shape } from "@/lib/creator/geometry/shapes";
 import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
 import { simplifyPolygonLayerTopology } from "@/lib/creator/geometry/simplifyRegions";
 import type { CreatorAction, CreatorDoc, Layer, Place } from "@/lib/creator/state/doc";
 import { openPanel } from "@/lib/creator/state/store";
-import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 import { polygonDifference } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -57,16 +57,12 @@ export function addRest(doc: CreatorDoc, layer: Layer): CreatorAction {
 }
 
 /** Gives the ground that several regions claim to the first of them. */
-export async function removeOverlaps(layer: Layer): Promise<CreatorAction> {
-  const regions = enabledPlaces(layer);
-  const cleaned = await requestGeometry({
-    kind: "removeRegionOverlaps",
-    regions: regions.map((p) => turf.feature(p.geometry as Shape)),
-  });
-  const shapes = new Map(regions.map((p, i) => [p.uid, cleaned[i].geometry as Shape]));
-  const items = layer.items.map((p) => ({ ...p, geometry: shapes.get(p.uid) ?? p.geometry }));
-  return { type: "layer/shapes", id: layer.id, items, noOverlaps: true };
-}
+export const removeOverlaps = async ({ id, items }: Layer): Promise<CreatorAction> => ({
+  type: "layer/shapes",
+  id,
+  items: await withoutOverlaps(items),
+  noOverlaps: true,
+});
 
 /** How far lighter borders and lines may stray from the original. */
 const LIGHTER_METERS = 10;

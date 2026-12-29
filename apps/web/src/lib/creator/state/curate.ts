@@ -44,7 +44,7 @@ export interface StationRules {
 }
 
 /** The item with this state; the same object when nothing changes, so the map redraws only what did. */
-export function withOff<T extends Curated>(item: T, off: OffReason | undefined): T {
+function withOff<T extends Curated>(item: T, off: OffReason | undefined): T {
   if (item.enabled === !off && item.off === off) return item;
   const next = { ...item, enabled: !off, off };
   if (!off) delete next.off;
@@ -173,7 +173,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
   return [...own, ...fresh];
 }
 
-export interface MergeRules<T> {
+interface MergeRules<T> {
   refOf: (item: T) => string | undefined;
   /** Whether the item was made by hand or loaded from a file. */
   isOwn: (item: T) => boolean;

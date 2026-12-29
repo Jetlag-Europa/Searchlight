@@ -6,7 +6,7 @@ import type { GameDefinition } from "@searchlight/shared";
  */
 export const MY_MAPS_MOBILE_MAX_LAYERS = 9;
 export const MY_MAPS_DESKTOP_MAX_LAYERS = 10;
-export const MY_MAPS_MAX_FEATURES_PER_LAYER = 2000;
+const MY_MAPS_MAX_FEATURES_PER_LAYER = 2000;
 export const MY_MAPS_MAX_BYTES = 5 * 1024 * 1024;
 
 export interface KmlExportOptions {

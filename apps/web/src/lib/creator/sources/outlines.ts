@@ -1,13 +1,8 @@
-import type {
-  GeoJsonGeometry,
-  MultiPolygonGeometry,
-  PlayAreaFeatureCollection,
-  PolygonGeometry,
-  Position,
-} from "@searchlight/shared";
+import type { GeoJsonGeometry, PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
 import { askOverpass } from "@/lib/creator/overpass";
 import { cleanPolygon, playAreaBounds } from "@/lib/creator/playArea";
@@ -22,8 +17,6 @@ import { askRegions, listRegions, type Region, townSet } from "@/lib/creator/sou
 import { townLevel } from "@/lib/creator/sources/regionNames";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
-
-type Shape = PolygonGeometry | MultiPolygonGeometry;
 
 /** By the outline's features, which copies of it share. */
 const countries = new WeakMap<PlayAreaFeatureCollection["features"], string>();
@@ -135,8 +128,6 @@ async function lookUpOutline(
   return outline;
 }
 
-const polygonsOf = (shape: Shape) =>
-  shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
 const fromPolygons = (polygons: Position[][][]): Shape =>
   polygons.length === 1
     ? { type: "Polygon", coordinates: polygons[0] }

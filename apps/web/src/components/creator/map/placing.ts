@@ -27,7 +27,7 @@ import {
 import { latOf, lngOf, type View } from "@/components/creator/map/world";
 import { round6 } from "@/lib/creator/geometry/positions";
 import { CUSTOM_LAYER_COLORS, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
-import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
+import { NEW_PLACE, NEW_QUESTION, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer } from "@/lib/creator/state/doc";
 import {
   $doc,
@@ -37,8 +37,6 @@ import {
   select,
   type Tool,
 } from "@/lib/creator/state/store";
-
-export const NEW_QUESTION = "New question";
 
 export const positionAt = (view: View, x: number, y: number): [lng: number, lat: number] => [
   round6(lngOf(view.left + x / view.scale)),
@@ -197,6 +195,9 @@ export function moveAim([east, north]: readonly [number, number], pixels: number
     to.x > left && to.x < size.x - right && to.y > top && to.y < size.y - bottom && !isPhone();
   if (!isFree) map.panBy([to.x - from.x, to.y - from.y], { animate: false });
   $aim.set(isFree ? to : from);
+  const { x, y } = $aim.get()!;
+  const over = spotAt(spotsFor($doc.get(), $ui.get().tool, $found.get()), viewOf(map), { x, y });
+  if (over) announce(over.name);
 }
 
 /** Aims at an address or place that was searched for. */

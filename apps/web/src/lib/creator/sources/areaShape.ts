@@ -3,9 +3,8 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
 import { buildPlayAreaMask, rememberPerArea } from "@/lib/creator/geometry/mask";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
-
-type Shape = PlayAreaFeatureCollection["features"][number]["geometry"];
 
 const METERS_PER_DEGREE = 111_320;
 
@@ -40,9 +39,7 @@ export const areaWkt = rememberPerArea((area, grow): string => {
       ? shapes[0]
       : {
           type: "MultiPolygon",
-          coordinates: shapes.flatMap((s) =>
-            s.type === "Polygon" ? [s.coordinates] : s.coordinates,
-          ),
+          coordinates: shapes.flatMap(polygonsOf),
         },
   );
 });

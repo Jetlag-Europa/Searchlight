@@ -96,7 +96,7 @@ test.describe("desktop", () => {
     await isBack("Finish");
     await isBack("Search or do anything");
     await isBack("Finish", "Control+k");
-    await isBack(/Almost ready|Ready to play/);
+    await isBack(/to fix|Ready to play/);
   });
 
   test("closes a panel with Escape", async ({ page }) => {
@@ -159,7 +159,9 @@ test.describe("desktop", () => {
   test("offers a way on when there is no outline", async ({ page }) => {
     await mockServices(page);
     let isOut = true;
-    await page.route(/qlever|nominatim/, (route) => (isOut ? route.abort() : route.fallback()));
+    await page.route(/qlever\.dev|nominatim/, (route) =>
+      isOut ? route.abort() : route.fallback(),
+    );
     await page.goto("/create");
     await page.getByPlaceholder("City, region or country").fill("Zug");
     await page.getByRole("option", { name: /^Zug Switzerland/ }).click();

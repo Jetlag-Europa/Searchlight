@@ -3,11 +3,11 @@ import type {
   LineStringGeometry,
   MultiLineStringGeometry,
   PlayAreaFeatureCollection,
-  Position,
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
+import { polygonsOf } from "@/lib/creator/geometry/shapes";
 import { askOverpassShapes } from "@/lib/creator/overpass";
 import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
 import {
@@ -107,9 +107,7 @@ export async function loadWater(
       return [];
     }
     if (turf.area(shape) < smallest) return [];
-    const polygons: Position[][][] =
-      shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
-    return polygons.flatMap(([shore, ...islands]) =>
+    return polygonsOf(shape).flatMap(([shore, ...islands]) =>
       [
         shore,
         ...islands.filter((i) => turf.area({ type: "Polygon", coordinates: [i] }) > smallestIsland),

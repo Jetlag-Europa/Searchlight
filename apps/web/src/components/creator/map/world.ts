@@ -1,7 +1,9 @@
-import type { GeoJsonGeometry, Position } from "@searchlight/shared";
+import type { GeoJsonGeometry } from "@searchlight/shared";
+
+import { linesOf } from "@/lib/creator/geometry/shapes";
 
 /** Web Mercator with the world as a 256 × 256 square: a map pixel at zoom 0, as Leaflet has it. */
-export const WORLD_SIZE = 256;
+const WORLD_SIZE = 256;
 
 const EARTH_RADIUS = 6371008.8;
 const RADIANS = Math.PI / 180;
@@ -48,23 +50,9 @@ interface WorldShape {
   height: number;
 }
 
-const linesOf = (geometry: GeoJsonGeometry): Position[][] => {
-  switch (geometry.type) {
-    case "LineString":
-      return [geometry.coordinates];
-    case "Polygon":
-    case "MultiLineString":
-      return geometry.coordinates;
-    case "MultiPolygon":
-      return geometry.coordinates.flat();
-    default:
-      return [];
-  }
-};
-
 const shapes = new WeakMap<GeoJsonGeometry, WorldShape>();
 
-export function worldShape(geometry: GeoJsonGeometry): WorldShape {
+function worldShape(geometry: GeoJsonGeometry): WorldShape {
   const known = shapes.get(geometry);
   if (known) return known;
   const lines = linesOf(geometry).map((line) =>
@@ -90,7 +78,7 @@ export function worldShape(geometry: GeoJsonGeometry): WorldShape {
   return shape;
 }
 
-export interface ShapeStyle {
+interface ShapeStyle {
   fill?: string;
   stroke?: string;
   /** Line width in pixels. */

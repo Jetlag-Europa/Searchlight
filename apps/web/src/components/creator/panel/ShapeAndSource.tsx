@@ -1,4 +1,3 @@
-import type { Feature, MultiPolygon, Polygon } from "geojson";
 import { ChevronDown, Layers, RefreshCw } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "react-toastify";
@@ -8,13 +7,13 @@ import { getAgain, isDownloaded } from "@/components/creator/panel/QuestionMenu"
 import { Button } from "@/components/ui/button";
 import { loadLayer } from "@/lib/creator/build/build";
 import { CUSTOM_PREFIX } from "@/lib/creator/catalogue";
+import { removeOverlaps } from "@/lib/creator/checks/fixes";
 import { showDistance } from "@/lib/creator/distance";
 import { simplifyLineLayerTopology } from "@/lib/creator/geometry/simplifyLines";
 import { simplifyPolygonLayerTopology } from "@/lib/creator/geometry/simplifyRegions";
 import type { Layer, Place } from "@/lib/creator/state/doc";
 import { dispatch, openPanel } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
-import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
 /** What a point of a shape takes in the game file. */
 const BYTES_PER_VERTEX = 21;
@@ -92,33 +91,14 @@ function Detail({ layer }: { layer: Layer }) {
   );
 }
 
-function Overlaps({ layer: { id, items, noOverlaps } }: { layer: Layer }) {
+function Overlaps({ layer }: { layer: Layer }) {
   const [busy, setBusy] = useState(false);
-  if (noOverlaps) return null;
+  if (layer.noOverlaps) return null;
 
   const fix = async () => {
     setBusy(true);
     try {
-      const used = items.filter((p) => p.enabled);
-      const regions = await requestGeometry({
-        kind: "removeRegionOverlaps",
-        regions: used.map(
-          ({ name, geometry }): Feature<Polygon | MultiPolygon> => ({
-            type: "Feature",
-            properties: { name },
-            geometry: geometry as Polygon | MultiPolygon,
-          }),
-        ),
-      });
-      const fixed = new Map(used.map((p, i) => [p.uid, regions[i].geometry]));
-      dispatch({
-        type: "layer/shapes",
-        id,
-        items: items.map(
-          (p): Place => ({ ...p, geometry: (fixed.get(p.uid) ?? p.geometry) as Place["geometry"] }),
-        ),
-        noOverlaps: true,
-      });
+      dispatch(await removeOverlaps(layer));
     } catch {
       toast.error("Couldn't fix the overlaps. Try lighter shapes first.");
     }

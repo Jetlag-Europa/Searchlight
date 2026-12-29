@@ -1,13 +1,9 @@
-import type {
-  MultiPolygonGeometry,
-  PlayAreaFeatureCollection,
-  PolygonGeometry,
-  Position,
-} from "@searchlight/shared";
+import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { pointInside } from "@/lib/creator/areaOps";
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
+import type { Shape } from "@/lib/creator/geometry/shapes";
 import { askOverpass, overpassBox } from "@/lib/creator/overpass";
 import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
 import {
@@ -22,8 +18,6 @@ import { fromParts } from "@/lib/creator/sources/parts";
 import { townLevel } from "@/lib/creator/sources/regionNames";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
-
-export type Shape = PolygonGeometry | MultiPolygonGeometry;
 
 /** A region with its whole outline, also where it leaves the play area. */
 export interface Region {

@@ -73,7 +73,7 @@ export function Review(state: ReviewState) {
           {used.some((r) => r.use === "question") && <KindLegend />}
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 gap-4 px-5 max-md:flex-col md:overflow-hidden">
+      <div className="flex gap-4 px-5 max-md:flex-col md:min-h-0 md:flex-1 md:overflow-hidden max-md:[&_:is(input,button)]:scroll-mb-32">
         <ul ref={list} className="min-w-0 flex-1 divide-y md:overflow-y-auto">
           {[...Map.groupBy(rows, (r) => r.folder)].map(([folder, same]) => (
             <Folder key={folder} rows={same} size={state.size} onPoint={setPointedAt} />

@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 
 import { layerSlugOf, validateCreatorLayers } from "@/lib/creator/assemble";
 import { loadLayer, type RegionLevel } from "@/lib/creator/build/build";
-import { distanceOnly, open, remove, without } from "@/lib/creator/checks/fixes";
+import { distanceOnly, enabledPlaces, open, remove, without } from "@/lib/creator/checks/fixes";
 import { count, type Tip } from "@/lib/creator/checks/tip";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { normalizeMatchName } from "@/lib/creator/names";
@@ -126,18 +126,34 @@ function farTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
   };
 }
 
-function manyTip(doc: CreatorDoc, layer: Layer, places: number): Tip {
-  const limit: CreatorAction = { type: "layer/edit", id: layer.id, patch: { limit: KEPT_PLACES } };
-  const after = reduce(doc, limit).layers.find((l) => l.id === layer.id)!;
+/** Too many answers to tell apart; the distance to the nearest is easy to tell however many there are. */
+function manyTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
+  const crowded = layers.filter(
+    (l) =>
+      l.family === "points" &&
+      l.enabledFor.some((kind) => kind !== "measuring") &&
+      enabledPlaces(l).length > MOST_PLACES,
+  );
+  if (!crowded.length) return null;
+  const [first] = crowded;
+  const isOne = crowded.length === 1;
+  const action: CreatorAction = {
+    type: "all",
+    actions: crowded.map(({ id }) => ({ type: "layer/edit", id, patch: { limit: KEPT_PLACES } })),
+  };
   // Places chosen by hand stay whatever the limit.
-  const works = after.items.filter((p) => p.enabled).length <= KEPT_PLACES;
+  const chosen = reduce(doc, action).layers.find(
+    (l) => crowded.some(({ id }) => id === l.id) && enabledPlaces(l).length > KEPT_PLACES,
+  );
   return {
-    id: `many:${layer.id}`,
+    id: "many",
     level: "tip",
-    text: `${layer.name}: ${places.toLocaleString("en")} places is a lot`,
-    fix: works
-      ? { label: `Keep the best ${KEPT_PLACES}`, action: limit }
-      : { label: "Choose", action: open(layer) },
+    text: isOne
+      ? `${first.name}: ${enabledPlaces(first).length.toLocaleString("en")} places is a lot`
+      : `${crowded.length} questions have over ${MOST_PLACES} places`,
+    fix: chosen
+      ? { label: "Choose", action: open(chosen) }
+      : { label: `Keep the best ${KEPT_PLACES}${isOne ? "" : " of each"}`, action },
   };
 }
 
@@ -179,7 +195,7 @@ function sameAnswerTip(
 }
 
 function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] {
-  const { id, name, family, enabledFor } = layer;
+  const { id, name, enabledFor } = layer;
   const on = layer.items.filter((p) => p.enabled);
   if (!on.length) {
     const unsure = layer.items.filter((p) => p.off === "extra").map((p) => p.uid);
@@ -202,10 +218,6 @@ function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] 
   }
   const tips: Tip[] = [];
   const split = splitOf(doc, layer);
-  // The distance to the nearest one is easy to tell however many there are.
-  const isChosen = enabledFor.some((kind) => kind !== "measuring");
-  if (family === "points" && isChosen && on.length > MOST_PLACES)
-    tips.push(manyTip(doc, layer, on.length));
   // With a single place, or no zone in any region, the game checker says so.
   if (split && on.length > 1 && split.groups[0].uid !== null && enabledFor.includes("matching")) {
     const same = sameAnswerTip(doc, layer, split, levels);
@@ -306,6 +318,7 @@ export function questionTips(doc: CreatorDoc, levels: RegionLevel[]): Tip[] {
     outsideTip(doc, layers),
     radarTip(doc),
     doublesTip(layers),
+    manyTip(doc, layers),
     farTip(doc, layers),
   ]) {
     if (tip) tips.push(tip);

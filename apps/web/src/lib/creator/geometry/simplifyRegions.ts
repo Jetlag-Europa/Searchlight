@@ -8,16 +8,17 @@ import {
   vertexGraph,
 } from "@/lib/creator/geometry/borders";
 import { countGeometryVertices, posEqual } from "@/lib/creator/geometry/positions";
+import { isShape, polygonsOf } from "@/lib/creator/geometry/shapes";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 
 /** Drops islands and holes smaller than this, as long as something is left. */
 function withoutCrumbs(item: CreatorGeoFeatureItem, squareMeters: number): CreatorGeoFeatureItem {
   const { geometry } = item;
-  if (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") return item;
+  if (!isShape(geometry)) return item;
   const isLarge = (ring: Position[]) =>
     turf.area({ type: "Polygon", coordinates: [ring] }) >= squareMeters;
-  const polygons = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+  const polygons = polygonsOf(geometry);
   const large = polygons.filter(([shell]) => isLarge(shell));
   const kept = (large.length > 0 ? large : polygons).map(([shell, ...holes]) => [
     shell,

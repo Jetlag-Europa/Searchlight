@@ -333,7 +333,7 @@ async function findByName(query: string, signal: AbortSignal): Promise<FoundPlac
   ];
 }
 
-export interface SuggestOptions {
+interface SuggestOptions {
   /** Prefers places near here among otherwise equal ones. */
   near?: [number, number];
   /** Asked for by hand, with Enter or a button: may ask a service that allows nothing else. */

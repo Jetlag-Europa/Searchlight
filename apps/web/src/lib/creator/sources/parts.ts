@@ -2,10 +2,9 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { sideOf } from "@/lib/creator/sources/areaShape";
 import { polygonDifference } from "@/maps/geo-utils/polygonOps";
-
-type Shape = PlayAreaFeatureCollection["features"][number]["geometry"];
 
 /** Outlines drawn again differ by a little less than this all along the border. */
 const REDRAWN_KM = 0.1;
@@ -50,9 +49,6 @@ export function noteChange(before: PlayAreaFeatureCollection, area: PlayAreaFeat
     ]);
   }
 }
-
-const polygonsOf = (shape: Shape) =>
-  shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
 
 /** What `load` finds in all parts of the area, without what several have. */
 export async function fromParts<T>(

@@ -16,7 +16,7 @@ import { hidingZoneCircles } from "@/maps/geo-utils/hidingZones";
 
 type FeatureLayer = NonNullable<GameDefinition["features"]>[number];
 
-export interface KmlExportResult {
+interface KmlExportResult {
   kml: string;
   folderCount: number;
   plan: KmlFolderPlan[];

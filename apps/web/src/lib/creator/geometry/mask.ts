@@ -9,6 +9,7 @@ import type {
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
+import { polygonsOf } from "@/lib/creator/geometry/shapes";
 import { cleanPolygon } from "@/lib/creator/playArea";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -211,8 +212,7 @@ export function getMaskIndex(mask: PlayAreaFeatureCollection): PlayAreaMaskIndex
     totalArea += area;
     features.push({ feature, bbox, area });
 
-    const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
-    for (const poly of polys) {
+    for (const poly of polygonsOf(geom)) {
       for (const ring of poly) {
         for (let i = 0; i < ring.length - 1; i++) {
           const ax = ring[i][0];

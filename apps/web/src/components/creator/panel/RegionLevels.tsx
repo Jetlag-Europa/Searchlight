@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 
 import { Section, Segments } from "@/components/creator/panel/parts";
 import { findRegionLevels, loadLayer, type RegionLevel } from "@/lib/creator/build/build";
+import { isRegions } from "@/lib/creator/build/layers";
 import { count } from "@/lib/creator/checks/tip";
 import type { Layer } from "@/lib/creator/state/doc";
 import { dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
-
-const isRegionKey = (key: string | undefined) => Boolean(key?.startsWith("regions:"));
 
 /** The ways to divide the play area into regions; empty until known. */
 export function useRegionLevels(wanted = true): RegionLevel[] {
@@ -28,12 +27,15 @@ export function useRegionLevels(wanted = true): RegionLevel[] {
 
 /** What a set of regions is, and what it leaves out: "such as Trafford, 24 zones outside". */
 export const aboutRegions = ({ example, outside }: RegionLevel) =>
-  `such as ${example}${outside > 0 ? `, ${count(outside, "zone", "zones")} outside` : ""}`;
+  [
+    ...(example ? [`such as ${example}`] : []),
+    ...(outside > 0 ? [`${count(outside, "zone", "zones")} outside`] : []),
+  ].join(", ");
 
 /** Which regions to ask about: districts, quarters, towns. */
 export function RegionLevels({ layer }: { layer: Layer }) {
   const key = layer.source?.key ?? "";
-  const levels = useRegionLevels(isRegionKey(key));
+  const levels = useRegionLevels(isRegions(key));
   const layers = useDoc((doc) => doc.layers);
   const [loading, setLoading] = useState<string | null>(null);
   const free = levels.filter((l) => l.key === key || !layers.some((o) => o.source?.key === l.key));
@@ -60,7 +62,8 @@ export function RegionLevels({ layer }: { layer: Layer }) {
       <ul className="grid gap-0.5 pt-2 text-xs text-muted-foreground">
         {free.map((l) => (
           <li key={l.key}>
-            <b className="font-medium text-foreground/90">{l.name}</b>, {aboutRegions(l)}
+            <b className="font-medium text-foreground/90">{l.name}</b>
+            {aboutRegions(l) && `, ${aboutRegions(l)}`}
           </li>
         ))}
       </ul>

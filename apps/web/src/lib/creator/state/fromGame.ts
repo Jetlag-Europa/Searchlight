@@ -49,7 +49,8 @@ export function docFromGame(
   const unit = game.unit ?? game.hidingZones.unit ?? "meters";
   const base = emptyDoc(game.size, unit);
   const sizes: Sizes = {
-    radius: game.hidingZones.radius ?? base.radius,
+    // What the game itself takes for it, whatever is usual for a new map.
+    radius: game.hidingZones.radius ?? 400,
     tiers: { ...game.hidingZones.tierOverrides },
     unit,
   };

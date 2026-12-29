@@ -9,7 +9,14 @@ import {
   followOpenMap,
   NEEDS_STATIONS,
 } from "@/lib/creator/build/downloads";
-import { allPlaces, countOf, isRegions, layerWith, loadWanted } from "@/lib/creator/build/layers";
+import {
+  allPlaces,
+  countOf,
+  isRegions,
+  type LayerOptions,
+  layerWith,
+  loadWanted,
+} from "@/lib/creator/build/layers";
 import { $missing } from "@/lib/creator/build/missing";
 import { chooseStations, newDoc } from "@/lib/creator/build/settings";
 import { hasRoomFor } from "@/lib/creator/build/suits";
@@ -87,8 +94,6 @@ export async function loadTowns(
 }
 
 // ── Questions ──────────────────────────────────────────────────────────────
-
-type LayerOptions = Omit<LayerSource, "key">;
 
 const CATALOGUE_ORDER = CATALOGUE.map((c) => c.id);
 

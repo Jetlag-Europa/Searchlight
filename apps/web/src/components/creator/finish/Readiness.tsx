@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { Check, LoaderCircle, X } from "lucide-react";
+import { Check, LoaderCircle, TriangleAlert, X } from "lucide-react";
 
 import { TipList } from "@/components/creator/finish/TipList";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -66,6 +66,7 @@ function Tips({ compact }: { compact?: boolean }) {
   const isOpen = useStore($ui, { keys: ["dialog"] }).dialog === "tips";
   const isBlocked = useStore($isBlocked);
   const problems = tips.filter((t) => t.level === "problem").length;
+  const ideas = tips.filter((t) => t.level === "tip").length;
 
   const badge = "grid size-6 shrink-0 place-items-center rounded-full text-xs tabular-nums";
   const state = isBlocked
@@ -79,8 +80,12 @@ function Tips({ compact }: { compact?: boolean }) {
       }
     : problems
       ? {
-          text: compact ? "Almost" : "Almost ready",
-          mark: <span className={cn(badge, "bg-amber-500/20 text-amber-400")}>{problems}</span>,
+          text: `${problems} to fix`,
+          mark: (
+            <span className={cn(badge, "bg-amber-500/20 text-amber-400")}>
+              <TriangleAlert className="size-3.5" />
+            </span>
+          ),
         }
       : {
           text: compact ? "Ready" : "Ready to play",
@@ -103,9 +108,9 @@ function Tips({ compact }: { compact?: boolean }) {
       <PopoverTrigger className={cn(PILL, "data-[state=open]:bg-accent")}>
         {state.mark}
         {state.text}
-        {!compact && !isBlocked && !problems && (
+        {!compact && !isBlocked && ideas > 0 && (
           <span className="font-normal text-muted-foreground">
-            {tips.length} {tips.length === 1 ? "tip" : "tips"}
+            {ideas} {ideas === 1 ? "tip" : "tips"}
           </span>
         )}
       </PopoverTrigger>
@@ -121,7 +126,7 @@ function Tips({ compact }: { compact?: boolean }) {
           most={6}
           // The offer to undo comes up where the tips are.
           onDone={(how, tip) => (how === "shown" || tip.fix?.done) && close()}
-          className="max-h-[60vh] overflow-y-auto"
+          className="max-h-[60vh] overflow-y-auto [color-scheme:dark]"
           rowClassName="rounded-lg py-1.5 pl-2.5 pr-1 hover:bg-accent/50"
         />
       </PopoverContent>

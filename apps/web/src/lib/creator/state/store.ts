@@ -28,7 +28,7 @@ export function dispatch(action: CreatorAction, options?: history.StepOptions): 
   $history.set(history.apply($history.get(), action, options));
 }
 
-export interface UndoneStep {
+interface UndoneStep {
   label?: string;
 }
 
@@ -105,6 +105,8 @@ export interface CreatorUi {
   /** Where the map moves to; a new object moves it again. */
   fit: { bounds: Bounds } | { at: [lng: number, lat: number] } | null;
   dialog: "finish" | "commands" | "shortcuts" | "tips" | null;
+  /** Phones: the part of the first page that is shown. */
+  tab: "questions" | "zones";
   /** Phones: how much of the screen the panel takes. */
   sheet: "peek" | "half" | "full";
 }
@@ -120,6 +122,7 @@ const initialUi = (): CreatorUi => ({
   showRemoved: false,
   fit: null,
   dialog: null,
+  tab: "questions",
   sheet: "half",
 });
 

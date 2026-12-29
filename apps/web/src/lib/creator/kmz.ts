@@ -29,7 +29,7 @@ for (let i = 0; i < 256; i++) {
   CRC32_TABLE[i] = c >>> 0;
 }
 
-export function crc32(bytes: Uint8Array): number {
+function crc32(bytes: Uint8Array): number {
   let c = 0xffffffff;
   for (let i = 0; i < bytes.byteLength; i++) {
     c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);

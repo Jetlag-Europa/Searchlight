@@ -20,8 +20,9 @@ export function readDistance(text: string, unit: DistanceUnit): number | null {
   const isThousands = /^[1-9]\d{0,2},\d{3}$/.test(match[1]);
   const value = Number(match[1].replace(",", isThousands ? "" : "."));
   if (match[2]) return convertDistanceUnit(value, TYPED_UNITS[match[2].toLowerCase()], unit);
-  // Nobody means one and a half meters.
-  return unit === "meters" && !Number.isInteger(value) ? value * 1000 : value;
+  if (unit === "miles") return value;
+  // Meters, also for a game that counts in kilometers; but nobody means one and a half meters.
+  return convertDistanceUnit(value, Number.isInteger(value) ? "meters" : "kilometers", unit);
 }
 
 type Steps = Record<DistanceUnit, readonly number[]>;
@@ -60,7 +61,7 @@ export function toUsual(
 
 /** Least and most, in meters. */
 export type Limits = readonly [min: number, max: number];
-export const ZONE_SIZES: Limits = [50, 50_000];
+const ZONE_SIZES: Limits = [50, 50_000];
 export const SPACINGS: Limits = [0, 50_000];
 export const RADAR_SIZES: Limits = [50, 500_000];
 

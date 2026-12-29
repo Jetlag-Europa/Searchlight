@@ -1,6 +1,7 @@
-import type { GeoJsonGeometry, Position } from "@searchlight/shared";
+import type { Position } from "@searchlight/shared";
 import { memo, useMemo } from "react";
 
+import { linesOf } from "@/lib/creator/geometry/shapes";
 import type { ImportRow } from "@/lib/creator/import/guess";
 import type { ImportedFolder } from "@/lib/creator/import/parsed";
 import { inferLayerColor } from "@/lib/creator/presets";
@@ -14,19 +15,6 @@ const USE_COLORS = { area: "#2563eb", stations: "#0f172a", sizes: "#10b981", ski
 
 export const rowColor = ({ use, color, question }: ImportRow): string =>
   use === "question" ? (color ?? inferLayerColor(question)) : USE_COLORS[use];
-
-function linesOf(g: GeoJsonGeometry): Position[][] {
-  switch (g.type) {
-    case "Point":
-      return [];
-    case "LineString":
-      return [g.coordinates];
-    case "MultiPolygon":
-      return g.coordinates.flat();
-    default:
-      return g.coordinates;
-  }
-}
 
 interface Drawing {
   id: string;

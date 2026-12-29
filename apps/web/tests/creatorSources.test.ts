@@ -36,7 +36,6 @@ import type { LineRule, PlaceRule, PlaceSource } from "@/lib/creator/sources/typ
 import { forgetWikipedias } from "@/lib/creator/sources/wikipedias";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
-import photonCities from "./fixtures/photon-cities.json";
 import {
   areaOf,
   box,
@@ -905,44 +904,91 @@ const found = (
   extent: [8, 47 + size, 8 + size, 47] as [number, number, number, number],
 });
 
-/** The first answers of the search for these names, from December 2026. */
-const PHOTON_ANSWERS: Record<string, unknown[][]> = photonCities;
-it.each([
-  ["lisbon", "Portugal"],
-  ["florence", "Tuscany, Italy"],
-  ["geneva", "Switzerland"],
-  ["athens", "Attica, Greece"],
-  ["gothenburg", "Sweden"],
-  ["cairo", "Egypt"],
-  ["rome", "Lazio, Italy"],
-  ["venice", "Veneto, Italy"],
-  ["warsaw", "Masovian Voivodeship, Poland"],
-  ["birmingham", "England, United Kingdom"],
-  ["alexandria", "Egypt"],
-  ["perth", "Western Australia, Australia"],
-  ["santiago", "Santiago Metropolitan Region, Chile"],
-  ["wellington", "New Zealand"],
-  ["ithaca", "New York, United States"],
-  ["zurich", "Switzerland"],
-  ["luzern", "Switzerland"],
-])("means the city in %s: %s", (query, where) => {
-  const places = PHOTON_ANSWERS[query].map(
-    ([id, osm_key, osm_value, type, name, countrycode, at, extent]) =>
-      ({
-        osm_type: String(id)[0],
-        osm_id: Number(String(id).slice(1)),
-        osm_key,
-        osm_value,
-        type,
-        name,
-        countrycode,
-        at,
-        extent: extent ?? undefined,
-      }) as FoundPlace,
+/** `at`: its point, or the west, north, east and south of its outline. */
+type Answer = [id: string, value: string, type: string, name: string, at: number[]];
+/** Answers of the search from December 2026, and the order they belong in. */
+it.each<[why: string, query: string, answers: Answer[], order: string[]]>([
+  [
+    "the city, not its region",
+    "cairo",
+    [
+      ["R4103336", "administrative", "state", "Cairo", [31.22, 30.32, 31.91, 29.75]],
+      ["R5466227", "city", "city", "Cairo", [31.22, 30.32, 31.91, 29.75]],
+    ],
+    ["R5466227"],
+  ],
+  [
+    "a city that is only a point, before a larger region",
+    "alexandria",
+    [
+      ["N27565020", "city", "city", "Alexandria", [29.9, 31.2]],
+      ["R132221", "city", "city", "Alexandria", [-92.57, 31.36, -92.4, 31.23]],
+      ["R3061846", "administrative", "state", "Alexandria", [29.47, 31.59, 30.09, 30.36]],
+    ],
+    ["N27565020", "R132221", "R3061846"],
+  ],
+  [
+    "a city that is a point and an area once, before one abroad",
+    "birmingham",
+    [
+      ["N17861291", "city", "district", "Birmingham", [-1.9, 52.48]],
+      ["R162378", "city", "city", "Birmingham", [-2.03, 52.61, -1.73, 52.38]],
+      ["R111031", "city", "city", "Birmingham", [-87.12, 33.68, -86.58, 33.38]],
+    ],
+    ["R162378", "R111031"],
+  ],
+  [
+    "a municipality with a city's point in it as a city",
+    "guadalajara",
+    [
+      ["R342800", "city", "city", "Guadalajara", [-3.31, 40.77, -2.98, 40.46]],
+      ["R349025", "province", "county", "Guadalajara", [-3.54, 41.33, -1.54, 40.15]],
+      ["R5605820", "administrative", "county", "Guadalajara", [-103.41, 20.75, -103.26, 20.6]],
+      ["N1663173902", "city", "city", "Guadalajara", [-103.34, 20.67]],
+    ],
+    ["R342800", "R5605820", "R349025"],
+  ],
+  [
+    "the more important one, though the other is larger",
+    "ithaca",
+    [
+      ["R174979", "city", "city", "Ithaca", [-76.53, 42.47, -76.47, 42.42]],
+      ["R9155213", "city", "city", "Ithaca", [-76.57, 42.48, -76.45, 42.39]],
+    ],
+    ["R174979", "R9155213"],
+  ],
+  [
+    "a city whose English name is another, before a region called almost as typed",
+    "luzern",
+    [
+      ["R1682891", "city", "city", "Lucerne", [8.21, 47.08, 8.43, 47]],
+      ["R417772", "county", "county", "Luzerne", [-76.32, 41.43, -75.6, 40.9]],
+    ],
+    ["R1682891", "R417772"],
+  ],
+  [
+    "nothing that is only spelled alike",
+    "gothenburg",
+    [
+      ["N25930131", "city", "city", "Gothenburg", [11.97, 57.71]],
+      ["N35317485", "hamlet", "district", "Gotzenberg", [11.53, 49.45]],
+    ],
+    ["N25930131"],
+  ],
+])("puts first %s: %s", (_, query, answers, order) => {
+  const places = answers.map(
+    ([id, osm_value, type, name, [lng, lat, ...rest]]): FoundPlace => ({
+      osm_type: id[0],
+      osm_id: Number(id.slice(1)),
+      osm_key: "place",
+      osm_value,
+      type,
+      name,
+      at: [lng, lat],
+      ...(rest.length > 0 && { extent: [lng, lat, rest[0], rest[1]] }),
+    }),
   );
-  const [{ suggestion }] = rankPlaces(query, places);
-  expect(suggestion.kind).toBe("City");
-  expect(where).toContain(new Intl.DisplayNames("en", { type: "region" }).of(suggestion.country!));
+  expect(rankPlaces(query, places).map((r) => r.suggestion.id)).toEqual(order);
 });
 
 it("puts the city people mean first, not a village or canton of the same name", () => {

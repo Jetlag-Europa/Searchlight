@@ -45,24 +45,49 @@ const NATIONAL_PARK = /national|国定|國家|国立|特別地域/i;
 const PETTING_ZOO =
   /streichelzoo|petting|kinderbauernhof|kinderboerderij|ferme (p[eé]dagogique|p[eé]da)|city farm|gehege\b|voli[eè]re/i;
 
+const KML_GROUPS = {
+  Places: "Places of Interest",
+  Nature: "Nature & Leisure",
+  Transport: "Public Amenities",
+  Borders: "Borders",
+};
+
+type Defaults = "kinds" | "draftIn" | "kmlGroup";
+type Special = Omit<Category, "family" | Defaults> & Partial<Pick<Category, Defaults>>;
+
+/** A kind of place. Only what sets it apart is said: most are for some maps, not in a first draft. */
+const place = (special: Omit<Special, "group"> & Partial<Pick<Category, "group">>): Category => ({
+  group: "Places",
+  family: "points",
+  kinds: ALL_KINDS,
+  ...(!special.kinds && { tentaclesIn: NOT_SMALL }),
+  draftIn: NEVER,
+  kmlGroup: KML_GROUPS[special.group ?? "Places"],
+  ...special,
+});
+
+/** A kind of line, to ask who is closer to it. */
+const line = (special: Special): Category => ({
+  family: "lines",
+  kinds: CLOSER,
+  draftIn: NEVER,
+  kmlGroup: "Borders",
+  ...special,
+});
+
 /**
  * Everything a map can have questions about, in the order a new map lists it.
  * To offer something new, add it here: a kind of place needs only its tags.
  */
 export const CATALOGUE: readonly Category[] = [
-  {
+  place({
     id: "museum",
     name: "Museum",
-    group: "Places",
-    family: "points",
     icon: "museum",
     color: "#0288D1",
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
     draftIn: EVERY_SIZE,
     limit: 100,
     keywords: ["gallery", "exhibition"],
-    kmlGroup: "Places of Interest",
     source: placeRule({
       tags: { tourism: ["museum", "gallery", "attraction"] },
       reads: ["museum"],
@@ -79,16 +104,12 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ tags }) => (tags.tourism === "gallery" ? -4 : 0),
       sameWithinMeters: 200,
     }),
-  },
-  {
+  }),
+  place({
     id: "library",
     name: "Library",
-    group: "Places",
-    family: "points",
     icon: "library",
     color: "#E65100",
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
     draftIn: EVERY_SIZE,
     limit: 200,
     keywords: ["books"],
@@ -103,20 +124,15 @@ export const CATALOGUE: readonly Category[] = [
       },
       sameWithinMeters: 150,
     }),
-  },
-  {
+  }),
+  place({
     id: "cinema",
     name: "Cinema",
-    group: "Places",
-    family: "points",
     icon: "cinema",
     color: "#000000",
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
     draftIn: EVERY_SIZE,
     limit: 150,
     keywords: ["movie theater", "film"],
-    kmlGroup: "Places of Interest",
     source: placeRule({
       tags: { amenity: ["cinema"] },
       reads: ["brand"],
@@ -127,16 +143,12 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ tags }) => (tags.brand ? 4 : 0),
       sameWithinMeters: 200,
     }),
-  },
-  {
+  }),
+  place({
     id: "hospital",
     name: "Hospital",
-    group: "Places",
-    family: "points",
     icon: "hospital",
     color: "#FF5252",
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
     draftIn: EVERY_SIZE,
     limit: 150,
     keywords: ["medical", "emergency"],
@@ -153,19 +165,17 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ tags }) => (tags.emergency === "yes" ? 16 : 0),
       sameWithinMeters: 500,
     }),
-  },
-  {
+  }),
+  place({
     id: "park",
     name: "Park",
     group: "Nature",
-    family: "points",
     icon: "park",
     color: "#0F9D58",
     kinds: SAME_OR_CLOSER,
     draftIn: EVERY_SIZE,
     limit: 150,
     keywords: ["garden", "green"],
-    kmlGroup: "Nature & Leisure",
     source: placeRule({
       tags: {
         leisure: ["park", "garden", "nature_reserve", "common"],
@@ -187,19 +197,15 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ area }) => 25 * Math.log10(1 + area / 1000),
       sameWithinMeters: 400,
     }),
-  },
-  {
+  }),
+  place({
     id: "zoo",
     name: "Zoo",
-    group: "Places",
-    family: "points",
     icon: "zoo",
     color: "#9C27B0",
-    kinds: ALL_KINDS,
     tentaclesIn: LARGE,
     draftIn: NOT_SMALL,
     keywords: ["animals", "city farm", "petting zoo"],
-    kmlGroup: "Places of Interest",
     source: placeRule({
       tags: { tourism: ["zoo"] },
       reads: ["zoo"],
@@ -211,38 +217,30 @@ export const CATALOGUE: readonly Category[] = [
           : knownOr(({ area }) => area > 30_000)(place),
       sameWithinMeters: 500,
     }),
-  },
-  {
+  }),
+  place({
     id: "aquarium",
     name: "Aquarium",
-    group: "Places",
-    family: "points",
     icon: "aquarium",
     color: "#3949AB",
-    kinds: ALL_KINDS,
     tentaclesIn: LARGE,
     draftIn: NOT_SMALL,
     keywords: ["fish", "sea life"],
-    kmlGroup: "Places of Interest",
     source: placeRule({
       tags: { tourism: ["aquarium"] },
       // A museum's seal tank is tagged as one, too.
       judge: knownOr(({ area }) => area > 1000),
       sameWithinMeters: 300,
     }),
-  },
-  {
+  }),
+  place({
     id: "theme_park",
     name: "Theme Park",
-    group: "Places",
-    family: "points",
     icon: "theme-park",
     color: "#AFB42B",
-    kinds: ALL_KINDS,
     tentaclesIn: LARGE,
     draftIn: NOT_SMALL,
     keywords: ["amusement park", "rides"],
-    kmlGroup: "Places of Interest",
     source: placeRule({
       tags: { tourism: ["theme_park"] },
       reads: ["garden:type"],
@@ -252,12 +250,10 @@ export const CATALOGUE: readonly Category[] = [
           : knownOr(({ area }) => area > 50_000)(place),
       sameWithinMeters: 500,
     }),
-  },
-  {
+  }),
+  place({
     id: "golf_course",
     name: "Golf Course",
-    group: "Places",
-    family: "points",
     icon: "golf",
     color: "#7CB342",
     kinds: SAME_OR_CLOSER,
@@ -277,12 +273,10 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ area }) => (area > 200_000 ? 10 : 0),
       sameWithinMeters: 800,
     }),
-  },
-  {
+  }),
+  place({
     id: "consulate",
     name: "Consulate",
-    group: "Places",
-    family: "points",
     icon: "consulate",
     color: "#01579B",
     kinds: SAME_OR_CLOSER,
@@ -304,18 +298,16 @@ export const CATALOGUE: readonly Category[] = [
       sameWithinMeters: 150,
       twinOf: ({ tags }) => tags.country && `${tags.diplomatic} of ${tags.country}`,
     }),
-  },
-  {
+  }),
+  place({
     id: "airport",
     name: "Airport",
     group: "Transport",
-    family: "points",
     icon: "airport",
     color: "#673AB7",
     kinds: SAME_OR_CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["plane", "flight"],
-    kmlGroup: "Public Amenities",
     source: placeRule({
       tags: { aeroway: ["aerodrome"] },
       reads: ["iata", "aerodrome:type"],
@@ -328,19 +320,17 @@ export const CATALOGUE: readonly Category[] = [
       bonus: ({ tags }) => (/international|regional/.test(tags["aerodrome:type"] ?? "") ? 10 : 0),
       sameWithinMeters: 3000,
     }),
-  },
-  {
+  }),
+  place({
     id: "mountain",
     name: "Mountain",
     group: "Nature",
-    family: "points",
     icon: "mountain",
     color: "#4E342E",
     kinds: SAME_OR_CLOSER,
     draftIn: NOT_SMALL,
     limit: 75,
     keywords: ["peak", "hill", "summit", "volcano"],
-    kmlGroup: "Nature & Leisure",
     source: placeRule({
       tags: { natural: ["peak", "volcano"] },
       reads: ["ele"],
@@ -359,32 +349,27 @@ export const CATALOGUE: readonly Category[] = [
       },
       sameWithinMeters: 400,
     }),
-  },
-  {
+  }),
+  place({
     id: "rail_station",
     name: "Rail Station",
     group: "Transport",
-    family: "points",
     icon: "station",
     color: "#1A237E",
     kinds: CLOSER,
     draftIn: EVERY_SIZE,
     keywords: ["train"],
-    kmlGroup: "Public Amenities",
     source: { load: loadRailStations },
-  },
-  {
+  }),
+  line({
     id: "water",
     name: "Body of Water",
     group: "Nature",
-    family: "lines",
     color: "#0288D1",
-    kinds: CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["lake", "pond", "reservoir"],
-    kmlGroup: "Borders",
     source: { load: loadWater, draftWhen: isLakeland },
-  },
+  }),
   {
     id: "landmass",
     name: "Landmass",
@@ -397,283 +382,234 @@ export const CATALOGUE: readonly Category[] = [
     kmlGroup: "Borders",
     source: { load: loadLandmasses },
   },
-  {
+  line({
     id: "coastline",
     name: "Coastline",
     group: "Nature",
-    family: "lines",
     color: "#0891b2",
-    kinds: CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["sea", "ocean", "shore"],
-    kmlGroup: "Borders",
     source: { ways: COASTLINE, as: "Coastline" },
-  },
-  {
+  }),
+  line({
     id: "international-border",
     name: "International Border",
     group: "Borders",
-    family: "lines",
     color: "#e11d48",
-    kinds: CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["country", "frontier"],
-    kmlGroup: "Borders",
     source: {
       ways: '["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
       as: "International Border",
     },
-  },
-  {
+  }),
+  line({
     id: "high-speed-line",
     name: "High-Speed Rail Line",
     group: "Transport",
-    family: "lines",
     color: "#A52714",
-    kinds: CLOSER,
     draftIn: NOT_SMALL,
     keywords: ["tgv", "ice", "shinkansen", "hs2"],
-    kmlGroup: "Borders",
     source: {
       ways: '["railway"="rail"]["highspeed"="yes"][!"service"]',
       as: "High-Speed Rail Line",
     },
-  },
-  {
+  }),
+  line({
     id: "rail-line",
     name: "Rail Line",
     group: "Transport",
-    family: "lines",
     color: "#0ea5e9",
-    kinds: CLOSER,
-    draftIn: NEVER,
     keywords: ["train", "track"],
-    kmlGroup: "Borders",
     source: {
       ways: '["railway"="rail"]["usage"~"^(main|branch)$"][!"service"]',
       as: "Rail Line",
     },
-  },
-  {
+  }),
+  line({
     id: "metro-line",
     name: "Metro Line",
     group: "Transport",
-    family: "lines",
     color: "#8b5cf6",
-    kinds: CLOSER,
-    draftIn: NEVER,
     keywords: ["subway", "underground", "tube", "u-bahn"],
-    kmlGroup: "Borders",
     source: { routes: ["subway"] },
-  },
-  {
+  }),
+  line({
     id: "tram-line",
     name: "Tram Line",
     group: "Transport",
-    family: "lines",
     color: "#7CB342",
-    kinds: CLOSER,
-    draftIn: NEVER,
     keywords: ["streetcar"],
-    kmlGroup: "Borders",
     source: { routes: ["tram"] },
-  },
-  {
+  }),
+  line({
     id: "light-rail-line",
     name: "Light Rail Line",
     group: "Transport",
-    family: "lines",
     color: "#0F9D58",
-    kinds: CLOSER,
-    draftIn: NEVER,
     keywords: ["s-bahn", "suburban", "tram"],
-    kmlGroup: "Borders",
     source: { routes: ["light_rail"] },
-  },
-  {
+  }),
+  line({
     id: "river",
     name: "River",
     group: "Nature",
-    family: "lines",
     color: "#006064",
-    kinds: CLOSER,
-    draftIn: NEVER,
     keywords: ["stream", "water"],
-    kmlGroup: "Borders",
     source: { ways: '["waterway"="river"]["name"]' },
-  },
-  ...extraPlaces([
-    {
-      id: "stadium",
-      name: "Stadium",
-      icon: "stadium",
-      color: "#F9A825",
-      keywords: ["football", "arena", "sport"],
-      source: placeRule({
-        tags: { leisure: ["stadium"] },
-        judge: knownOr(({ area }) => area > 15_000),
-        sameWithinMeters: 400,
-      }),
-    },
-    {
-      id: "castle",
-      name: "Castle",
-      icon: "star",
-      color: "#A52714",
-      limit: 75,
-      keywords: ["fort", "palace", "ruin"],
-      source: placeRule({
-        tags: { historic: ["castle", "fort"] },
-        judge: knownOr(),
-        sameWithinMeters: 300,
-      }),
-    },
-    {
-      id: "theatre",
-      name: "Theatre",
-      icon: "cinema",
-      color: "#9C27B0",
-      limit: 50,
-      keywords: ["theater", "opera", "stage"],
-      source: placeRule({ tags: { amenity: ["theatre"] }, sameWithinMeters: 150 }),
-    },
-    {
-      id: "place_of_worship",
-      name: "Place of Worship",
-      icon: "pin",
-      color: "#3949AB",
-      limit: 50,
-      keywords: ["church", "mosque", "synagogue", "temple", "cathedral"],
-      source: placeRule({
-        tags: { amenity: ["place_of_worship"] },
-        judge: knownOr(),
-        sameWithinMeters: 150,
-      }),
-    },
-    {
-      id: "university",
-      name: "University",
-      icon: "university",
-      color: "#FFD600",
-      limit: 30,
-      keywords: ["college", "campus"],
-      source: placeRule({
-        tags: { amenity: ["university"] },
-        judge: knownOr(({ area }) => area > 20_000),
-        sameWithinMeters: 600,
-      }),
-    },
-    {
-      id: "tower",
-      name: "Tower",
-      icon: "star",
-      color: "#E65100",
-      keywords: ["observation", "tv tower"],
-      source: placeRule({
-        tags: { man_made: ["tower"] },
-        reads: ["tourism"],
-        judge: ({ tags }) => (tags.wikidata || tags.tourism ? "yes" : "no"),
-        sameWithinMeters: 150,
-      }),
-    },
-    {
-      id: "monument",
-      name: "Monument",
-      icon: "star",
-      color: "#4E342E",
-      limit: 50,
-      keywords: ["memorial", "statue"],
-      source: placeRule({
-        tags: { historic: ["monument"] },
-        judge: knownOr(),
-        sameWithinMeters: 150,
-      }),
-    },
-    {
-      id: "town_hall",
-      name: "Town Hall",
-      icon: "pin",
-      color: "#01579B",
-      keywords: ["city hall", "government"],
-      source: placeRule({ tags: { amenity: ["townhall"] }, sameWithinMeters: 300 }),
-    },
-    {
-      id: "water_park",
-      name: "Water Park",
-      icon: "aquarium",
-      color: "#0891b2",
-      keywords: ["swimming pool", "slides"],
-      source: placeRule({ tags: { leisure: ["water_park"] }, sameWithinMeters: 400 }),
-    },
-    {
-      id: "nature_reserve",
-      name: "Nature Reserve",
-      group: "Nature",
-      icon: "park",
-      color: "#558B2F",
-      limit: 75,
-      keywords: ["protected area", "forest"],
-      source: placeRule({
-        tags: { leisure: ["nature_reserve"] },
-        bonus: ({ area }) => 25 * Math.log10(1 + area / 1000),
-        sameWithinMeters: 600,
-      }),
-    },
-    {
-      id: "viewpoint",
-      name: "Viewpoint",
-      group: "Nature",
-      icon: "star",
-      color: "#F9A825",
-      limit: 50,
-      keywords: ["view", "lookout"],
-      source: placeRule({ tags: { tourism: ["viewpoint"] }, sameWithinMeters: 200 }),
-    },
-    {
-      id: "beach",
-      name: "Beach",
-      group: "Nature",
-      icon: "pin",
-      color: "#FFD600",
-      keywords: ["swimming", "sand"],
-      source: placeRule({ tags: { natural: ["beach"] }, sameWithinMeters: 300 }),
-    },
-    {
-      id: "windmill",
-      name: "Windmill",
-      icon: "star",
-      color: "#0F9D58",
-      limit: 75,
-      keywords: ["mill"],
-      source: placeRule({ tags: { man_made: ["windmill"] }, sameWithinMeters: 100 }),
-    },
-    {
-      id: "lighthouse",
-      name: "Lighthouse",
-      icon: "star",
-      color: "#FF5252",
-      source: placeRule({ tags: { man_made: ["lighthouse"] }, sameWithinMeters: 200 }),
-    },
-  ]),
+  }),
+  place({
+    id: "stadium",
+    name: "Stadium",
+    icon: "stadium",
+    color: "#F9A825",
+    keywords: ["football", "arena", "sport"],
+    source: placeRule({
+      tags: { leisure: ["stadium"] },
+      judge: knownOr(({ area }) => area > 15_000),
+      sameWithinMeters: 400,
+    }),
+  }),
+  place({
+    id: "castle",
+    name: "Castle",
+    icon: "star",
+    color: "#A52714",
+    limit: 75,
+    keywords: ["fort", "palace", "ruin"],
+    source: placeRule({
+      tags: { historic: ["castle", "fort"] },
+      judge: knownOr(),
+      sameWithinMeters: 300,
+    }),
+  }),
+  place({
+    id: "theatre",
+    name: "Theatre",
+    icon: "cinema",
+    color: "#9C27B0",
+    limit: 50,
+    keywords: ["theater", "opera", "stage"],
+    source: placeRule({ tags: { amenity: ["theatre"] }, sameWithinMeters: 150 }),
+  }),
+  place({
+    id: "place_of_worship",
+    name: "Place of Worship",
+    icon: "pin",
+    color: "#3949AB",
+    limit: 50,
+    keywords: ["church", "mosque", "synagogue", "temple", "cathedral"],
+    source: placeRule({
+      tags: { amenity: ["place_of_worship"] },
+      judge: knownOr(),
+      sameWithinMeters: 150,
+    }),
+  }),
+  place({
+    id: "university",
+    name: "University",
+    icon: "university",
+    color: "#FFD600",
+    limit: 30,
+    keywords: ["college", "campus"],
+    source: placeRule({
+      tags: { amenity: ["university"] },
+      judge: knownOr(({ area }) => area > 20_000),
+      sameWithinMeters: 600,
+    }),
+  }),
+  place({
+    id: "tower",
+    name: "Tower",
+    icon: "star",
+    color: "#E65100",
+    keywords: ["observation", "tv tower"],
+    source: placeRule({
+      tags: { man_made: ["tower"] },
+      reads: ["tourism"],
+      judge: ({ tags }) => (tags.wikidata || tags.tourism ? "yes" : "no"),
+      sameWithinMeters: 150,
+    }),
+  }),
+  place({
+    id: "monument",
+    name: "Monument",
+    icon: "star",
+    color: "#4E342E",
+    limit: 50,
+    keywords: ["memorial", "statue"],
+    source: placeRule({
+      tags: { historic: ["monument"] },
+      judge: knownOr(),
+      sameWithinMeters: 150,
+    }),
+  }),
+  place({
+    id: "town_hall",
+    name: "Town Hall",
+    icon: "pin",
+    color: "#01579B",
+    keywords: ["city hall", "government"],
+    source: placeRule({ tags: { amenity: ["townhall"] }, sameWithinMeters: 300 }),
+  }),
+  place({
+    id: "water_park",
+    name: "Water Park",
+    icon: "aquarium",
+    color: "#0891b2",
+    keywords: ["swimming pool", "slides"],
+    source: placeRule({ tags: { leisure: ["water_park"] }, sameWithinMeters: 400 }),
+  }),
+  place({
+    id: "nature_reserve",
+    name: "Nature Reserve",
+    group: "Nature",
+    icon: "park",
+    color: "#558B2F",
+    limit: 75,
+    keywords: ["protected area", "forest"],
+    source: placeRule({
+      tags: { leisure: ["nature_reserve"] },
+      bonus: ({ area }) => 25 * Math.log10(1 + area / 1000),
+      sameWithinMeters: 600,
+    }),
+  }),
+  place({
+    id: "viewpoint",
+    name: "Viewpoint",
+    group: "Nature",
+    icon: "star",
+    color: "#F9A825",
+    limit: 50,
+    keywords: ["view", "lookout"],
+    source: placeRule({ tags: { tourism: ["viewpoint"] }, sameWithinMeters: 200 }),
+  }),
+  place({
+    id: "beach",
+    name: "Beach",
+    group: "Nature",
+    icon: "pin",
+    color: "#FFD600",
+    keywords: ["swimming", "sand"],
+    source: placeRule({ tags: { natural: ["beach"] }, sameWithinMeters: 300 }),
+  }),
+  place({
+    id: "windmill",
+    name: "Windmill",
+    icon: "star",
+    color: "#0F9D58",
+    limit: 75,
+    keywords: ["mill"],
+    source: placeRule({ tags: { man_made: ["windmill"] }, sameWithinMeters: 100 }),
+  }),
+  place({
+    id: "lighthouse",
+    name: "Lighthouse",
+    icon: "star",
+    color: "#FF5252",
+    source: placeRule({ tags: { man_made: ["lighthouse"] }, sameWithinMeters: 200 }),
+  }),
 ];
-
-type ExtraPlace = Pick<Category, "id" | "name" | "icon" | "color" | "limit" | "keywords"> & {
-  group?: Category["group"];
-  source: Category["source"];
-};
-
-/** Kinds of places that suit some maps: never in a first draft. */
-function extraPlaces(places: ExtraPlace[]): Category[] {
-  return places.map((place) => ({
-    group: "Places",
-    family: "points",
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
-    draftIn: NEVER,
-    kmlGroup: place.group === "Nature" ? "Nature & Leisure" : "Places of Interest",
-    ...place,
-  }));
-}
 
 const BY_ID = new Map(CATALOGUE.map((c) => [c.id, c]));
 
@@ -708,19 +644,13 @@ const REGIONS: Omit<Category, "id" | "source"> = {
 function customCategory(key: string): Category | null {
   const custom = customRule(key.slice(CUSTOM_PREFIX.length));
   if (!custom) return null;
-  return {
+  return place({
     id: key,
     name: custom.name,
-    group: "Places",
-    family: "points",
     icon: inferLayerIcon(custom.name),
     color: inferLayerColor(custom.name, key.length),
-    kinds: ALL_KINDS,
-    tentaclesIn: NOT_SMALL,
-    draftIn: NEVER,
-    kmlGroup: "Places of Interest",
     source: custom.rule,
-  };
+  });
 }
 
 /** Categories whose name or keywords have a word starting with each of the words typed. */

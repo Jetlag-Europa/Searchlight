@@ -4,7 +4,7 @@ import { ask } from "@/lib/creator/sources/net";
 
 const TIMEOUT_MS = 5000;
 
-export interface PhotonFeature<Properties> {
+interface PhotonFeature<Properties> {
   properties: Properties;
   geometry: { coordinates: Position };
 }

@@ -22,7 +22,7 @@ type ListedReason = Exclude<OffReason, "mode">;
 const REASONS: Record<ListedReason, string> = {
   user: "Removed",
   extra: "Doubtful",
-  unserved: "Nothing stops here",
+  unserved: "No known line stops here",
   spacing: "Too close to another",
   limit: "Less known than the ones used",
   area: "Outside the play area",
@@ -130,7 +130,7 @@ export function CuratedList<T extends Item>({
 
   return (
     <div>
-      <div className="grid gap-2 px-3.5 py-3 max-md:px-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 px-3.5 py-3 max-md:px-4">
         {(items.length >= SEARCH_FROM || tools) && (
           <div className="flex items-center gap-2">
             <SearchField

@@ -8,6 +8,7 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
 import { round6 } from "@/lib/creator/geometry/positions";
+import { polygonsOf } from "@/lib/creator/geometry/shapes";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /**
@@ -63,9 +64,7 @@ export function boundsToShow(
   stations: readonly { lng: number; lat: number; enabled: boolean }[] = [],
 ): Bounds | null {
   const whole = tryPlayAreaBounds(playArea);
-  const polygons = playArea.features.flatMap(({ geometry: g }) =>
-    g.type === "Polygon" ? [g.coordinates] : g.coordinates,
-  );
+  const polygons = playArea.features.flatMap((f) => polygonsOf(f.geometry));
   if (!whole || polygons.length < 2) return whole;
   const zones = stations.filter((s) => s.enabled);
   const parts = polygons
@@ -110,8 +109,7 @@ export function withoutFarIslands(
     return isNear || zones.some((z) => pointInArea([z.lng, z.lat], shape));
   };
   const features = playArea.features.flatMap((feature) => {
-    const { geometry: g } = feature;
-    const kept = (g.type === "Polygon" ? [g.coordinates] : g.coordinates).filter(isKept);
+    const kept = polygonsOf(feature.geometry).filter(isKept);
     if (kept.length === 0) return [];
     return [{ ...feature, geometry: { type: "MultiPolygon" as const, coordinates: kept } }];
   });

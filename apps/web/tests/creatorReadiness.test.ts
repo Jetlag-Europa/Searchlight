@@ -93,7 +93,7 @@ it.each<[string, Partial<CreatorDoc>]>([
     },
   ],
   [
-    "many:Museum",
+    "many",
     {
       layers: [
         layer(

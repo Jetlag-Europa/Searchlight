@@ -2,9 +2,9 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { pointInside } from "@/lib/creator/areaOps";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { sideOf } from "@/lib/creator/sources/areaShape";
 import type { LngLat } from "@/lib/creator/sources/grid";
-import type { Shape } from "@/lib/creator/sources/osmRegions";
 import type { Place } from "@/lib/creator/state/doc";
 import { polygonDifference } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -100,6 +100,3 @@ export async function withDistinctNames(regions: Place[], coarser: Loaders): Pro
     return { ...first, geometry: { type: "MultiPolygon", coordinates } };
   });
 }
-
-const polygonsOf = (shape: Shape) =>
-  shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;

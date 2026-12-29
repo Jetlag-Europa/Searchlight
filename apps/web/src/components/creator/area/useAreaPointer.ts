@@ -42,7 +42,7 @@ export function closeCorners(shape: NewShape & { id: "corners" }): void {
 const inCorners = (count: number) => `${count} ${count === 1 ? "corner" : "corners"}`;
 
 /** Adds a corner; the first one again closes the shape. */
-export function addCorner(at: Position, isFirst: boolean): void {
+function addCorner(at: Position, isFirst: boolean): void {
   const { shape } = $editing.get();
   if (shape?.id !== "corners") return;
   if (isFirst && shape.corners.length >= 3) return closeCorners(shape);

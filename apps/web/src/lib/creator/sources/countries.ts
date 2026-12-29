@@ -4,7 +4,7 @@ import { loadUkWards } from "@/lib/creator/sources/onsWards";
 import type { Region } from "@/lib/creator/sources/osmRegions";
 
 /** Regions OpenStreetMap doesn't have, from an office of the country. */
-export interface OwnRegions {
+interface OwnRegions {
   /** Follows "regions:" in a source key. */
   id: string;
   /** Not asked for in areas with longer sides, in meters. */
@@ -12,7 +12,7 @@ export interface OwnRegions {
   load: (box: Bounds, signal: AbortSignal) => Promise<Region[]>;
 }
 
-export interface CountryRules {
+interface CountryRules {
   /** People there use miles. */
   miles?: true;
   /** The admin level of towns, 8 nearly everywhere. */

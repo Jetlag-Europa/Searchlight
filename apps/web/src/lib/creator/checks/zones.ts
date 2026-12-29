@@ -18,13 +18,13 @@ const CROWDED_SHARE = 0.25;
 
 const METERS_PER_DEGREE = 111_320;
 
-export interface Neighbor {
+interface Neighbor {
   uid: string;
   meters: number;
 }
 
 /** The nearest other station of each one, by uid. */
-export function nearestNeighbors(stations: readonly Station[]): Map<string, Neighbor> {
+function nearestNeighbors(stations: readonly Station[]): Map<string, Neighbor> {
   const byLat = [...stations].sort((a, b) => a.lat - b.lat);
   const nearest = new Map<string, Neighbor>();
   byLat.forEach((s, i) => {
@@ -87,7 +87,7 @@ function spaceOutFix(doc: CreatorDoc, { action, left }: ReturnType<typeof spaced
   const fewer = onCount(doc) - left;
   if (fewer <= 0) return null;
   const done = `${count(fewer, "station", "stations")} removed`;
-  return { label: `Space them out (−${fewer})`, action, done };
+  return { label: `Space them out (−${fewer.toLocaleString("en")})`, action, done };
 }
 
 /** Smaller zones, down to where they no longer cover nearly everything; none when other sizes do that. */

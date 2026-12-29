@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { findSpots, type FoundSpot, type SearchIn } from "@/components/creator/map/spots";
 import { allNamesOf, normalizeMatchName } from "@/lib/creator/names";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 
@@ -57,28 +56,3 @@ export const useMapEntries = ({ stations, layers }: CreatorDoc) =>
       questions: layers.map((layer) => entry([layer.name], layer)),
     };
   }, [stations, layers]);
-
-const FEWEST_LETTERS = 3;
-const TYPING_MS = 300;
-
-/** Addresses and places to move the map to, found while typing. */
-export function useSpots(query: string, getWhere: () => SearchIn): FoundSpot[] {
-  const [found, setFound] = useState<{ query: string; spots: FoundSpot[] } | null>(null);
-  const text = query.trim();
-  useEffect(() => {
-    if (text.length < FEWEST_LETTERS || /^\d+$/.test(text)) return;
-    const request = new AbortController();
-    const timer = setTimeout(() => {
-      findSpots(text, getWhere(), { signal: request.signal }).then(
-        (spots) => setFound({ query: text, spots }),
-        // Without the search the rest still works.
-        () => {},
-      );
-    }, TYPING_MS);
-    return () => {
-      clearTimeout(timer);
-      request.abort();
-    };
-  }, [text]);
-  return found?.query === text ? found.spots : [];
-}

@@ -176,6 +176,10 @@ it("shows a loaded station's own radius as a zone size, and exports it", () => {
   first.properties = { ...first.properties, radius: 900, tier: "Big" };
   second.properties = { ...second.properties, radius: { value: 0.6, unit: "kilometers" } };
   const loaded = docFromGame(built.definition);
+  // A large game without a radius plays with 400 m, though new ones get 500 m.
+  const { radius, ...hidingZones } = built.definition.hidingZones;
+  const unsaid = docFromGame({ ...built.definition, size: "large", hidingZones });
+  expect([radius, unsaid.radius]).toEqual([expect.any(Number), 400]);
   expect(loaded.stations.map((s) => s.tier)).toEqual(["900 m", "600 m", undefined]);
   const again = assembleGame(loaded);
   if (!again.ok) throw new Error(again.errors.join());

@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { LassoSelect, Pentagon, SlidersHorizontal } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 
 import { FinishButton } from "@/components/creator/finish/FinishButton";
 import { Readiness } from "@/components/creator/finish/Readiness";
@@ -119,14 +119,11 @@ function SettingsRow() {
   );
 }
 
-type Tab = "questions" | "zones" | "area";
-
 function PhonePanel() {
   const page = usePage();
-  const [tab, setTab] = useState<Tab>("questions");
   const questions = useDoc(questionCount);
   const zones = useDoc(zoneCount);
-  const { selection, tool } = useStore($ui, { keys: ["selection", "tool"] });
+  const { selection, tool, tab } = useStore($ui, { keys: ["selection", "tool", "tab"] });
   const busyOnMap =
     tool.id !== "select" ||
     selection.stations.length > 0 ||
@@ -149,7 +146,9 @@ function PhonePanel() {
         <Segments
           label="Part of the map"
           value={tab}
-          onChange={(next) => (next === "area" ? openPanel({ id: "area" }) : setTab(next))}
+          onChange={(next) =>
+            next === "area" ? openPanel({ id: "area" }) : $ui.setKey("tab", next)
+          }
           options={[
             { value: "questions", name: "Questions", count: questions },
             { value: "zones", name: "Zones", count: zones },

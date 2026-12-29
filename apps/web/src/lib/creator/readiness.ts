@@ -14,7 +14,7 @@ import { issueTips } from "@/lib/creator/checks/issues";
 import { nowhereTip } from "@/lib/creator/checks/place";
 import { questionTips } from "@/lib/creator/checks/questions";
 import { namingTips } from "@/lib/creator/checks/sameness";
-import { count, type Tip } from "@/lib/creator/checks/tip";
+import type { Tip } from "@/lib/creator/checks/tip";
 import { zoneTips } from "@/lib/creator/checks/zones";
 import type { CheckReply, CheckRequest } from "@/lib/creator/creatorCheck.worker";
 import { type AssembledGame, assembleGame } from "@/lib/creator/derive";
@@ -59,9 +59,10 @@ function lackingTips(jobs: Record<string, Job>): Tip[] {
 /** Questions as they were for a smaller area give wrong answers in the rest of a larger one. */
 function outdatedTip(ids: readonly string[], missing: readonly Missing[]): Tip {
   const isOne = ids.length === 1;
-  const what = isOne
-    ? missing.find((m) => m.layerId === ids[0])!.name
-    : count(ids.length, "question", "questions");
+  const names = missing.flatMap((m) => (m.layerId ? [m.name] : []));
+  // By name: the number of questions would be another one, as each of these is up to three.
+  const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  const what = new Intl.ListFormat("en-GB").format(some);
   return {
     id: "outdated",
     level: "problem",

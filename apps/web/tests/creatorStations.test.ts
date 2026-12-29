@@ -136,7 +136,7 @@ it("notes lines on the station of their kind rather than on a closer one", async
   expect(lines).toEqual({ Hall: [], Kerb: ["4"] });
 });
 
-it("leaves out the stops of steam trains, but only where timetables have the other trains", async () => {
+it("leaves out steam trains and junctions, where the map and the timetables have the other trains", async () => {
   const stop = (name: string, lng: number, isScheduled = false): Stop => ({
     ...{ ref: `${name} ${isScheduled}`, name, lng, lat: 47.38, modes: ["rail"], isScheduled },
   });
@@ -152,8 +152,35 @@ it("leaves out the stops of steam trains, but only where timetables have the oth
     return found.flatMap((s) => (s.unserved ? [s.name] : []));
   };
   const [main, hill] = stops.map((s) => stop(s.name, s.lng, true));
-  expect(await unserved(main, hill, stop("Far", 8.59, true))).toEqual(["Steam"]);
+  expect(await unserved(main, hill, stop("Km 11,000", 8.59, true))).toEqual(["Km 11,000", "Steam"]);
   expect(await unserved(main)).toEqual([]);
+});
+
+it("ranks trams the same whether buses are loaded or not", async () => {
+  const stop = (name: string, lng: number, mode: StationTypeId, importance?: number): Stop => ({
+    ...{ ref: `${name} ${mode} ${importance}`, name, lng, lat: 47.38, modes: [mode] },
+    ...(importance && { importance, isScheduled: true }),
+  });
+  const mapped = [stop("Hall", 8.51, "tram"), stop("Zoo", 8.53, "tram")];
+  const source: StationSource = {
+    name: "Mapped",
+    load: async () => ({ stops: [...mapped, stop("Hall", 8.51, "tram", 0.1)] }),
+    // Buses run instead of the trams to the zoo.
+    buses: {
+      priority: 1,
+      load: async () => [stop("Hall", 8.51, "bus", 0.9), stop("Zoo", 8.53, "bus", 0.9)],
+    },
+  };
+  const lines: Line[] = [{ names: ["4"], mode: "tram", stops: [{ lng: 8.51, lat: 47.38 }] }];
+  const trams = async (withBuses: boolean) => {
+    const known: StationSource = { name: "Lines", load: async () => ({ stops: [], lines }) };
+    const found = await loadStations(fetchContext(), withBuses, [source, known]);
+    return found
+      .filter((s) => s.modes?.includes("tram") && !s.unserved)
+      .map((s) => [s.name, s.importance]);
+  };
+  expect(await trams(false)).toEqual([["Hall", 0.1]]);
+  expect(await trams(true)).toEqual([["Hall", 0.1]]);
 });
 
 it("takes the buses of the first source that has any, and bus stations of the others", async () => {
@@ -193,7 +220,7 @@ describe("timetables", () => {
   };
   const at = { lat: 47.38, lon: 8.54 };
 
-  it("reads what stops where, and leaves out the signals of railways", async () => {
+  it("reads what stops where", async () => {
     const stops = await load(
       {
         ...at,
@@ -202,8 +229,6 @@ describe("timetables", () => {
         modes: ["REGIONAL_RAIL", "BUS"],
         importance: 0.07,
       },
-      { ...at, name: "V01435 Praha jih vjezd", stopId: "b", modes: ["REGIONAL_RAIL"] },
-      { ...at, name: "Praha HN Lc105-Lc102", stopId: "c", modes: ["LONG_DISTANCE"] },
       { ...at, name: "Frente Al 7401", stopId: "d", modes: ["TRAM"] },
       { ...at, name: "Only a bus", stopId: "e", modes: ["BUS"] },
       { ...at, stopId: "nameless", modes: ["TRAM"] },

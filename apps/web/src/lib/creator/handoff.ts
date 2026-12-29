@@ -17,7 +17,7 @@ const OPEN_HANDOFF_KEY_PREFIX = "open:";
 const WORKSPACE_DRAFT_KEY = "workspace-autosave";
 const MAX_DRAFT_AGE_MS = 24 * 60 * 60 * 1000;
 
-export interface CreatorOpenHandoff {
+interface CreatorOpenHandoff {
   mode: "edit" | "copy";
   definition: GameDefinition;
   /** Set ONLY when mode === "edit" and the user has update permission on /games. */
@@ -68,13 +68,6 @@ export interface LegacyDraft {
 
 const { run: runStoreTx } = idbStore(DB_NAME, STORE_NAME);
 
-function makeDraftId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 function openHandoffStorageKey(openId?: string | null): string | null {
   const trimmed = openId?.trim();
   if (!trimmed || trimmed === WORKSPACE_DRAFT_KEY) return null;
@@ -96,7 +89,7 @@ function isValidOpenHandoff(val: unknown): val is CreatorOpenHandoff {
 export async function saveCreatorOpenHandoff(
   input: Omit<CreatorOpenHandoff, "createdAt">,
 ): Promise<string | null> {
-  const openId = makeDraftId();
+  const openId = crypto.randomUUID();
   const storageKey = `${OPEN_HANDOFF_KEY_PREFIX}${openId}`;
   const payload: CreatorOpenHandoff = {
     mode: input.mode,

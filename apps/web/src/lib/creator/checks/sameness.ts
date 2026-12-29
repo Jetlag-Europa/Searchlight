@@ -1,10 +1,12 @@
+import { playedKinds } from "@/lib/creator/assemble";
 import { count, type Tip } from "@/lib/creator/checks/tip";
 import { MODE_GROUPS } from "@/lib/creator/modes";
 import { normalizeMatchName } from "@/lib/creator/names";
 import { directionsOf, Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { splitOf } from "@/lib/creator/split";
-import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
+import { NEW_PLACE, NEW_QUESTION, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc, Station } from "@/lib/creator/state/doc";
+import { openPanel } from "@/lib/creator/state/store";
 
 /** Stations with the same name this close are one station mapped twice. */
 const SAME_STATION_METERS = 300;
@@ -169,6 +171,18 @@ function unnamedTip({ stations, layers }: CreatorDoc): Tip | null {
   };
 }
 
+function unnamedQuestionTip({ layers }: CreatorDoc): Tip | null {
+  const layer = layers.find((l) => l.name === NEW_QUESTION && playedKinds(l).length > 0);
+  return layer
+    ? {
+        id: "unnamed-question",
+        level: "problem",
+        text: "A question has no name yet",
+        fix: { label: "Name it", action: () => openPanel({ id: "question", layerId: layer.id }) },
+      }
+    : null;
+}
+
 /** What is confusing about the names of stations, and which ones are the same. */
 export function namingTips(doc: CreatorDoc): Tip[] {
   const stations = doc.stations.filter((s) => s.enabled);
@@ -176,6 +190,7 @@ export function namingTips(doc: CreatorDoc): Tip[] {
   const doubled = new Set(names.find((t) => t.id === "zones-doubles")?.shows?.uids);
   return [
     unnamedTip(doc),
+    unnamedQuestionTip(doc),
     sameSpotTip(stations.filter((s) => !doubled.has(s.uid))),
     ...names,
   ].filter((tip) => tip !== null);

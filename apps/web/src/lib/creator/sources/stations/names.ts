@@ -101,7 +101,7 @@ export function withoutPlatforms<T extends Called>(stops: readonly T[]): T[] {
 }
 
 /** Without what a source adds to all its names: "S Ostkreuz Bhf (Berlin)" is "Ostkreuz". */
-export function tidyName(name: string): string {
+function tidyName(name: string): string {
   let tidy = withoutCapitals(name.trim());
   for (const addition of [STOP_NUMBER, LINE_TYPE, REMARK, METRO_LINES, KIND_OF_STATION]) {
     const rest = tidy.replace(addition, "").trim();
@@ -134,7 +134,7 @@ export const withoutStart = (towns: readonly string[], separator: "," | " "): Sh
 
 const MAIN_STATIONS = new Set(MAIN_STATION.split(/\s+/).map(coreName).filter(Boolean));
 
-export interface StopNames {
+interface StopNames {
   name: string;
   /** What it is called elsewhere: by other sources, or officially. */
   others: readonly string[];

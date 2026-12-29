@@ -107,7 +107,7 @@ export function shownPlaces(doc: Pick<CreatorDoc, "layers">, ui: Shown): Layer[]
   );
 }
 
-export const isShownStation = (s: Station, { showRemoved }: Pick<Shown, "showRemoved">) =>
+const isShownStation = (s: Station, { showRemoved }: Pick<Shown, "showRemoved">) =>
   s.enabled || (showRemoved && s.off === "user");
 
 /** Everything in the game that is on the map and in the wanted part of it. */

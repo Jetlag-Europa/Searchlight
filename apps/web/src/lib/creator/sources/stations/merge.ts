@@ -186,7 +186,10 @@ export async function addLines(
 ): Promise<void> {
   const nearby = new Grid<{ stop: Member; station: MergedStation }>(LINE_REACH_METERS);
   for (const station of stations) {
-    for (const stop of station.members) nearby.add(stop, { stop, station });
+    for (const stop of station.members) {
+      // None of the lines is a bus.
+      if (stop.modes.some((mode) => mode !== "bus")) nearby.add(stop, { stop, station });
+    }
   }
   await mapInSlices(lines, signal, ({ names, isUnnumbered = false, mode, stops }) => {
     for (const at of stops) {

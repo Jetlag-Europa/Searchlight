@@ -2,14 +2,15 @@ import { useStore } from "@nanostores/react";
 import { MapPin } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
-import { actionsFor, distanceActions } from "@/components/creator/commands/actions";
+import { actionsFor } from "@/components/creator/commands/actions";
 import { useGlobalKeys } from "@/components/creator/commands/keys";
-import { entry, find, useMapEntries, useSpots } from "@/components/creator/commands/search";
+import { entry, find, useMapEntries } from "@/components/creator/commands/search";
 import { ShortcutsDialog } from "@/components/creator/commands/ShortcutsDialog";
 import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { layerIcon, MODE_ICONS } from "@/components/creator/icons";
 import { $map, $naming, focusMap, showSpot } from "@/components/creator/map/mapState";
 import type { SearchIn } from "@/components/creator/map/spots";
+import { useSpots } from "@/components/creator/map/useSpots";
 import { useReturnFocus } from "@/components/creator/useReturnFocus";
 import {
   Command,
@@ -66,26 +67,24 @@ function CommandBar() {
     // `tryIt` only wraps calls that are always the same.
     [doc],
   );
-  const spots = useSpots(query, whereToSearch);
+  const { spots } = useSpots(query, whereToSearch);
 
-  const shown: ReturnType<typeof distanceActions> = isDrawing
+  const shown = isDrawing
     ? []
     : query.trim()
-      ? [...distanceActions(query, doc), ...find(actions, query)]
+      ? find(actions, query)
       : actions.slice(0, SUGGESTED).map((a) => a.item);
   const stations = isDrawing ? [] : find(entries.stations, query);
   const places = isDrawing ? [] : find(entries.places, query);
   const questions = isDrawing ? [] : find(entries.questions, query);
   const returnFocus = useReturnFocus();
-  const afterwards = useRef<(() => void) | null>(null);
+  const afterwards = useRef<() => void>(undefined);
   /** `focus`: where the focus goes once the bar is gone, instead of back to where it was. */
-  const run =
-    (act: () => void, focus: (() => void) | null = null) =>
-    () => {
-      afterwards.current = focus;
-      close();
-      act();
-    };
+  const run = (act: () => void, focus?: () => void) => () => {
+    afterwards.current = focus;
+    close();
+    act();
+  };
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
@@ -153,7 +152,7 @@ function CommandBar() {
                     detail={layer.name}
                     onSelect={run(
                       () => openPlace(layer, place),
-                      place.geometry.type === "Point" ? focusCard : null,
+                      place.geometry.type === "Point" ? focusCard : undefined,
                     )}
                   />
                 ))}
@@ -161,19 +160,19 @@ function CommandBar() {
             )}
             {shown.length > 0 && (
               <CommandGroup heading={query ? "Do" : undefined}>
-                {shown.map(({ name, icon: Icon, keys, run: act, movesFocus }) => (
+                {shown.map(({ name, icon: Icon, keys, run: act, focus }) => (
                   <Entry
                     key={name}
                     id={name}
                     icon={<Icon />}
                     name={name}
                     keys={keys}
-                    onSelect={act && run(act, movesFocus ? () => {} : null)}
+                    onSelect={run(act, focus)}
                   />
                 ))}
               </CommandGroup>
             )}
-            {spots.length > 0 && (
+            {Array.isArray(spots) && spots.length > 0 && (
               <CommandGroup heading="Move the map to">
                 {spots.map((spot) => (
                   <Entry
@@ -205,15 +204,13 @@ interface EntryProps {
   name: string;
   detail?: string;
   keys?: string;
-  /** None: it only explains. */
-  onSelect?: () => void;
+  onSelect: () => void;
 }
 
 const Entry = ({ id, icon, name, detail, keys, onSelect }: EntryProps) => (
   <CommandItem
     value={id}
     onSelect={onSelect}
-    disabled={!onSelect}
     className="min-h-10 gap-3 rounded-lg px-3 [&_svg]:text-muted-foreground [@media(pointer:coarse)]:min-h-11"
   >
     {icon}

@@ -1,7 +1,7 @@
 import type { PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
-import type { Shape } from "@/lib/creator/geometry/shapes";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 
 const rounded = (shape: Shape) =>
@@ -17,8 +17,7 @@ const MOST_CHECKED_CORNERS = 2000;
 
 /** Whether it encloses anything, without crossing itself. */
 function isSound(shape: Shape): boolean {
-  const polygons = shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
-  return polygons.every((rings) => {
+  return polygonsOf(shape).every((rings) => {
     const polygon = turf.polygon(rings);
     const corners = rings.reduce((sum, ring) => sum + ring.length, 0);
     const crosses = corners <= MOST_CHECKED_CORNERS && turf.kinks(polygon).features.length > 0;

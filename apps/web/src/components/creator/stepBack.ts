@@ -12,7 +12,7 @@ const hasExtraShape = () => {
 };
 
 /** How many things are open, one on top of the other. */
-export function openCount(): number {
+function openCount(): number {
   const { panel, tool, selection, dialog } = $ui.get();
   const isInArea = panel.id === "area";
   return [
@@ -27,7 +27,7 @@ export function openCount(): number {
 }
 
 /** Closes what is on top. */
-export function closeTop(): void {
+function closeTop(): void {
   if ($ui.get().dialog) $ui.setKey("dialog", null);
   else if ($import.get()) leaveImport();
   else if (hasExtraShape()) dropShape();

@@ -55,6 +55,8 @@ describe("distances", () => {
     ["1,500 m", "meters", 1500],
     ["600", "meters", 600],
     ["0.5", "miles", 0.5],
+    ["500", "kilometers", 0.5],
+    ["1,5", "kilometers", 1.5],
   ] as const)("reads %j on a map in %s", (text, unit, value) => {
     expect(checkDistance(text, unit)).toEqual({ value });
   });
@@ -219,6 +221,9 @@ describe("how the stations were chosen", () => {
     });
     expect(choice({ modes: ["rail"] }).hasSpacing).toBe(true);
     expect(choice({ spacing: 0 }).how).toBe("all train and tram stations");
+    const [first, ...others] = doc.stations;
+    const byHand = { ...doc, stations: [{ ...first, removed: true, enabled: false }, ...others] };
+    expect(stationChoice(byHand).how).toMatch(/, less those left out by hand$/);
     expect(choice({ keepRail: false }).how).toBe(
       "train and tram stations at least 600 m apart, but always the busiest",
     );

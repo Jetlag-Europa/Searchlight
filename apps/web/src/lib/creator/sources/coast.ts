@@ -2,12 +2,12 @@ import type {
   Bounds,
   MultiPolygonGeometry,
   PlayAreaFeatureCollection,
-  PolygonGeometry,
   Position,
 } from "@searchlight/shared";
 import * as turf from "@turf/turf";
 
 import { type Land, landInBox } from "@/lib/creator/geometry/land";
+import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
 import { cleanPolygon, expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
 import {
@@ -25,7 +25,6 @@ import type { Place } from "@/lib/creator/state/doc";
 import { polygonDifference, polygonIntersect } from "@/maps/geo-utils/polygonOps";
 import { pointInArea, ringBbox } from "@/maps/geo-utils/ringRuns";
 
-type Shape = PolygonGeometry | MultiPolygonGeometry;
 type AskContext = Pick<FetchContext, "signal">;
 
 export const COASTLINE = '["natural"="coastline"]';
@@ -36,7 +35,7 @@ const LARGEST_BOX_M2 = 6e11;
 const land = new WeakMap<PlayAreaFeatureCollection["features"], Promise<Shape | null>>();
 
 /** The part of an area that is land; null without a coast, or when it can't be told. */
-export function landOf(area: PlayAreaFeatureCollection, ctx: AskContext): Promise<Shape | null> {
+function landOf(area: PlayAreaFeatureCollection, ctx: AskContext): Promise<Shape | null> {
   let known = land.get(area.features);
   if (!known) {
     land.set(area.features, (known = findLand(area, ctx)));
@@ -92,9 +91,7 @@ function shapeOf({ land, sea }: Coast, area: PlayAreaFeatureCollection): Shape |
   });
   const whole: MultiPolygonGeometry = {
     type: "MultiPolygon",
-    coordinates: area.features.flatMap(({ geometry: g }) =>
-      g.type === "Polygon" ? [g.coordinates] : g.coordinates,
-    ),
+    coordinates: area.features.flatMap((f) => polygonsOf(f.geometry)),
   };
   const dry = polygonIntersect([whole, rings(land)]);
   const wet = rings(sea);
@@ -153,8 +150,7 @@ function withShore(dry: Shape, whole: Shape, meters: number): Shape {
 
 /** With a border drawn more coarsely, but outside the real one. */
 function widened(shape: Shape, meters: number, smallest: number): Shape | null {
-  const polygons = shape.type === "Polygon" ? [shape.coordinates] : shape.coordinates;
-  const coarse = polygons.flatMap(([ring]) =>
+  const coarse = polygonsOf(shape).flatMap(([ring]) =>
     turf.area({ type: "Polygon", coordinates: [ring] }) >= smallest
       ? [[simplifyPathMeters(ring, meters)]]
       : [],
@@ -191,7 +187,7 @@ export async function loadLandmasses(ctx: FetchContext): Promise<Place[]> {
   if (masses.size < 2) return [];
   const meters = Math.max(15, defaultTolerance(ctx.playArea) / 2);
   return [...masses].flatMap(([name, shapes]): Place[] => {
-    const joined = shapes.flatMap((s) => (s.type === "Polygon" ? [s.coordinates] : s.coordinates));
+    const joined = shapes.flatMap(polygonsOf);
     const geometry = widened({ type: "MultiPolygon", coordinates: joined }, meters, 0);
     const ref = `land/${name}`;
     return geometry ? [{ uid: ref, ref, name, geometry, enabled: true }] : [];
