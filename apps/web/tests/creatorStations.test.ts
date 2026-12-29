@@ -156,6 +156,25 @@ it("leaves out steam trains and junctions, where the map and the timetables have
   expect(await unserved(main)).toEqual([]);
 });
 
+it("takes a stop without a timetable for what the others on its light rail line are", async () => {
+  const kinds = async (scheduled: StationTypeId) => {
+    const stop = (name: string, lng: number, mode: StationTypeId, isScheduled = false): Stop => ({
+      ...{ ref: `${name} ${isScheduled}`, name, lng, lat: 47.38, modes: [mode], isScheduled },
+    });
+    const mapped = [8.51, 8.53, 8.55].map((lng, i) => stop("ABC"[i], lng, "suburban"));
+    const stations = await mergeStops(
+      [mapped, [stop("A", 8.51, scheduled, true), stop("B", 8.53, scheduled, true)]],
+      [],
+      signal,
+    );
+    await addLines(stations, [{ names: ["E"], mode: "suburban", stops: mapped }], signal);
+    return stations.map((s) => modesOf(s).join());
+  };
+  expect(await kinds("tram")).toEqual(["tram", "tram", "tram"]);
+  expect(await kinds("metro")).toEqual(["metro", "metro", "metro"]);
+  expect(await kinds("suburban")).toEqual(["suburban", "suburban", "suburban"]);
+});
+
 it("ranks trams the same whether buses are loaded or not", async () => {
   const stop = (name: string, lng: number, mode: StationTypeId, importance?: number): Stop => ({
     ...{ ref: `${name} ${mode} ${importance}`, name, lng, lat: 47.38, modes: [mode] },

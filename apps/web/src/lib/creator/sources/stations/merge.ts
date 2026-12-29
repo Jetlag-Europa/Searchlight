@@ -178,6 +178,23 @@ const LINE_REACH_METERS = 250;
 /** A tram's stop is rather the tram stop than the metro station a little closer. */
 const OTHER_MODE_METERS = 100;
 
+/**
+ * What a line is by the timetables of most of its stations: mapped as light rail are trams in
+ * Boston, metros in Taipei and trains in Zürich.
+ */
+function kindOf(mode: StationTypeId, stations: ReadonlySet<MergedStation>): StationTypeId {
+  if (mode !== "suburban" && mode !== "tram") return mode;
+  const scheduled = [...stations].map(
+    ({ members }) => new Set(members.flatMap((m) => (m.isScheduled ? m.modes : []))),
+  );
+  const votes = (...modes: StationTypeId[]) =>
+    scheduled.filter((own) => modes.some((m) => own.has(m))).length;
+  const [trams, metros, trains] = [votes("tram"), votes("metro"), votes("suburban", "rail")];
+  const most = Math.max(trams, metros, trains);
+  if (most === 0) return mode;
+  return trams === most ? "tram" : trains === most ? "suburban" : "metro";
+}
+
 /** Notes on each station which lines stop there: each stop counts for the nearest station. */
 export async function addLines(
   stations: readonly MergedStation[],
@@ -192,21 +209,25 @@ export async function addLines(
     }
   }
   await mapInSlices(lines, signal, ({ names, isUnnumbered = false, mode, stops }) => {
+    const served = new Set<MergedStation>();
     for (const at of stops) {
       let nearest = LINE_REACH_METERS;
-      let served: MergedStation | undefined;
+      let closest: MergedStation | undefined;
       for (const { stop, station } of nearby.near(at)) {
         const isOther = !stop.isVague && !stop.modes.includes(mode);
         const meters = metersBetween(stop, at) + (isOther ? OTHER_MODE_METERS : 0);
         if (meters < nearest) {
           nearest = meters;
-          served = station;
+          closest = station;
         }
       }
-      if (!served) continue;
-      for (const name of names) served.lines.add(name);
-      served.lineModes.add(mode);
-      served.isUnnumbered = isUnnumbered && served.isUnnumbered !== false;
+      if (closest) served.add(closest);
+    }
+    const kind = kindOf(mode, served);
+    for (const station of served) {
+      for (const name of names) station.lines.add(name);
+      station.lineModes.add(kind);
+      station.isUnnumbered = isUnnumbered && station.isUnnumbered !== false;
     }
   });
 }
@@ -216,7 +237,8 @@ export function modesOf({ members, lineModes }: MergedStation): StationTypeId[] 
   const scheduled = new Set(members.flatMap((m) => (m.isScheduled ? m.modes : [])));
   const confirmed = new Set([...scheduled, ...lineModes]);
   // The tag for light rail also stands for trams, and timetables call some metros trains.
-  const isTram = !scheduled.has("suburban") && (scheduled.has("tram") || scheduled.has("metro"));
+  const known = scheduled.size > 0 ? scheduled : lineModes;
+  const isTram = !known.has("suburban") && (known.has("tram") || known.has("metro"));
   const isMetroOnly =
     !lineModes.has("rail") &&
     members.some((m) => !m.isScheduled && m.modes.includes("metro")) &&
