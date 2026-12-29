@@ -107,7 +107,7 @@ function shortHash(text: string): string {
 }
 
 /** A game's id from its name: "zurich", "2026-1k2j3h" for "東京 2026". */
-export function gameIdOf(name: string): string {
+function gameIdOf(name: string): string {
   const slug = slugify(name);
   if (slug && !LOST_LETTER.test(name)) return slug;
   return `${slug || "game"}-${shortHash(name.normalize("NFC").toLowerCase())}`;

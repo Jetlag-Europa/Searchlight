@@ -10,7 +10,7 @@ import { record } from "@/lib/creator/state/saving";
 
 export type Question = Exclude<AddResult, { kind: "done" }>;
 
-export interface Upload {
+interface Upload {
   isBusy?: boolean;
   /** What to decide first. */
   question?: Question;

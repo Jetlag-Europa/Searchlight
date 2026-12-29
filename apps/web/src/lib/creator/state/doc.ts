@@ -98,7 +98,7 @@ export type NewDownload = Download & {
   ifMode?: readonly StationTypeId[];
 };
 
-export interface ReplacedGame extends CreatorReplaceTarget {
+interface ReplacedGame extends CreatorReplaceTarget {
   /** The map as it was opened, to tell what updating the game changes. */
   before?: CreatorDoc;
   /** What its zones and places are called there: sessions keep zones that are off by their ids. */

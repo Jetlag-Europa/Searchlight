@@ -30,10 +30,11 @@ the components are in `src/components/creator`.
 5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
 
 `changeArea` does the same for a changed area. The kinds of transport and the spacing stay as
-they are. They are only chosen anew where none of the stations is left. Where there would be over
-500 zones, buses the app had added go and the others are further apart, until the area is smaller
-again (`stationRules.unthinned`); `$rechosen` tells the user. Questions about regions that an area
-has none of stay listed as `none` and come back with an area that has them.
+they are. Only while the user hasn't chosen them are they chosen anew where none of the stations is
+left, and thinned where there would be over 500 zones: buses the app had added go and the others are
+further apart, until the area is smaller again (`stationRules.unthinned`). `$rechosen` tells the
+user. Questions about regions that an area has none of stay listed as `none` and come back with an
+area that has them.
 
 A question that takes the place of another (`loadLayer` with `replaces`) isn't in `downloads`: the
 old one stays as it is until the new one is there, and a map opened again knows nothing of it.

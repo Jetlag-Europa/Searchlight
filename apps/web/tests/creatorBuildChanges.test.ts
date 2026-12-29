@@ -406,6 +406,8 @@ it("keeps the stations as they are when their main source fails, until it answer
   expect(tipTexts()).toContain("The stations didn't load");
   expect($missing.get().map((m) => m.key)).not.toContain("stations");
 
+  // What still waits for a faked timer would wait for ever.
+  while ($openJobs.get() > 0) await vi.advanceTimersByTimeAsync(500);
   world.isMapUp = true;
   vi.useRealTimers();
   retryJob("stations");
@@ -621,10 +623,15 @@ it("leaves out region questions removed while it is found out which regions ther
   await settled();
   expect($doc.get().layers.some((l) => l.source?.key.startsWith("regions"))).toBe(false);
   undo();
-  expect(layerOf("regions:10")?.isOutdated).toBeUndefined();
+  // It may only be asked for now, on a slow computer.
+  await settled();
+  expect(layerOf("regions:10")).toBeDefined();
+  expect(layerOf("regions:10")!.isOutdated).toBeUndefined();
   expect(layerOf("regions:8")).toBeUndefined();
   undo();
-  expect(layerOf("regions:8")?.isOutdated).toBeUndefined();
+  await settled();
+  expect(layerOf("regions:8")).toBeDefined();
+  expect(layerOf("regions:8")!.isOutdated).toBeUndefined();
   redo();
   redo();
   changeArea(area([8.5, 47.35, 8.66, 47.42]));
