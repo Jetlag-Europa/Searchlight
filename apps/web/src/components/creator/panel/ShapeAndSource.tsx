@@ -30,7 +30,7 @@ export function ShapeAndSource({ layer }: { layer: Layer }) {
         className="flex min-h-11 w-full items-center gap-2.5 px-3.5 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-md:px-4"
       >
         <Layers className="size-4" aria-hidden />
-        {layer.family === "points" ? "Where they come from" : "Detail and source"}
+        {layer.family === "points" ? "Source" : "Detail and source"}
         <ChevronDown
           aria-hidden
           className={cn(
@@ -100,7 +100,7 @@ function Overlaps({ layer }: { layer: Layer }) {
     try {
       dispatch(await removeOverlaps(layer));
     } catch {
-      toast.error("Couldn't fix the overlaps. Try lighter shapes first.");
+      toast.error("Couldn't fix overlaps. Try reducing detail first.");
     }
     setBusy(false);
   };
@@ -138,14 +138,14 @@ function Source({ layer }: { layer: Layer }) {
       {!isFromStations && layer.family === "points" && (
         <div>
           <div className="flex items-baseline justify-between">
-            <h3 className="font-medium">Look further than the play area</h3>
+            <h3 className="font-medium">Search outside play area</h3>
             <span className="tabular-nums text-muted-foreground">
-              {margin ? showDistance(margin, "kilometers") : "No"}
+              {margin ? showDistance(margin, "kilometers") : "Off"}
             </span>
           </div>
           <StepSlider
-            aria-label="Look further than the play area"
-            aria-valuetext={margin ? showDistance(margin, "kilometers") : "No"}
+            aria-label="Search outside play area"
+            aria-valuetext={margin ? showDistance(margin, "kilometers") : "Off"}
             steps={MARGIN_STEPS}
             value={margin}
             onChange={setMargin}

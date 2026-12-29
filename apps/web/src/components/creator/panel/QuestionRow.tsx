@@ -78,7 +78,7 @@ export const QuestionRow = memo(function QuestionRow({
           <KindToggles layer={layer} count={count} />
         </div>
         {isOld && (
-          <p className="pb-1 text-xs leading-none text-amber-400">Still for the area before</p>
+          <p className="pb-1 text-xs leading-none text-amber-400">From the previous play area</p>
         )}
         {splitsZones(layer) && count > 1 && (
           <div className="mt-[3px] flex items-center gap-2">

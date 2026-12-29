@@ -19,7 +19,7 @@ const stepsIn = (unit: DistanceUnit) => [
   0,
   ...ZONE_STEPS[unit].map((step) => convertDistanceUnit(step, unit, "meters")),
 ];
-const LABEL = "Spacing: least distance between stations";
+const LABEL = "Minimum distance between stations";
 
 const useSpacingText = (meters: number) => {
   const unit = useDoc((doc) => doc.unit);
@@ -59,7 +59,7 @@ export function StationChoiceLine() {
           {used.toLocaleString("en")} of {found.toLocaleString("en")} stations: {how}
         </>
       ) : (
-        `${others.toLocaleString("en")} more found here, to add at least ${apart} apart`
+        `${others.toLocaleString("en")} more stations found (at least ${apart} apart)`
       )}
     </button>
   );
@@ -103,7 +103,7 @@ function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
   return (
     <Disclosure
       isOpen={isOpen}
-      title="Kinds and spacing"
+      title="Transport and spacing"
       value={hasSpacing ? (spacing ? text : "None") : "All kept"}
     >
       <ModeChips />
@@ -136,9 +136,9 @@ function SpaceOutOnce() {
     return settled ? used(stations) - used(reduce(doc, spaceOut(doc, settled)).stations) : 0;
   }, [stations, settled]);
   return (
-    <Disclosure title="Space them out" value={spacing ? `${text} apart` : null}>
+    <Disclosure title="Space out stations" value={spacing ? `${text} apart` : null}>
       <div className="flex items-center gap-3">
-        <span className="shrink-0">At least apart</span>
+        <span className="shrink-0">Min. spacing</span>
         <StepSlider
           aria-label={LABEL}
           aria-valuetext={text}
@@ -160,7 +160,7 @@ function SpaceOutOnce() {
           )
         }
       >
-        {fewer > 0 ? `Remove ${count(fewer, "station", "stations")}` : "None are closer"}
+        {fewer > 0 ? `Remove ${count(fewer, "station", "stations")}` : "No stations closer"}
       </Button>
     </Disclosure>
   );

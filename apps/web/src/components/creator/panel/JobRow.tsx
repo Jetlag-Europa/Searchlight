@@ -46,7 +46,7 @@ export function JobRow({ jobKey, job }: { jobKey: string; job: Job }) {
         <div className="flex h-[26px] items-center justify-between gap-2">
           <span className="truncate">{job.name}</span>
           {!online ? (
-            <span className="shrink-0 text-xs">Waiting for the internet</span>
+            <span className="shrink-0 text-xs">Waiting for connection</span>
           ) : seconds > 0 ? (
             <span className="shrink-0 text-xs tabular-nums">Busy, trying again in {seconds} s</span>
           ) : (
@@ -63,7 +63,9 @@ export function FailedJob({ jobKey, job }: { jobKey: string; job: Job }) {
   const online = useOnline();
   return (
     <div className="flex min-h-9 items-center gap-2.5 text-[13px]">
-      <Tooltip label={online ? (job.error ?? "The map data didn't answer") : "You're offline"}>
+      <Tooltip
+        label={online ? (job.error ?? "Map data service didn't respond") : "You're offline"}
+      >
         <span tabIndex={0} className="min-w-0 truncate rounded text-amber-400">
           {job.name} didn&apos;t load
         </span>

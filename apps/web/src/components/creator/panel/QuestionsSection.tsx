@@ -90,7 +90,7 @@ export function QuestionsSection() {
 
 /** "500 m · 1 · 2 km · +3" */
 function radarText(radars: CreatorDoc["radars"], unit: DistanceUnit): string {
-  if (!Array.isArray(radars)) return radars ? "Any size" : "Off";
+  if (!Array.isArray(radars)) return radars ? "Any radius" : "Off";
   const shown = radars.slice(0, 3).map((r) => showDistance(r, unit).split(" "));
   const texts = shown.map(([n, u], i) => (shown[i + 1]?.[1] === u ? n : `${n} ${u}`));
   const more = radars.length - shown.length;

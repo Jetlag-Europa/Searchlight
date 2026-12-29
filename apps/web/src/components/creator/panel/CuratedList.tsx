@@ -21,10 +21,10 @@ type ListedReason = Exclude<OffReason, "mode">;
 /** Why items are left out, those most worth a look first. Other kinds of transport aren't listed. */
 const REASONS: Record<ListedReason, string> = {
   user: "Removed",
-  extra: "Doubtful",
-  unserved: "No known line stops here",
+  extra: "Less certain",
+  unserved: "No transit line found",
   spacing: "Too close to another",
-  limit: "Less known than the ones used",
+  limit: "Over the place limit",
   area: "Outside the play area",
 };
 /** A heading among the left out: why the ones below it are. */

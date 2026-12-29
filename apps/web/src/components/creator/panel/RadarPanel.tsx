@@ -46,14 +46,14 @@ export function RadarPanel() {
             checked={radars === true}
             onCheckedChange={(any) => setRadars(any || RADAR_STEPS[unit].slice(0, 5))}
           >
-            Any size
+            Any radius
           </SwitchRow>
         )}
       </Section>
       {radars !== true && (
         <Section className="grid gap-2.5">
           {sizes.length > 0 && (
-            <div role="group" aria-label="Sizes" className="flex flex-wrap gap-1.5">
+            <div role="group" aria-label="Radar radii" className="flex flex-wrap gap-1.5">
               {sizes.map((size) => (
                 <Chip
                   key={size}
@@ -68,7 +68,7 @@ export function RadarPanel() {
               ))}
             </div>
           )}
-          <div role="group" aria-label="Add a size" className="flex flex-wrap gap-1.5">
+          <div role="group" aria-label="Add a radius" className="flex flex-wrap gap-1.5">
             {unused.map((size) => (
               <Chip
                 key={size}
@@ -117,10 +117,10 @@ function OtherSize({ unit, onAdd }: { unit: DistanceUnit; onAdd: (size: number) 
           preview("value" in checked ? checked.value : null);
         }}
         onBlur={() => preview(null)}
-        aria-label="Another size"
+        aria-label="Custom radius"
         aria-invalid={problem !== null}
         aria-describedby={problem ? id : undefined}
-        placeholder="Other"
+        placeholder="Custom"
         inputMode="decimal"
         enterKeyHint="done"
         className="h-7 w-20 rounded-full border border-dashed border-input bg-transparent px-2.5 text-xs outline-none placeholder:text-muted-foreground focus:border-solid focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 aria-[invalid=true]:border-solid aria-[invalid=true]:border-red-400 max-md:h-11 max-md:text-base"

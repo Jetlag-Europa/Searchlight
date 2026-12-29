@@ -81,7 +81,7 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
       )}
       {Array.isArray(games) &&
         (games.length === 0 ? (
-          <Message text="No games you can change yet" />
+          <Message text="No editable games yet" />
         ) : (
           <>
             {games.length >= SEARCH_FROM && (

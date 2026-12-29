@@ -130,7 +130,7 @@ function Status() {
           </button>
         </>
       ) : !online ? (
-        "Offline. Editing still works."
+        "Offline — editing still works"
       ) : build ? (
         build.text
       ) : (
@@ -146,7 +146,7 @@ function Status() {
 function saveToFile() {
   const game = $game.get();
   if (game.ok) saveGameFile(game);
-  else toast.error("There is nothing to save yet.");
+  else toast.error("Nothing to save yet.");
 }
 
 function Progress() {
