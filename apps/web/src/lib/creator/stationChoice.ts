@@ -34,7 +34,7 @@ export function stationChoice(doc: Pick<CreatorDoc, "stations" | "stationRules" 
   const how = [
     kept.length > 0 && `all ${listStops(kept)}`,
     spaced.length > 0 && `${listStops(spaced)} at least ${apart} apart`,
-    spaced.some((g) => g.name !== "Bus") && "but always the busiest",
+    spaced.some((g) => g.name !== "Bus") && "the busiest can be closer",
     doc.stations.some((s) => s.removed) && "less those left out by hand",
   ]
     .filter(Boolean)

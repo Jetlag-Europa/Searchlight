@@ -35,7 +35,7 @@ it("writes the rules for players", () => {
     "Medium game · 59 km² · 2 hiding zones",
     "",
     "Hiding",
-    "• Only the 2 stations on the map count: all train stations, tram stops at least 600 m apart, but always the busiest",
+    "• Only the 2 stations on the map count: all train stations, tram stops at least 600 m apart, the busiest can be closer",
     "• Zone size: 400 m around each station, except",
     "  – 800 m at all tram stops",
     "",

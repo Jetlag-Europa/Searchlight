@@ -214,7 +214,7 @@ describe("how the stations were chosen", () => {
 
   it("says which kinds the spacing leaves alone", () => {
     expect(choice({})).toEqual({
-      how: "all train stations, tram stops at least 600 m apart, but always the busiest",
+      how: "all train stations, tram stops at least 600 m apart, the busiest can be closer",
       hasSpacing: true,
       used: 2,
       found: 3,
@@ -225,7 +225,7 @@ describe("how the stations were chosen", () => {
     const byHand = { ...doc, stations: [{ ...first, removed: true, enabled: false }, ...others] };
     expect(stationChoice(byHand).how).toMatch(/, less those left out by hand$/);
     expect(choice({ keepRail: false }).how).toBe(
-      "train and tram stations at least 600 m apart, but always the busiest",
+      "train and tram stations at least 600 m apart, the busiest can be closer",
     );
   });
 });
