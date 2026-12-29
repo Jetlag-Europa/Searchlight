@@ -97,6 +97,16 @@ export function layerSlugOf(name: string): string {
   return slugify(name.trim());
 }
 
+/** The kinds of question about it that are in the game: none without places, no tentacles to shapes. */
+export function playedKinds({
+  family,
+  enabledFor,
+  items,
+}: Pick<CreatorGeometryLayer, "family" | "enabledFor" | "items">): FeatureEnabledFor[] {
+  if (!items.some((item) => item.enabled)) return [];
+  return enabledFor.filter((kind) => kind !== "tentacle" || family === "points");
+}
+
 /**
  * Checks selected feature layers using the same uniqueness rules as shared
  * `validateGameDefinition`: unique exact names, non-empty ASCII question IDs,
@@ -254,14 +264,9 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
   const seenQuestionIds = new Set<string>();
 
   for (const geoLayer of draft.layers) {
-    // Tentacles are only allowed on point layers.
-    const allowedKinds =
-      geoLayer.family === "points"
-        ? geoLayer.enabledFor
-        : geoLayer.enabledFor.filter((k) => k !== "tentacle");
+    const allowedKinds = playedKinds(geoLayer);
     if (allowedKinds.length === 0) continue;
     const activeItems = geoLayer.items.filter((item) => item.enabled);
-    if (activeItems.length === 0) continue;
     const layerName = geoLayer.name.trim();
     const layerSlug = slugify(layerName);
     if (!layerSlug || seenLayerNames.has(layerName)) continue;
@@ -282,7 +287,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
     }
     features.push({
       name: layerName,
-      enabledFor: [...allowedKinds],
+      enabledFor: allowedKinds,
       ...(geoLayer.family === "polygons" && geoLayer.noOverlaps && { noOverlaps: true }),
       ...(HEX_COLOR_RE.test(geoLayer.color) && { color: geoLayer.color }),
       ...(geoLayer.family === "points" && geoLayer.icon && { icon: geoLayer.icon }),

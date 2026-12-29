@@ -1,10 +1,11 @@
-import type { GameDefinition, HidingZoneFeature } from "@searchlight/shared";
+import type { DistanceUnit, GameDefinition, HidingZoneFeature } from "@searchlight/shared";
 
+import { showDistance } from "@/lib/creator/distance";
 import { type GeometryFamily, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { LegacyDraft } from "@/lib/creator/handoff";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { decodeImportedText } from "@/lib/creator/import/text";
-import { inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
+import { convertDistanceUnit, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import { emptyDoc, newMapId } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
 
@@ -16,12 +17,42 @@ function familyOf(geometryType: string | undefined): GeometryFamily {
 const nameOf = (properties: Record<string, unknown> | null | undefined, fallback: string) =>
   (typeof properties?.name === "string" && decodeImportedText(properties.name)) || fallback;
 
+type Sizes = Pick<CreatorDoc, "radius" | "tiers" | "unit">;
+
+/**
+ * The name of a station's zone size. A radius of its own wins over its tier, and
+ * joins the map's sizes here: they are what the Creator shows and changes.
+ */
+function sizeNameOf(properties: Record<string, unknown>, sizes: Sizes): string | undefined {
+  const { tier, radius } = properties;
+  const own =
+    typeof radius === "object" && radius !== null && "value" in radius && "unit" in radius
+      ? convertDistanceUnit(Number(radius.value), radius.unit as DistanceUnit, sizes.unit)
+      : radius;
+  if (typeof own !== "number" || !(own > 0)) return tier == null ? undefined : String(tier);
+  if (own === sizes.radius) return undefined;
+  const known = Object.keys(sizes.tiers).find((name) => sizes.tiers[name] === own);
+  if (known) return known;
+  const base = showDistance(own, sizes.unit);
+  let name = base;
+  for (let n = 2; name in sizes.tiers; n++) name = `${base} (${n})`;
+  sizes.tiers[name] = own;
+  return name;
+}
+
 /** A game to change further. Its stations and places count as chosen by hand, so no rule drops them. */
 export function docFromGame(
   game: GameDefinition,
   replaces: CreatorReplaceTarget | null = null,
 ): CreatorDoc {
   const mapId = newMapId();
+  const unit = game.unit ?? game.hidingZones.unit ?? "meters";
+  const base = emptyDoc(game.size, unit);
+  const sizes: Sizes = {
+    radius: game.hidingZones.radius ?? base.radius,
+    tiers: { ...game.hidingZones.tierOverrides },
+    unit,
+  };
   const stations: Station[] = [];
   const extraZones: HidingZoneFeature[] = [];
   game.hidingZones.features.features.forEach((f, i) => {
@@ -29,17 +60,19 @@ export function docFromGame(
       extraZones.push(f);
       return;
     }
-    const tier = f.properties?.tier;
+    const properties: Record<string, unknown> = { ...f.properties };
+    const tier = sizeNameOf(properties, sizes);
+    delete properties.radius;
     stations.push({
       uid: `${mapId}-s${i}`,
       name: nameOf(f.properties, `Station ${i + 1}`),
       lng: f.geometry.coordinates[0],
       lat: f.geometry.coordinates[1],
-      ...(tier !== undefined && tier !== null && { tier: String(tier) }),
+      ...(tier !== undefined && { tier }),
       enabled: true,
       custom: true,
       originalId: f.id,
-      originalProperties: f.properties ? { ...f.properties } : undefined,
+      originalProperties: f.properties ? properties : undefined,
     });
   });
   const layers = (game.features ?? []).map((feature, i): Layer => {
@@ -68,15 +101,12 @@ export function docFromGame(
       vertexCount: sumFeatureVertices(items),
     };
   });
-  const unit = game.unit ?? game.hidingZones.unit ?? "meters";
-  const base = emptyDoc(game.size, unit);
   const doc: CreatorDoc = {
     ...base,
     mapId,
     name: decodeImportedText(game.name),
     customId: game.id ?? "",
-    radius: game.hidingZones.radius ?? base.radius,
-    tiers: { ...game.hidingZones.tierOverrides },
+    ...sizes,
     radars: game.radars ?? false,
     thermometer: Boolean(game.thermometer),
     stationNameLength: Boolean(game.stationNameLength),

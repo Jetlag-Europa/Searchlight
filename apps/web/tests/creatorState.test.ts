@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
-import { assembleGame } from "@/lib/creator/derive";
+import { assembleGame, questionCount } from "@/lib/creator/derive";
+import { rulesText } from "@/lib/creator/rulesText";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorAction, type CreatorDoc, reduce } from "@/lib/creator/state/doc";
 import { docFromGame } from "@/lib/creator/state/fromGame";
@@ -139,4 +140,32 @@ it("undoes steps, joins those of a group, and keeps what arrived meanwhile", () 
   h = history.undo(h);
   expect([h.doc.name, h.doc.layers.map((l) => l.name)]).toEqual(["Zurich", ["Museum", "Zoo"]]);
   expect(history.redo(h).doc.name).toBe("AB");
+});
+
+it("shows a loaded station's own radius as a zone size, and exports it", () => {
+  const built = assembleGame(doc());
+  if (!built.ok) throw new Error(built.errors.join());
+  const [first, second] = built.definition.hidingZones.features.features;
+  first.properties = { ...first.properties, radius: 900, tier: "Big" };
+  second.properties = { ...second.properties, radius: { value: 0.6, unit: "kilometers" } };
+  const loaded = docFromGame(built.definition);
+  expect(loaded.stations.map((s) => s.tier)).toEqual(["900 m", "600 m", undefined]);
+  const again = assembleGame(loaded);
+  if (!again.ok) throw new Error(again.errors.join());
+  expect(again.compiled.hidingZones.stations?.map((z) => z.radius.value)).toEqual([900, 600, 400]);
+  expect(rulesText(loaded)).toContain("600 m at: Tram stop");
+});
+
+it("counts and lists only the questions the game has", () => {
+  const empty = run(doc(), {
+    type: "places/on",
+    id: "Museum",
+    uids: ["Museum-0", "Museum-1"],
+    on: false,
+  });
+  const built = assembleGame(empty);
+  if (!built.ok) throw new Error(built.errors.join());
+  expect(questionCount(doc()) - questionCount(empty)).toBe(1);
+  expect(questionCount(empty)).toBe(built.compiled.questions.length);
+  expect(rulesText(empty)).not.toContain("Museum");
 });

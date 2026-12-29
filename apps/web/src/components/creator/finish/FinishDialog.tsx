@@ -1,6 +1,14 @@
 import { useStore } from "@nanostores/react";
 import { formatGameDefinitionJson } from "@searchlight/shared";
-import { ChevronRight, ClipboardList, Copy, Download, FileJson, Play } from "lucide-react";
+import {
+  ChevronRight,
+  ClipboardList,
+  Copy,
+  Download,
+  FileJson,
+  LoaderCircle,
+  Play,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { AddToSearchlight } from "@/components/creator/finish/AddToSearchlight";
@@ -12,9 +20,11 @@ import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { TextField } from "@/components/creator/panel/fields";
 import { Button } from "@/components/ui/button";
 import { formatFileSize } from "@/game-definition/inspect";
+import { stopBuild } from "@/lib/creator/build/build";
 import { $game, areaKm2, questionCount } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
 import { gameFileName, type ReadyGame, saveGameFile } from "@/lib/creator/exportActions";
+import { $openJobs } from "@/lib/creator/jobs";
 import { $tips } from "@/lib/creator/readiness";
 import { rulesText } from "@/lib/creator/rulesText";
 import { $ui, dispatch, useDoc } from "@/lib/creator/state/store";
@@ -30,15 +40,18 @@ function Finish() {
   const doc = useDoc((d) => d);
   const game = useStore($game);
   const [tip] = useStore($tips);
+  const open = useStore($openJobs);
   const name = doc.name || "Your map";
   return (
     <DialogOrSheet
       title={
         !game.ok
           ? "Not ready yet"
-          : tip?.level === "problem"
-            ? `${name} is almost ready`
-            : `${name} is ready`
+          : open
+            ? `${name} is still being built`
+            : tip?.level === "problem"
+              ? `${name} is almost ready`
+              : `${name} is ready`
       }
       onClose={close}
     >
@@ -53,26 +66,44 @@ function Finish() {
             />
           </ul>
         )}
-        {game.ok && <AddToSearchlight game={game} />}
+        {open > 0 && <StillBuilding open={open} />}
+        {game.ok && !open && <AddToSearchlight game={game} />}
       </div>
-      {game.ok ? (
-        <div className="divide-y border-t">
-          <TryRow />
-          <MyMapsRow game={game} />
-          <GameFileRow game={game} />
-          <RulesRow />
-        </div>
-      ) : (
-        // A name too short for an ID is the one thing no tip can fix.
-        game.errors[0].startsWith("/id") && (
-          <div className="border-t px-5 py-3">
-            <GameId placeholder="my-map" />
-          </div>
-        )
-      )}
+      {game.ok
+        ? !open && (
+            <div className="divide-y border-t">
+              <TryRow />
+              <MyMapsRow game={game} />
+              <GameFileRow game={game} />
+              <RulesRow />
+            </div>
+          )
+        : // A name too short for an ID is the one thing no tip can fix.
+          game.errors[0].startsWith("/id") && (
+            <div className="border-t px-5 py-3">
+              <GameId placeholder="my-map" />
+            </div>
+          )}
     </DialogOrSheet>
   );
 }
+
+/** Until then a saved or added game would lack what is still on its way. */
+const StillBuilding = ({ open }: { open: number }) => (
+  <div role="status" className="flex items-center gap-3 rounded-xl border px-3 py-2 text-sm">
+    <LoaderCircle className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+    <span className="flex-1">
+      {open} more {open === 1 ? "question" : "questions"} on the way
+    </span>
+    <Button
+      variant="ghost"
+      className="h-9 px-2.5 text-[13px] [@media(pointer:coarse)]:h-11"
+      onClick={stopBuild}
+    >
+      Finish without {open === 1 ? "it" : "them"}
+    </Button>
+  </div>
+);
 
 function Numbers() {
   const doc = useDoc((d) => d);

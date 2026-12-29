@@ -1,4 +1,4 @@
-import { map } from "nanostores";
+import { computed, map } from "nanostores";
 
 /**
  * What a download is doing, by what it brings: "stations", a category's id or
@@ -15,3 +15,8 @@ export interface Job {
 
 /** The downloads for the play area on screen. */
 export const $jobs = map<Record<string, Job>>({});
+
+export const isOpen = ({ state }: Job): boolean => state === "waiting" || state === "loading";
+
+/** How many downloads are still on their way. */
+export const $openJobs = computed($jobs, (jobs) => Object.values(jobs).filter(isOpen).length);

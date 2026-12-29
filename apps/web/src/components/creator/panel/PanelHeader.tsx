@@ -25,7 +25,7 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { $game } from "@/lib/creator/derive";
 import { saveGameFile } from "@/lib/creator/exportActions";
-import { $jobs } from "@/lib/creator/jobs";
+import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import {
   $canRedo,
@@ -71,7 +71,7 @@ export function MapName({ className }: { className?: string }) {
 /** What is still downloading, or null. */
 function useBuild() {
   const jobs = Object.entries(useStore($jobs));
-  const open = jobs.filter(([, job]) => job.state === "waiting" || job.state === "loading");
+  const open = jobs.filter(([, job]) => isOpen(job));
   if (open.length === 0) return null;
   return {
     text: open.some(([key]) => key === "stations")

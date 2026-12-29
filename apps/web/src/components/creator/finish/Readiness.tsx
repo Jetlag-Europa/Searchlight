@@ -5,7 +5,7 @@ import { useState } from "react";
 import { TipRow } from "@/components/creator/finish/TipRow";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { stopBuild } from "@/lib/creator/build/build";
-import { $jobs } from "@/lib/creator/jobs";
+import { $jobs, $openJobs } from "@/lib/creator/jobs";
 import { $isChecked, $tips } from "@/lib/creator/readiness";
 import { cn } from "@/lib/utils";
 
@@ -14,10 +14,10 @@ const PILL =
 
 /** Whether the map can be played, and what could be better. `compact` is for the phone's sheet. */
 export function Readiness({ compact }: { compact?: boolean }) {
-  const jobs = Object.values(useStore($jobs));
+  const all = Object.keys(useStore($jobs)).length;
+  const open = useStore($openJobs);
   const isChecked = useStore($isChecked);
-  const open = jobs.filter((j) => j.state === "waiting" || j.state === "loading").length;
-  if (open) return <Building share={(jobs.length - open) / jobs.length} compact={compact} />;
+  if (open) return <Building share={(all - open) / all} compact={compact} />;
   if (!isChecked) return <Checking compact={compact} />;
   return <Tips compact={compact} />;
 }

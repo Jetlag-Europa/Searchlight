@@ -8,8 +8,6 @@ import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { docFromLegacyDraft } from "@/lib/creator/state/fromGame";
 
 const store = idbStore("searchlight-creator-maps-v1", "maps");
-/** Beyond these, the one not touched for longest goes. */
-const MAX_MAPS = 50;
 
 /** A saved map as listed on the start screen, without its content. */
 export interface SavedMap {
@@ -70,9 +68,7 @@ const writeMap = (doc: CreatorDoc) => (s: IDBObjectStore) => {
   const index = s.get(INDEX) as IDBRequest<SavedMap[] | undefined>;
   index.onsuccess = () => {
     const others = (index.result ?? []).filter((m) => m.mapId !== doc.mapId);
-    const maps = [listed(doc), ...others];
-    for (const old of maps.splice(MAX_MAPS)) s.delete(docKey(old.mapId));
-    s.put(maps, INDEX);
+    s.put([listed(doc), ...others], INDEX);
   };
 };
 

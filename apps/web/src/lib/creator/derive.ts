@@ -7,7 +7,7 @@ import * as turf from "@turf/turf";
 import { computed } from "nanostores";
 
 import { type CompiledGame, compileGameDefinition } from "@/game-definition/compile";
-import { assembleGameDefinition, validateCreatorLayers } from "@/lib/creator/assemble";
+import { assembleGameDefinition, playedKinds, validateCreatorLayers } from "@/lib/creator/assemble";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { $doc } from "@/lib/creator/state/store";
 
@@ -62,7 +62,7 @@ export const enabledStations = (doc: Pick<CreatorDoc, "stations">) =>
 
 /** Every question players can ask, each kind of a subject counted. */
 export const questionCount = (doc: CreatorDoc): number =>
-  doc.layers.reduce((n, l) => n + l.enabledFor.length, 0) +
+  doc.layers.reduce((n, l) => n + playedKinds(l).length, 0) +
   [doc.radars, doc.thermometer, doc.stationNameLength].filter(Boolean).length;
 
 const areas = new WeakMap<PlayAreaFeatureCollection, number>();

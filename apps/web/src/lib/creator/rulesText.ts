@@ -1,5 +1,6 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
 
+import { playedKinds } from "@/lib/creator/assemble";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
 import { showArea, showDistance } from "@/lib/creator/distance";
 import { MODE_GROUPS, stationsByGroup, stopsOf } from "@/lib/creator/modes";
@@ -37,7 +38,7 @@ function zoneSizes(doc: CreatorDoc): string[] {
 export function rulesText(doc: CreatorDoc): string {
   const subjects = (kind: FeatureEnabledFor, isRegion = false) =>
     doc.layers
-      .filter((l) => l.enabledFor.includes(kind) && (l.family === "polygons") === isRegion)
+      .filter((l) => playedKinds(l).includes(kind) && (l.family === "polygons") === isRegion)
       .map((l) => (isRegion && kind === "measuring" ? `${l.name} border` : l.name));
   const groups = stationsByGroup(doc);
   const zones = doc.stations.filter((s) => s.enabled).length + doc.extraZones.length;

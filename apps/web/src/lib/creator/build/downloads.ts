@@ -1,6 +1,6 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
-import { $jobs, type Job } from "@/lib/creator/jobs";
+import { $jobs, isOpen, type Job } from "@/lib/creator/jobs";
 import { sleep, SourceError } from "@/lib/creator/sources/net";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { CreatorAction, Download, Place, Station } from "@/lib/creator/state/doc";
@@ -124,7 +124,6 @@ export class Downloads {
   /** Whatever is still on its way isn't wanted any more; what arrived stays. */
   stop(): void {
     this.cancel();
-    const isOpen = ({ state }: Job) => state === "waiting" || state === "loading";
     for (const [key, job] of Object.entries(this.jobs)) {
       if (isOpen(job)) this.deliver({ type: "downloads/end", key, none: false });
     }
