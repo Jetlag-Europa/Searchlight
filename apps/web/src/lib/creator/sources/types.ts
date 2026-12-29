@@ -161,7 +161,7 @@ export interface Category {
   tentaclesIn?: readonly GameScale[];
   /** Sizes whose first draft has it. */
   draftIn: readonly GameScale[];
-  /** Uses this many at most by default. */
+  /** Uses fewer than `MOST_PLACES` by default, where many are obscure. */
   limit?: number;
   /** Other words to find it by. */
   keywords?: readonly string[];

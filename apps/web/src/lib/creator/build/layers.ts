@@ -3,7 +3,7 @@ import type { FeatureEnabledFor } from "@searchlight/shared";
 import type { LayerSource } from "@/lib/creator/assemble";
 import { type Downloads } from "@/lib/creator/build/downloads";
 import { kindsThatSuit } from "@/lib/creator/build/suits";
-import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
+import { CATALOGUE, categoryOf, MOST_PLACES, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { withoutOverlaps } from "@/lib/creator/geometry/overlaps";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
@@ -120,7 +120,7 @@ export async function loadWanted(
     enabledFor: kindsFor(category, countOf(items) || items.length, size),
     color: isRegions(key) ? REGION_POLY_PALETTE[sets % REGION_POLY_PALETTE.length] : category.color,
     ...(category.icon && { icon: category.icon }),
-    ...(category.limit && { limit: category.limit }),
+    ...(isPlaceCategory(category) && { limit: category.limit ?? MOST_PLACES }),
     kmlGroup: category.kmlGroup,
     source,
     noOverlaps,

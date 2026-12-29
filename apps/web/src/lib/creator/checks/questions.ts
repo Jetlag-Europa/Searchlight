@@ -3,6 +3,7 @@ import * as turf from "@turf/turf";
 
 import { layerSlugOf, validateCreatorLayers } from "@/lib/creator/assemble";
 import { loadLayer, type RegionLevel } from "@/lib/creator/build/build";
+import { MOST_PLACES } from "@/lib/creator/catalogue";
 import { distanceOnly, enabledPlaces, open, remove, without } from "@/lib/creator/checks/fixes";
 import { count, type Tip } from "@/lib/creator/checks/tip";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
@@ -26,8 +27,6 @@ import {
 } from "@/lib/creator/state/doc";
 import { openPanel } from "@/lib/creator/state/store";
 
-const MOST_PLACES = 200;
-const KEPT_PLACES = 100;
 const SAME_PLACE_METERS = 300;
 /** A radar this large compared to the map's diagonal nearly always says yes. */
 const WIDEST_RADAR_SHARE = 0.75;
@@ -139,11 +138,11 @@ function manyTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
   const isOne = crowded.length === 1;
   const action: CreatorAction = {
     type: "all",
-    actions: crowded.map(({ id }) => ({ type: "layer/edit", id, patch: { limit: KEPT_PLACES } })),
+    actions: crowded.map(({ id }) => ({ type: "layer/edit", id, patch: { limit: MOST_PLACES } })),
   };
   // Places chosen by hand stay whatever the limit.
   const chosen = reduce(doc, action).layers.find(
-    (l) => crowded.some(({ id }) => id === l.id) && enabledPlaces(l).length > KEPT_PLACES,
+    (l) => crowded.some(({ id }) => id === l.id) && enabledPlaces(l).length > MOST_PLACES,
   );
   return {
     id: "many",
@@ -153,7 +152,7 @@ function manyTip(doc: CreatorDoc, layers: Layer[]): Tip | null {
       : `${crowded.length} questions have over ${MOST_PLACES} places`,
     fix: chosen
       ? { label: "Choose", action: open(chosen) }
-      : { label: `Keep the best ${KEPT_PLACES}${isOne ? "" : " of each"}`, action },
+      : { label: `Keep the best ${MOST_PLACES}${isOne ? "" : " of each"}`, action },
   };
 }
 

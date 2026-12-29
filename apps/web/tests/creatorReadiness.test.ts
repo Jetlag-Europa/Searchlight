@@ -98,8 +98,8 @@ it.each<[string, Partial<CreatorDoc>]>([
       layers: [
         layer(
           "Museum",
-          Array.from({ length: 250 }, (_, i) =>
-            poi(`M${i}`, 8.505 + (i % 25) * 0.0035, 47.355 + Math.floor(i / 25) * 0.006),
+          Array.from({ length: 600 }, (_, i) =>
+            poi(`M${i}`, 8.505 + (i % 30) * 0.003, 47.355 + Math.floor(i / 30) * 0.003),
           ),
         ),
       ],

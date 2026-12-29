@@ -45,6 +45,9 @@ const NATIONAL_PARK = /national|国定|國家|国立|特別地域/i;
 const PETTING_ZOO =
   /streichelzoo|petting|kinderbauernhof|kinderboerderij|ferme (p[eé]dagogique|p[eé]da)|city farm|gehege\b|voli[eè]re/i;
 
+/** Uses this many places at most, unless told otherwise. Games that were played have up to 580 libraries. */
+export const MOST_PLACES = 500;
+
 const KML_GROUPS = {
   Places: "Places of Interest",
   Nature: "Nature & Leisure",
@@ -86,7 +89,6 @@ export const CATALOGUE: readonly Category[] = [
     icon: "museum",
     color: "#0288D1",
     draftIn: EVERY_SIZE,
-    limit: 100,
     keywords: ["gallery", "exhibition"],
     source: placeRule({
       tags: { tourism: ["museum", "gallery", "attraction"] },
@@ -111,7 +113,6 @@ export const CATALOGUE: readonly Category[] = [
     icon: "library",
     color: "#E65100",
     draftIn: EVERY_SIZE,
-    limit: 200,
     keywords: ["books"],
     kmlGroup: "Public Amenities",
     source: placeRule({
@@ -131,7 +132,6 @@ export const CATALOGUE: readonly Category[] = [
     icon: "cinema",
     color: "#000000",
     draftIn: EVERY_SIZE,
-    limit: 150,
     keywords: ["movie theater", "film"],
     source: placeRule({
       tags: { amenity: ["cinema"] },
@@ -150,7 +150,6 @@ export const CATALOGUE: readonly Category[] = [
     icon: "hospital",
     color: "#FF5252",
     draftIn: EVERY_SIZE,
-    limit: 150,
     keywords: ["medical", "emergency"],
     kmlGroup: "Public Amenities",
     source: placeRule({
@@ -174,7 +173,6 @@ export const CATALOGUE: readonly Category[] = [
     color: "#0F9D58",
     kinds: SAME_OR_CLOSER,
     draftIn: EVERY_SIZE,
-    limit: 150,
     keywords: ["garden", "green"],
     source: placeRule({
       tags: {
@@ -258,7 +256,6 @@ export const CATALOGUE: readonly Category[] = [
     color: "#7CB342",
     kinds: SAME_OR_CLOSER,
     draftIn: NOT_SMALL,
-    limit: 150,
     keywords: ["sport"],
     kmlGroup: "Nature & Leisure",
     source: placeRule({
@@ -281,7 +278,6 @@ export const CATALOGUE: readonly Category[] = [
     color: "#01579B",
     kinds: SAME_OR_CLOSER,
     draftIn: NOT_SMALL,
-    limit: 200,
     keywords: ["embassy", "diplomatic"],
     kmlGroup: "Public Amenities",
     source: placeRule({
@@ -332,7 +328,6 @@ export const CATALOGUE: readonly Category[] = [
     color: "#4E342E",
     kinds: SAME_OR_CLOSER,
     draftIn: NOT_SMALL,
-    limit: 75,
     keywords: ["peak", "hill", "summit", "volcano"],
     source: placeRule({
       tags: { natural: ["peak", "volcano"] },
@@ -478,7 +473,6 @@ export const CATALOGUE: readonly Category[] = [
     name: "Castle",
     icon: "star",
     color: "#A52714",
-    limit: 75,
     keywords: ["fort", "palace", "ruin"],
     source: placeRule({
       tags: { historic: ["castle", "fort"] },
