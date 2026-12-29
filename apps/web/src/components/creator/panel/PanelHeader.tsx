@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/react";
 import {
+  ArrowLeft,
   Check,
   Ellipsis,
   FilePlus2,
@@ -7,9 +8,9 @@ import {
   Keyboard,
   LayoutGrid,
   Redo2,
+  SlidersHorizontal,
   Undo2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 
 import { openImport } from "@/components/creator/import/flow";
@@ -23,17 +24,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useOnline } from "@/hooks/useOnline";
 import { $game } from "@/lib/creator/derive";
 import { saveGameFile } from "@/lib/creator/exportActions";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { emptyDoc } from "@/lib/creator/state/defaults";
+import { $saveState } from "@/lib/creator/state/saving";
 import {
   $canRedo,
   $canUndo,
-  $saveState,
   $ui,
   dispatch,
   openDoc,
+  openPanel,
   redo,
   undo,
   useDoc,
@@ -79,20 +82,6 @@ function useBuild() {
       : `Finding places · ${jobs.length - open.length} of ${jobs.length}`,
     share: (jobs.length - open.length) / jobs.length,
   };
-}
-
-function useOnline() {
-  const [online, setOnline] = useState(navigator.onLine);
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
 }
 
 const SAVE_TEXT = {
@@ -193,9 +182,18 @@ export function MapMenu() {
         >
           <Keyboard /> Shortcuts
         </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => openPanel({ id: "settings" })}>
+          <SlidersHorizontal /> Map settings
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <a href="/games">
             <LayoutGrid /> All games
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a href="/">
+            <ArrowLeft /> Searchlight
           </a>
         </DropdownMenuItem>
       </DropdownMenuContent>

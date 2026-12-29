@@ -17,6 +17,7 @@ import {
   isWide,
 } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { fromParts } from "@/lib/creator/sources/parts";
 import { townLevel } from "@/lib/creator/sources/regionNames";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -53,10 +54,20 @@ export interface ListedRegion {
  */
 export type RegionSetId = string;
 
-export async function listRegions(
+/** The admin regions of all levels in an area. */
+export const listRegions = (
   playArea: PlayAreaFeatureCollection,
   signal: AbortSignal,
-  endpoint?: string,
+): Promise<ListedRegion[]> =>
+  fromParts(
+    playArea,
+    (part) => listPart(part, signal),
+    (region) => region.ref,
+  );
+
+async function listPart(
+  playArea: PlayAreaFeatureCollection,
+  signal: AbortSignal,
 ): Promise<ListedRegion[]> {
   const fromQlever = async (s: AbortSignal): Promise<ListedRegion[]> => {
     const rows = await askQlever(
@@ -81,7 +92,6 @@ OPTIONAL { ?s osmkey:designation ?designation } OPTIONAL { ?s <https://www.opens
     const elements = await askOverpass(
       `is_in(${(south + north) / 2},${(west + east) / 2})->.around;(rel${admin}(${box});rel(pivot.around)${admin};);out tags bb;`,
       s,
-      endpoint,
     );
     return elements.map(({ id, tags = {}, bounds: b }) => ({
       ref: `relation/${id}`,
@@ -149,18 +159,12 @@ export async function askRegions(
   which: Which,
   query: AreaQuery,
   signal: AbortSignal,
-  endpoint?: string,
 ): Promise<Region[]> {
-  const regions = await askWhich(which, query, signal, endpoint);
+  const regions = await askWhich(which, query, signal);
   return typeof which === "string" && which.startsWith(TOWNS) ? onlyTowns(regions) : regions;
 }
 
-function askWhich(
-  which: Which,
-  { wkt, box }: AreaQuery,
-  signal: AbortSignal,
-  endpoint?: string,
-): Promise<Region[]> {
+function askWhich(which: Which, { wkt, box }: AreaQuery, signal: AbortSignal): Promise<Region[]> {
   const { sparql, ql } = selectorsOf(which);
   return firstAnswer(
     async (s) => {
@@ -185,7 +189,6 @@ OPTIONAL { ?s <https://www.openstreetmap.org/wiki/Key:name:en> ?name_en } }`,
       const elements = await askOverpass(
         `is_in(${(south + north) / 2},${(west + east) / 2})->.around;(${ql.map((q) => `rel${q}[name](${within});rel(pivot.around)${q}[name];`).join("")});out geom;`,
         s,
-        endpoint,
       );
       return elements.flatMap((el): Region[] => {
         const shape = shapeFromWays(el.members ?? []);

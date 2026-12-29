@@ -1,0 +1,66 @@
+# Map Creator
+
+Makes a game's map from a place name, a drawn area or a file. Everything runs in the browser;
+the components are in `src/components/creator`.
+
+## Parts
+
+| Where                             | What                                                                  |
+| --------------------------------- | --------------------------------------------------------------------- |
+| `state/`                          | The map (`CreatorDoc`), every change to it (`reduce`), undo, saving   |
+| `build/`                          | Downloads a draft for a play area and keeps it up to date             |
+| `catalogue.ts`                    | Everything there can be questions about                               |
+| `sources/`                        | Asks the map services and turns answers into stations, places, shapes |
+| `geometry/`                       | Cropping, simplifying and joining outlines                            |
+| `import/`                         | Reads KML, GeoJSON and CSV files                                      |
+| `checks/`, `readiness.ts`         | Tips on what could be better                                          |
+| `assemble.ts`, `kml.ts`, `kmz.ts` | Turns the map into a game file or a My Maps file                      |
+
+## From a name to a game
+
+1. `sources/geocode.ts` finds the place, `sources/outlines.ts` its border, without the sea.
+2. `startMap` (`build/build.ts`) opens a map with settings that suit the area and a list of what
+   to download (`doc.downloads`). The list is saved with the map, so it goes on after a reload.
+3. `keepDownloading`, started with the page, runs what the open map waits for. `Downloads`
+   (one per play area) tries again when a service is busy and reports to `$jobs`.
+4. Each result goes through `dispatch`. `state/curate.ts` then decides what is in the game:
+   nothing is deleted, only switched off with a reason, and changes made by hand win.
+5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
+
+`changeArea` does the same for a changed area. `sources/parts.ts` sees to it that only the
+added part is asked for; the answers for the rest are kept by the browser for a day
+(`sources/net.ts`).
+
+## Services
+
+Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
+or fails (`firstAnswer`). Both must read the same tags: list new ones where the query is made.
+Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
+well known. Nominatim is only asked when the user presses a button, as its rules want it.
+
+## To add…
+
+**A category**: an entry in `CATALOGUE`. Its `source` is one of
+
+- `{ tags }`: places by their tags. `judge` sorts out doubtful ones, `bonus` helps ranking.
+- `{ ways, as }`: lines by a tag filter, all as one or each by its name.
+- `{ routes }`: transit lines.
+- `{ load }`: anything else, as a function.
+
+`draftIn` says for which sizes a new map has it.
+
+**A source of stations**: a `StationSource` (`sources/stations/source.ts`) in its own file, listed
+in `STATION_SOURCES`. Stops of all sources are joined by `sources/stations/merge.ts`.
+
+**A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`.
+
+**What is special about a country's regions**: an entry in `sources/countries.ts`: what they are
+called, which level towns are, and official regions that OpenStreetMap lacks, such as UK wards.
+
+**A tip**: a function in `checks/` that returns a `Tip`, called from `findTips`. Give it a `fix`
+where one click can do it.
+
+## Names
+
+`names.ts` is the only place that compares names. `shareName` says whether two stations are the
+same one, whoever wrote the name; stations keep their other names in `altNames`.

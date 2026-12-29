@@ -26,6 +26,40 @@ export function readDistance(text: string, unit: DistanceUnit): number | null {
   return unit === "meters" && value < FEWEST_BARE_METERS ? value * 1000 : value;
 }
 
+type Steps = Record<DistanceUnit, readonly number[]>;
+const stepsOf = (meters: readonly number[], miles: readonly number[]): Steps => ({
+  meters,
+  kilometers: meters.map((m) => m / 1000),
+  miles,
+});
+/** Usual zone sizes. */
+export const ZONE_STEPS = stepsOf(
+  [
+    100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1200, 1500, 2000, 2500,
+    3000, 4000, 5000,
+  ],
+  [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 2.5, 3],
+);
+/** The radar sizes on the cards. */
+export const RADAR_STEPS = stepsOf(
+  [500, 1000, 2000, 3000, 5000, 10000, 15000, 40000, 80000, 160000],
+  [0.25, 0.5, 1, 3, 5, 10, 25, 50, 100],
+);
+
+/** A size in another unit: the usual one if there is one within `share` of it, else as exact as it gets. */
+export function toUsual(
+  value: number,
+  from: DistanceUnit,
+  to: DistanceUnit,
+  steps: Steps,
+  share: number,
+): number {
+  const exact = convertDistanceUnit(value, from, to);
+  const off = (step: number) => Math.abs(step - exact);
+  const nearest = steps[to].reduce((best, step) => (off(step) < off(best) ? step : best));
+  return off(nearest) <= exact * share ? nearest : exact;
+}
+
 /** Least and most, in meters. */
 type Limits = readonly [min: number, max: number];
 export const ZONE_SIZES: Limits = [50, 50_000];
@@ -38,9 +72,17 @@ export function checkDistance(
   limits: Limits = ZONE_SIZES,
 ): { value: number } | { problem: string } {
   const value = readDistance(text, unit);
-  const [min, max] = limits.map((meters) => convertDistanceUnit(meters, "meters", unit));
+  // Round ones also in miles.
+  const [min, max] = limits.map((meters) =>
+    Number(convertDistanceUnit(meters, "meters", unit).toPrecision(1)),
+  );
   if (value !== null && value >= min && value <= max) return { value };
-  return { problem: `Use ${showDistance(min, unit)} to ${showDistance(max, unit)}` };
+  const isNumber = value !== null || /^\s*-\s*[\d.,]+/.test(text);
+  return {
+    problem: isNumber
+      ? `Use ${showDistance(min, unit)} to ${showDistance(max, unit)}`
+      : `Write it like ${unit === "miles" ? "0.25 mi" : "400 m"} or 1.5 km`,
+  };
 }
 
 const KM2_PER_MI2 = 2.589988;

@@ -1,15 +1,20 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import * as turf from "@turf/turf";
+import type { Feature, MultiPolygon, Polygon } from "geojson";
 
 import type { LayerSource } from "@/lib/creator/assemble";
-import { type Downloads, downloadsFor } from "@/lib/creator/build/downloads";
+import { type Downloads, downloadsFor, followOpenMap } from "@/lib/creator/build/downloads";
 import { allPlaces, countOf, isRegions, layerWith, loadWanted } from "@/lib/creator/build/layers";
 import { chooseStations, newDoc } from "@/lib/creator/build/settings";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
+import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
+import { withoutSea } from "@/lib/creator/sources/coast";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers } from "@/lib/creator/sources/net";
 import { countryAt, loadOutline } from "@/lib/creator/sources/outlines";
+import { noteChange } from "@/lib/creator/sources/parts";
+import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
 import {
   draftSets,
   findRegionSets,
@@ -36,7 +41,7 @@ export async function loadTowns(
   signal: AbortSignal,
 ): Promise<Town[]> {
   const ctx = downloadsFor(playArea).context({ signal });
-  const regions = await loadRegionsAround(ctx, level);
+  const regions = await withoutSea(await loadRegionsAround(ctx, level), signal);
   return regions
     .map(({ ref, name, nameEn, shape }) => ({
       id: ref,
@@ -94,6 +99,40 @@ export async function loadLayer(
     return "done";
   });
   return downloads.jobs[key]?.state === "done" ? (layerWith(key)?.id ?? null) : null;
+}
+
+/** How far outside the play area the nearest place is looked for, in kilometers. */
+const LOOKED_WITHIN_KM = [10, 40];
+
+export interface NearestPlace {
+  name: string;
+  /** How far outside the play area it is. */
+  km: number;
+  /** The `marginKm` that takes it in. */
+  marginKm: number;
+}
+
+/** The nearest place of a kind the play area has none of, such as its airport. */
+export async function findNearest(
+  categoryId: string,
+  signal: AbortSignal,
+): Promise<NearestPlace | null> {
+  const { playArea } = $doc.get();
+  const category = categoryOf(categoryId);
+  if (!playArea || !category || !isPlaceCategory(category)) return null;
+  const areas = buildPlayAreaMask(playArea).features as Feature<Polygon | MultiPolygon>[];
+  const ctx = downloadsFor(playArea).context({ signal });
+  for (const within of LOOKED_WITHIN_KM) {
+    const found = (await loadPlaces([category], ctx, within)).get(categoryId) ?? [];
+    const places = found.flatMap(({ name, extra, geometry }) => {
+      if (extra || geometry.type !== "Point") return [];
+      const { coordinates: at } = geometry;
+      const km = Math.min(...areas.map((area) => turf.pointToPolygonDistance(at, area)));
+      return [{ name, km, marginKm: Math.ceil(km + 0.5) }];
+    });
+    if (places.length > 0) return places.reduce((a, b) => (b.km < a.km ? b : a));
+  }
+  return null;
 }
 
 // ── Regions ────────────────────────────────────────────────────────────────
@@ -218,17 +257,36 @@ async function runDownloads(doc: CreatorDoc): Promise<void> {
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
   if (isWanted(STATIONS) && doc.stations.length === 0) await adaptToCountry(downloads, doc);
   if (signal.aborted) return;
-  if (isWanted(STATIONS)) void runStations(downloads);
-  if (isWanted(REGIONS)) void runRegions(downloads);
-  for (const w of wanted) if (categoryOf(w.key)) void runWanted(downloads, w);
+  const questions = wanted.filter((w) => categoryOf(w.key));
+  const isLate = ({ key }: Download) => Boolean(downloads.jobs[key].isLate);
+  await Promise.all([
+    isWanted(STATIONS) && runStations(downloads),
+    isWanted(REGIONS) && runRegions(downloads),
+    ...questions.filter((w) => !isLate(w)).map((w) => runWanted(downloads, w)),
+  ]);
+  // The services answer only so much a minute.
+  if (signal.aborted) return;
+  for (const w of questions.filter(isLate)) void runWanted(downloads, w);
 }
 
 const seen = new WeakSet<PlayAreaFeatureCollection>();
-$doc.subscribe(({ playArea }) => {
-  if (!playArea || seen.has(playArea)) return;
-  seen.add(playArea);
-  void runDownloads($doc.get());
-});
+
+/**
+ * Downloads what the open map waits for, whichever is opened, as long as the Creator is on
+ * screen. Returns how to stop.
+ */
+export function keepDownloading(): () => void {
+  const stopFollowing = followOpenMap();
+  const stop = $doc.subscribe((doc) => {
+    if (!doc.playArea || seen.has(doc.playArea)) return;
+    seen.add(doc.playArea);
+    void runDownloads(doc);
+  });
+  return () => {
+    stop();
+    stopFollowing();
+  };
+}
 
 /** Starts a new map from an outline: picks the size, then downloads a complete draft. */
 export function startMap(name: string, playArea: PlayAreaFeatureCollection): void {
@@ -242,7 +300,8 @@ export function startMap(name: string, playArea: PlayAreaFeatureCollection): voi
 
 /** Changes the play area of the current map and downloads what is missing. */
 export function changeArea(playArea: PlayAreaFeatureCollection): void {
-  const { layers, stations, downloads: before = [] } = $doc.get();
+  const { layers, stations, playArea: old, downloads: before = [] } = $doc.get();
+  if (old) noteChange(old, playArea);
   const onMap = layers.flatMap(({ source, name }): Download[] =>
     source && categoryOf(source.key) ? [{ ...source, name }] : [],
   );
@@ -275,9 +334,16 @@ export function setStationMode(mode: StationTypeId, on: boolean): void {
   const others = stationRules.modes.filter((m) => m !== mode);
   dispatch({ type: "stations/rules", patch: { modes: on ? [...others, mode] : others } });
   if (!on || !playArea || stations.some((s) => !s.custom && s.modes?.includes(mode))) return;
+  void findStations();
+}
+
+/** Downloads the stations there are, of which the rules choose: none of a loaded game's area. */
+export async function findStations(): Promise<void> {
+  const { playArea } = $doc.get();
+  if (!playArea) return;
   const downloads = downloadsFor(playArea);
   downloads.announce([STATIONS]);
-  void runStations(downloads);
+  await runStations(downloads);
 }
 
 /** Shows English or local names, and keeps the names given by hand. */

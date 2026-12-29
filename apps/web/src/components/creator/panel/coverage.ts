@@ -1,6 +1,6 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
-import { radiusOf } from "@/lib/creator/derive";
+import { radiusOf, type ZoneSizes } from "@/lib/creator/derive";
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { tryPlayAreaBounds } from "@/lib/creator/playArea";
 import { convertDistanceUnit } from "@/lib/creator/presets";
@@ -39,7 +39,7 @@ function sampleArea(area: PlayAreaFeatureCollection): Samples {
 
 /** The share of the play area that lies in a hiding zone, from 0 to 1. */
 export function zoneCoverage(
-  doc: Pick<CreatorDoc, "playArea" | "stations" | "radius" | "tiers" | "unit">,
+  doc: Pick<CreatorDoc, "playArea" | "stations" | "unit"> & ZoneSizes,
 ): number {
   if (!doc.playArea) return 0;
   const { points, scale } = sampleArea(doc.playArea);

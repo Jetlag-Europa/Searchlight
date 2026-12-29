@@ -13,16 +13,20 @@ import {
 import {
   $aim,
   $announcement,
+  $byKeyboard,
   $found,
   $map,
   $naming,
+  $workedOn,
   coveredEdges,
   flyTo,
+  focusMap,
   freeCenter,
   isPhone,
 } from "@/components/creator/map/mapState";
 import { latOf, lngOf, type View } from "@/components/creator/map/world";
 import { CUSTOM_LAYER_COLORS, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
+import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorDoc, Layer } from "@/lib/creator/state/doc";
 import {
   $doc,
@@ -33,10 +37,6 @@ import {
   type Tool,
 } from "@/lib/creator/state/store";
 
-let lastQuestion: string | undefined;
-
-export const NEW_STATION = "New station";
-export const NEW_PLACE = "New place";
 export const NEW_QUESTION = "New question";
 
 const roundDegrees = (value: number) => Math.round(value * 1e6) / 1e6;
@@ -88,7 +88,7 @@ export function dropPin(): void {
   // Aiming with the map again is more than a tap away, so here one pin is all.
   if (isPhone()) $ui.setKey("tool", { id: "select" });
   select(selectionOf(placed));
-  $naming.set({});
+  if (!spot) $naming.set({});
   $announcement.set(`${findItem($doc.get(), placed)?.item.name} added`);
 }
 
@@ -120,11 +120,13 @@ function addPin(
   };
   const layer = doc.layers.find((l) => l.id === tool.layerId);
   if (layer) {
+    $workedOn.set(layer.id);
     dispatch({ type: "places/add", id: layer.id, places: [place] });
     return { uid, layerId: layer.id };
   }
   const question = questionFor(doc, tool.name ?? NEW_QUESTION);
   dispatch({ type: "layer/add", layer: { ...question, items: [place], vertexCount: 1 } });
+  $workedOn.set(question.id);
   placeInto(question.id);
   return { uid, layerId: question.id };
 }
@@ -133,7 +135,7 @@ function addPin(
 export function startPlacing(id: "station" | "place"): void {
   const { panel } = $ui.get();
   const questions = $doc.get().layers.filter((l) => l.family === "points");
-  const wanted = panel.id === "question" ? panel.layerId : lastQuestion;
+  const wanted = panel.id === "question" ? panel.layerId : $workedOn.get();
   const layer = questions.find((l) => l.id === wanted) ?? questions[0];
   $ui.set({
     ...$ui.get(),
@@ -158,12 +160,11 @@ export function startMoving(): void {
 function startAiming(what: string, { x, y } = freeCenter()) {
   $aim.set({ x, y });
   if (isPhone()) centerAim();
+  // A button pressed with a key shows its focus, one that was clicked doesn't.
+  $byKeyboard.set(document.activeElement?.matches(":focus-visible") ?? false);
   focusMap();
   $announcement.set(`${what}. Arrow keys move the pin, Enter places it.`);
 }
-
-/** Where the keys for the map and its tools work. */
-export const focusMap = () => $map.get()?.getContainer().focus({ preventScroll: true });
 
 /** Brings the pin to the middle of what is free, along with the map under it. */
 export function centerAim(): void {
@@ -193,12 +194,10 @@ export function aimAt(spot: Spot): void {
   $found.set(spot);
   flyTo([spot.lng, spot.lat], 16);
   $aim.set(freeCenter());
-  focusMap();
   $announcement.set(`${spot.name}. Enter places the pin.`);
 }
 
 /** Places go to this question from now on; without an id to a new one called `name`. */
 export function placeInto(layerId: string | null, name?: string): void {
-  lastQuestion = layerId ?? undefined;
   $ui.setKey("tool", { id: "place", layerId, name });
 }

@@ -8,10 +8,10 @@ import { Button } from "@/components/ui/button";
 import { count } from "@/lib/creator/checks/tip";
 import { spaceOut } from "@/lib/creator/checks/zones";
 import { showDistance } from "@/lib/creator/distance";
-import { MODE_GROUPS, stationsByGroup } from "@/lib/creator/modes";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import { reduce } from "@/lib/creator/state/doc";
-import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
+import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
+import { stationChoice } from "@/lib/creator/stationChoice";
 
 const STEPS = [
   0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000,
@@ -23,32 +23,58 @@ const useSpacingText = (meters: number) => {
   return meters ? showDistance(convertDistanceUnit(meters, "meters", unit), unit) : "Any";
 };
 
-/** Which stations are used and why, to change it. */
-export function StationChoice() {
-  const isRule = useDoc((doc) => doc.stations.some((s) => !s.custom));
-  return isRule ? <ChosenByRules /> : <SpaceOutOnce />;
+/** Whether rules chose the stations, rather than whoever made the game or file they are from. */
+const useIsRuled = () => useDoc((doc) => doc.stations.some((s) => !s.custom));
+
+function useStationChoice() {
+  const stations = useDeferredValue(useDoc((doc) => doc.stations));
+  const stationRules = useDoc((doc) => doc.stationRules);
+  const unit = useDoc((doc) => doc.unit);
+  return useMemo(
+    () => stationChoice({ stations, stationRules, unit }),
+    [stations, stationRules, unit],
+  );
 }
 
-/** "Train and tram, at least 600 m apart: 360 of 739" */
-function ChosenByRules() {
-  const stationRules = useDoc((doc) => doc.stationRules);
-  const { spacing, keepRail } = stationRules;
-  const stations = useDoc((doc) => doc.stations);
+/** Which stations are used and why, to change it. */
+export const StationChoice = ({ isOpen }: { isOpen?: boolean }) =>
+  useIsRuled() ? <ChosenByRules isOpen={isOpen} /> : <SpaceOutOnce />;
+
+/** "69 of 215 stations: all train stations, tram stops at least 600 m apart", or what a loaded game could add. */
+export function StationChoiceLine() {
+  const isRuled = useIsRuled();
+  const { how, used, found } = useStationChoice();
+  const others = useDoc((doc) => doc.stations.reduce((n, s) => n + Number(s.off === "mode"), 0));
+  const apart = useSpacingText(useDoc((doc) => doc.stationRules.spacing));
+  if (!isRuled || (!how && !others)) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => openPanel({ id: "stations", choice: true })}
+      className="-mx-1.5 mt-1.5 block rounded-md px-1.5 py-1 text-left text-xs tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
+    >
+      {how ? (
+        <>
+          {used.toLocaleString("en")} of {found.toLocaleString("en")} stations: {how}
+        </>
+      ) : (
+        `${others.toLocaleString("en")} more found, offered at least ${apart} apart`
+      )}
+    </button>
+  );
+}
+
+/** "All train stations, tram stops at least 600 m apart: 69 of 215" */
+function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
+  const { how, used, found } = useStationChoice();
+  const { spacing, keepRail } = useDoc((doc) => doc.stationRules);
   const text = useSpacingText(spacing);
-  const { names, used, found } = useMemo(() => {
-    const byGroup = stationsByGroup({ stations, stationRules });
-    const near = stations.filter((s) => s.off !== "area" && s.off !== "mode");
-    return {
-      names: listNames(MODE_GROUPS.filter((g) => byGroup.has(g)).map((g) => g.name)),
-      used: near.filter((s) => s.enabled).length,
-      found: near.length,
-    };
-  }, [stations, stationRules]);
   return (
     <Disclosure
+      isOpen={isOpen}
       title={
         <>
-          {[names, spacing > 0 && `at least ${text} apart`].filter(Boolean).join(", ") || "All"}
+          {how ? capitalized(how) : "Stations"}
           <span className="font-normal tabular-nums text-muted-foreground">
             : {used.toLocaleString("en")} of {found.toLocaleString("en")}
           </span>
@@ -79,10 +105,7 @@ function ChosenByRules() {
   );
 }
 
-/** "Train, metro and tram" */
-const listNames = ([first, ...others]: string[]) =>
-  first &&
-  new Intl.ListFormat("en-GB").format([first, ...others.map((name) => name.toLowerCase())]);
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** Stations of a game or a file were chosen by somebody: they only go when asked to. */
 function SpaceOutOnce() {

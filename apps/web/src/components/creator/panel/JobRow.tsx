@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { layerIcon } from "@/components/creator/icons";
 import { Chip, IconTile } from "@/components/creator/panel/parts";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useOnline } from "@/hooks/useOnline";
 import { retryJob } from "@/lib/creator/build/build";
 import { categoryOf } from "@/lib/creator/catalogue";
 import type { Job } from "@/lib/creator/jobs";
@@ -27,6 +28,7 @@ export function JobRow({ jobKey, job }: { jobKey: string; job: Job }) {
   const category = categoryOf(jobKey);
   const Icon = layerIcon({ family: "points", ...category, name: job.name });
   const seconds = useSecondsLeft(job.retryAt);
+  const online = useOnline();
   if (job.state === "failed") {
     return (
       <div className="px-3.5 py-1.5 max-md:px-4">
@@ -42,7 +44,9 @@ export function JobRow({ jobKey, job }: { jobKey: string; job: Job }) {
       <div className="min-w-0 flex-1">
         <div className="flex h-[26px] items-center justify-between gap-2">
           <span className="truncate">{job.name}</span>
-          {seconds > 0 ? (
+          {!online ? (
+            <span className="shrink-0 text-xs">Waiting for the internet</span>
+          ) : seconds > 0 ? (
             <span className="shrink-0 text-xs tabular-nums">Map data is busy · {seconds} s</span>
           ) : (
             <i aria-hidden className={`${SHIMMER} h-2 w-16`} />
@@ -55,20 +59,42 @@ export function JobRow({ jobKey, job }: { jobKey: string; job: Job }) {
 }
 
 export function FailedJob({ jobKey, job }: { jobKey: string; job: Job }) {
+  const online = useOnline();
   return (
     <div className="flex min-h-9 items-center gap-2.5 text-[13px]">
-      <Tooltip label={job.error ?? "The map data didn't answer"}>
+      <Tooltip label={online ? (job.error ?? "The map data didn't answer") : "You're offline"}>
         <span tabIndex={0} className="min-w-0 truncate rounded text-amber-400">
           {job.name} didn&apos;t load
         </span>
       </Tooltip>
-      <Chip
-        className="ml-auto"
-        aria-label={`Try ${job.name} again`}
-        onClick={() => retryJob(jobKey)}
-      >
-        <RotateCw aria-hidden /> Try again
-      </Chip>
+      <TryAgain what={job.name} onClick={() => retryJob(jobKey)} />
     </div>
+  );
+}
+
+/** Says how many downloads failed, and tries them all again. */
+export function FailedJobs({ keys }: { keys: readonly string[] }) {
+  const online = useOnline();
+  return (
+    <div className="flex min-h-9 items-center gap-2.5 px-3.5 text-[13px] max-md:px-4">
+      <span role="status" className="min-w-0 text-amber-400">
+        {online ? `${keys.length} didn't load` : "You're offline"}
+      </span>
+      <TryAgain onClick={() => keys.forEach(retryJob)} />
+    </div>
+  );
+}
+
+/** Without `what` it is for all of them. */
+function TryAgain({ what, onClick }: { what?: string; onClick: () => void }) {
+  return (
+    <Chip
+      className="ml-auto shrink-0"
+      aria-label={what && `Try again: ${what}`}
+      disabled={!useOnline()}
+      onClick={onClick}
+    >
+      <RotateCw aria-hidden /> {what ? "Try again" : "Try all again"}
+    </Chip>
   );
 }

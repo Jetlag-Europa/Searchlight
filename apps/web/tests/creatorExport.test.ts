@@ -85,4 +85,5 @@ it("tells what updating a game changes", () => {
   ]);
   const copy = { ...changed, ...asNewGame(changed) };
   expect(copy).toMatchObject({ replaces: null, customId: "", name: "Zürich (Copy)" });
+  expect(asNewGame(copy).name).toBe("Zürich (Copy 2)");
 });

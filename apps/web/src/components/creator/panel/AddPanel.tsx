@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { layerIcon } from "@/components/creator/icons";
 import { openImport } from "@/components/creator/import/flow";
+import { NearestPlace } from "@/components/creator/panel/NearestPlace";
 import { Count, IconTile, LayerTile, SubPanel } from "@/components/creator/panel/parts";
 import { useRegionLevels } from "@/components/creator/panel/RegionLevels";
 import { SearchField } from "@/components/creator/panel/SearchField";
@@ -11,6 +12,7 @@ import { countPlaces, knownCount, loadLayer } from "@/lib/creator/build/build";
 import { CATALOGUE, categoryOf, CUSTOM_PREFIX, searchCategories } from "@/lib/creator/catalogue";
 import { $jobs } from "@/lib/creator/jobs";
 import { normalizeMatchName } from "@/lib/creator/names";
+import { isPlaceCategory } from "@/lib/creator/sources/places";
 import type { Category } from "@/lib/creator/sources/types";
 import { $ui, openPanel, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
@@ -43,7 +45,7 @@ export function AddPanel() {
 
   return (
     <SubPanel title="Add a question">
-      <div className="sticky top-0 z-10 bg-background/95 px-3.5 py-3 max-md:px-4">
+      <div className="sticky top-0 z-10 bg-background px-3.5 py-3 max-md:px-4">
         <SearchField
           label="Museum, castle, bakery"
           value={query}
@@ -84,11 +86,12 @@ export function AddPanel() {
           <EntryRow
             entry={{
               id: CUSTOM_PREFIX + typed,
-              name: `Find “${typed}”`,
+              name: `Add “${typed}”`,
               group: "Places",
               count: null,
             }}
             icon={<Search />}
+            opens
           />
         </Group>
       )}
@@ -131,8 +134,17 @@ function ActionRow({
   );
 }
 
-/** Adds the subject; opens its question once it is on the map. */
-function EntryRow({ entry: { id, name, count }, icon }: { entry: Entry; icon?: ReactNode }) {
+/** Adds the subject, or opens its question when it is on the map. */
+function EntryRow({
+  entry: { id, name, count },
+  icon,
+  opens,
+}: {
+  entry: Entry;
+  icon?: ReactNode;
+  /** Opens the question as soon as it is added, as what was found is worth a look. */
+  opens?: boolean;
+}) {
   // Questions of a loaded game don't know their source, only their name.
   const layer = useDoc((doc) =>
     doc.layers.find((l) => (l.source ? l.source.key === id : l.name === name)),
@@ -140,40 +152,50 @@ function EntryRow({ entry: { id, name, count }, icon }: { entry: Entry; icon?: R
   const shown = layer ? layer.items.filter((p) => p.enabled).length : count;
   const state = useStore($jobs)[id]?.state;
   const busy = state === "loading" || state === "waiting";
-  const isNone = !layer && (count === 0 || state === "none");
+  const isNone = !layer && !busy && (count === 0 || state === "none");
   const category = categoryOf(id)!;
-  const Icon = layerIcon({ ...category, name });
+
+  const choose = async () => {
+    const layerId = layer?.id ?? (await loadLayer(id));
+    // Unless something else was opened meanwhile.
+    if (layer || (opens && layerId && $ui.get().panel.id === "add")) {
+      openPanel({ id: "question", layerId: layerId! });
+    }
+  };
+
+  if (isNone) return <NoneRow category={category} name={name} />;
   return (
     <li>
-      <button
-        type="button"
-        className={ROW}
-        disabled={isNone || busy}
-        onClick={() =>
-          layer ? openPanel({ id: "question", layerId: layer.id }) : void loadLayer(id)
-        }
-      >
-        {isNone || icon ? (
-          <IconTile className={cn(isNone && "opacity-40")}>{icon ?? <Icon aria-hidden />}</IconTile>
-        ) : (
-          <LayerTile layer={{ ...category, name }} />
-        )}
+      <button type="button" className={ROW} disabled={busy} onClick={() => void choose()}>
+        {icon ? <IconTile>{icon}</IconTile> : <LayerTile layer={{ ...category, name }} />}
         <span className="truncate">{name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs font-normal text-muted-foreground [&_svg]:size-4">
-          {isNone
-            ? "None here"
-            : state === "failed"
-              ? "Didn't load"
-              : shown !== null && <Count>{shown}</Count>}
+          {state === "failed" ? "Didn't load" : shown !== null && <Count>{shown}</Count>}
           {layer ? (
             <Check className="text-emerald-400" aria-label="On the map" />
           ) : busy ? (
             <LoaderCircle className="animate-spin" aria-label="Loading" />
           ) : (
-            !isNone && <Plus aria-hidden />
+            <Plus aria-hidden />
           )}
         </span>
       </button>
+    </li>
+  );
+}
+
+/** A subject the play area has none of; for places, the nearest one outside may do. */
+function NoneRow({ category, name }: { category: Category; name: string }) {
+  const Icon = layerIcon({ ...category, name });
+  return (
+    <li className={cn(ROW, "text-muted-foreground hover:bg-transparent")}>
+      <IconTile className="opacity-40">
+        <Icon aria-hidden />
+      </IconTile>
+      <span className="shrink-0">{name}</span>
+      <span className="ml-auto flex min-w-0 items-center gap-2 text-right text-xs font-normal">
+        {isPlaceCategory(category) ? <NearestPlace id={category.id} /> : "None here"}
+      </span>
     </li>
   );
 }

@@ -166,17 +166,24 @@ export function renameArea(
   noun: string,
 ): string {
   const base = name.replace(MORE, "");
+  const wanted = normalizeMatchName(base);
   const withMore = (main: string, count: number) =>
     count > 0 ? `${main} + ${count} ${noun}${count === 1 ? "" : "s"}` : main;
+  const isGone = before.some((town) => !now.includes(town));
+  const isNew = now.some((town) => !before.includes(town));
+
   // The one it is named after, in whatever language. None for a canton or a drawn shape.
-  const wanted = normalizeMatchName(base);
   const main =
     before.find((t) => normalizeMatchName(t.name) === wanted) ??
     (before.length === 1 ? before[0] : undefined);
   if (main && now.includes(main)) return withMore(base, now.length - 1);
-  if (now.length && (main || (now.length === 1 && before.length > 1))) {
-    const largest = now.reduce((a, b) => (b.areaKm2 > a.areaKm2 ? b : a));
-    return withMore(largest.name, now.length - 1);
+  if (!main && !isGone) {
+    return withMore(base, Number(MORE.exec(name)?.[1] ?? 0) + now.length - before.length);
   }
-  return withMore(base, Number(MORE.exec(name)?.[1] ?? 0) + now.length - before.length);
+  // A canton without some of its towns is still that canton, but not with others instead.
+  const isLess = !main && !isNew && base === name && now.length > 1;
+  if (!now.length || isLess) return base;
+  const largest = now.reduce((a, b) => (b.areaKm2 > a.areaKm2 ? b : a));
+  const lead = now.find((t) => wanted.startsWith(normalizeMatchName(t.name))) ?? largest;
+  return withMore(lead.name, now.length - 1);
 }

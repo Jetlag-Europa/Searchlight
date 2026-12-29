@@ -44,6 +44,15 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
     }
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Radix has taken the key when it closed a dialog on top.
+      if (e.key === "Escape" && !e.defaultPrevented) onBack();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onBack]);
+
   return (
     <>
       <div className="-ml-2 mb-3 flex items-center gap-1">

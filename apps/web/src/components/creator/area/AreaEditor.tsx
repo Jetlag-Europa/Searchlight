@@ -1,5 +1,6 @@
 import { useStore } from "@nanostores/react";
 import {
+  ChevronUp,
   Circle,
   FolderOpen,
   type LucideIcon,
@@ -9,6 +10,7 @@ import {
   Spline,
   TrainFront,
   Undo2,
+  X,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef } from "react";
 import { toast } from "react-toastify";
@@ -20,21 +22,28 @@ import {
   $towns,
   addTowns,
   EMPTY_SHAPE,
+  isDrawing,
   type Level,
+  type NewShape,
   redoArea,
   startEditing,
   startShape,
   undoArea,
 } from "@/components/creator/area/areaState";
 import { DrawBar } from "@/components/creator/area/DrawBar";
-import { finishArea, leaveArea, showWholeArea } from "@/components/creator/area/finishArea";
+import {
+  finishArea,
+  leaveArea,
+  onceSheetRests,
+  showWholeArea,
+} from "@/components/creator/area/finishArea";
 import { readShapes } from "@/components/creator/area/readShapes";
 import { ShapeControls } from "@/components/creator/area/ShapeControls";
 import { TownList } from "@/components/creator/area/TownList";
 import { useAreaKeys } from "@/components/creator/area/useAreaKeys";
 import { useTowns } from "@/components/creator/area/useTowns";
 import { viewOf } from "@/components/creator/map/CanvasLayer";
-import { $map, freeCenter, isPhone } from "@/components/creator/map/mapState";
+import { $map, freeCenter } from "@/components/creator/map/mapState";
 import { positionAt } from "@/components/creator/map/placing";
 import { Chip, IconButton, ScrollArea, Segments } from "@/components/creator/panel/parts";
 import { Sheet } from "@/components/creator/panel/Sheet";
@@ -66,8 +75,8 @@ const LEVELS: readonly { value: Level; name: string }[] = [
 export function AreaEditor() {
   const isMobile = useIsMobile();
   const { shape } = useStore($editing);
-  const isDrawing = shape?.id === "corners" && !shape.isClosed;
-  useStartEditing(isDrawing);
+  useStartEditing();
+  useSheetSize(shape);
   useAreaKeys();
 
   if (!isMobile) {
@@ -81,6 +90,7 @@ export function AreaEditor() {
           )}
         >
           <Header />
+          <Numbers />
           <Contents />
         </section>
         <div className={cn(FLOATING, "absolute right-3 top-3 z-[1005] flex gap-1.5 p-1.5")}>
@@ -92,33 +102,35 @@ export function AreaEditor() {
   }
   return (
     <>
-      <Sheet hidden={isDrawing} top={<Header />}>
+      <Sheet hidden={isDrawing(shape)} top={<PhoneHeader />}>
         <Contents />
-        <div className="flex shrink-0 gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] [&>*]:h-11 [&>*]:flex-1">
-          <FinishButtons />
-        </div>
       </Sheet>
-      {isDrawing && <DrawBar />}
+      <DrawBar />
     </>
   );
 }
 
 /** Starts with the area of the map, or by drawing one when there is none. */
-function useStartEditing(isDrawing: boolean) {
+function useStartEditing() {
   useEffect(() => {
     const { playArea } = $doc.get();
-    const { tool } = $ui.get();
-    const isDrawingFirst = tool.id === "draw-area" || !playArea;
+    const isDrawingFirst = $ui.get().tool.id === "draw-area" || !playArea;
     startEditing(playArea && areaOf(playArea), isDrawingFirst ? EMPTY_SHAPE : null);
     showWholeArea();
     return () => startEditing(null);
   }, []);
-  // Tells the map how much of it is free.
+}
+
+/** Leaves phones as much of the map as there can be: only a shape's settings need room. */
+function useSheetSize(shape: NewShape | null) {
+  const isDrawn = isDrawing(shape);
+  const hasSettings = shape !== null && !isDrawn;
   useEffect(() => {
-    $ui.setKey("tool", isDrawing ? { id: "draw-area", cut: false } : { id: "select" });
-    // The sheet is back and may cover what was just drawn.
-    if (!isDrawing && isPhone()) showWholeArea();
-  }, [isDrawing]);
+    $ui.setKey("tool", isDrawn ? { id: "draw-area", cut: false } : { id: "select" });
+    $ui.setKey("sheet", hasSettings ? "half" : "peek");
+    return hasSettings ? onceSheetRests(showWholeArea) : undefined;
+  }, [isDrawn, hasSettings]);
+  useEffect(() => () => $ui.setKey("sheet", "half"), []);
 }
 
 function Header() {
@@ -132,6 +144,51 @@ function Header() {
       <IconButton label="Redo" keys="Ctrl ⇧ Z" disabled={!future.length} onClick={redoArea}>
         <Redo2 />
       </IconButton>
+    </header>
+  );
+}
+
+/** All there is to see of the sheet while towns are tapped on the map. */
+function PhoneHeader() {
+  const { past, future } = useStore($editing);
+  const { sheet } = useStore($ui, { keys: ["sheet"] });
+  const { size, unit, stations } = useNumbers();
+  const isOpen = sheet !== "peek";
+  return (
+    <header className="flex items-center gap-0.5 pb-2 pl-1.5 pr-3">
+      <IconButton label="Cancel" onClick={leaveArea}>
+        <X />
+      </IconButton>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => $ui.setKey("sheet", isOpen ? "peek" : "half")}
+        className="min-h-11 min-w-0 flex-1 rounded-lg px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex items-center gap-1 font-[Poppins] text-[15px] font-semibold leading-tight">
+          Play area
+          <ChevronUp
+            className={cn(
+              "size-4 text-muted-foreground transition-transform",
+              isOpen && "rotate-180",
+            )}
+            aria-hidden
+          />
+        </span>
+        <span className="block truncate text-xs tabular-nums text-muted-foreground">
+          {size} {unit}
+          {stations && ` · ${stations} stations`}
+        </span>
+      </button>
+      <IconButton label="Undo" disabled={!past.length} onClick={undoArea}>
+        <Undo2 />
+      </IconButton>
+      <IconButton label="Redo" disabled={!future.length} onClick={redoArea}>
+        <Redo2 />
+      </IconButton>
+      <Button onClick={finishArea} disabled={!useStore($result)} className="ml-1 h-11">
+        Done
+      </Button>
     </header>
   );
 }
@@ -156,89 +213,81 @@ function Contents() {
   const hasFailed = useTowns();
   const hasTowns = useStore($towns)?.length !== 0 || area !== null;
   return (
-    <>
-      <Numbers />
-      <ScrollArea>
-        {shape ? (
-          <ShapeControls shape={shape} />
-        ) : (
-          <>
-            <div className="grid gap-2.5 border-b px-3.5 py-3 max-md:px-4">
-              {hasTowns && (
-                <Segments
-                  label="What a click picks"
-                  options={LEVELS}
-                  value={level}
-                  onChange={(next) => $level.set(next)}
-                />
-              )}
-              <Ways area={area} />
-            </div>
-            {hasTowns && <TownList hasFailed={hasFailed} />}
-          </>
-        )}
-      </ScrollArea>
-    </>
+    <ScrollArea>
+      {shape ? (
+        <ShapeControls shape={shape} />
+      ) : (
+        <>
+          <div className="grid gap-2.5 border-b px-3.5 py-3 max-md:px-4">
+            {hasTowns && (
+              <Segments
+                label="What a click picks"
+                options={LEVELS}
+                value={level}
+                onChange={(next) => $level.set(next)}
+              />
+            )}
+            <Ways area={area} />
+          </div>
+          {hasTowns && <TownList hasFailed={hasFailed} />}
+        </>
+      )}
+    </ScrollArea>
   );
 }
 
-/** How big it is now and what is in it. */
-function Numbers() {
+/** How big it is now and what is in it; no stations when there is no map yet. */
+function useNumbers() {
   const area = useDeferredValue(useStore($result));
-  const towns = useStore($towns);
-  const level = useStore($level);
   const stations = useDoc((doc) => doc.stations);
   const rules = useDoc((doc) => doc.stationRules);
-  const isStarted = useDoc((doc) => doc.playArea !== null);
+  const playArea = useDoc((doc) => doc.playArea);
+  const [size, unit] = showArea(
+    area ? areaKm2(area) : 0,
+    useDoc((doc) => doc.unit),
+  ).split(" ");
 
-  const inside = useMemo(
+  const count = useMemo(
     () =>
-      area ? curateStations(stations, rules, playAreaFrom(area, "")).filter((s) => s.enabled) : [],
+      area
+        ? curateStations(stations, rules, playAreaFrom(area, "")).filter((s) => s.enabled).length
+        : 0,
     [area, stations, rules],
   );
-  const townCount = useMemo(
+  // Stations further out aren't downloaded before it's done.
+  const isMore = useMemo(
+    () => area !== null && playArea !== null && reachesBeyond(area, areaOf(playArea)),
+    [area, playArea],
+  );
+  return {
+    area,
+    size,
+    unit,
+    stations: playArea && count.toLocaleString("en") + (isMore ? "+" : ""),
+  };
+}
+
+function Numbers() {
+  const { area, size, unit, stations } = useNumbers();
+  const towns = useStore($towns);
+  const level = useStore($level);
+  const count = useMemo(
     () => (towns ?? []).filter((t) => isTownIn(area, t.outline as Area)).length,
     [area, towns],
   );
-  const unit = useDoc((doc) => doc.unit);
-  const [size, sizeUnit] = showArea(area ? areaKm2(area) : 0, unit).split(" ");
-  // Stations further out aren't downloaded before it's done.
-  const isMore = useMemo(() => {
-    const { playArea } = $doc.get();
-    return area !== null && playArea !== null && reachesBeyond(area, areaOf(playArea));
-  }, [area]);
   return (
-    <dl className="flex shrink-0 gap-4 border-b px-3.5 py-3 max-md:px-4 max-md:py-2">
-      <Number name={sizeUnit} value={size} />
-      {isStarted && (
-        <Number
-          name={inside.length === 1 ? "station" : "stations"}
-          value={inside.length}
-          isMore={isMore}
-        />
-      )}
-      {isStarted && (
-        <Number name={townCount === 1 ? level.slice(0, -1) : level} value={townCount} />
-      )}
+    <dl className="flex shrink-0 gap-4 border-b px-3.5 py-3">
+      <Number name={unit} value={size} />
+      {stations && <Number name={stations === "1" ? "station" : "stations"} value={stations} />}
+      {stations && <Number name={count === 1 ? level.slice(0, -1) : level} value={String(count)} />}
     </dl>
   );
 }
 
-const Number = ({
-  name,
-  value,
-  isMore,
-}: {
-  name: string;
-  value: number | string;
-  isMore?: boolean;
-}) => (
+const Number = ({ name, value }: { name: string; value: string }) => (
   <div className="flex flex-1 flex-col-reverse">
     <dt className="text-xs text-muted-foreground">{name}</dt>
-    <dd className="font-[Poppins] text-2xl font-semibold leading-tight tabular-nums max-md:text-xl">
-      {value.toLocaleString("en")}
-      {isMore && "+"}
-    </dd>
+    <dd className="font-[Poppins] text-2xl font-semibold leading-tight tabular-nums">{value}</dd>
   </div>
 );
 

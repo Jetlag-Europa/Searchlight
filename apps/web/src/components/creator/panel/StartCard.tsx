@@ -1,4 +1,4 @@
-import { FolderOpen, Pencil, Pentagon, Sparkles } from "lucide-react";
+import { ChevronLeft, FolderOpen, Pencil, Pentagon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
 
 import { openImport } from "@/components/creator/import/flow";
@@ -20,14 +20,16 @@ export function StartCard() {
   return (
     <>
       {!isMobile && (
-        <div
+        <a
+          href="/"
+          aria-label="Map Creator, back to Searchlight"
           className={cn(
             FLOATING,
-            "absolute left-3 top-3 z-[1005] flex h-11 items-center gap-2.5 px-4 font-[Poppins] text-[15px] font-semibold",
+            "absolute left-3 top-3 z-[1005] flex h-11 items-center gap-2 pl-3 pr-4 font-[Poppins] text-[15px] font-semibold outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
-          <Sparkles className="size-4" aria-hidden /> Map Creator
-        </div>
+          <ChevronLeft className="size-4 text-muted-foreground" aria-hidden /> Map Creator
+        </a>
       )}
       <main
         ref={isMobile ? coversMap : undefined}
@@ -48,6 +50,14 @@ export function StartCard() {
             <GamePicker onBack={() => setPicking(false)} />
           ) : (
             <>
+              {isMobile && (
+                <a
+                  href="/"
+                  className="-mt-3 mb-1 flex h-11 w-fit items-center gap-1 text-[13px] text-muted-foreground"
+                >
+                  <ChevronLeft className="size-4" aria-hidden /> Searchlight
+                </a>
+              )}
               <h1 className="mb-[18px] font-[Poppins] text-[28px] font-semibold leading-tight tracking-[-0.02em] max-md:mb-3.5 max-md:text-[22px]">
                 Where are you playing?
               </h1>

@@ -23,6 +23,27 @@ body {
   height: 100%;
 }
 
+/* In the Map Creator toasts look like what else floats on the map. */
+.creator {
+  --toastify-font-family: inherit;
+  --toastify-color-light: hsl(var(--popover) / 0.95);
+  --toastify-text-color-light: hsl(var(--popover-foreground));
+  --toastify-toast-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.3);
+  --toastify-toast-bd-radius: 14px;
+  --toastify-toast-min-height: 52px;
+
+  .Toastify__toast {
+    border: 1px solid hsl(var(--border) / 0.8);
+    font-size: 13px;
+  }
+  .Toastify__progress-bar--wrp {
+    display: none;
+  }
+  .Toastify__close-button {
+    color: hsl(var(--muted-foreground));
+  }
+}
+
 /* The space around the toasts isn't theirs: what is below stays clickable. */
 .Toastify__toast-container {
   pointer-events: none;

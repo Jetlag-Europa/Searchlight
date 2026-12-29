@@ -21,10 +21,10 @@ import { TextField } from "@/components/creator/panel/fields";
 import { Button } from "@/components/ui/button";
 import { formatFileSize } from "@/game-definition/inspect";
 import { stopBuild } from "@/lib/creator/build/build";
-import { $game, areaKm2, questionCount } from "@/lib/creator/derive";
+import { $game, areaKm2, questionCount, zoneCount } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
 import { gameFileName, type ReadyGame, saveGameFile } from "@/lib/creator/exportActions";
-import { $openJobs } from "@/lib/creator/jobs";
+import { $lateJobs, $openJobs } from "@/lib/creator/jobs";
 import { $tips } from "@/lib/creator/readiness";
 import { rulesText } from "@/lib/creator/rulesText";
 import { $ui, dispatch, useDoc } from "@/lib/creator/state/store";
@@ -45,13 +45,20 @@ function Finish() {
   return (
     <DialogOrSheet
       title={
-        !game.ok
-          ? "Not ready yet"
-          : open
-            ? `${name} is still being built`
-            : tip?.level === "problem"
-              ? `${name} is almost ready`
-              : `${name} is ready`
+        game.ok ? (
+          <span className="flex">
+            <span className="truncate">{name}</span>
+            <span className="shrink-0 whitespace-pre">
+              {open > 0
+                ? " is still being built"
+                : tip?.level === "problem"
+                  ? " is almost ready"
+                  : " is ready"}
+            </span>
+          </span>
+        ) : (
+          "Not ready yet"
+        )
       }
       onClose={close}
     >
@@ -66,7 +73,7 @@ function Finish() {
             />
           </ul>
         )}
-        {open > 0 && <StillBuilding open={open} />}
+        {open > 0 ? <StillBuilding open={open} /> : <StillLoading />}
         {game.ok && !open && <AddToSearchlight game={game} />}
       </div>
       {game.ok
@@ -105,9 +112,27 @@ const StillBuilding = ({ open }: { open: number }) => (
   </div>
 );
 
+const inWords = new Intl.ListFormat("en");
+
+/** The questions a big map doesn't wait for: a file saved now would lack them unnoticed. */
+function StillLoading() {
+  const late = useStore($lateJobs);
+  if (late.length === 0) return null;
+  const [are, them] = late.length === 1 ? ["is", "it"] : ["are", "them"];
+  return (
+    <p role="status" className="flex items-center gap-3 px-3 text-xs text-muted-foreground">
+      <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+      <span>
+        {inWords.format(late.map((job) => job.name))} {are} still loading. Finish now and the game
+        goes without {them}.
+      </span>
+    </p>
+  );
+}
+
 function Numbers() {
   const doc = useDoc((d) => d);
-  const zones = doc.stations.filter((s) => s.enabled).length + doc.extraZones.length;
+  const zones = zoneCount(doc);
   const [area, areaUnit] = showArea(doc.playArea ? areaKm2(doc.playArea) : 0, doc.unit).split(" ");
   const numbers = [
     [zones.toLocaleString("en"), zones === 1 ? "hiding zone" : "hiding zones"],
@@ -162,8 +187,9 @@ function GameFileRow({ game }: { game: ReadyGame }) {
         editing ? (
           <GameId placeholder={game.definition.id ?? ""} />
         ) : (
-          <p className="truncate">
-            {gameFileName(game)} · {size}
+          <p className="flex gap-1">
+            <span className="truncate">{gameFileName(game)}</span>
+            <span className="shrink-0">· {size}</span>
           </p>
         )
       }

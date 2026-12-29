@@ -62,6 +62,8 @@ The seed (`apps/api/prisma/seed-test.ts`) creates the `e2e-test-user` and the
   updates, so it serves a local production build itself and needs no stack.
   Build first (`pnpm --filter @searchlight/web build`), or point `WEB_DIST` at
   a build; without one it's skipped.
+- `creator.e2e.ts` (the Map Creator) needs only the web app: the map services it
+  asks are mocked in `creatorServices.ts`, and all other outside requests fail.
 - Run the API with `ENABLE_TEST_AUTH=1` anywhere else only with
   `HOST=127.0.0.1`: test login skips Discord entirely.
 

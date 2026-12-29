@@ -1,12 +1,15 @@
 import { useStore } from "@nanostores/react";
+import { MapPin } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 import { actionsFor, distanceActions } from "@/components/creator/commands/actions";
 import { useGlobalKeys } from "@/components/creator/commands/keys";
+import { entry, find, useMapEntries, useSpots } from "@/components/creator/commands/search";
 import { ShortcutsDialog } from "@/components/creator/commands/ShortcutsDialog";
 import { useTryIt } from "@/components/creator/finish/useTryIt";
 import { layerIcon, MODE_ICONS } from "@/components/creator/icons";
-import { $naming } from "@/components/creator/map/mapState";
+import { $map, $naming, focusMap, showSpot } from "@/components/creator/map/mapState";
+import type { SearchIn } from "@/components/creator/map/spots";
 import {
   Command,
   CommandEmpty,
@@ -16,11 +19,9 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { normalizeMatchName } from "@/lib/creator/names";
-import type { CreatorDoc, Layer } from "@/lib/creator/state/doc";
-import { $ui, openPanel, select, useDoc } from "@/lib/creator/state/store";
+import type { Layer } from "@/lib/creator/state/doc";
+import { $doc, $ui, openPanel, select, useDoc } from "@/lib/creator/state/store";
 
-const MOST_FOUND = 6;
 const SUGGESTED = 5;
 
 /** The command bar and the list of shortcuts, with the keys that open them. */
@@ -34,38 +35,6 @@ export function Commands() {
 const close = () => $ui.setKey("dialog", null);
 const focusCard = () => $naming.set({});
 
-/** The entries whose words start with what was typed, the best match first. */
-function find<T>(entries: readonly { text: string; item: T }[], query: string, most: number): T[] {
-  const wanted = normalizeMatchName(query);
-  if (!wanted) return [];
-  const starting: T[] = [];
-  const inside: T[] = [];
-  for (const { text, item } of entries) {
-    if (text.startsWith(wanted)) starting.push(item);
-    else if (text.includes(` ${wanted}`)) inside.push(item);
-    if (starting.length >= most) break;
-  }
-  return [...starting, ...inside].slice(0, most);
-}
-
-/** Stations and places as they are searched; made once per opening, however many letters are typed. */
-function useSearch({ stations, layers }: CreatorDoc) {
-  return useMemo(
-    () => ({
-      stations: stations.flatMap((item) =>
-        item.enabled ? [{ text: normalizeMatchName(item.name), item }] : [],
-      ),
-      places: layers.flatMap((layer) =>
-        layer.items.flatMap((place) =>
-          place.enabled ? [{ text: normalizeMatchName(place.name), item: { place, layer } }] : [],
-        ),
-      ),
-      questions: layers.map((item) => ({ text: normalizeMatchName(item.name), item })),
-    }),
-    [stations, layers],
-  );
-}
-
 function openPlace(layer: Layer, { uid, geometry }: Layer["items"][number]) {
   if (geometry.type === "Point") {
     select({ places: { [layer.id]: [uid] } });
@@ -76,27 +45,36 @@ function openPlace(layer: Layer, { uid, geometry }: Layer["items"][number]) {
   }
 }
 
+/** Around the play area, or in the whole world while there is none. */
+function whereToSearch(): SearchIn {
+  const { playArea } = $doc.get();
+  if (playArea) return { area: playArea };
+  const { lng, lat } = $map.get()?.getCenter() ?? { lng: 0, lat: 0 };
+  return { near: [lng, lat] };
+}
+
 function CommandBar() {
   const doc = useDoc((d) => d);
+  // While the play area is drawn there is only the map to move.
+  const isDrawing = $ui.get().panel.id === "area";
   const [query, setQuery] = useState("");
   const { tryIt } = useTryIt();
-  const search = useSearch(doc);
+  const entries = useMapEntries(doc);
   const actions = useMemo(
-    () =>
-      actionsFor(doc, () => void tryIt()).map((item) => ({
-        text: normalizeMatchName(`${item.name} ${item.words ?? ""}`),
-        item,
-      })),
+    () => actionsFor(doc, () => void tryIt()).map((a) => entry([`${a.name} ${a.words ?? ""}`], a)),
     // `tryIt` only wraps calls that are always the same.
     [doc],
   );
+  const spots = useSpots(query, whereToSearch);
 
-  const shown: ReturnType<typeof distanceActions> = query.trim()
-    ? [...distanceActions(query, doc), ...find(actions, query, MOST_FOUND)]
-    : actions.slice(0, SUGGESTED).map((a) => a.item);
-  const stations = find(search.stations, query, MOST_FOUND);
-  const places = find(search.places, query, MOST_FOUND);
-  const questions = find(search.questions, query, MOST_FOUND);
+  const shown: ReturnType<typeof distanceActions> = isDrawing
+    ? []
+    : query.trim()
+      ? [...distanceActions(query, doc), ...find(actions, query)]
+      : actions.slice(0, SUGGESTED).map((a) => a.item);
+  const stations = isDrawing ? [] : find(entries.stations, query);
+  const places = isDrawing ? [] : find(entries.places, query);
+  const questions = isDrawing ? [] : find(entries.questions, query);
   const afterwards = useRef<(() => void) | null>(null);
   /** `focus`: where the focus goes once the bar is gone, instead of back to where it was. */
   const run =
@@ -125,11 +103,13 @@ function CommandBar() {
           <CommandInput
             value={query}
             onValueChange={setQuery}
-            placeholder="Station, place or action"
+            placeholder={isDrawing ? "City, address or place" : "Station, place, address or action"}
             className="h-[52px] text-[15px] max-md:text-base"
           />
           <CommandList className="max-h-[min(420px,50dvh)] p-1">
-            <CommandEmpty className="py-8 text-muted-foreground">Nothing found</CommandEmpty>
+            <CommandEmpty className="py-8 text-muted-foreground">
+              {query.trim() ? "Nothing found" : "Finds places to move the map to"}
+            </CommandEmpty>
             {stations.length > 0 && (
               <CommandGroup heading="Stations">
                 {stations.map((s) => {
@@ -187,6 +167,20 @@ function CommandBar() {
                     name={name}
                     keys={keys}
                     onSelect={act && run(act, movesFocus ? () => {} : null)}
+                  />
+                ))}
+              </CommandGroup>
+            )}
+            {spots.length > 0 && (
+              <CommandGroup heading="Move the map to">
+                {spots.map((spot) => (
+                  <Entry
+                    key={`${spot.name}|${spot.where}`}
+                    id={`${spot.name}|${spot.where}`}
+                    icon={<MapPin />}
+                    name={spot.name}
+                    detail={spot.where}
+                    onSelect={run(() => showSpot(spot), focusMap)}
                   />
                 ))}
               </CommandGroup>

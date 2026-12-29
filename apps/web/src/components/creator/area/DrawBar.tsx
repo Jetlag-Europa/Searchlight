@@ -5,6 +5,7 @@ import {
   $editing,
   $towns,
   dropShape,
+  isDrawing,
   type NewShape,
   undoArea,
 } from "@/components/creator/area/areaState";
@@ -12,33 +13,64 @@ import { leaveArea } from "@/components/creator/area/finishArea";
 import { addCorner, closeCorners } from "@/components/creator/area/useAreaPointer";
 import { viewOf } from "@/components/creator/map/CanvasLayer";
 import { MapBar } from "@/components/creator/map/MapBar";
-import { $aim, $map } from "@/components/creator/map/mapState";
+import { $aim, $map, showSpot } from "@/components/creator/map/mapState";
 import { positionAt } from "@/components/creator/map/placing";
+import { SpotFinder } from "@/components/creator/map/SpotFinder";
+import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
-function hintFor(shape: NewShape | null, hasTowns: boolean): string | null {
-  if (!shape) return hasTowns ? "Click a town to add or remove it" : null;
-  if (shape.id === "circle") return "Click where its middle is, or drag it";
+function hintFor(shape: NewShape | null, hasTowns: boolean, click: string): string | null {
+  if (!shape) return hasTowns ? `${click} a town to add or remove it` : null;
+  if (shape.id === "circle") return `${click} where its middle is, or drag it`;
   if (shape.id !== "corners") return null;
-  if (shape.isClosed) return "Drag the corners, double-click one to remove it";
-  return shape.corners.length < 3 ? "Click the corners" : "Click the first corner to finish";
+  if (shape.isClosed) return `Drag the corners, double-${click.toLowerCase()} one to remove it`;
+  return shape.corners.length < 3 ? `${click} the corners` : `${click} the first corner to finish`;
 }
+
+/** Moves the map to where the drawing should be. */
+const PlaceFinder = () => (
+  <SpotFinder
+    label="City or place"
+    getWhere={() => {
+      const { lng, lat } = $map.get()!.getCenter();
+      return { near: [lng, lat] };
+    }}
+    onChoose={showSpot}
+  />
+);
 
 /** What to do on the map now; on phones the buttons that draw. */
 export function DrawBar() {
   const { shape } = useStore($editing);
   const hasTowns = Boolean(useStore($towns)?.length);
   const isMobile = useIsMobile();
-  if (isMobile) return shape?.id === "corners" && <PhoneDrawing shape={shape} />;
+  if (isMobile && isDrawing(shape)) return <PhoneDrawing shape={shape} />;
 
-  const hint = hintFor(shape, hasTowns);
-  if (!hint) return null;
+  const text = hintFor(shape, hasTowns, isMobile ? "Tap" : "Click");
+  if (!text) return null;
+  const hint = (
+    <p role="status" className="flex items-center gap-2 px-3 py-2">
+      <MousePointerClick className="size-4 shrink-0 text-blue-400" aria-hidden /> {text}
+    </p>
+  );
+  if (isMobile) {
+    return (
+      <div
+        className={cn(
+          FLOATING,
+          "absolute left-3 right-[72px] top-[calc(env(safe-area-inset-top)+12px)] z-[1000] text-[13px]",
+        )}
+      >
+        {hint}
+      </div>
+    );
+  }
   return (
     <MapBar label="Hint">
-      <p role="status" className="flex items-center gap-2 px-3 py-2">
-        <MousePointerClick className="size-4 text-blue-400" aria-hidden /> {hint}
-      </p>
+      {hint}
+      {isDrawing(shape) && <PlaceFinder />}
     </MapBar>
   );
 }
@@ -54,7 +86,8 @@ function PhoneDrawing({ shape }: { shape: NewShape & { id: "corners" } }) {
   };
   return (
     <MapBar label="Drawing">
-      <p className="self-start px-1">Move the map under the pin</p>
+      <p className="px-2 text-xs text-muted-foreground">Move the map under the pin</p>
+      <PlaceFinder />
       <div className="flex w-full gap-2 [&>*]:h-11">
         {count === 0 ? (
           <Button variant="outline" onClick={hasArea ? dropShape : leaveArea}>
@@ -76,7 +109,7 @@ function PhoneDrawing({ shape }: { shape: NewShape & { id: "corners" } }) {
         </Button>
         {count >= 3 && (
           <Button onClick={() => closeCorners(shape)} className="flex-1">
-            Close
+            Close shape
           </Button>
         )}
       </div>

@@ -1,0 +1,110 @@
+import { atom } from "nanostores";
+
+import { copyName } from "@/lib/creator/state/defaults";
+import { type History, newHistory } from "@/lib/creator/state/history";
+import { type OpenedMap, readMap, saveMap, saveMapNow } from "@/lib/creator/state/savedMaps";
+import { $history, openDoc } from "@/lib/creator/state/store";
+
+export type SaveState = "saved" | "saving" | "failed";
+export const $saveState = atom<SaveState>("saved");
+
+/** Another tab changed the open map: this one saves nothing until the user has chosen. */
+export const $isElsewhere = atom(false);
+
+const SAVE_DELAY_MS = 600;
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** What is saved of the open map. */
+let saved: Partial<OpenedMap> = {};
+
+/** Tells other tabs with the map open; not in every browser, so saving looks too. */
+const channel =
+  typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("searchlight-creator");
+interface Notice {
+  mapId: string;
+  rev: string;
+}
+
+const needsSaving = (h: History) =>
+  h.doc !== saved.history?.doc && h.doc.playArea !== null && !$isElsewhere.get();
+
+function wasSaved(history: History, rev: string): void {
+  saved = { history, rev };
+  channel?.postMessage({ mapId: history.doc.mapId, rev } satisfies Notice);
+}
+
+async function save(): Promise<void> {
+  timer = undefined;
+  const history = $history.get();
+  if (!needsSaving(history)) return;
+  const rev = crypto.randomUUID();
+  const result = await saveMap(history, rev, saved.rev);
+  const isOpen = $history.get().doc.mapId === history.doc.mapId;
+  if (!isOpen) return;
+  if (result === "elsewhere") $isElsewhere.set(true);
+  if (result === "saved") wasSaved(history, rev);
+  if ($history.get().doc === history.doc) $saveState.set(result === "failed" ? "failed" : "saved");
+}
+
+function flush(history: History): void {
+  clearTimeout(timer);
+  timer = undefined;
+  if (!needsSaving(history)) return;
+  const rev = crypto.randomUUID();
+  if (saveMapNow(history, rev)) wasSaved(history, rev);
+}
+
+/** Opens a saved map with its undo steps; false when it isn't there any more. */
+export async function openSaved(mapId: string): Promise<boolean> {
+  const opened = await readMap(mapId);
+  if (!opened) return false;
+  flush($history.get());
+  saved = opened;
+  $isElsewhere.set(false);
+  openDoc(opened.history.doc, opened.history);
+  return true;
+}
+
+/** Goes on with what the other tab made of the map. */
+export const loadTheirs = () => openSaved($history.get().doc.mapId);
+
+/** Goes on with this tab's version, as a map of its own. */
+export function keepAsCopy(): void {
+  const mapId = crypto.randomUUID();
+  const { doc, past, future } = $history.get();
+  const copy = <T extends { doc: History["doc"] }>(step: T): T => ({
+    ...step,
+    doc: { ...step.doc, mapId, name: copyName(step.doc.name) },
+  });
+  $history.set({ ...copy(newHistory(doc)), past: past.map(copy), future: future.map(copy) });
+}
+
+/** Saves the map after every change. Returns what stops it. */
+export function startSaving(): () => void {
+  const stop = $history.listen((history, before) => {
+    const isNew = history.doc.mapId !== before.doc.mapId;
+    if (isNew && history.doc !== saved.history?.doc) {
+      flush(before);
+      saved = {};
+      $isElsewhere.set(false);
+    }
+    if (!needsSaving(history)) return;
+    $saveState.set("saving");
+    clearTimeout(timer);
+    timer = setTimeout(() => void save(), SAVE_DELAY_MS);
+  });
+  const flushOpen = () => flush($history.get());
+  const onHide = () => document.visibilityState === "hidden" && flushOpen();
+  const onNotice = ({ data }: MessageEvent<Notice>) => {
+    if (data.mapId === $history.get().doc.mapId && data.rev !== saved.rev) $isElsewhere.set(true);
+  };
+  window.addEventListener("pagehide", flushOpen);
+  document.addEventListener("visibilitychange", onHide);
+  channel?.addEventListener("message", onNotice);
+  return () => {
+    flushOpen();
+    stop();
+    window.removeEventListener("pagehide", flushOpen);
+    document.removeEventListener("visibilitychange", onHide);
+    channel?.removeEventListener("message", onNotice);
+  };
+}

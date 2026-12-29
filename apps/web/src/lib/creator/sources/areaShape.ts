@@ -3,7 +3,7 @@ import * as turf from "@turf/turf";
 import type { MultiPolygon, Polygon } from "geojson";
 
 import { buildPlayAreaMask, rememberPerArea } from "@/lib/creator/geometry/mask";
-import { playAreaBounds } from "@/lib/creator/playArea";
+import { expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
 
 type Shape = PlayAreaFeatureCollection["features"][number]["geometry"];
 
@@ -52,9 +52,9 @@ export const FOR_PLACES = 0.004;
 /** Leaves out neighbours that only share the border. */
 export const FOR_REGIONS = -0.005;
 
-/** The play area's box, or that of the area `marginKm` around it. */
+/** The play area's box, `marginKm` larger on every side. */
 export const areaBox = (area: PlayAreaFeatureCollection, marginKm = 0): Bounds =>
-  playAreaBounds(buildPlayAreaMask(area, marginKm));
+  expandBoundsKm(playAreaBounds(area), marginKm);
 
 /** Whole regions: QLever only returns what lies in the area, but takes a few seconds for it. */
 export const isWide = (area: PlayAreaFeatureCollection): boolean => sideOf(area) > 100_000;

@@ -24,25 +24,36 @@ export const stopsOf = ({ name }: ModeGroup) =>
 const groupOf = (mode: StationTypeId) => MODE_GROUPS.find((g) => g.modes.includes(mode))!;
 
 /** What a station counts as: the most important chosen kind of transport that stops there. */
-function mainGroup({ modes }: Station, chosen: readonly StationTypeId[]): ModeGroup | undefined {
+export function kindOf(
+  { modes }: Station,
+  chosen: readonly StationTypeId[],
+): ModeGroup | undefined {
   const main = modes?.find((m) => chosen.includes(m)) ?? modes?.[0];
   return main && groupOf(main);
 }
 
-/** Stations in the game by kind of transport. */
+/**
+ * The zone size with the name of a kind of transport ("Tram") is the size of all
+ * its stations that have none of their own, also of those that come later.
+ */
+export const kindTierOf = (tiers: CreatorDoc["tiers"], { name }: ModeGroup): string | undefined =>
+  [name, name.toLowerCase()].find((tier) => tier in tiers);
+
+/** Stations in the game by kind of transport, in the order of `MODE_GROUPS`. */
 export function stationsByGroup({
   stations,
   stationRules,
 }: Pick<CreatorDoc, "stations" | "stationRules">): Map<ModeGroup, Station[]> {
-  const byGroup = new Map<ModeGroup, Station[]>();
-  for (const s of stations) {
-    const group = s.enabled && mainGroup(s, stationRules.modes);
-    if (!group) continue;
-    const list = byGroup.get(group);
-    if (list) list.push(s);
-    else byGroup.set(group, [s]);
-  }
-  return byGroup;
+  const byGroup = Map.groupBy(
+    stations.filter((s) => s.enabled),
+    (s) => kindOf(s, stationRules.modes),
+  );
+  return new Map(
+    MODE_GROUPS.flatMap((group) => {
+      const own = byGroup.get(group);
+      return own ? [[group, own] as const] : [];
+    }),
+  );
 }
 
 /** The stations another kind of transport would add; null when they aren't downloaded. */

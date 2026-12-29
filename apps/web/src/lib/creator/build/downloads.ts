@@ -1,6 +1,8 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
+import { categoryOf } from "@/lib/creator/catalogue";
 import { $jobs, isOpen, type Job } from "@/lib/creator/jobs";
+import { isWide } from "@/lib/creator/sources/areaShape";
 import { sleep, SourceError } from "@/lib/creator/sources/net";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { CreatorAction, Download, Place, Station } from "@/lib/creator/state/doc";
@@ -38,11 +40,10 @@ export class Downloads {
   }
 
   context(changes: Partial<FetchContext> = {}): FetchContext {
-    const { englishNames, customEndpoint } = $doc.get();
+    const { englishNames } = $doc.get();
     return {
       playArea: this.area,
       englishNames,
-      customEndpoint,
       signal: this.signal,
       stations: async (): Promise<readonly Station[]> => {
         await this.stationsReady;
@@ -51,6 +52,10 @@ export class Downloads {
       },
       ...changes,
     };
+  }
+
+  private isLate(key: string): boolean {
+    return isWide(this.area) && categoryOf(key)?.family === "lines";
   }
 
   /** Changes the map without it being a step to undo. */
@@ -63,7 +68,7 @@ export class Downloads {
     this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
     const added = downloads.map(({ key, name }): [string, Job] => [
       key,
-      { name, state: "waiting" },
+      { name, state: "waiting", ...(this.isLate(key) && { isLate: true }) },
     ]);
     const jobs = Object.entries(this.jobs);
     const at = instead ? jobs.findIndex(([key]) => key === instead) : -1;
@@ -135,10 +140,10 @@ export class Downloads {
     if (this.isCurrent) $jobs.set(this.jobs);
   }
 
-  private update(key: string, change: Omit<Job, "name">): void {
+  private update(key: string, change: Omit<Job, "name" | "isLate">): void {
     const job = this.jobs[key];
     if (!job) return;
-    this.jobs = { ...this.jobs, [key]: { name: job.name, ...change } };
+    this.jobs = { ...this.jobs, [key]: { name: job.name, isLate: job.isLate, ...change } };
     this.show();
   }
 }
@@ -162,13 +167,16 @@ export function downloadsFor(area: PlayAreaFeatureCollection): Downloads {
   return downloads;
 }
 
-let { mapId, playArea } = $doc.get();
-$doc.listen((doc) => {
-  if (doc.mapId === mapId && doc.playArea === playArea) return;
-  if (doc.mapId !== mapId) {
-    for (const downloads of active) if (downloads.area !== doc.playArea) downloads.cancel();
-    active.clear();
-  }
-  ({ mapId, playArea } = doc);
-  $jobs.set((playArea && known.get(playArea)?.jobs) || {});
-});
+/** Shows the downloads of the play area on screen, and pauses those of a map that was closed. */
+export function followOpenMap(): () => void {
+  let { mapId, playArea } = $doc.get();
+  return $doc.listen((doc) => {
+    if (doc.mapId === mapId && doc.playArea === playArea) return;
+    if (doc.mapId !== mapId) {
+      for (const downloads of active) if (downloads.area !== doc.playArea) downloads.cancel();
+      active.clear();
+    }
+    ({ mapId, playArea } = doc);
+    $jobs.set((playArea && known.get(playArea)?.jobs) || {});
+  });
+}

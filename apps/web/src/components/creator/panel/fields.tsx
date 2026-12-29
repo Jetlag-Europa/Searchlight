@@ -8,12 +8,13 @@ import { checkDistance, showDistance } from "@/lib/creator/distance";
 import { cn } from "@/lib/utils";
 
 const INPUT =
-  "min-w-0 rounded-md border border-transparent bg-transparent outline-none transition-colors hover:border-input focus:border-blue-500 focus:bg-background focus:ring-2 focus:ring-blue-500/30 max-md:text-base";
+  "min-w-0 rounded-md border border-transparent bg-transparent outline-none transition-colors hover:border-input focus:border-blue-500 focus:bg-background focus:ring-2 focus:ring-blue-500/30 aria-[invalid=true]:border-red-400 max-md:text-base";
 
 /**
  * Text that turns into a field when clicked. Saves on Enter or on leaving it,
  * Escape brings the old text back. `onSave` returns why it can't use the text,
- * if so. Uncontrolled, so typing never redraws the panel.
+ * if so: then it stays, to be corrected. Uncontrolled, so typing never redraws
+ * the panel.
  */
 export function TextField({
   value,
@@ -24,7 +25,9 @@ export function TextField({
   ComponentProps<"input">,
   "value" | "defaultValue" | "onBlur" | "onKeyDown"
 >) {
-  const [problem, setProblem] = useState<{ text: string; at: HTMLInputElement } | null>(null);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  // Undo may have changed the value since.
+  const problem = refused?.value === value ? refused : null;
   return (
     <>
       <input
@@ -32,14 +35,14 @@ export function TextField({
         defaultValue={value}
         spellCheck={false}
         autoComplete="off"
+        aria-invalid={problem !== null}
         className={cn(INPUT, className)}
         onBlur={(e) => {
           const input = e.currentTarget;
           const text = input.value.trim();
-          if (text === value) return;
-          input.value = value;
-          const refused = text && onSave(text);
-          if (refused) setProblem({ text: refused, at: input });
+          const reason = text && text !== value && onSave(text);
+          if (!reason) input.value = value;
+          setRefused(reason ? { value, reason, at: input, isTold: false } : null);
         }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -50,13 +53,21 @@ export function TextField({
         }}
         {...props}
       />
-      {problem && (
-        <ProblemBubble at={problem.at} onClose={() => setProblem(null)}>
-          {problem.text}
+      {problem && !problem.isTold && (
+        <ProblemBubble at={problem.at} onClose={() => setRefused({ ...problem, isTold: true })}>
+          {problem.reason}
         </ProblemBubble>
       )}
     </>
   );
+}
+
+interface Refused {
+  /** What the field had, and still has. */
+  value: string;
+  reason: string;
+  at: HTMLInputElement;
+  isTold: boolean;
 }
 
 /** Says under a field why its text wasn't used, until the next click. */
@@ -107,7 +118,7 @@ export function SizeField({
       onFocus={(e) => e.currentTarget.select()}
       inputMode="decimal"
       className={cn(
-        "w-[4.5rem] px-1.5 py-1 text-right font-semibold tabular-nums [@media(pointer:coarse)]:min-h-11",
+        "w-[4.5rem] border-input bg-background/60 px-1.5 py-1 text-right font-semibold tabular-nums [@media(pointer:coarse)]:min-h-11",
         value === null && "font-normal text-muted-foreground",
         className,
       )}
@@ -116,7 +127,11 @@ export function SizeField({
   );
 }
 
-/** A slider over usual values. Each drag is one step to undo: `onChange` gets a name for it. */
+/** Arrow keys pressed within this time belong together. */
+const BURST_MS = 1000;
+let bursts = 0;
+
+/** A slider over usual values. `onChange` gets a name for each drag or burst of arrow keys: one step to undo. */
 export function StepSlider({
   steps,
   value,
@@ -129,7 +144,7 @@ export function StepSlider({
   "aria-label": string;
   "aria-valuetext": string;
 }) {
-  const drag = useRef(0);
+  const burst = useRef({ id: 0, isDrag: false, lastAt: 0 });
   const above = steps.findIndex((s) => s >= value);
   const nearest =
     above < 0
@@ -141,8 +156,15 @@ export function StepSlider({
     <Slider
       max={steps.length - 1}
       value={[nearest]}
-      onValueChange={([i]) => onChange(steps[i], `${props["aria-label"]} ${drag.current}`)}
-      onValueCommit={() => drag.current++}
+      onPointerDown={() => (burst.current = { id: ++bursts, isDrag: true, lastAt: 0 })}
+      onPointerUp={() => (burst.current.isDrag = false)}
+      onValueChange={([i]) => {
+        const { isDrag, lastAt } = burst.current;
+        const now = Date.now();
+        if (!isDrag && now - lastAt > BURST_MS) burst.current.id = ++bursts;
+        burst.current.lastAt = now;
+        onChange(steps[i], `slider ${burst.current.id}`);
+      }}
       {...props}
     />
   );

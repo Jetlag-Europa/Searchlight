@@ -1,5 +1,6 @@
 import { familyOf } from "@/lib/creator/geometry/shapes";
 import { normalizeAnyGeometry } from "@/lib/creator/import/geometry";
+import { isPlaceholder } from "@/lib/creator/import/names";
 import type { ImportedRawFeature, ParsedImportFile } from "@/lib/creator/import/parsed";
 import { skipList } from "@/lib/creator/import/parsed";
 import { decodeImportedText } from "@/lib/creator/import/text";
@@ -52,7 +53,7 @@ export function readGeoJson(json: Record<string, unknown>, name: string): Parsed
     for (const g of geometries) {
       features.push({
         name: given ?? `Feature ${features.length + 1}`,
-        ...(!given && { unnamed: true }),
+        ...(isPlaceholder(given) && { unnamed: true }),
         tier: attributes.tier,
         geometry: g,
         family: familyOf(g),

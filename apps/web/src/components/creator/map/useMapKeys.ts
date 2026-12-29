@@ -10,7 +10,15 @@ import {
   selectedKinds,
 } from "@/components/creator/map/items";
 import { fitArea } from "@/components/creator/map/MapControls";
-import { $aim, $map, $naming, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import {
+  $aim,
+  $byKeyboard,
+  $map,
+  $naming,
+  fitBounds,
+  flyTo,
+  shownNow,
+} from "@/components/creator/map/mapState";
 import { dropPin, isPlacing, moveAim, startPlacing } from "@/components/creator/map/placing";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import {
@@ -43,7 +51,7 @@ export function removeSelected(): void {
 function selectVisible() {
   const bounds = $map.get()?.getBounds();
   if (bounds) {
-    select(itemsWhere($doc.get(), $ui.get(), (lng, lat) => bounds.contains([lat, lng])));
+    select(itemsWhere($doc.get(), shownNow(), (lng, lat) => bounds.contains([lat, lng])));
   }
 }
 
@@ -85,11 +93,16 @@ function back() {
   return true;
 }
 
+function placeByKeyboard(id: "station" | "place") {
+  startPlacing(id);
+  $byKeyboard.set(true);
+}
+
 const LETTERS: Record<string, () => void> = {
   v: () => $ui.setKey("tool", { id: "select" }),
   l: () => $ui.setKey("tool", { id: "lasso" }),
-  s: () => startPlacing("station"),
-  p: () => startPlacing("place"),
+  s: () => placeByKeyboard("station"),
+  p: () => placeByKeyboard("place"),
   a: () => openPanel({ id: "area" }),
   "1": () => fitArea(),
   "0": fitSelected,
@@ -106,6 +119,7 @@ function press(e: KeyboardEvent): boolean | void {
   }
   if (e.altKey) return false;
   if (isPlacing()) {
+    if (e.key in ARROWS || e.key === "Enter") $byKeyboard.set(true);
     if (e.key in ARROWS) return moveAim(ARROWS[e.key], e.shiftKey ? 50 : 10);
     // With the card of the last pin open, Enter is for its name.
     const isAiming = $ui.get().tool.id === "move" || !hasSelection($ui.get().selection);

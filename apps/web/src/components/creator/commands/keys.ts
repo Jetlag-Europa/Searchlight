@@ -27,7 +27,8 @@ function press(e: KeyboardEvent): boolean | void {
 export function useGlobalKeys(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !$doc.get().playArea) return;
+      // On the start screen there is only its search.
+      if (e.defaultPrevented || (!$doc.get().playArea && $ui.get().panel.id !== "area")) return;
       if (press(e) !== false) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);

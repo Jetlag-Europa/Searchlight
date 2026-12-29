@@ -10,11 +10,12 @@ import type {
   PreservedGameMetadata,
 } from "@/lib/creator/assemble";
 import { layerSlugOf } from "@/lib/creator/assemble";
+import { RADAR_STEPS, toUsual, ZONE_STEPS } from "@/lib/creator/distance";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
-import { normalizeMatchName } from "@/lib/creator/names";
-import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
+import { shareName } from "@/lib/creator/names";
+import type { GameScale } from "@/lib/creator/presets";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
@@ -53,8 +54,6 @@ export interface CreatorDoc {
   layers: Layer[];
   /** English names where the map data has them. */
   englishNames: boolean;
-  /** An Overpass server to use instead of the public ones. */
-  customEndpoint: string;
   kml: { maxLayers: number; playArea: boolean; circles: boolean };
   /** Kept from a loaded game. */
   preserved: PreservedGameMetadata | null;
@@ -91,7 +90,6 @@ type Settings = Pick<
   | "thermometer"
   | "stationNameLength"
   | "englishNames"
-  | "customEndpoint"
   | "kml"
   | "preserved"
   | "replaces"
@@ -142,8 +140,6 @@ export type CreatorAction =
 const TWIN_DEGREES = 0.004;
 const close = (a: [number, number], b: [number, number]) =>
   Math.abs(a[0] - b[0]) < TWIN_DEGREES * 1.5 && Math.abs(a[1] - b[1]) < TWIN_DEGREES;
-const sameName = (a: { name: string }, b: { name: string }) =>
-  normalizeMatchName(a.name) === normalizeMatchName(b.name);
 
 const editItems = <T extends { uid: string }>(
   items: T[],
@@ -231,8 +227,8 @@ function mergeLayer(doc: CreatorDoc, incoming: Layer, order: readonly string[] =
     isTwin: (own, p) =>
       p.geometry.type === "Point" &&
       own.geometry.type === "Point" &&
-      sameName(own, p) &&
-      close(own.geometry.coordinates, p.geometry.coordinates),
+      close(own.geometry.coordinates, p.geometry.coordinates) &&
+      shareName(own, p),
     position: (p) => ({ geometry: p.geometry }),
   });
   return editLayer(doc, known.id, (l) =>
@@ -251,13 +247,17 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "set":
       return { ...doc, ...action.patch };
     case "unit": {
-      const convert = (value: number) => convertDistanceUnit(value, doc.unit, action.unit);
+      const to = (steps: typeof ZONE_STEPS, share: number) => (value: number) =>
+        toUsual(value, doc.unit, action.unit, steps, share);
+      const zone = to(ZONE_STEPS, 0.1);
+      // The cards in miles and in meters match one another only roughly.
+      const radar = to(RADAR_STEPS, 0.25);
       return {
         ...doc,
         unit: action.unit,
-        radius: convert(doc.radius),
-        radars: Array.isArray(doc.radars) ? doc.radars.map(convert) : doc.radars,
-        tiers: Object.fromEntries(Object.entries(doc.tiers).map(([k, v]) => [k, convert(v)])),
+        radius: zone(doc.radius),
+        radars: Array.isArray(doc.radars) ? [...new Set(doc.radars.map(radar))] : doc.radars,
+        tiers: Object.fromEntries(Object.entries(doc.tiers).map(([k, v]) => [k, zone(v)])),
       };
     }
     case "area": {
@@ -292,7 +292,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         mergeDownload(doc.stations, action.stations, {
           refOf: (s) => s.osmId,
           isOwn: (s) => Boolean(s.custom),
-          isTwin: (own, s) => sameName(own, s) && close([own.lng, own.lat], [s.lng, s.lat]),
+          isTwin: (own, s) => close([own.lng, own.lat], [s.lng, s.lat]) && shareName(own, s),
           position: ({ lng, lat }) => ({ lng, lat }),
         }),
         { respace: true },

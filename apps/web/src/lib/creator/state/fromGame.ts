@@ -163,7 +163,6 @@ export function docFromLegacyDraft(d: LegacyDraft): CreatorDoc {
       ),
     })),
     englishNames: d.preferEnglishName,
-    customEndpoint: d.customEndpoint,
     kml: {
       maxLayers: d.maxKmlLayers,
       playArea: d.includePlayAreaKml,

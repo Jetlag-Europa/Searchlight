@@ -1,12 +1,15 @@
-import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
+import type { Bounds, PlayAreaFeatureCollection, Position } from "@searchlight/shared";
 
 import type { Spot } from "@/components/creator/map/items";
 import { expandBoundsKm, playAreaBounds } from "@/lib/creator/playArea";
 import { askPhoton, searchNominatim } from "@/lib/creator/sources/geocoders";
 
 type PhotonSpot = Partial<
-  Record<"name" | "street" | "housenumber" | "district" | "city" | "county", string>
->;
+  Record<"name" | "street" | "housenumber" | "district" | "city" | "county" | "country", string>
+> & {
+  /** West, north, east, south. */
+  extent?: [number, number, number, number];
+};
 
 /** What a new pin may be named after, as `osm_tag` filters. */
 const TAGS = {
@@ -36,57 +39,79 @@ export async function nameNearby(
 export interface FoundSpot extends Spot {
   /** Tells it from others of its name: "Bahnhofstrasse 1, Zürich". */
   where: string;
+  /** What a town or region covers. */
+  bounds?: Bounds;
 }
+
+/** Only in and around an area, or in the whole world with what is near a place first. */
+export type SearchIn = { area: PlayAreaFeatureCollection } | { near: Position };
 
 const MOST_FOUND = 5;
 /** A pin may be just outside the play area. */
 const MARGIN_KM = 5;
 
-const spotOf = (
-  [lng, lat]: [number, number],
+function spotOf(
+  [lng, lat]: Position,
   names: (string | undefined)[],
   address: string,
-): FoundSpot[] => {
+  bounds?: Bounds,
+): FoundSpot[] {
   const [name, ...where] = [...new Set([names[0], address, ...names.slice(1)].filter(Boolean))];
-  return name ? [{ name, where: where.join(", "), lng, lat }] : [];
-};
-
-async function findWhileTyping(text: string, box: Bounds, signal: AbortSignal) {
-  const query = new URLSearchParams({ q: text, limit: "10", bbox: box.join() });
-  return (await askPhoton<PhotonSpot>("api/", query, signal)).flatMap(
-    ({ geometry, properties }) => {
-      const { name, street, housenumber, district, city, county } = properties;
-      const address = [street, housenumber].filter(Boolean).join(" ");
-      return spotOf(geometry.coordinates, [name, district, city ?? county], address);
-    },
-  );
+  return name ? [{ name, where: where.join(", "), lng, lat, ...(bounds && { bounds }) }] : [];
 }
 
-async function findThoroughly(text: string, box: Bounds, signal: AbortSignal) {
-  const [west, south, east, north] = box;
-  const viewbox = [west, north, east, south].join();
-  const found = await searchNominatim(text, { bounded: "1", viewbox }, signal);
-  return found.flatMap(({ lon, lat, name, address: a = {} }) =>
-    spotOf(
+const boxAround = (area: PlayAreaFeatureCollection) =>
+  expandBoundsKm(playAreaBounds(area), MARGIN_KM);
+
+async function findWhileTyping(text: string, within: SearchIn, signal: AbortSignal) {
+  const query = new URLSearchParams({ q: text, limit: "10" });
+  if ("area" in within) query.set("bbox", boxAround(within.area).join());
+  else {
+    // Rounded, so that a map moved a little doesn't ask anew.
+    query.set("lon", within.near[0].toFixed(1));
+    query.set("lat", within.near[1].toFixed(1));
+    // Or half the world is named in letters the user can't read.
+    query.set("lang", "en");
+  }
+  const found = await askPhoton<PhotonSpot>("api/", query, signal);
+  return found.flatMap(({ geometry, properties }) => {
+    const { name, street, housenumber, district, city, county, country, extent } = properties;
+    const address = [street, housenumber].filter(Boolean).join(" ");
+    const names = [name, district, city ?? county, "near" in within ? country : undefined];
+    const [west, north, east, south] = extent ?? [];
+    return spotOf(geometry.coordinates, names, address, extent && [west!, south!, east!, north!]);
+  });
+}
+
+async function findThoroughly(text: string, within: SearchIn, signal: AbortSignal) {
+  const options: Record<string, string> = {};
+  if ("area" in within) {
+    const [west, south, east, north] = boxAround(within.area);
+    options.viewbox = [west, north, east, south].join();
+    options.bounded = "1";
+  }
+  const found = await searchNominatim(text, options, signal);
+  return found.flatMap(({ lon, lat, name, address: a = {}, boundingbox }) => {
+    const [south, north, west, east] = boundingbox.map(Number);
+    return spotOf(
       [Number(lon), Number(lat)],
-      [name, a.suburb, a.city ?? a.town ?? a.village],
+      [name, a.suburb, a.city ?? a.town ?? a.village, "near" in within ? a.country : undefined],
       [a.road, a.house_number].filter(Boolean).join(" "),
-    ),
-  );
+      [west, south, east, north],
+    );
+  });
 }
 
 /**
- * Addresses and places in and around the play area. Rejects when the search is down.
- * `thorough` only when asked for by hand, with Enter: see `searchNominatim`.
+ * Addresses and places by name. Rejects when the search is down. `thorough` only
+ * when asked for by hand, with Enter: see `searchNominatim`.
  */
 export async function findSpots(
   text: string,
-  playArea: PlayAreaFeatureCollection,
+  within: SearchIn,
   { signal, thorough }: { signal: AbortSignal; thorough?: boolean },
 ): Promise<FoundSpot[]> {
-  const box = expandBoundsKm(playAreaBounds(playArea), MARGIN_KM);
-  const find = thorough ? findThoroughly : findWhileTyping;
-  const spots = await find(text, box, signal);
+  const spots = await (thorough ? findThoroughly : findWhileTyping)(text, within, signal);
   // The parts of a street or station are listed one by one.
   const isFirst = (spot: FoundSpot, i: number) =>
     spots.findIndex((s) => s.name === spot.name && s.where === spot.where) === i;

@@ -6,12 +6,12 @@ import { useSyncExternalStore } from "react";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
 import * as history from "@/lib/creator/state/history";
-import { saveMap, saveMapNow } from "@/lib/creator/state/savedMaps";
 import { readStorage, writeStorage } from "@/lib/safeStorage";
 
 // ── The map being made, with undo ──────────────────────────────────────────
 
-const $history = atom(history.newHistory(emptyDoc()));
+/** The map with its steps, for saving; everything else goes through `dispatch`. */
+export const $history = atom(history.newHistory(emptyDoc()));
 export const $doc = computed($history, (h) => h.doc);
 /** Changes with every step made, undone or redone. */
 export const $stepCount = computed($history, (h) => h.past.length);
@@ -39,10 +39,9 @@ export function redo(): void {
   $history.set(history.redo($history.get()));
 }
 
-/** Opens another map, with a history of its own. */
-export function openDoc(doc: CreatorDoc): void {
-  flushSave();
-  $history.set(history.newHistory(doc));
+/** Opens another map, with a history of its own unless it brings one. */
+export function openDoc(doc: CreatorDoc, opened = history.newHistory(doc)): void {
+  $history.set(opened);
   $ui.set(initialUi());
 }
 
@@ -55,7 +54,9 @@ export const useDoc = <T>(select: (doc: CreatorDoc) => T): T =>
 export type Panel =
   | { id: "home" }
   | { id: "area" }
-  | { id: "stations" }
+  /** `choice`: shows right away how they were chosen. */
+  | { id: "stations"; choice?: boolean }
+  | { id: "settings" }
   | { id: "question"; layerId: string }
   | { id: "add" }
   | { id: "radar" };
@@ -128,49 +129,3 @@ const LETTER_KEYS = "creator-letter-keys";
 /** Whether single letters pick a tool. Off for those they get in the way of, as in voice control. */
 export const $letterKeys = atom(readStorage("localStorage", LETTER_KEYS) !== "off");
 $letterKeys.listen((on) => writeStorage("localStorage", LETTER_KEYS, on ? "on" : "off"));
-
-// ── Saving ─────────────────────────────────────────────────────────────────
-
-export type SaveState = "saved" | "saving" | "failed";
-export const $saveState = atom<SaveState>("saved");
-
-const SAVE_DELAY_MS = 600;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let lastSaved: CreatorDoc | null = null;
-
-const needsSaving = (doc: CreatorDoc) => doc !== lastSaved && doc.playArea !== null;
-
-async function save(): Promise<void> {
-  timer = undefined;
-  const doc = $doc.get();
-  if (!needsSaving(doc)) return;
-  const ok = await saveMap(doc);
-  if (ok) lastSaved = doc;
-  if ($doc.get() === doc) $saveState.set(ok ? "saved" : "failed");
-}
-
-function flushSave(): void {
-  const doc = $doc.get();
-  clearTimeout(timer);
-  timer = undefined;
-  if (needsSaving(doc) && saveMapNow(doc)) lastSaved = doc;
-}
-
-/** Saves the map after every change. Returns what stops it. */
-export function startSaving(): () => void {
-  const stop = $doc.listen((doc) => {
-    if (!needsSaving(doc)) return;
-    $saveState.set("saving");
-    clearTimeout(timer);
-    timer = setTimeout(() => void save(), SAVE_DELAY_MS);
-  });
-  const onHide = () => document.visibilityState === "hidden" && flushSave();
-  window.addEventListener("pagehide", flushSave);
-  document.addEventListener("visibilitychange", onHide);
-  return () => {
-    flushSave();
-    stop();
-    window.removeEventListener("pagehide", flushSave);
-    document.removeEventListener("visibilitychange", onHide);
-  };
-}

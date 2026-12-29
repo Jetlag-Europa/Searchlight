@@ -1,4 +1,4 @@
-import type * as L from "leaflet";
+import * as L from "leaflet";
 import { useEffect } from "react";
 
 import { viewOf } from "@/components/creator/map/CanvasLayer";
@@ -19,13 +19,14 @@ import {
 } from "@/components/creator/map/items";
 import {
   $aim,
+  $byKeyboard,
   $drag,
   $found,
   $hovered,
   $lasso,
-  $naming,
   flyTo,
   isPhone,
+  shownNow,
 } from "@/components/creator/map/mapState";
 import { centerAim, dropPin, isPlacing, positionAt } from "@/components/creator/map/placing";
 import { latOf, lngOf, screenX, screenY, worldX, worldY } from "@/components/creator/map/world";
@@ -38,6 +39,8 @@ const MOUSE_REACH = 10;
 const FINGER_REACH = 22;
 /** Moves of the pointer below this are part of a click. */
 const CLICK_SLACK = 4;
+/** Leaflet takes a second tap within 200 ms for a double one. */
+const DOUBLE_TAP_MS = 220;
 
 /** Something begun with the pointer down: a lasso, a box or a pin being dragged. */
 interface Gesture {
@@ -51,7 +54,7 @@ interface Gesture {
 function selectInside(corners: readonly Point[], map: L.Map, isAdding: boolean) {
   const view = viewOf(map);
   const ring = [...corners, corners[0]];
-  const found = itemsWhere($doc.get(), $ui.get(), (lng, lat) =>
+  const found = itemsWhere($doc.get(), shownNow(), (lng, lat) =>
     pointInArea([screenX(view, worldX(lng)), screenY(view, worldY(lat))], {
       type: "Polygon",
       coordinates: [ring],
@@ -116,16 +119,18 @@ export function useMapPointer(map: L.Map): void {
     let isAfterGesture = false;
     let isPanning = false;
     let reach = MOUSE_REACH;
+    let tapped: ReturnType<typeof setTimeout> | undefined;
 
     const pointOf = (e: MouseEvent): Point => {
       const { left, top } = container.getBoundingClientRect();
       return [e.clientX - left, e.clientY - top];
     };
-    const hit = (at: Point) => itemAt($doc.get(), $ui.get(), viewOf(map), at, reach);
+    const hit = (at: Point) => itemAt($doc.get(), shownNow(), viewOf(map), at, reach);
 
     const stop = () => {
       gesture = null;
       map.dragging.enable();
+      L.DomUtil.enableTextSelection();
     };
     const begin = (e: PointerEvent): Gesture | null => {
       const { tool, selection, panel } = $ui.get();
@@ -159,6 +164,7 @@ export function useMapPointer(map: L.Map): void {
       if (!begun) return;
       gesture = { ...begun, pointerId: e.pointerId, hasMoved: false };
       map.dragging.disable();
+      L.DomUtil.disableTextSelection();
     };
     const onMove = (e: PointerEvent) => {
       const at = pointOf(e);
@@ -173,6 +179,7 @@ export function useMapPointer(map: L.Map): void {
       const { panel } = $ui.get();
       if (panel.id === "area") return;
       if (isPlacing()) {
+        $byKeyboard.set(false);
         if (!isPhone()) $aim.set({ x: at[0], y: at[1] });
         return;
       }
@@ -195,6 +202,7 @@ export function useMapPointer(map: L.Map): void {
     };
 
     const onClick = (e: L.LeafletMouseEvent) => {
+      clearTimeout(tapped);
       if (isAfterGesture || isPanning || $ui.get().panel.id === "area") return;
       const at: Point = [e.containerPoint.x, e.containerPoint.y];
       if (isPlacing()) {
@@ -210,15 +218,18 @@ export function useMapPointer(map: L.Map): void {
         if (hasSelection(selection) && !e.originalEvent.shiftKey) select(NOTHING_SELECTED);
         return;
       }
-      const isRemoved = !findItem($doc.get(), ref)!.item.enabled;
-      if (isRemoved) dispatch(switchAction(selectionOf(ref), true));
-      if (tool.id === "lasso" || e.originalEvent.shiftKey) {
-        select(toggleSelected(selection, ref));
-      } else {
-        select(selectionOf(ref));
-        $naming.set({});
-      }
+      const choose = () => {
+        const isRemoved = !findItem($doc.get(), ref)!.item.enabled;
+        if (isRemoved) dispatch(switchAction(selectionOf(ref), true));
+        const isAdding = tool.id === "lasso" || e.originalEvent.shiftKey;
+        select(isAdding ? toggleSelected(selection, ref) : selectionOf(ref));
+      };
+      // A finger may tap again, which zooms.
+      if (reach === FINGER_REACH && map.doubleClickZoom.enabled()) {
+        tapped = setTimeout(choose, DOUBLE_TAP_MS);
+      } else choose();
     };
+    const onDoubleClick = () => clearTimeout(tapped);
 
     // Holding space pans, whatever the tool.
     const onSpace = (e: KeyboardEvent) => {
@@ -235,7 +246,7 @@ export function useMapPointer(map: L.Map): void {
     container.addEventListener("pointerleave", onLeave);
     window.addEventListener("keydown", onSpace);
     window.addEventListener("keyup", onSpace);
-    map.on("click", onClick);
+    map.on("click", onClick).on("dblclick", onDoubleClick);
 
     // Each tool has its cursor, and quick clicks place pins rather than zoom.
     const stopTool = $ui.subscribe(({ tool, panel }) => {
@@ -262,7 +273,8 @@ export function useMapPointer(map: L.Map): void {
       container.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("keydown", onSpace);
       window.removeEventListener("keyup", onSpace);
-      map.off("click", onClick);
+      map.off("click", onClick).off("dblclick", onDoubleClick);
+      clearTimeout(tapped);
       stopTool();
       stopCovered();
     };

@@ -11,9 +11,9 @@ import { contextOf, guessRows } from "@/lib/creator/import/guess";
 import { placesFrom } from "@/lib/creator/import/items";
 import {
   asQuestionName,
-  detectNameFields,
-  nameFeaturesBy,
+  isPlaceholder,
   suggestSingularLayerName,
+  withFoundNames,
 } from "@/lib/creator/import/names";
 import { enclosedArea } from "@/lib/creator/import/outlines";
 import {
@@ -297,27 +297,38 @@ it("KML regions without a name stay apart and can be named by an attribute", () 
   expect(features.every((f) => f.unnamed)).toBe(true);
   expect(names(placesFrom(features))).toEqual(["Feature 1", "Feature 2", "Feature 3"]);
   // Not the numeric FID, nor a value they all share; name-like keys come before codes.
-  expect(detectNameFields(features)).toEqual(["LAD26NM", "LAD26CD"]);
-  expect(names(placesFrom(nameFeaturesBy(features, "LAD26NM")))).toEqual(["Bolton", "Bury"]);
-  // A feature without the attribute keeps its name.
-  expect(names(nameFeaturesBy([...features.slice(0, 1), pin("Pin", {})], "LAD26NM"))).toEqual([
-    "Bolton",
-    "Pin",
-  ]);
+  const found = withFoundNames(features);
+  expect([names(found.features), found.areSeparate]).toEqual([["Bolton", "Bury", "Bury"], true]);
+  // Only those without a name of their own take one from another field.
+  const mixed = [
+    pin("Placemark 3", { station: "Place-des-Arts" }, { unnamed: true }),
+    pin("McGill", { station: "x" }),
+  ];
+  expect(names(withFoundNames(mixed).features)).toEqual(["Place-des-Arts", "McGill"]);
+  expect(["Placemark 3", "Point", "", "Unnamed"].every(isPlaceholder)).toBe(true);
+  expect(["Point Loma", "Pinner", "Feature Film Museum", "42nd St"].some(isPlaceholder)).toBe(
+    false,
+  );
 });
 
-it("names nested folders by themselves, and tells what has no place", () => {
+it("puts nested folders into the one at the top, unless that only wraps them", () => {
   const point = (name: string) =>
     `<Placemark><name>${name}</name><Point><coordinates> 8.5 , 47.3 </coordinates></Point></Placemark>`;
+  const nested = (name: string, ...inside: string[]) =>
+    `<Folder><name>${name}</name>${inside.join("")}</Folder>`;
   const res = readKml(`<kml><Document><name>Trip</name>
-    <Folder><name>Outer</name>${point("A")}
-      <Folder><name>Stations</name>${point("B")}</Folder></Folder>
-    <Folder><name>North</name><Folder><name>Stations</name>${point("C")}</Folder></Folder>
+    ${nested("Métro stations", nested("Ligne verte", point("A")), nested("Ligne orange", point("B")))}
+    ${nested("Export", nested("Museums", point("C")), nested("Parks", point("D")))}
+    ${nested("Outer", point("E"), nested("Hidden gems", point("F")))}
     <Placemark><name>Lost</name></Placemark></Document></kml>`);
-  expect(res).toMatchObject({
-    title: "Trip",
-    folders: [{ name: "Outer" }, { name: "Stations" }, { name: "North, Stations" }],
-  });
+  if (!res.ok || res.kind !== "folders") throw new Error("not read");
+  expect(res.title).toBe("Trip");
+  expect(res.folders.map((f) => [f.name, f.features.map((x) => x.name).join()])).toEqual([
+    ["Métro stations", "A,B"],
+    ["Museums", "C"],
+    ["Parks", "D"],
+    ["Outer", "E,F"],
+  ]);
   expect(problems(res)).toEqual(["1 shape without usable coordinates (Lost)"]);
 });
 
@@ -331,12 +342,12 @@ it("brings a map back as it was from the file made for My Maps", () => {
       size: "large",
       unit: "miles",
       hidingRadius: 0.125,
-      tierOverrides: { Outer: 0.3 },
+      tierOverrides: { Tram: 0.3 },
       radars: [0.5, 3],
       thermometer: false,
       stations: [
-        station("a", "HB", 8.54, 47.37, { tier: "Outer" }),
-        station("b", "Enge", 8.53, 47.36, { tier: "Outer" }),
+        station("a", "HB", 8.54, 47.37, { tier: "Tram" }),
+        station("b", "Enge", 8.53, 47.36, { tier: "Tram" }),
         station("c", "Zoo", 8.57, 47.38),
       ],
       layers: [

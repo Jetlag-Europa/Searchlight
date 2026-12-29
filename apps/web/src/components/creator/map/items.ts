@@ -1,4 +1,5 @@
 import { screenX, screenY, type View, worldX, worldY } from "@/components/creator/map/world";
+import { playedKinds } from "@/lib/creator/assemble";
 import { metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorAction, CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
 import type { CreatorUi, Selection, Tool } from "@/lib/creator/state/store";
@@ -10,7 +11,13 @@ export interface ItemRef {
 }
 
 type Position = [lng: number, lat: number];
-type Shown = Pick<CreatorUi, "panel" | "highlight" | "showRemoved">;
+interface Shown extends Pick<CreatorUi, "panel" | "highlight" | "showRemoved" | "tool"> {
+  selection: Pick<Selection, "places">;
+  /** Whether the places of all questions are on the map. */
+  hasPlaces: boolean;
+  /** The question places were last added to by hand. */
+  workedOn: string | null;
+}
 
 export const placePosition = (place: Pick<Place, "geometry">) =>
   place.geometry.coordinates as Position;
@@ -77,23 +84,30 @@ export function toggleSelected(selection: Selection, ref: ItemRef): Selection {
 /** The question being looked at: the open one, else the one pointed at. */
 export const focusedLayer = (
   doc: Pick<CreatorDoc, "layers">,
-  { panel, highlight }: Shown,
+  { panel, highlight }: Pick<Shown, "panel" | "highlight">,
 ): Layer | undefined => {
   const id = panel.id === "question" ? panel.layerId : highlight?.layerId;
   return id === undefined ? undefined : doc.layers.find((l) => l.id === id);
 };
 
-/** The questions whose places are on the map: only the open one, else all that are asked. */
+/** The questions whose places are on the map: the one looked at or worked on, or all that are asked. */
 export function shownPlaces(doc: Pick<CreatorDoc, "layers">, ui: Shown): Layer[] {
+  const { panel, tool, selection, hasPlaces, workedOn } = ui;
   const focused = focusedLayer(doc, ui);
+  const isWorkedOn = ({ id }: Layer) =>
+    (workedOn === id && panel.id !== "question") ||
+    selection.places[id]?.length > 0 ||
+    (tool.id === "place" && tool.layerId === id);
   return doc.layers.filter(
     (l) =>
       l.family === "points" &&
-      (l === focused || (ui.panel.id !== "question" && l.enabledFor.length > 0)),
+      (l === focused ||
+        isWorkedOn(l) ||
+        (hasPlaces && panel.id !== "question" && playedKinds(l).length > 0)),
   );
 }
 
-export const isShownStation = (s: Station, { showRemoved }: Shown) =>
+export const isShownStation = (s: Station, { showRemoved }: Pick<Shown, "showRemoved">) =>
   s.enabled || (showRemoved && s.off === "user");
 
 /** Everything in the game that is on the map and in the wanted part of it. */

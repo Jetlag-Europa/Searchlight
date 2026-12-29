@@ -1,5 +1,5 @@
 import type { Position } from "@searchlight/shared";
-import type * as L from "leaflet";
+import * as L from "leaflet";
 import { useEffect } from "react";
 
 import {
@@ -8,6 +8,7 @@ import {
   $towns,
   change,
   endGroup,
+  isDrawing,
   type NewShape,
   toggleTown,
 } from "@/components/creator/area/areaState";
@@ -66,11 +67,11 @@ export function useAreaPointer(map: L.Map): void {
       reach = e.pointerType === "mouse" ? MOUSE_REACH : FINGER_REACH;
       const { shape } = $editing.get();
       if (dragged || e.button !== 0 || !shape) return;
-      const isDrawing = shape.id === "corners" && !shape.isClosed;
-      const handle = isDrawing ? undefined : handleAt(pointOf(e));
+      const handle = isDrawing(shape) ? undefined : handleAt(pointOf(e));
       if (!handle) return;
       dragged = { move: handle.move, pointerId: e.pointerId, isMoving: false };
       map.dragging.disable();
+      L.DomUtil.disableTextSelection();
     };
     const onMove = (e: PointerEvent) => {
       const at = pointOf(e);
@@ -82,10 +83,9 @@ export function useAreaPointer(map: L.Map): void {
       }
       if (e.pointerType !== "mouse" || !container.contains(e.target as Node)) return;
       const { shape } = $editing.get();
-      const isDrawing = shape?.id === "corners" && !shape.isClosed;
-      if (!isPhone()) $aim.set(isDrawing ? { x: at[0], y: at[1] } : null);
+      if (!isPhone()) $aim.set(isDrawing(shape) ? { x: at[0], y: at[1] } : null);
       if (shape) {
-        container.style.cursor = isDrawing ? "crosshair" : handleAt(at) ? "move" : "";
+        container.style.cursor = isDrawing(shape) ? "crosshair" : handleAt(at) ? "move" : "";
         return;
       }
       const town = e.buttons ? undefined : townAt(positionAt(viewOf(map), ...at));
@@ -97,6 +97,7 @@ export function useAreaPointer(map: L.Map): void {
       isAfterDrag = dragged.isMoving;
       dragged = null;
       map.dragging.enable();
+      L.DomUtil.enableTextSelection();
       endGroup();
     };
     const onLeave = () => {
@@ -117,7 +118,7 @@ export function useAreaPointer(map: L.Map): void {
         if (isPhone()) $hoveredTown.set(null);
       } else if (shape.id === "circle") {
         if (!handleAt(point)) change({ shape: { ...shape, center: at } });
-      } else if (shape.id === "corners" && !shape.isClosed) {
+      } else if (isDrawing(shape)) {
         addCorner(at, handleAt(point)?.at === shape.corners[0]);
       }
     };
@@ -131,9 +132,8 @@ export function useAreaPointer(map: L.Map): void {
     // On phones the map moves under a corner in the middle.
     const aimAtCenter = () => {
       const { shape } = $editing.get();
-      const isDrawing = shape?.id === "corners" && !shape.isClosed;
-      if (isPhone()) $aim.set(isDrawing ? freeCenter() : null);
-      else if (!isDrawing) $aim.set(null);
+      if (isPhone()) $aim.set(isDrawing(shape) ? freeCenter() : null);
+      else if (!isDrawing(shape)) $aim.set(null);
     };
     const stopEditing = $editing.subscribe(aimAtCenter);
     const stopCovered = $coveredBottom.listen(aimAtCenter);

@@ -6,7 +6,7 @@ export const BY_STYLE = "(style)";
 const BY_TAG = "(tag)";
 
 const KIND_FIELDS =
-  /^(type|category|kind|layer|group|class|typ|art|kategorie|cat[eé]gorie|genre|soort)$/i;
+  /^(type|category|kind|layer|group|class|typ|art|kategorie|cat[eé]gorie|genre|soort|folder)$/i;
 const KIND_TAGS = [
   "amenity",
   "tourism",

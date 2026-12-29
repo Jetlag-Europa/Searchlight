@@ -31,13 +31,14 @@ function radarsFor(
   return fitting.length > 0 ? fitting : radars.slice(0, 1);
 }
 
-/** A new map with the settings that suit the area. */
+/** A new map with the settings that suit the area and the size of the game. */
 export function newDoc(
   name: string,
   playArea: PlayAreaFeatureCollection,
   unit: DistanceUnit,
+  size = sizeOf(playArea),
 ): CreatorDoc {
-  const doc = emptyDoc(sizeOf(playArea), unit);
+  const doc = emptyDoc(size, unit);
   const isCountry = sideOf(playArea) ** 2 / 1e6 >= COUNTRY_FROM_KM2;
   return {
     ...doc,
@@ -49,11 +50,11 @@ export function newDoc(
   };
 }
 
-/** How many zones a map of each size should have. */
+/** How many zones a map of each size should have; maps people played have up to 480. */
 const ZONE_TARGETS: Record<GameScale, { least: number; most: number }> = {
   small: { least: 40, most: 100 },
-  medium: { least: 40, most: 250 },
-  large: { least: 60, most: 400 },
+  medium: { least: 40, most: 300 },
+  large: { least: 60, most: 420 },
 };
 
 const zonesWith = (stations: Station[], rules: StationRules, area: PlayAreaFeatureCollection) =>
@@ -61,21 +62,30 @@ const zonesWith = (stations: Station[], rules: StationRules, area: PlayAreaFeatu
 
 const WIDEST_SPACING_METERS = 20_000;
 
-/** The size's own rules, or the first ones wider apart that don't leave too many zones. */
-function widened(
-  rules: StationRules,
+/**
+ * Leaves out stations until there aren't too many: buses first, then trams, and only
+ * when trains and metros are too many by themselves the lesser of those.
+ */
+function thinned(
+  chosen: StationRules,
   stations: Station[],
   area: PlayAreaFeatureCollection,
-  most: number,
+  { least, most }: { least: number; most: number },
 ): StationRules {
-  if (zonesWith(stations, rules, area) <= most) return rules;
-  let wider = { ...rules, keepRail: false };
-  // The limit is for stations no spacing takes out, such as those added by hand.
-  while (zonesWith(stations, wider, area) > most && wider.spacing < WIDEST_SPACING_METERS) {
-    const spacing = wider.spacing * 1.25;
-    wider = { ...wider, spacing: Math.round(spacing / 50) * 50 };
+  const count = (rules: StationRules) => zonesWith(stations, rules, area);
+  let rules = chosen;
+  for (const mode of ["bus", "tram"] as const) {
+    if (count(rules) <= most) return rules;
+    const without = { ...rules, modes: rules.modes.filter((m) => m !== mode) };
+    if (count(without) >= least) rules = without;
   }
-  return wider;
+  const onlyRail = { ...rules, spacing: WIDEST_SPACING_METERS };
+  if (count(onlyRail) > most) rules = { ...rules, keepRail: false };
+  // The limit is for stations no spacing takes out, such as those added by hand.
+  while (count(rules) > most && rules.spacing < WIDEST_SPACING_METERS) {
+    rules = { ...rules, spacing: Math.round((rules.spacing * 1.15) / 50) * 50 };
+  }
+  return rules;
 }
 
 /** Fills up with more kinds of transport until there are enough zones. */
@@ -94,12 +104,12 @@ export function chooseStations(
   area: PlayAreaFeatureCollection,
   hasBuses: boolean,
 ): StationChoice {
-  const { least, most } = ZONE_TARGETS[size];
+  const target = ZONE_TARGETS[size];
   let rules: StationRules = { ...SIZE_DEFAULTS[size].stationRules, auto: true };
   for (const more of FILLERS) {
-    if (zonesWith(stations, rules, area) >= least) break;
+    if (zonesWith(stations, rules, area) >= target.least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };
     rules = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
   }
-  return { rules: widened(rules, stations, area, most), needsBuses: false };
+  return { rules: thinned(rules, stations, area, target), needsBuses: false };
 }

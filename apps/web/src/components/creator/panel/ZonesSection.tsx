@@ -7,26 +7,16 @@ import { SizeField, StepSlider } from "@/components/creator/panel/fields";
 import { FailedJob } from "@/components/creator/panel/JobRow";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
 import { Count, Section } from "@/components/creator/panel/parts";
+import { StationChoiceLine } from "@/components/creator/panel/StationChoice";
 import { Tooltip } from "@/components/ui/tooltip";
-import { showDistance } from "@/lib/creator/distance";
+import { zoneCount } from "@/lib/creator/derive";
+import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
 import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 
-const METER_STEPS = [
-  100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1200, 1500, 2000, 2500,
-  3000, 4000, 5000,
-];
-const ZONE_STEPS = {
-  meters: METER_STEPS,
-  kilometers: METER_STEPS.map((m) => m / 1000),
-  miles: [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.75, 1, 1.25, 1.5, 2, 2.5, 3],
-};
-
 /** Hiding zones: which stations have one, and how big it is. */
 export function ZonesSection() {
-  const zones = useDoc(
-    (doc) => doc.extraZones.length + doc.stations.reduce((n, s) => n + Number(s.enabled), 0),
-  );
+  const zones = useDoc(zoneCount);
   const job = useStore($jobs).stations;
   return (
     <Section>
@@ -43,6 +33,7 @@ export function ZonesSection() {
         <Coverage />
       </div>
       {job?.state === "failed" ? <FailedJob jobKey="stations" job={job} /> : <ModeChips />}
+      <StationChoiceLine />
       <ZoneSize />
     </Section>
   );
@@ -52,7 +43,15 @@ function Coverage() {
   const doc = useDeferredValue(useStore($doc), null);
   const share = useMemo(
     () => (doc && !doc.extraZones.length ? zoneCoverage(doc) : null),
-    [doc?.stations, doc?.playArea, doc?.radius, doc?.tiers, doc?.unit, doc?.extraZones],
+    [
+      doc?.stations,
+      doc?.playArea,
+      doc?.radius,
+      doc?.tiers,
+      doc?.stationRules,
+      doc?.unit,
+      doc?.extraZones,
+    ],
   );
   if (!share) return null;
   return (
@@ -84,7 +83,7 @@ function ZoneSize() {
         value={radius}
         unit={unit}
         onSave={save}
-        className="-mr-1.5 shrink-0"
+        className="shrink-0"
       />
     </div>
   );

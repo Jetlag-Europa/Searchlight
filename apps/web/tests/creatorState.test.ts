@@ -84,6 +84,12 @@ it("doesn't add a downloaded station or place twice to a loaded game", () => {
   const loaded = docFromGame(built.definition);
   const again = run(loaded, { type: "stations/fetched", stations: doc().stations });
   expect(again.stations.map((s) => s.name)).toEqual(["Central", "Tram stop", "Harbour"]);
+
+  // Under a shorter name, as the town is that of the map.
+  const [central] = doc().stations;
+  const shorter = { ...central, name: "Mitte", altNames: ["Zurich, Central"] };
+  const renamed = run(loaded, { type: "stations/fetched", stations: [shorter] });
+  expect(renamed.stations.map((s) => s.name)).toEqual(["Central", "Tram stop", "Harbour"]);
 });
 
 it("limits places to the best ones and leaves out those outside the play area", () => {

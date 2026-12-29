@@ -13,6 +13,8 @@ import type { Place, Station } from "@/lib/creator/state/doc";
 export interface CreatorPointItem extends Curated {
   uid: string;
   name: string;
+  /** What else it is called, for finding it: in other languages, by other sources, with its town. */
+  altNames?: string[];
   lng: number;
   lat: number;
   tier?: string;
@@ -49,8 +51,6 @@ export interface CreatorGeoFeatureItem extends Curated {
 export interface FetchContext {
   playArea: PlayAreaFeatureCollection;
   englishNames: boolean;
-  /** An Overpass server to use instead of the public ones. */
-  customEndpoint?: string;
   signal: AbortSignal;
   /** The map's stations, once they arrived. */
   stations: () => Promise<readonly Station[]>;
@@ -86,8 +86,37 @@ export interface PlaceRule {
   twinOf?: (place: OsmPlace) => string | undefined;
 }
 
-/** Downloads lines, shapes or anything else that isn't found by tags alone. */
-export interface ShapeSource {
+/** Before ranking: with both names, as which one is shown can change later. */
+export type FoundPlace = Omit<OsmPlace, "wikipedias"> & { nameEn?: string };
+
+/** Somewhere places come from. To add one, write it in a file of its own and list it in `places.ts`. */
+export interface PlaceSource {
+  /** Everything any of the rules asks for, with one download. What it finds has OpenStreetMap's tags. */
+  find: (
+    rules: readonly PlaceRule[],
+    area: PlayAreaFeatureCollection,
+    signal: AbortSignal,
+  ) => Promise<FoundPlace[]>;
+}
+
+/** Ways found by a tag filter: each a line by its own name, or all of them one called `as`. */
+export interface LineRule {
+  ways: string;
+  as?: string;
+}
+
+/** The tracks of transit lines, by the kind of route: "subway", "tram". */
+export interface RouteRule {
+  routes: readonly string[];
+}
+
+/** A set of regions that divides the play area; see `RegionSetId`. */
+export interface RegionRule {
+  regions: string;
+}
+
+/** Anything that isn't found by tags alone. */
+export interface CustomSource {
   load: (ctx: FetchContext, toleranceMeters?: number) => Promise<Place[]>;
 }
 
@@ -111,5 +140,5 @@ export interface Category {
   /** Other words to find it by. */
   keywords?: readonly string[];
   kmlGroup: string;
-  source: PlaceRule | ShapeSource;
+  source: PlaceRule | LineRule | RouteRule | RegionRule | CustomSource;
 }

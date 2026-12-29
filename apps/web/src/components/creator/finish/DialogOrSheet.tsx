@@ -17,16 +17,22 @@ export function DialogOrSheet({
   children,
 }: {
   title: ReactNode;
-  onClose: () => void;
+  /** None: something has to be chosen. */
+  onClose?: () => void;
   className?: string;
   children: ReactNode;
 }) {
   const onOpenChange = (open: boolean) => {
-    if (!open) onClose();
+    if (!open) onClose?.();
   };
   if (useIsMobile()) {
     return (
-      <Drawer open onOpenChange={onOpenChange} shouldScaleBackground={false}>
+      <Drawer
+        open
+        onOpenChange={onOpenChange}
+        shouldScaleBackground={false}
+        dismissible={Boolean(onClose)}
+      >
         <DrawerContent
           aria-describedby={undefined}
           overlayClassName="bg-black/50"
@@ -58,9 +64,11 @@ export function DialogOrSheet({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 py-4 pl-5 pr-3">
           <DialogTitle className={cn(TITLE, "min-w-0 truncate")}>{title}</DialogTitle>
-          <IconButton label="Close" onClick={onClose}>
-            <X />
-          </IconButton>
+          {onClose && (
+            <IconButton label="Close" onClick={onClose}>
+              <X />
+            </IconButton>
+          )}
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</div>
       </DialogContent>

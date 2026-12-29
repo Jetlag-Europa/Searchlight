@@ -1,5 +1,6 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
 
+import { CUSTOM_PREFIX } from "@/lib/creator/catalogue";
 import type { Layer } from "@/lib/creator/state/doc";
 
 export const KINDS: readonly FeatureEnabledFor[] = ["matching", "measuring", "tentacle"];
@@ -23,18 +24,24 @@ export function kindsFor(
   );
 }
 
-/** Region names stay as they are ("Kreis"), and so do names like "IKEA". */
-const inSentence = ({ family, name }: Subject & Pick<Layer, "name">) =>
-  family === "polygons" || name === name.toUpperCase()
-    ? name
-    : name.replace(/\p{Lu}(?=\p{Ll})/gu, (letter) => letter.toLowerCase());
+/** Whether it reads like a name rather than a word: "IKEA", "McDonald's", or one typed with capitals. */
+const isName = ({ name, source }: Pick<Layer, "name" | "source">) =>
+  /^\P{Ll}+$/u.test(name) ||
+  /\p{Ll}\p{Lu}/u.test(name) ||
+  (source?.key.startsWith(CUSTOM_PREFIX) === true && source.key.endsWith(name));
+
+/** Names stay as they are, and so do those of regions ("Kreis"). */
+const inSentence = (layer: Subject & Pick<Layer, "name" | "source">) =>
+  layer.family === "polygons" || isName(layer)
+    ? layer.name
+    : layer.name.replace(/\p{Lu}(?=\p{Ll})/gu, (letter) => letter.toLowerCase());
 
 const withArticle = (noun: string) => `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
 
 /** The question as players would ask it: "Closer to a museum?" */
 export function questionText(
   kind: FeatureEnabledFor,
-  layer: Subject & Pick<Layer, "name">,
+  layer: Subject & Pick<Layer, "name" | "source">,
 ): string {
   const noun = inSentence(layer);
   if (layer.family === "polygons") {

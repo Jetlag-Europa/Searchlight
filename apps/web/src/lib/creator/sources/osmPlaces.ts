@@ -1,21 +1,21 @@
-import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
+import type { Bounds } from "@searchlight/shared";
 
 import { askOverpass, overpassBox, type OverpassElement } from "@/lib/creator/overpass";
 import {
   askQlever,
+  optionalTags,
   osmFilterToSparqlPatterns,
+  osmKeyIri,
   osmRef,
   parseWktPoint,
   type SparqlRow,
+  tagsOf,
   touching,
 } from "@/lib/creator/qlever";
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { metersBetween } from "@/lib/creator/sources/grid";
 import { firstAnswer } from "@/lib/creator/sources/net";
-import type { FetchContext, OsmPlace, PlaceRule } from "@/lib/creator/sources/types";
-
-/** Before ranking: with both names, as which one is shown can change later. */
-export type FoundPlace = Omit<OsmPlace, "name" | "wikipedias"> & { name: string; nameEn?: string };
+import type { FoundPlace, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
 
 type TagValues = Record<string, readonly string[]>;
 
@@ -64,6 +64,8 @@ function fromOverpass(elements: OverpassElement[]): FoundPlace[] {
 
 /** The tags rules look at besides the ones that say what a place is. */
 const DETAIL_TAGS = [
+  "name",
+  "name:en",
   "access",
   "iata",
   "ele",
@@ -86,24 +88,22 @@ const DETAIL_TAGS = [
   "zoo",
   "tourism",
 ];
-const variable = (key: string) => `tag_${key.replace(/[^a-z]/g, "_")}`;
-const keyIri = (key: string) => `<https://www.openstreetmap.org/wiki/Key:${key}>`;
 
 function sparqlQuery(rules: readonly PlaceRule[], wkt: string): string {
   const kinds = [
     ...Object.entries(mergedTags(rules)).map(([key, values]) => {
       const list = values.map((v) => JSON.stringify(v)).join(" ");
-      return `{ VALUES ?value { ${list} } ?s ${keyIri(key)} ?value . BIND("${key}" AS ?key) }`;
+      return `{ VALUES ?value { ${list} } ?s ${osmKeyIri(key)} ?value . BIND("${key}" AS ?key) }`;
     }),
     ...rules.flatMap((r) => (r.filter ? `{ ${osmFilterToSparqlPatterns(r.filter)} }` : [])),
   ];
-  const details = DETAIL_TAGS.map((key) => `OPTIONAL { ?s ${keyIri(key)} ?${variable(key)} }`);
-  return `SELECT DISTINCT ?s ?key ?value ?name ?name_en (geof:centroid(?wkt) AS ?at) ?area ?wikidata ?wikipedia ${DETAIL_TAGS.map((k) => `?${variable(k)}`).join(" ")} WHERE {
+  const { variables, patterns } = optionalTags(DETAIL_TAGS);
+  return `SELECT DISTINCT ?s ?key ?value (geof:centroid(?wkt) AS ?at) ?area ?wikidata ?wikipedia ${variables} WHERE {
 ${kinds.join("\nUNION ")}
-?s osmkey:name ?name . ${touching(wkt)}
-OPTIONAL { ?s ${keyIri("name:en")} ?name_en } OPTIONAL { ?s rdf:area ?area }
+?s osmkey:name [] . ${touching(wkt)}
+OPTIONAL { ?s rdf:area ?area }
 OPTIONAL { ?s osmtag:wikidata ?wikidata } OPTIONAL { ?s osmtag:wikipedia ?wikipedia }
-${details.join("\n")} }`;
+${patterns} }`;
 }
 
 function fromSparql(rows: SparqlRow[]): FoundPlace[] {
@@ -111,18 +111,21 @@ function fromSparql(rows: SparqlRow[]): FoundPlace[] {
   for (const row of rows) {
     const ref = osmRef(row.s);
     const at = parseWktPoint(row.at ?? "");
-    if (!at || !row.name) continue;
+    if (!at) continue;
     let place = found.get(ref);
     if (!place) {
-      const tags: Record<string, string> = {};
-      for (const key of DETAIL_TAGS) {
-        const value = row[variable(key)];
-        if (value) tags[key] = value;
-      }
+      const tags = tagsOf(row, DETAIL_TAGS) as Record<string, string>;
       if (row.wikidata) tags.wikidata = row.wikidata;
       if (row.wikipedia) tags.wikipedia = row.wikipedia;
-      const { name, name_en: nameEn } = row;
-      place = { ref, name, nameEn, lng: at[0], lat: at[1], tags, area: Number(row.area) || 0 };
+      place = {
+        ref,
+        name: tags.name,
+        nameEn: tags["name:en"],
+        lng: at[0],
+        lat: at[1],
+        tags,
+        area: Number(row.area) || 0,
+      };
       found.set(ref, place);
     }
     if (row.key && row.value) place.tags[row.key] = row.value;
@@ -130,18 +133,11 @@ function fromSparql(rows: SparqlRow[]): FoundPlace[] {
   return [...found.values()];
 }
 
-/** Everything any of the rules asks for, with one download. */
-export const findPlaces = (
-  rules: readonly PlaceRule[],
-  area: PlayAreaFeatureCollection,
-  ctx: FetchContext,
-): Promise<FoundPlace[]> =>
-  firstAnswer(
-    async (signal) =>
-      fromOverpass(
-        await askOverpass(overpassQuery(rules, areaBox(area)), signal, ctx.customEndpoint),
-      ),
-    async (signal) =>
-      fromSparql(await askQlever(sparqlQuery(rules, areaWkt(area, FOR_PLACES)), signal)),
-    ctx.signal,
-  );
+export const openStreetMap: PlaceSource = {
+  find: (rules, area, signal) =>
+    firstAnswer(
+      async (s) => fromOverpass(await askOverpass(overpassQuery(rules, areaBox(area)), s)),
+      async (s) => fromSparql(await askQlever(sparqlQuery(rules, areaWkt(area, FOR_PLACES)), s)),
+      signal,
+    ),
+};

@@ -33,25 +33,50 @@ const circle = (ctx: CanvasRenderingContext2D, x: number, y: number, radius: num
 
 const SHADOW_ROOM = 6;
 
+export type DotShape = "circle" | "square" | "diamond" | "triangle";
+
+/** All about as large as a circle of this radius. */
+function outline(ctx: CanvasRenderingContext2D, shape: DotShape, x: number, y: number, r: number) {
+  if (shape === "circle") return circle(ctx, x, y, r);
+  ctx.beginPath();
+  if (shape === "square") {
+    const half = r * 0.9;
+    return ctx.roundRect(x - half, y - half, 2 * half, 2 * half, half / 4);
+  }
+  const corners = shape === "diamond" ? 4 : 3;
+  const reach = shape === "diamond" ? 1.2 * r : 1.35 * r;
+  const middle = shape === "diamond" ? y : y + r * 0.2;
+  for (let i = 0; i < corners; i++) {
+    const angle = (i / corners) * 2 * Math.PI - Math.PI / 2;
+    ctx.lineTo(x + reach * Math.cos(angle), middle + reach * Math.sin(angle));
+  }
+  ctx.closePath();
+}
+
 /** A dot with a white ring. */
 export function drawDot(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  { color, radius, ring }: { color: string; radius: number; ring: number },
+  {
+    color,
+    radius,
+    ring,
+    shape = "circle",
+  }: { color: string; radius: number; ring: number; shape?: DotShape },
 ): void {
   // Steps of a quarter pixel, so that zooming doesn't make a sprite per frame.
   const r = Math.round(radius * 4) / 4;
-  stamp(ctx, `dot|${color}|${r}|${ring}`, 2 * (r + SHADOW_ROOM), x, y, (c, middle) => {
+  stamp(ctx, `${shape}|${color}|${r}|${ring}`, 2 * (r + SHADOW_ROOM), x, y, (c, middle) => {
     c.save();
     c.shadowColor = "rgba(2,8,23,.5)";
     c.shadowBlur = 3 * (window.devicePixelRatio || 1);
     c.shadowOffsetY = window.devicePixelRatio || 1;
-    circle(c, middle, middle, r);
+    outline(c, shape, middle, middle, r);
     c.fillStyle = "#fff";
     c.fill();
     c.restore();
-    circle(c, middle, middle, Math.max(r - ring, 0.5));
+    outline(c, shape, middle, middle, Math.max(r - ring, 0.5));
     c.fillStyle = color;
     c.fill();
   });

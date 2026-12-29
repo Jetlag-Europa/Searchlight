@@ -5,17 +5,25 @@ import { useState } from "react";
 import { layerIcon } from "@/components/creator/icons";
 import { hasSelection } from "@/components/creator/map/items";
 import { MapBar } from "@/components/creator/map/MapBar";
-import { dropPin, NEW_QUESTION, placeInto } from "@/components/creator/map/placing";
+import { $byKeyboard } from "@/components/creator/map/mapState";
+import {
+  aimAt,
+  dropPin,
+  isPlacing,
+  NEW_QUESTION,
+  placeInto,
+} from "@/components/creator/map/placing";
 import { SpotFinder } from "@/components/creator/map/SpotFinder";
 import { IconTile } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { $ui, type Tool, useDoc } from "@/lib/creator/state/store";
+import { $doc, $ui, type Tool, useDoc } from "@/lib/creator/state/store";
 
+const BY_KEYBOARD = "Arrow keys move it, Enter places it";
 const HINTS: Partial<Record<Tool["id"], { desktop: string; phone: string }>> = {
   station: { desktop: "Click to add a station", phone: "Move the map under the pin" },
-  place: { desktop: "Click to add a place to", phone: "Add to" },
+  place: { desktop: "Click to add a place", phone: "Move the map under the pin" },
   move: { desktop: "Click where it belongs", phone: "Move the map under the pin" },
   lasso: { desktop: "Draw around stations", phone: "Tap stations or circle them" },
 };
@@ -24,20 +32,29 @@ const HINTS: Partial<Record<Tool["id"], { desktop: string; phone: string }>> = {
 export function PlacingBar() {
   const { tool, selection } = useStore($ui, { keys: ["tool", "selection"] });
   const isMobile = useIsMobile();
+  const isByKeyboard = useStore($byKeyboard);
   const hint = HINTS[tool.id];
   if (!hint || (hasSelection(selection) && tool.id !== "move")) return null;
 
   const stop = () => $ui.setKey("tool", { id: "select" });
   return (
     <MapBar label="Tool" isAboveTools>
-      <div className="flex items-center gap-2 max-md:min-h-9">
-        <span className="whitespace-nowrap px-2">{isMobile ? hint.phone : hint.desktop}</span>
-        {tool.id === "place" && <QuestionChoice layerId={tool.layerId} name={tool.name} />}
-      </div>
-      {tool.id !== "lasso" && <SpotFinder />}
+      <p className="whitespace-nowrap px-2 max-md:text-xs max-md:text-muted-foreground">
+        {isMobile ? hint.phone : isByKeyboard && isPlacing() ? BY_KEYBOARD : hint.desktop}
+      </p>
+      {tool.id !== "lasso" && (
+        <div className="flex items-center gap-2 max-md:w-full">
+          {tool.id === "place" && <QuestionChoice layerId={tool.layerId} name={tool.name} />}
+          <SpotFinder
+            label="Address or place"
+            getWhere={() => ({ area: $doc.get().playArea! })}
+            onChoose={aimAt}
+          />
+        </div>
+      )}
       <div className="flex gap-2 max-md:w-full">
         <Button variant="ghost" size="sm" onClick={stop} className="max-md:h-11 max-md:flex-1">
-          {tool.id === "move" ? "Cancel" : "Done"}
+          {tool.id === "move" || (isMobile && tool.id !== "lasso") ? "Cancel" : "Done"}
         </Button>
         {isMobile && tool.id !== "lasso" && (
           <Button onClick={dropPin} className="h-11 flex-[2]">

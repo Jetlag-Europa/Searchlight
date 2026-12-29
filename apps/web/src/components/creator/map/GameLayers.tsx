@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { AREA_COLOR, GroundLayer, ZonesLayer } from "@/components/creator/map/GroundLayer";
 import { candidatesFor, focusedLayer, shownPlaces } from "@/components/creator/map/items";
+import { $hasPlaces, $workedOn } from "@/components/creator/map/mapState";
 import { Arrivals } from "@/components/creator/map/motion";
 import { usePinIcons } from "@/components/creator/map/PinIcons";
 import { PinsLayer } from "@/components/creator/map/PinsLayer";
@@ -19,6 +20,8 @@ export function GameLayers() {
   const { panel, highlight, selection, tool, ghosts, showRemoved, preview } = useStore($ui, {
     keys: ["panel", "highlight", "selection", "tool", "ghosts", "showRemoved", "preview"],
   });
+  const hasPlaces = useStore($hasPlaces);
+  const workedOn = useStore($workedOn);
   const { stations, layers, playArea } = doc;
 
   const { dots, zones } = useStationDots(doc);
@@ -28,8 +31,8 @@ export function GameLayers() {
   // Pointing at one row after another in a list changes nothing here.
   const layerId = highlight?.layerId;
   const shown = useMemo(
-    () => ({ panel, highlight: { layerId }, showRemoved }),
-    [panel, layerId, showRemoved],
+    () => ({ panel, highlight: { layerId }, showRemoved, tool, selection, hasPlaces, workedOn }),
+    [panel, layerId, showRemoved, tool, selection, hasPlaces, workedOn],
   );
   const focused = focusedLayer(doc, shown);
   const isOpen = panel.id === "question";

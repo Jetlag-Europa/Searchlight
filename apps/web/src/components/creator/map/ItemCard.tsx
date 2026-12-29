@@ -5,8 +5,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { layerIcon, MODE_ICONS } from "@/components/creator/icons";
 import { coversMap } from "@/components/creator/map/covered";
 import { findItem, type ItemRef, renameAction } from "@/components/creator/map/items";
-import { $naming, flyTo, isPhone } from "@/components/creator/map/mapState";
-import { NEW_PLACE, NEW_STATION, startMoving } from "@/components/creator/map/placing";
+import { $naming, flyTo, focusMap, isPhone } from "@/components/creator/map/mapState";
+import { startMoving } from "@/components/creator/map/placing";
 import { SizeChoices } from "@/components/creator/map/SizeChoices";
 import { nameNearby } from "@/components/creator/map/spots";
 import { removeSelected } from "@/components/creator/map/useMapKeys";
@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MODE_GROUPS } from "@/lib/creator/modes";
+import { NEW_PLACE, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { Layer, Place, Station } from "@/lib/creator/state/doc";
 import { $ui, dispatch, NOTHING_SELECTED, select, useDoc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,15 @@ function OpenCard({ at, ...open }: OpenItem & { at: [lng: number, lat: number] }
   const card = useRef<HTMLDivElement>(null);
   const naming = useStore($naming);
   usePinPlacement(card, at);
-  useLayoutEffect(() => coversMap(card.current), []);
+  useLayoutEffect(() => {
+    const el = card.current!;
+    const stopCovering = coversMap(el);
+    return () => {
+      stopCovering?.();
+      // The focus would be lost along with the card.
+      if (el.contains(document.activeElement)) focusMap();
+    };
+  }, []);
 
   // On phones the pin may be under the card.
   useEffect(() => {
@@ -130,13 +139,13 @@ function NameField({ itemRef, item, at }: OpenItem & { at: [lng: number, lat: nu
   return (
     <div
       className="min-w-0 flex-1"
-      onKeyDownCapture={({ key }) => {
-        const { value, selectionStart, selectionEnd } = field.current!;
-        // Right after a click on the pin everything is marked, and Del is meant for the pin.
-        const isUntouched = value === name && selectionEnd! - selectionStart! >= name.length;
-        if (key === "Delete" && isUntouched) removeSelected();
-        if (key !== "Enter") return;
-        field.current!.blur();
+      // Leaving the field saves the name, and the keys work on the pin again.
+      onBlur={(e) => !e.relatedTarget && focusMap()}
+      onKeyDownCapture={(e) => {
+        if (e.key !== "Enter") return;
+        // On the map, Enter would open the name again.
+        e.stopPropagation();
+        focusMap();
         if ($ui.get().tool.id !== "select") close();
       }}
     >
@@ -145,6 +154,7 @@ function NameField({ itemRef, item, at }: OpenItem & { at: [lng: number, lat: nu
         aria-label="Name"
         value={name}
         placeholder={item.name}
+        onFocus={(e) => e.currentTarget.select()}
         onSave={(text) => dispatch(renameAction(itemRef, text))}
         className="h-9 w-full border-input bg-background/60 px-2.5 text-sm font-semibold max-md:h-11 max-md:text-base"
       />

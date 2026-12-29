@@ -2,12 +2,24 @@ import { describe, expect, it } from "vitest";
 
 import { zoneCoverage } from "@/components/creator/panel/coverage";
 import { kindsFor, questionText } from "@/components/creator/panel/questionTexts";
+import { newDoc } from "@/lib/creator/build/settings";
+import { assembleGame, radiusOf } from "@/lib/creator/derive";
 import { checkDistance, readDistance, showArea, showDistance } from "@/lib/creator/distance";
+import { usualForSize } from "@/lib/creator/gameSize";
 import { MODE_GROUPS, stationsByGroup, wouldAdd } from "@/lib/creator/modes";
+import { rulesText } from "@/lib/creator/rulesText";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce, type Station } from "@/lib/creator/state/doc";
-import { removeSizeAction, renameSizeAction, sizeAction } from "@/lib/creator/zoneSizes";
+import { docFromGame } from "@/lib/creator/state/fromGame";
+import { stationChoice } from "@/lib/creator/stationChoice";
+import {
+  kindSizeAction,
+  removeSizeAction,
+  renameSizeAction,
+  sizeAction,
+} from "@/lib/creator/zoneSizes";
 
+import { layer as makeLayer, poi } from "./helpers/creatorFixtures";
 import { rectanglePlayArea } from "./helpers/creatorFixtures";
 
 const area = rectanglePlayArea([0, 0, 0.1, 0.1]);
@@ -48,8 +60,12 @@ describe("distances", () => {
   });
 
   it("turns down what can't be a zone and says what can", () => {
-    for (const text of ["", "0", "-3", "far", "10 m", "100,000 km"]) {
+    for (const text of ["0", "-3", "10 m", "100,000 km"]) {
       expect(checkDistance(text, "meters")).toEqual({ problem: "Use 50 m to 50 km" });
+    }
+    expect(checkDistance("50", "miles")).toEqual({ problem: "Use 0.03 mi to 30 mi" });
+    for (const text of ["", "far", "400 ft"]) {
+      expect(checkDistance(text, "meters")).toEqual({ problem: "Write it like 400 m or 1.5 km" });
     }
   });
 
@@ -69,6 +85,14 @@ describe("question texts", () => {
     );
     expect(questionText("measuring", layer("Airport", "points"))).toBe("Closer to an airport?");
     expect(questionText("tentacle", layer("IKEA", "points"))).toBe("Which IKEA is closest?");
+    const typed = (text: string, name: string) => ({
+      ...layer(name, "points"),
+      source: { key: `osm:${text}` },
+    });
+    const same = (text: string, name = text) => questionText("matching", typed(text, name));
+    expect(same("Burger King")).toBe("Same nearest Burger King?");
+    expect(same("McDonald's")).toBe("Same nearest McDonald's?");
+    expect(same("bakery", "Bakery")).toBe("Same nearest bakery?");
     expect(questionText("measuring", layer("Kreis", "polygons"))).toBe("Closer to a Kreis border?");
     const water = layer("Body of Water", "lines");
     expect(questionText("measuring", water)).toBe("Closer to a body of water?");
@@ -128,4 +152,103 @@ it("names zone sizes after themselves, reuses them, and renames or removes them"
   doc = reduce(doc, removeSizeAction(doc, "Outer"));
   expect(doc.tiers).toEqual({});
   expect(doc.stations[0].tier).toBeUndefined();
+});
+
+it("sizes a kind of transport as a rule, also for stations that come later", () => {
+  const tram = (uid: string, lng: number) =>
+    station(uid, lng, { modes: ["tram"], modePriority: 3, osmId: uid });
+  const kind = MODE_GROUPS.find((g) => g.name === "Tram")!;
+  let doc = docWith([station("hb", 0.01, { modes: ["rail"] }), tram("a", 0.02)], { radius: 400 });
+  doc = reduce(doc, kindSizeAction(doc, kind, 300));
+  doc = reduce(doc, { type: "stations/add", stations: [tram("b", 0.03), tram("c", 0.04)] });
+  const sizes = () => Object.fromEntries(doc.stations.map((s) => [s.uid, radiusOf(doc, s)]));
+  expect(sizes()).toEqual({ hb: 400, a: 300, b: 300, c: 300 });
+
+  // A station's own size wins, also when it is the usual one.
+  doc = reduce(doc, sizeAction(doc, ["b"], 400));
+  doc = reduce(doc, sizeAction(doc, ["c", "hb"], 600));
+  doc = reduce(doc, kindSizeAction(doc, kind, 200));
+  expect(sizes()).toEqual({ hb: 600, a: 200, b: 400, c: 600 });
+  expect(rulesText(doc).split("\n").slice(4, 8)).toEqual([
+    "• Zone size: 600 m around each station, except",
+    "  – 200 m at tram stops",
+    "  – 400 m at: b",
+    "  – 600 m at: c",
+  ]);
+
+  // The file names it, so the rule is there again when the game is opened.
+  const built = assembleGame(doc);
+  if (!built.ok) throw new Error(built.errors.join());
+  expect(built.definition.hidingZones.tierOverrides).toEqual({
+    Tram: 200,
+    "400 m": 400,
+    "600 m": 600,
+  });
+  let opened = docFromGame(built.definition);
+  opened = reduce(opened, { type: "stations/add", stations: [tram("d", 0.05)] });
+  expect(opened.stations.map((s) => radiusOf(opened, s))).toEqual([600, 200, 400, 600, 200]);
+
+  doc = reduce(doc, kindSizeAction(doc, kind, 400));
+  expect(sizes()).toEqual({ hb: 600, a: 400, b: 400, c: 600 });
+});
+
+describe("how the stations were chosen", () => {
+  const doc = docWith([
+    station("a", 0.01, { modes: ["rail"], modePriority: 6 }),
+    station("b", 0.02, { modes: ["tram"], modePriority: 3 }),
+    station("c", 0.021, { modes: ["tram"], enabled: false, off: "spacing" }),
+    station("d", 0.03, { modes: ["bus"], enabled: false, off: "mode" }),
+  ]);
+  const choice = (rules: Partial<CreatorDoc["stationRules"]>) =>
+    stationChoice({
+      ...doc,
+      stationRules: { modes: ["rail", "tram"], spacing: 600, keepRail: true, ...rules },
+    });
+
+  it("says which kinds the spacing leaves alone", () => {
+    expect(choice({})).toEqual({
+      how: "all train stations, tram stops at least 600 m apart",
+      used: 2,
+      found: 3,
+    });
+    expect(choice({ spacing: 0 }).how).toBe("all train and tram stations");
+    expect(choice({ keepRail: false }).how).toBe(
+      "train and tram stations at least 600 m apart, but always the busiest",
+    );
+  });
+});
+
+it("tells what is usual for another size of game, and changes to it", () => {
+  const museum = {
+    ...makeLayer("Museum", [poi("A", 0.01, 0.01), poi("B", 0.02, 0.02)], {
+      enabledFor: ["matching", "measuring"],
+    }),
+    source: { key: "museum" },
+  };
+  const doc: CreatorDoc = {
+    ...newDoc("Big", rectanglePlayArea([0, 0, 0.1, 0.1]), "meters", "small"),
+    layers: [museum],
+  };
+  expect(usualForSize(doc)).toBeNull();
+  const medium: CreatorDoc = { ...doc, size: "medium" };
+  const usual = usualForSize(medium)!;
+  expect(usual.changes).toEqual(["Ask which museum is closest"]);
+  const changed = reduce(medium, usual.action);
+  expect(changed.layers[0].enabledFor).toEqual(["matching", "measuring", "tentacle"]);
+  expect(usualForSize(changed)).toBeNull();
+  expect(usualForSize({ ...changed, size: "small" })!.changes).toEqual([
+    "Don't ask which museum is closest",
+  ]);
+});
+
+it("changes sizes to usual ones in the other unit", () => {
+  const doc = docWith([], {
+    radius: 400,
+    tiers: { Tram: 300, Odd: 230 },
+    radars: [500, 1000, 2000, 5000, 10000, 15000],
+  });
+  const miles = reduce(doc, { type: "unit", unit: "miles" });
+  expect([miles.radius, miles.tiers.Tram]).toEqual([0.25, 0.2]);
+  expect(miles.radars).toEqual([0.25, 0.5, 1, 3, 5, 10]);
+  expect(reduce(miles, { type: "unit", unit: "meters" }).radars).toEqual(doc.radars);
 });

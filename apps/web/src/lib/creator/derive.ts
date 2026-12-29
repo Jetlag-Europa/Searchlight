@@ -8,6 +8,7 @@ import { computed } from "nanostores";
 
 import { type CompiledGame, compileGameDefinition } from "@/game-definition/compile";
 import { assembleGameDefinition, playedKinds, validateCreatorLayers } from "@/lib/creator/assemble";
+import { kindOf, kindTierOf } from "@/lib/creator/modes";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { $doc } from "@/lib/creator/state/store";
 
@@ -34,7 +35,7 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     thermometer: doc.thermometer,
     stationNameLength: doc.stationNameLength,
     playArea: doc.playArea,
-    stations: doc.stations,
+    stations: doc.stations.map((s) => ({ ...s, tier: tierOf(doc, s) })),
     extraHidingZones: doc.extraZones,
     preservedMetadata: doc.preserved,
     layers: doc.layers,
@@ -53,9 +54,24 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
 /** Worked out only while something listens: it takes 10-35 ms on a big map, so not per key press. */
 export const $game = computed($doc, assembleGame);
 
+/** What the size of a station's zone depends on. */
+export type ZoneSizes = Pick<CreatorDoc, "radius" | "tiers" | "stationRules">;
+
+/** The name of a station's zone size: its own, or that of its kind of transport; none for the usual one. */
+function tierOf({ tiers, stationRules }: ZoneSizes, station: Station): string | undefined {
+  if (station.tier) return station.tier;
+  const kind = kindOf(station, stationRules.modes);
+  return kind && kindTierOf(tiers, kind);
+}
+
 /** A station's zone size in the map's unit. */
-export const radiusOf = (doc: Pick<CreatorDoc, "radius" | "tiers">, station: Station): number =>
-  (station.tier && doc.tiers[station.tier]) || doc.radius;
+export function radiusOf(doc: ZoneSizes, station: Station): number {
+  const tier = tierOf(doc, station);
+  return (tier && doc.tiers[tier]) || doc.radius;
+}
+
+export const zoneCount = (doc: Pick<CreatorDoc, "stations" | "extraZones">): number =>
+  doc.extraZones.length + doc.stations.reduce((n, s) => n + Number(s.enabled), 0);
 
 export const enabledStations = (doc: Pick<CreatorDoc, "stations">) =>
   doc.stations.filter((s) => s.enabled);

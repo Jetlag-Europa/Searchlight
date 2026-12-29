@@ -24,10 +24,9 @@ import {
 import type { IconPictures } from "@/components/creator/map/PinIcons";
 import {
   hasIcons,
-  OTHER,
+  lookOf,
   type PinColors,
   PLACE_RADIUS,
-  RAIL,
   sizeAt,
 } from "@/components/creator/map/pinLooks";
 import {
@@ -39,7 +38,6 @@ import {
   PIN_RADIUS,
   SELECTED_COLOR,
 } from "@/components/creator/map/sprites";
-import { isRail } from "@/components/creator/map/stationDots";
 import type { QuestionShape } from "@/components/creator/map/useQuestionShapes";
 import {
   drawShape,
@@ -120,7 +118,7 @@ export function PointerLayer(props: Props) {
       ): [x: number, y: number] => {
         const [x, y] = [screenX(view, worldX(at[0])), screenY(view, worldY(at[1]))];
         const isPin = layer && hasIcons(view.zoom, layer === focused, layer.items.length);
-        const look = layer || !isRail(item as Station) ? OTHER : RAIL;
+        const look = lookOf(layer ? {} : (item as Station));
         const radius = isPin
           ? PIN_RADIUS
           : 1.25 * (layer ? PLACE_RADIUS : look.radius * sizeAt(view.zoom, doc.stations.length));
@@ -132,7 +130,12 @@ export function PointerLayer(props: Props) {
           const color = layer
             ? colors.ofPlace(layer, item.uid)
             : (colors.ofStation?.(item.uid) ?? look.color);
-          drawDot(ctx, x, y, { color, radius, ring: 1.75 });
+          drawDot(ctx, x, y, {
+            color,
+            radius,
+            ring: 1.75,
+            shape: layer ? "circle" : look.shape,
+          });
         }
         return [x, y + radius + 18];
       };

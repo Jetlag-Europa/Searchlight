@@ -44,6 +44,17 @@ it.each([
   expect(match(text)).toEqual(found(...names));
 });
 
+it("finds a station by its other names", () => {
+  const list = [
+    { ...stations[0], uid: "hb", name: "Zürich Hauptbahnhof" },
+    { ...stations[0], uid: "toess", name: "Töss", altNames: ["Winterthur, Töss"] },
+    { ...stations[0], uid: "new", name: "Start", originalName: "Kasuku Center" },
+  ];
+  expect(match("Zurich HB\nWinterthur, Töss\nKasuku Centre", list)).toEqual(
+    found("hb", "toess", "new"),
+  );
+});
+
 it("reports names it can't find or isn't sure about, instead of guessing", () => {
   expect(match("Swinton, Coventrey Arena, Swinton, Olton, -, Bolton, Bury (Suffolk)")).toEqual({
     found: [],
@@ -63,9 +74,9 @@ it("finds every stop with the same name, such as a rail station and its tram sto
 
 it("suggests the likely one for a typo, but not another short name", () => {
   const list = ["Kasuku Center", "Bern"].map((name) => ({ ...stations[0], uid: name, name }));
-  expect(match("Kasuku Centre, Berg", list)).toEqual({
+  expect(match("Kasuku Cetner, Berg", list)).toEqual({
     found: [],
     notFound: ["Berg"],
-    unsure: [{ name: "Kasuku Centre", options: ["Kasuku Center"] }],
+    unsure: [{ name: "Kasuku Cetner", options: ["Kasuku Center"] }],
   });
 });

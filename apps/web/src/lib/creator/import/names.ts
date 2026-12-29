@@ -1,4 +1,4 @@
-import type { ImportedRawFeature } from "@/lib/creator/import/parsed";
+import { type ImportedRawFeature, SUBFOLDER } from "@/lib/creator/import/parsed";
 import { decodeImportedText } from "@/lib/creator/import/text";
 
 /**
@@ -6,17 +6,17 @@ import { decodeImportedText } from "@/lib/creator/import/text";
  * half of them have and that tells them apart, name-like keys before others
  * (official files use e.g. `WD26NM`, `NAMEUNIT`) and more distinct values first.
  */
-export function detectNameFields(features: readonly ImportedRawFeature[]): string[] {
+function detectNameFields(features: readonly ImportedRawFeature[]): string[] {
   const values = new Map<string, string[]>();
   for (const f of features) {
     for (const [key, val] of Object.entries(f.attributes ?? {})) {
-      if (val === f.name || !Number.isNaN(Number(val))) continue;
+      if (key === SUBFOLDER || val === f.name || !Number.isNaN(Number(val))) continue;
       const list = values.get(key) ?? [];
       list.push(val);
       values.set(key, list);
     }
   }
-  const nameLike = (key: string) => Number(/name|naam|nom|nm$/i.test(key));
+  const nameLike = (key: string) => Number(/name|naam|nom|nm$|title|station|stop|label/i.test(key));
   return [...values]
     .map(([key, list]) => ({ key, count: list.length, distinct: new Set(list).size }))
     .filter((v) => v.count * 2 >= features.length && (v.distinct > 1 || features.length === 1))
@@ -24,12 +24,30 @@ export function detectNameFields(features: readonly ImportedRawFeature[]): strin
     .map((v) => v.key);
 }
 
-/** Names features by an attribute; those without it keep their name. */
-export function nameFeaturesBy(
-  features: readonly ImportedRawFeature[],
-  field: string,
-): ImportedRawFeature[] {
-  return features.map((f) => ({ ...f, name: f.attributes?.[field] ?? f.name }));
+/** "Placemark 3" and the like, which tools put where nobody gave a name. */
+const PLACEHOLDER =
+  /^(unnamed|untitled|(new |unnamed |untitled )?(placemark|point|pin|marker|waypoint|feature|path|line|polygon|shape|ortsmarkierung|repère))?[ _-]*\d*$/i;
+
+export const isPlaceholder = (name = "") => PLACEHOLDER.test(name.trim());
+
+/**
+ * Takes names from another field for features without one. `areSeparate`: all
+ * names are such, and then equal ones don't mean parts of one thing.
+ */
+export function withFoundNames(features: ImportedRawFeature[]): {
+  features: ImportedRawFeature[];
+  areSeparate: boolean;
+} {
+  const unnamed = features.filter((f) => f.unnamed);
+  const [field] = detectNameFields(unnamed);
+  if (!field) return { features, areSeparate: false };
+  return {
+    features: features.map((f) => {
+      const name = f.unnamed && f.attributes?.[field];
+      return name ? { ...f, name, unnamed: undefined } : f;
+    }),
+    areSeparate: unnamed.length === features.length,
+  };
 }
 
 /** Folder names that mean one of the usual subjects, but not by their singular. */

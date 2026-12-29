@@ -9,7 +9,7 @@ import {
   $newOutline,
   $result,
   $towns,
-  type NewShape,
+  isDrawing,
 } from "@/components/creator/area/areaState";
 import { handlesOf } from "@/components/creator/area/handles";
 import { useAreaPointer } from "@/components/creator/area/useAreaPointer";
@@ -129,7 +129,7 @@ function ShapeLayer() {
     (ctx, view) => {
       if (!shape) return;
       const color = mode === "cut" ? CUT_COLOR : AREA_COLOR;
-      if (isOpen(shape)) drawOpen(ctx, view, shape.corners, aim, color);
+      if (isDrawing(shape)) drawOpen(ctx, view, shape.corners, aim, color);
       else if (outline) {
         drawShape(ctx, view, outline as GeoJsonGeometry, {
           fill: mode === "cut" ? "rgba(220,38,38,.1)" : "rgba(59,130,246,.14)",
@@ -151,9 +151,6 @@ function ShapeLayer() {
   );
   return <CanvasLayer draw={draw} zIndex={2} />;
 }
-
-const isOpen = (shape: NewShape): shape is NewShape & { id: "corners" } =>
-  shape.id === "corners" && !shape.isClosed;
 
 /** The lines so far, on to the pointer and from there back to the first corner. */
 function drawOpen(

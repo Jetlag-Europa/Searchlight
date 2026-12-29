@@ -17,6 +17,12 @@ export interface ImportedRawFeature {
   attributes?: Record<string, string>;
 }
 
+/** The folder of what lies in none. */
+export const ROOT_FOLDER = "(Root)";
+
+/** The attribute that names the subfolder a feature was in. */
+export const SUBFOLDER = "folder";
+
 export interface ImportedFolder {
   name: string;
   features: ImportedRawFeature[];

@@ -1,6 +1,6 @@
+import { coreName, coreNamesOf, normalizeMatchName } from "@/lib/creator/names";
 import type { StationTypeId } from "@/lib/creator/presets";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
-import { coreName } from "@/lib/creator/sources/stations/names";
 import type { Line, Stop } from "@/lib/creator/sources/stations/source";
 
 /** The most important first: a train station with a tram stop is a train station. */
@@ -44,6 +44,7 @@ const SAME_SPOT_METERS = 80;
 /** Whether names say that two big stations are one: "Boston North Station" and "North Station". */
 function areAlike(a: Member, b: Member, meters: number): boolean {
   const [short, long] = a.words.join("").length <= b.words.join("").length ? [a, b] : [b, a];
+  if (normalizeMatchName(long.name).endsWith(` ${normalizeMatchName(short.name)}`)) return true;
   // 京阪山科 is the station of another company at 山科.
   if (
     long.words.length === 1 &&
@@ -60,6 +61,21 @@ function areAlike(a: Member, b: Member, meters: number): boolean {
   return meters < ALIKE_METERS / 2 && shared.length >= 2 && shared.length * 2 >= long.words.length;
 }
 
+/** How far apart two stations with names that are alike may be and still be one. */
+function alikeReach(a: Member, b: Member): number {
+  if (haveSameItem(a, b)) return SAME_BIG_STATION_METERS;
+  // "Neuchâtel" and "Neuchâtel-Université" are two of the same railway, "Boston North Station"
+  // is just "North Station".
+  const [short, long] = [a, b].map((m) => m.words.join(" ")).sort((x, y) => x.length - y.length);
+  const areNeighbours =
+    a.source === b.source && long.startsWith(short) && a.modes.some((m) => b.modes.includes(m));
+  return areNeighbours ? ALIKE_METERS / 2 : ALIKE_METERS;
+}
+
+/** Neighbouring stations of an interchange share it as well, so it says little by itself. */
+const haveSameItem = (a: Member, b: Member) =>
+  a.wikidata !== undefined && a.wikidata === b.wikidata;
+
 /** Light rail for one source is a tram for another. */
 const stopAlike = (a: Member, b: Member) =>
   a.modes.some(
@@ -69,17 +85,15 @@ const stopAlike = (a: Member, b: Member) =>
 /** Whether two stops are one station: by their names, by where they are alone, or not at all. */
 function sameness(a: Member, b: Member): "name" | "place" | null {
   const meters = metersBetween(a, b);
-  const sharesName =
-    [...a.cores].some((core) => b.cores.has(core)) ||
-    (a.wikidata !== undefined && a.wikidata === b.wikidata);
-  if (sharesName) {
+  if ([...a.cores].some((core) => b.cores.has(core))) {
     const reach = a.heavy || b.heavy ? SAME_BIG_STATION_METERS : SAME_NAME_METERS;
     if (meters <= reach) return "name";
   }
   if (a.source !== b.source && meters <= OTHER_SOURCE_STOP_METERS && stopAlike(a, b))
     return "place";
-  if (!a.heavy || !b.heavy || meters > ALIKE_METERS) return null;
-  if (areAlike(a, b, meters)) return "name";
+  if (haveSameItem(a, b) && meters <= SAME_SPOT_METERS) return "place";
+  if (!a.heavy || !b.heavy) return null;
+  if (meters <= alikeReach(a, b) && areAlike(a, b, meters)) return "name";
   return meters <= (a.source === b.source ? SAME_SPOT_METERS : OTHER_SOURCE_METERS)
     ? "place"
     : null;
@@ -90,11 +104,10 @@ export function mergeStops(sources: readonly (readonly Stop[])[]): MergedStation
   const members = sources
     .flatMap((stops, source) =>
       stops.map((stop): Member => {
-        const core = coreName(stop.name);
         return {
           ...stop,
-          cores: new Set([core, ...(stop.otherNames ?? []).map(coreName)]),
-          words: core.split(" "),
+          cores: coreNamesOf(stop),
+          words: coreName(stop.name).split(" "),
           heavy: stop.modes.some((mode) => MODE_PRIORITY[mode] >= MODE_PRIORITY.metro),
           source,
         };

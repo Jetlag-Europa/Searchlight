@@ -1,3 +1,4 @@
+import { $naming } from "@/components/creator/map/mapState";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import type { Fix, Tip } from "@/lib/creator/checks/tip";
 import { markFixed } from "@/lib/creator/readiness";
@@ -10,6 +11,13 @@ export async function applyFix(id: string, { label, action, done }: Fix): Promis
   if (done) dispatchWithUndo(change, done);
   else dispatch(change, { label });
   markFixed(id);
+}
+
+/** Opens the first of the pins with its name to type. */
+export function nameOnMap({ layerId, uids }: NonNullable<Tip["shows"]>): void {
+  showOnMap({ layerId, uids: uids.slice(0, 1) });
+  // Once the tips have closed, which gives the focus back to their button.
+  setTimeout(() => $naming.set({}), 50);
 }
 
 /** Selects what the tip is about and moves the map there. */

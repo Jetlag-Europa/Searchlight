@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import { LassoSelect, Pentagon } from "lucide-react";
+import { LassoSelect, Pentagon, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 
 import { FinishButton } from "@/components/creator/finish/FinishButton";
@@ -10,14 +10,16 @@ import { LinkRow, ScrollArea, Segments } from "@/components/creator/panel/parts"
 import { QuestionPanel } from "@/components/creator/panel/QuestionPanel";
 import { QuestionsSection } from "@/components/creator/panel/QuestionsSection";
 import { RadarPanel } from "@/components/creator/panel/RadarPanel";
+import { SettingsPanel } from "@/components/creator/panel/SettingsPanel";
 import { Sheet } from "@/components/creator/panel/Sheet";
 import { StationsPanel } from "@/components/creator/panel/StationsPanel";
 import { ZonesSection } from "@/components/creator/panel/ZonesSection";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { areaKm2, questionCount } from "@/lib/creator/derive";
+import { areaKm2, questionCount, zoneCount } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
+import { SIZE_DEFAULTS } from "@/lib/creator/state/defaults";
 import { $ui, openPanel, useDoc, usePanel } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +43,7 @@ function DesktopPanel() {
           <PanelHeader />
           <ScrollArea>
             <AreaRow />
+            <SettingsRow />
             <ZonesSection />
             <QuestionsSection />
           </ScrollArea>
@@ -55,7 +58,9 @@ function usePage() {
   const panel = usePanel();
   switch (panel.id) {
     case "stations":
-      return <StationsPanel />;
+      return <StationsPanel showChoice={panel.choice} />;
+    case "settings":
+      return <SettingsPanel />;
     case "question":
       return <QuestionPanel layerId={panel.layerId} />;
     case "add":
@@ -93,13 +98,28 @@ function AreaRow() {
   );
 }
 
+function SettingsRow() {
+  const size = useDoc((doc) => doc.size);
+  const unit = useDoc((doc) => doc.unit);
+  return (
+    <LinkRow
+      icon={<SlidersHorizontal aria-hidden />}
+      detail={`${SIZE_DEFAULTS[size].label} game · ${unit === "miles" ? "miles" : "meters"}`}
+      onClick={() => openPanel({ id: "settings" })}
+      className="border-b"
+    >
+      Settings
+    </LinkRow>
+  );
+}
+
 type Tab = "questions" | "zones" | "area";
 
 function PhonePanel() {
   const page = usePage();
   const [tab, setTab] = useState<Tab>("questions");
   const questions = useDoc(questionCount);
-  const zones = useDoc((doc) => doc.stations.filter((s) => s.enabled).length);
+  const zones = useDoc(zoneCount);
   const { selection, tool } = useStore($ui, { keys: ["selection", "tool"] });
   const busyOnMap =
     tool.id !== "select" ||
@@ -137,6 +157,7 @@ function PhonePanel() {
         ) : (
           <>
             <ZonesSection />
+            <SettingsRow />
             <div className="grid grid-cols-2 gap-2 p-4">
               <Button
                 variant="outline"

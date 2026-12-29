@@ -4,7 +4,7 @@ import { checkGameQuality } from "@/game-definition/inspect";
 import type { Fix, Tip } from "@/lib/creator/checks/tip";
 import { assembleGame } from "@/lib/creator/derive";
 import { findTips } from "@/lib/creator/readiness";
-import { emptyDoc } from "@/lib/creator/state/defaults";
+import { emptyDoc, NEW_STATION } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
 
 import { box, layer, poi, station, zurich } from "./helpers/creatorFixtures";
@@ -141,6 +141,50 @@ it.each<[string, Partial<CreatorDoc>]>([
   // What it says it takes out is what it takes out.
   const promised = /\(−(\d+)\)/.exec(tip.fix.label)?.[1];
   if (promised) expect(zonesIn(before) - zonesIn(after)).toBe(Number(promised));
+});
+
+it("offers one of two stations at the same spot, the more important", async () => {
+  const twin = { ...grid[3], uid: "x", name: "Platz", modePriority: 6 };
+  const before = doc({ stations: [...grid, twin] });
+  const tip = (await tipsFor(before)).find((t) => t.id === "zones-same-spot")!;
+  expect([tip.text, tip.fix!.label, tip.keep]).toEqual([
+    "Platz and Stop 3 are at the same spot",
+    "Keep only Platz",
+    "Keep both",
+  ]);
+  const after = await applied(before, tip.fix!);
+  expect(after.stations.filter((s) => s.off === "user").map((s) => s.name)).toEqual(["Stop 3"]);
+});
+
+it("tells stations with the same name apart by where they are", async () => {
+  const [a, b] = [grid[0], grid[39]].map((s) => ({ ...s, name: "Central" }));
+  const stations = [a, ...grid.slice(1, 39), b];
+  const nameThem = async (d: CreatorDoc) => {
+    const tip = (await tipsFor(d)).find((t) => t.id === "zones-twins")!;
+    const { stations: named } = await applied(d, tip.fix!);
+    return [named[0].name, named[39].name];
+  };
+  const wards = layer("Ward", [region("West", 8.5, 8.55), region("East", 8.55, 8.6)]);
+  expect(await nameThem(doc({ stations, layers: [wards] }))).toEqual([
+    "Central (West)",
+    "Central (East)",
+  ]);
+  expect(await nameThem(doc({ stations }))).toEqual([
+    "Central (near Stop 1)",
+    "Central (near Stop 38)",
+  ]);
+});
+
+it("asks for names of pins, and to pick among doubtful places", async () => {
+  const pin = station("x", NEW_STATION, 8.51, 47.415);
+  const zoo = layer("Zoo", [poi("Petting zoo", 8.52, 47.36, false)]);
+  zoo.items = zoo.items.map((p) => ({ ...p, off: "extra", extra: true }));
+  const tips = await tipsFor(doc({ stations: [...grid, pin], layers: [zoo] }));
+  expect(tips.map((t) => t.text)).toEqual([
+    "1 pin has no name yet",
+    "Zoo is left out until you pick one",
+  ]);
+  expect(tips[0]).toMatchObject({ asksName: true, shows: { uids: ["x"] } });
 });
 
 it("never brings stations back to space them out", async () => {

@@ -2,9 +2,7 @@ import { setStationMode } from "@/lib/creator/build/build";
 import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
 import { MODE_GROUPS, stopsOf, wouldAdd } from "@/lib/creator/modes";
-import { normalizeMatchName } from "@/lib/creator/names";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
-import { metersBetween } from "@/lib/creator/sources/grid";
 import { thinStationsBySpacing } from "@/lib/creator/spacing";
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { openPanel } from "@/lib/creator/state/store";
@@ -13,8 +11,6 @@ const FEWEST_ZONES = 30;
 const MOST_ZONES = 500;
 /** Share of zones that may have another one closer than their own size. Of 22 played maps, one has more. */
 const CROWDED_SHARE = 0.25;
-/** Stations with the same name this close are one station mapped twice. */
-const SAME_STATION_METERS = 300;
 
 const METERS_PER_DEGREE = 111_320;
 
@@ -178,8 +174,6 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
     });
   }
 
-  tips.push(...twinTips(stations));
-
   const size = SIZES.indexOf(doc.size);
   if (area && size < Math.min(sizeFor(areaKm2(area), [250, 2500]), sizeFor(zones, [100, 300]))) {
     const larger = SIZES[size + 1];
@@ -188,54 +182,6 @@ export function zoneTips(doc: CreatorDoc): Tip[] {
       level: "tip",
       text: `Big enough for a ${larger} game`,
       fix: { label: `Make it ${larger}`, action: { type: "set", patch: { size: larger } } },
-    });
-  }
-  return tips;
-}
-
-function twinTips(stations: Station[]): Tip[] {
-  const byName = new Map<string, Station[]>();
-  for (const s of stations) {
-    const name = normalizeMatchName(s.name);
-    const list = byName.get(name);
-    if (list) list.push(s);
-    else if (name) byName.set(name, [s]);
-  }
-  const doubles: string[] = [];
-  const twins: Station[] = [];
-  for (const same of byName.values()) {
-    if (same.length < 2) continue;
-    const kept: Station[] = [];
-    for (const s of same) {
-      const near = kept.some((k) => metersBetween(k, s) < SAME_STATION_METERS);
-      if (near) doubles.push(s.uid);
-      else kept.push(s);
-    }
-    if (kept.length > 1) twins.push(...kept);
-  }
-  const tips: Tip[] = [];
-  if (doubles.length) {
-    tips.push({
-      id: "zones-doubles",
-      level: "tip",
-      text: `${count(doubles.length, "station is", "stations are")} mapped twice`,
-      fix: {
-        label: "Remove doubles",
-        action: switchOff(doubles),
-        done: `${count(doubles.length, "station", "stations")} removed`,
-      },
-      shows: { uids: doubles },
-    });
-  }
-  if (twins.length) {
-    tips.push({
-      id: "zones-twins",
-      level: "tip",
-      text:
-        twins.length === 2
-          ? `Two stations called ${twins[0].name}`
-          : `${twins.length} stations share a name with another`,
-      shows: { uids: twins.map((s) => s.uid) },
     });
   }
   return tips;

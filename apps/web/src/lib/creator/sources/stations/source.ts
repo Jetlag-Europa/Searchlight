@@ -9,7 +9,7 @@ export interface Stop extends LngLat {
   name: string;
   nameEn?: string;
   /** What else it is called, also in other languages. */
-  otherNames?: string[];
+  altNames?: string[];
   /** Its item in Wikidata, which stations of one interchange often share. */
   wikidata?: string;
   modes: StationTypeId[];

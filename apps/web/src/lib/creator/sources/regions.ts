@@ -5,13 +5,14 @@ import { cropRegionToPlayAreaMask } from "@/lib/creator/geometry/crop";
 import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
 import {
   areaBox,
+  type AreaQuery,
   areaQuery,
   areaWkt,
   defaultTolerance,
   FOR_REGIONS,
   sideOf,
 } from "@/lib/creator/sources/areaShape";
-import { loadUkWards } from "@/lib/creator/sources/onsWards";
+import { COUNTRIES, OWN_REGIONS } from "@/lib/creator/sources/countries";
 import {
   askRegions,
   type ListedRegion,
@@ -22,6 +23,7 @@ import {
   TOWNS,
   townSet,
 } from "@/lib/creator/sources/osmRegions";
+import { fromParts } from "@/lib/creator/sources/parts";
 import {
   countyLevel,
   regionWord,
@@ -88,6 +90,8 @@ async function fitRegions(
 }
 
 const GAP_WORTH_FILLING = 0.0005;
+/** With more to choose from, the gap is rather sea than an odd borough. */
+const MOST_FILLERS = 60;
 
 /**
  * Fills holes with regions of other levels: the City of London is a county
@@ -102,7 +106,7 @@ async function fillGaps(
   const gapArea = (1 - fitted.covered) * total;
   if (fitted.items.length === 0 || gapArea < total * GAP_WORTH_FILLING) return fitted;
   const [first] = buildPlayAreaMask(ctx.playArea).features;
-  const listed = await listRegions(ctx.playArea, ctx.signal, ctx.customEndpoint);
+  const listed = await listRegions(ctx.playArea, ctx.signal);
   const refs = listed
     .filter(
       (r) =>
@@ -112,7 +116,7 @@ async function fillGaps(
         r.area > total * GAP_WORTH_FILLING,
     )
     .map((r) => r.ref);
-  if (refs.length === 0 || refs.length > 20) return fitted;
+  if (refs.length === 0 || refs.length > MOST_FILLERS) return fitted;
   const gaps = polygonDifference([first.geometry, ...fitted.items.map((i) => i.geometry as Shape)]);
   if (!gaps) return fitted;
   const candidates = await askRegions({ refs }, areaQuery(ctx.playArea, FOR_REGIONS), ctx.signal);
@@ -143,12 +147,17 @@ function loadFitted(id: RegionSetId, ctx: FetchContext): Promise<FittedRegions> 
   return fitted;
 }
 
+const askSet = (id: RegionSetId, query: AreaQuery, signal: AbortSignal): Promise<Region[]> =>
+  OWN_REGIONS.get(id)?.load(query.box, signal) ?? askRegions(id, query, signal);
+
 async function fitSet(id: RegionSetId, ctx: FetchContext): Promise<FittedRegions> {
   const { playArea, signal } = ctx;
-  const regions =
-    id === "ward"
-      ? await loadUkWards(areaBox(playArea), signal)
-      : await askRegions(id, areaQuery(playArea, FOR_REGIONS), signal, ctx.customEndpoint);
+  const askPart = (part: PlayAreaFeatureCollection) =>
+    askSet(id, areaQuery(part, FOR_REGIONS), signal);
+  // What a town is depends on the regions around it, so those can't be asked for in parts.
+  const regions = id.startsWith(TOWNS)
+    ? await askPart(playArea)
+    : await fromParts(playArea, askPart, (region) => region.ref);
   const fitted = await fitRegions(regions, ctx);
   return /^\d+$/.test(id) ? fillGaps(fitted, Number(id), ctx) : fitted;
 }
@@ -174,8 +183,6 @@ const COVERS = 0.9;
 const OVERLAPS = 1.03;
 /** Less than this can't hold all stations, however much of the area is sea. */
 const LEAST_REACH = 0.1;
-/** Wards are only worth asking for in a city or county. */
-const WARD_AREA_SIDE = 60_000;
 
 const countryOf = (listed: readonly ListedRegion[]) =>
   listed
@@ -188,7 +195,7 @@ const countryOf = (listed: readonly ListedRegion[]) =>
  * it has two regions or more that cover the area, or at least all the stations.
  */
 export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
-  const listed = await listRegions(ctx.playArea, ctx.signal, ctx.customEndpoint);
+  const listed = await listRegions(ctx.playArea, ctx.signal);
   const country = countryOf(listed);
   const total = sideOf(ctx.playArea) ** 2;
   const byLevel = Map.groupBy(listed, (r) => r.level);
@@ -213,8 +220,10 @@ export async function findRegionSets(ctx: FetchContext): Promise<RegionSet[]> {
       const name = regionWord(String(level), country, types);
       return [{ id: String(level), name, count: regions.length }];
     });
-  const wards = country === "GB" && Math.sqrt(total) < WARD_AREA_SIDE ? check("ward") : [];
-  const sets = (await Promise.all([...levels, wards])).flat();
+  const own = (COUNTRIES[country ?? ""]?.sets ?? [])
+    .filter((set) => sideOf(ctx.playArea) < set.widest)
+    .map((set) => check(set.id));
+  const sets = (await Promise.all([...levels, ...own])).flat();
 
   // Berlin or Munich among the municipalities around them.
   const towns = townSet(country);
@@ -261,13 +270,12 @@ export async function loadRegionsAround(
   which: "towns" | "districts" | "regions",
 ): Promise<Region[]> {
   const { playArea, signal } = ctx;
-  const country = countryOf(await listRegions(playArea, signal, ctx.customEndpoint));
+  const country = countryOf(await listRegions(playArea, signal));
   const around = { wkt: areaWkt(playArea, 0.1), box: areaBox(playArea, sideOf(playArea) / 10_000) };
-  const ask = (set: RegionSetId) => askRegions(set, around, signal, ctx.customEndpoint);
+  const ask = (set: RegionSetId) => askSet(set, around, signal);
   if (which === "towns") return ask(townSet(country));
   if (which === "regions") return ask(String(countyLevel(country)));
   const sets = (await findRegionSets(ctx)).filter((s) => s.id !== String(townLevel(country)));
   const [districts] = draftSets(sets, 1);
-  if (!districts) return [];
-  return districts.id === "ward" ? loadUkWards(around.box, signal) : ask(districts.id);
+  return districts ? ask(districts.id) : [];
 }

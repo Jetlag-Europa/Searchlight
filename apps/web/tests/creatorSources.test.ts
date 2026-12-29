@@ -1,17 +1,21 @@
 import type { MultiPolygonGeometry } from "@searchlight/shared";
+import * as turf from "@turf/turf";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { categoryOf } from "@/lib/creator/catalogue";
 import { landInBox } from "@/lib/creator/geometry/land";
+import { coreName } from "@/lib/creator/names";
+import { withoutSea } from "@/lib/creator/sources/coast";
 import { type FoundPlace, rankPlaces, suggestPlaces } from "@/lib/creator/sources/geocode";
-import { assembleLines } from "@/lib/creator/sources/lines";
+import { assembleLines, loadLines } from "@/lib/creator/sources/lines";
 import { joinShapes, loadOutline, withoutFarParts } from "@/lib/creator/sources/outlines";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
 import { withoutSharedStart } from "@/lib/creator/sources/regionNames";
 import { draftSets, findRegionSets, loadRegions } from "@/lib/creator/sources/regions";
 import { loadStations } from "@/lib/creator/sources/stations";
-import { cleanStopName, coreName, withoutTown } from "@/lib/creator/sources/stations/names";
+import { cleanStopName, withoutTown } from "@/lib/creator/sources/stations/names";
 import { lineNames } from "@/lib/creator/sources/stations/osm";
+import type { LineRule } from "@/lib/creator/sources/types";
 
 import photonCities from "./fixtures/photon-cities.json";
 import {
@@ -80,8 +84,8 @@ it("asks QLever when Overpass fails, and still works without knowing what is fam
               s: "node/1",
               key: "tourism",
               value: "museum",
-              name: "Inside",
-              name_en: "In",
+              tag_name: "Inside",
+              tag_name_en: "In",
               at: "POINT(8.52 47.36)",
               wikidata: "Q1",
             },
@@ -89,7 +93,7 @@ it("asks QLever when Overpass fails, and still works without knowing what is fam
               s: "node/2",
               key: "tourism",
               value: "museum",
-              name: "Corner",
+              tag_name: "Corner",
               at: "POINT(8.59 47.41)",
             },
           )
@@ -157,9 +161,12 @@ it.each([
 });
 
 it("reads line names from routes", () => {
-  expect(lineNames({ ref: "DT;Z" })).toEqual(["DT", "Z"]);
-  expect(lineNames({ from: "B", to: "A" })).toEqual(lineNames({ from: "A", to: "B" }));
-  expect(lineNames({ ref: "IC 10815" })).toEqual(["IC"]);
+  expect(lineNames({ route: "subway", ref: "DT;Z" })).toEqual(["DT", "Z"]);
+  expect(lineNames({ route: "subway", name: "Linha Azul" })).toEqual(["Linha Azul"]);
+  expect(lineNames({ route: "tram", ref: "109" })).toEqual(["109"]);
+  expect(lineNames({ route: "train", ref: "IC 10815" })).toEqual(["IC"]);
+  expect(lineNames({ route: "train", ref: "79(NT), U AVO-PSB" })).toEqual(["79", "U"]);
+  expect(lineNames({ route: "train", name: "Blackpool North => Manchester Airport" })).toEqual([]);
 });
 
 const timetable = (name: string, lon: number, lat: number, modes: string[], importance = 0) => ({
@@ -205,6 +212,59 @@ it("makes one list of OpenStreetMap and timetables, with lines and without museu
   ]);
 });
 
+it("reads the same from QLever as from Overpass, buses too", async () => {
+  const at = { lng: 8.54, lat: 47.37 };
+  const tagged = {
+    1: { railway: "station", name: "Zoo", "name:en": "The Zoo", train: "yes" },
+    2: { railway: "station", name: "Later", opening_date: "2099-01-01" },
+    3: { railway: "station", name: "Shut", abandoned: "yes" },
+    4: { railway: "station", name: "Hill", funicular: "yes" },
+    5: { railway: "station", name: "Toy", usage: "miniature" },
+    6: { highway: "bus_stop", name: "Bus" },
+  };
+  const places = Object.entries(tagged).map(([id, tags]) => ({ id: Number(id), tags }));
+  const load = () => loadStations(fetchContext(), true);
+  stubServices({
+    overpass: () => ({
+      elements: [
+        ...places.map(({ id, tags }) => osmNode(id, at.lng + id / 100, at.lat, tags)),
+        { type: "relation", id: 9, tags: { type: "route", route: "train", ref: "S9" } },
+        { type: "node", id: 1, lon: at.lng + 0.01, lat: at.lat },
+      ],
+    }),
+  });
+  const mapped = await load();
+  stubServices({
+    qlever: (query) =>
+      query.includes("osmrel:member")
+        ? qlever({
+            r: "relation/9",
+            tag_route: "train",
+            tag_ref: "S9",
+            wkt: `POINT(${at.lng + 0.01} ${at.lat})`,
+          })
+        : qlever(
+            ...places.map(({ id, tags }) => ({
+              s: `node/${id}`,
+              at: `POINT(${at.lng + id / 100} ${at.lat})`,
+              // Only what it is asked for.
+              ...Object.fromEntries(
+                Object.entries(tags)
+                  .map(([key, value]) => [`tag_${key.replace(":", "_")}`, value])
+                  .filter(([key]) => query.includes(`?${key} `)),
+              ),
+            })),
+          ),
+  });
+  expect(mapped.map((s) => [s.name, s.lines?.join(), s.unserved])).toEqual([
+    // Nobody knows the lines of its buses.
+    ["Bus", undefined, undefined],
+    ["Hill", undefined, true],
+    ["Zoo", "S9", undefined],
+  ]);
+  expect(await load()).toEqual(mapped);
+});
+
 it("asks for the stops of a large area in parts", async () => {
   const calls = stubServices({
     overpass: () => ({ elements: [osmWay(1, 8.54, 47.378, { name: "HB", railway: "station" })] }),
@@ -229,16 +289,23 @@ it("knows a station by any of its names, and tells metros from trains", async ()
         tagged(4, 8.56, { name: "Shut" }),
         tagged(5, 8.57, { name: "Planned", construction: "yes" }),
         tagged(6, 8.58, { name: "Later", opening_date: "2099-01-01" }),
+        // One interchange, but two names on the signs.
+        tagged(7, 8.505, { name: "Park Street", station: "subway", wikidata: "Q2" }),
+        tagged(8, 8.51, { name: "Boylston", station: "subway", wikidata: "Q2" }),
       ],
     }),
     other: () => [
       timetable("Kampin metroasema", 8.521, 47.3805, ["REGIONAL_RAIL"], 0.01),
       timetable("臺北", 8.54, 47.3801, ["LONG_DISTANCE"], 0.1),
+      timetable("Park Street", 8.505, 47.38, ["SUBWAY"]),
+      timetable("Boylston", 8.51, 47.38, ["SUBWAY"]),
     ],
   });
   const stations = await loadStations(fetchContext({ englishNames: true }), false);
   expect(stations.map((s) => [s.name, s.modes?.join(), s.unserved])).toEqual([
+    ["Boylston", "metro", undefined],
     ["Kamppi", "metro", undefined],
+    ["Park Street", "metro", undefined],
     ["Shut", "rail", true],
     ["Taipei", "rail,metro", undefined],
   ]);
@@ -335,6 +402,45 @@ it("makes land of a coastline, which has it on the left", () => {
 });
 
 // ── Lines ──────────────────────────────────────────────────────────────────
+
+it("cuts the sea off towns that reach far into it, and leaves the others alone", async () => {
+  const coast = [
+    { lat: 47.45, lon: 8.55 },
+    { lat: 47.3, lon: 8.55 },
+  ];
+  stubServices({
+    overpass: () => ({
+      elements: [{ type: "way", id: 1, tags: { natural: "coastline" }, geometry: coast }],
+    }),
+  });
+  const shapeOf = (w: number, e: number) => areaOf(box(w, 47.35, e, 47.42)).features[0].geometry;
+  const towns = [{ shape: shapeOf(8.545, 8.65) }, { shape: shapeOf(8.5, 8.65) }];
+  const dry = await withoutSea(towns, fetchContext().signal);
+  expect(dry[0]).toBe(towns[0]);
+  const [west, , east] = turf.bbox(dry[1].shape);
+  // The coast runs south, so the land is east of it, with a strip of water before it.
+  expect(west).toBeGreaterThan(8.54);
+  expect(east).toBe(8.65);
+});
+
+it("asks about a border only if enough of it is here", async () => {
+  const border = (metersNorth: number) => ({
+    type: "way",
+    id: 1,
+    tags: { railway: "rail", highspeed: "yes" },
+    geometry: [
+      { lat: 47.36, lon: 8.55 },
+      { lat: 47.36 + metersNorth / 111_000, lon: 8.55 },
+    ],
+  });
+  const source = categoryOf("high-speed-line")!.source as LineRule;
+  const load = (meters: number) => {
+    stubServices({ overpass: () => ({ elements: [border(meters)] }) });
+    return loadLines(source, fetchContext());
+  };
+  expect(await load(300)).toEqual([]);
+  expect(await load(3000)).toHaveLength(1);
+});
 
 it("joins the pieces of a line, cut to the play area with some room for its simplified border", async () => {
   const piece = (line: string, path: string) => ({ ref: path, line, path: pts(path) });

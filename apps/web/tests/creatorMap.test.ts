@@ -113,6 +113,13 @@ describe("changing the play area", () => {
     const canton = [salem, lynn];
     expect(renameArea("Canton", canton, [...canton, boston], "town")).toBe("Canton + 1 town");
     expect(renameArea("Canton", canton, [salem], "town")).toBe("Salem");
+    const around = [boston, salem, lynn];
+    const added = ["Hull", "Quincy", "Milton"].map((name) => town(name));
+    const swapped = [boston, ...added];
+    expect(renameArea("Boston and around", around, swapped, "town")).toBe("Boston + 3 towns");
+    expect(renameArea("Boston and around", around, [boston, salem], "town")).toBe(
+      "Boston and around",
+    );
   });
 
   it("drops needless detail", () => {
@@ -155,7 +162,15 @@ const doc: CreatorDoc = {
   stations: [station("a", 8.51), station("b", 8.53), station("c", 8.57)],
   layers: [museums],
 };
-const home = { panel: { id: "home" }, highlight: null, showRemoved: false } as const;
+const home = {
+  panel: { id: "home" },
+  highlight: null,
+  showRemoved: false,
+  tool: { id: "select" },
+  selection: { places: {} },
+  hasPlaces: true,
+  workedOn: null,
+} as const;
 const on = (d: CreatorDoc) => d.stations.filter((s) => s.enabled).map((s) => s.uid);
 
 describe("selecting on the map", () => {
@@ -165,6 +180,16 @@ describe("selecting on the map", () => {
     expect(west).toEqual({ stations: ["a", "b"], places: { museums: ["m0"] } });
     const inQuestion = { ...home, panel: { id: "question", layerId: "other" } } as const;
     expect(itemsWhere(doc, inQuestion, () => true).places).toEqual({});
+  });
+
+  it("leaves places out while they aren't on the map, except those worked on", () => {
+    const shown = (more: object) =>
+      Object.keys(itemsWhere(doc, { ...home, hasPlaces: false, ...more }, () => true).places);
+    expect(shown({})).toEqual([]);
+    expect(shown({ highlight: { layerId: "museums" } })).toEqual(["museums"]);
+    expect(shown({ selection: { places: { museums: ["m0"] } } })).toEqual(["museums"]);
+    expect(shown({ tool: { id: "place", layerId: "museums" } })).toEqual(["museums"]);
+    expect(shown({ workedOn: "museums" })).toEqual(["museums"]);
   });
 
   it("adds, toggles and counts", () => {
@@ -229,7 +254,7 @@ describe("finding an address", () => {
     const spot = (properties: object) => ({ geometry: { coordinates: [8.54, 47.37] }, properties });
     const kunsthaus = { name: "Kunsthaus", street: "Heimplatz", housenumber: "1", city: "Zürich" };
     stubFetch({ features: [spot(kunsthaus), spot(kunsthaus), spot({ street: "Heimplatz" })] });
-    expect(await findSpots("heimplatz", area, new AbortController())).toEqual([
+    expect(await findSpots("heimplatz", { area }, new AbortController())).toEqual([
       { name: "Kunsthaus", where: "Heimplatz 1, Zürich", lng: 8.54, lat: 47.37 },
       { name: "Heimplatz", where: "", lng: 8.54, lat: 47.37 },
     ]);
@@ -239,14 +264,28 @@ describe("finding an address", () => {
     const calls = stubFetch((url: string) =>
       url.includes("photon")
         ? { features: [] }
-        : [{ lon: "8.54", lat: "47.37", name: "", address: { road: "Heimplatz", city: "Zürich" } }],
+        : [
+            {
+              lon: "8.54",
+              lat: "47.37",
+              name: "",
+              address: { road: "Heimplatz", city: "Zürich" },
+              boundingbox: ["47.36", "47.38", "8.53", "8.55"],
+            },
+          ],
     );
     const find = (thorough?: boolean) =>
-      findSpots("heimplatz 1", area, { signal: new AbortController().signal, thorough });
+      findSpots("heimplatz 1", { area }, { signal: new AbortController().signal, thorough });
     expect(await find()).toEqual([]);
     expect(calls.map((c) => new URL(c.url).host)).toEqual(["photon.komoot.io"]);
     expect(await find(true)).toEqual([
-      { name: "Heimplatz", where: "Zürich", lng: 8.54, lat: 47.37 },
+      {
+        name: "Heimplatz",
+        where: "Zürich",
+        lng: 8.54,
+        lat: 47.37,
+        bounds: [8.53, 47.36, 8.55, 47.38],
+      },
     ]);
   });
 });

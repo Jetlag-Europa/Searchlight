@@ -1,13 +1,10 @@
 import type { GeoJsonGeometry, Position } from "@searchlight/shared";
 
 import { familyOf } from "@/lib/creator/geometry/shapes";
+import { type FolderNode, foldersOf } from "@/lib/creator/import/folders";
 import { normalizeAnyGeometry } from "@/lib/creator/import/geometry";
-import {
-  type ImportedFolder,
-  type ImportedRawFeature,
-  type ParsedImportFile,
-  skipList,
-} from "@/lib/creator/import/parsed";
+import { isPlaceholder } from "@/lib/creator/import/names";
+import { type ParsedImportFile, ROOT_FOLDER, skipList } from "@/lib/creator/import/parsed";
 import { decodeImportedText } from "@/lib/creator/import/text";
 import { readSettings, SETTINGS_KEY } from "@/lib/creator/kmlSettings";
 
@@ -71,36 +68,6 @@ function readData(el: Element): Record<string, string> {
   return data;
 }
 
-/** A folder with the placemarks right in it and its own folders. */
-interface Node {
-  name: string;
-  features: ImportedRawFeature[];
-  folders: Node[];
-}
-
-/** Folders with more folders than this hold one per item, as from some mapping tools. */
-const MOST_SUBFOLDERS = 15;
-
-const allIn = (node: Node): ImportedRawFeature[] => [
-  ...node.features,
-  ...node.folders.flatMap(allIn),
-];
-
-/** The folders that have placemarks, each by its own name, or with its parent's when that is taken. */
-function flatten(node: Node, parent?: Node, taken = new Set<string>()): ImportedFolder[] {
-  const isPerItem = node.folders.length > MOST_SUBFOLDERS;
-  const features = isPerItem ? allIn(node) : node.features;
-  const own: ImportedFolder[] = [];
-  if (features.length) {
-    const name = taken.has(node.name) && parent ? `${parent.name}, ${node.name}` : node.name;
-    taken.add(name);
-    own.push({ name, features });
-  }
-  return isPerItem ? own : [...own, ...node.folders.flatMap((f) => flatten(f, node, taken))];
-}
-
-export const ROOT_FOLDER = "(Root)";
-
 export function readKml(xml: string): ParsedImportFile {
   const doc = new DOMParser().parseFromString(xml, "text/xml");
   if (doc.getElementsByTagName("parsererror").length > 0) {
@@ -109,7 +76,7 @@ export function readKml(xml: string): ParsedImportFile {
   const skipped = skipList("shape");
   let isLink = false;
 
-  const walk = (el: Element, node: Node): Node => {
+  const walk = (el: Element, node: FolderNode): FolderNode => {
     for (const child of Array.from(el.children)) {
       if (child.localName === "Document") walk(child, node);
       else if (child.localName === "NetworkLink") isLink = true;
@@ -125,7 +92,7 @@ export function readKml(xml: string): ParsedImportFile {
         for (const geometry of geometries) {
           node.features.push({
             name: name || `Feature ${node.features.length + 1}`,
-            ...(!name && { unnamed: true }),
+            ...(isPlaceholder(name) && { unnamed: true }),
             tier: attributes.tier || attributes.Tier || undefined,
             geometry,
             family: familyOf(geometry),
@@ -137,7 +104,7 @@ export function readKml(xml: string): ParsedImportFile {
     }
     return node;
   };
-  const folders = flatten(
+  const folders = foldersOf(
     walk(doc.documentElement, { name: ROOT_FOLDER, features: [], folders: [] }),
   );
   if (!folders.length) {

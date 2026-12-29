@@ -21,8 +21,9 @@ const KIND_TAGS = [
   "club",
 ];
 
+/** "swimming pool" as "Swimming Pool", but "IKEA" and "McDonald's" as typed. */
 const capitalized = (text: string) =>
-  text.replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase());
+  /\p{Lu}/u.test(text) ? text : text.replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase());
 
 function singulars(word: string): string[] {
   const forms = [word];

@@ -2,6 +2,7 @@ import type { Position } from "@searchlight/shared";
 
 import { familyOf } from "@/lib/creator/geometry/shapes";
 import { normalizeAnyGeometry, validPosition } from "@/lib/creator/import/geometry";
+import { isPlaceholder } from "@/lib/creator/import/names";
 import {
   type ImportedRawFeature,
   type ParsedImportFile,
@@ -180,7 +181,7 @@ export function readCsv(text: string, folderName: string): ParsedImportFile {
     );
     features.push({
       name: own || `Point ${features.length + 1}`,
-      ...(!own && { unnamed: true }),
+      ...(isPlaceholder(own) && { unnamed: true }),
       tier: decodeImportedText(row.cells[tier] ?? "") || undefined,
       geometry: shape,
       family: familyOf(shape),

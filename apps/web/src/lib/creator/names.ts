@@ -10,3 +10,115 @@ export function normalizeMatchName(name: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
+
+/** Words for a station that some sources add to a name and others don't. */
+const NOISE =
+  /\b((underground|tube|dlr|mrt|lrt|subway|metro|railway|rail|train|tram)? ?(station|stop)|bahnhof|bhf|ferry terminal|pier|metroasema|rautatieasema|asema|stasjon|tunnelbanestation|istasyonu|stacja|dworzec|nadrazi|palyaudvar|vasutallomas|estacion|estacao|stazione)\b|\bgare( de| du| des| d)?( la| l)?\b/g;
+
+const SHORT_FORMS: Record<string, string> = {
+  avenue: "av",
+  ave: "av",
+  avenues: "av",
+  avs: "av",
+  street: "st",
+  streets: "st",
+  sts: "st",
+  saint: "st",
+  str: "strasse",
+  square: "sq",
+  boulevard: "blvd",
+  heights: "hts",
+  center: "ctr",
+  centre: "ctr",
+  parkway: "pkwy",
+  road: "rd",
+  highway: "hwy",
+  junction: "jct",
+  hauptbahnhof: "hbf",
+  hb: "hbf",
+  place: "pl",
+  park: "pk",
+  east: "e",
+  west: "w",
+  north: "n",
+  south: "s",
+  turnpike: "tpke",
+  mount: "mt",
+  drive: "dr",
+  lane: "ln",
+  and: "",
+  at: "",
+  of: "",
+};
+
+/** "S Ostkreuz", "U Alexanderplatz" */
+export const LINE_TYPE = /^(S\+U|S|U)\s+(?=\p{Lu})/u;
+
+/**
+ * What a station's name comes down to, whoever wrote it: "S+U Zoologischer Garten Bhf (Berlin)"
+ * and "Zoologischer Garten" are the same, and so are "23 St" and "23rd Street".
+ */
+export function coreName(name: string): string {
+  const plain = name
+    .normalize("NFKC")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(LINE_TYPE, "")
+    .trim();
+  const japanese = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々ヶケ・]+/u.exec(
+    plain,
+  );
+  if (japanese) {
+    return japanese[0]
+      .replace(/(?<=.)(駅|火?[車车]站|站)$/, "")
+      .replace(/臺/g, "台")
+      .replace(/ヶ/g, "ケ")
+      .replace(/麴/g, "麹");
+  }
+  const [town, stop] = plain.split(/,\s+(.*)/);
+  // "Adliswil, Bahnhof" is the station of Adliswil.
+  return (stop && withoutNoise(stop)) || withoutNoise(town) || shorten(wordsOf(plain));
+}
+
+const wordsOf = (name: string) =>
+  normalizeMatchName(
+    name
+      .replace(/\b([dl])['’]/gi, "$1 ")
+      .replace(/['’`]/g, "")
+      .replace(/ß/g, "ss")
+      .replace(/str\./gi, "strasse"),
+  ).replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+
+const shorten = (words: string) =>
+  words
+    .split(" ")
+    // "Zuerich" is "Zürich", whose dots are gone by now.
+    .map((w) => SHORT_FORMS[w] ?? w.replace(/([aou])e/g, "$1"))
+    .filter(Boolean)
+    .join(" ");
+
+const withoutNoise = (name: string) => shorten(wordsOf(name).replace(NOISE, " ").trim());
+
+export interface Named {
+  name: string;
+  /** What else it is called: by other sources, in other languages, with its town. */
+  altNames?: readonly string[];
+  /** The name before it was changed by hand. */
+  originalName?: string;
+}
+
+/** The name a station goes by, then all others. */
+export const allNamesOf = ({ name, originalName, altNames = [] }: Named): string[] => [
+  name,
+  ...(originalName ? [originalName] : []),
+  ...altNames,
+];
+
+/** Everything a station's names come down to. */
+export const coreNamesOf = (station: Named): Set<string> =>
+  new Set(allNamesOf(station).map(coreName).filter(Boolean));
+
+/** Whether two stations go by the same name, for finding out if they are the same one. */
+export function shareName(a: Named, b: Named): boolean {
+  const names = coreNamesOf(a);
+  return [...coreNamesOf(b)].some((name) => names.has(name));
+}

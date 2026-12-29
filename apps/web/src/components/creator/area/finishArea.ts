@@ -1,7 +1,7 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { $editing, $result, loadedTowns } from "@/components/creator/area/areaState";
-import { fitBounds, isInFreePart } from "@/components/creator/map/mapState";
+import { fitBounds, isInFreePart, isPhone } from "@/components/creator/map/mapState";
 import { offerUndo } from "@/components/creator/notify";
 import {
   type Area,
@@ -17,9 +17,17 @@ import { $doc, openPanel } from "@/lib/creator/state/store";
 
 const NEW_MAP = "My map";
 
+const SHEET_MS = 320;
+
+/** Waits until the phone's sheet has its new size, to know how much of the map is free. */
+export function onceSheetRests(act: () => void): (() => void) | undefined {
+  if (!isPhone()) return void act();
+  const timer = setTimeout(act, SHEET_MS);
+  return () => clearTimeout(timer);
+}
+
 /** Moves the map when part of the area is out of view. */
-export function showWholeArea(): void {
-  const area = $result.get();
+export function showWholeArea(area = $result.get()): void {
   const bounds = area && tryPlayAreaBounds(playAreaFrom(area, ""));
   if (bounds && !isInFreePart(bounds)) fitBounds(bounds);
 }
@@ -46,8 +54,8 @@ export function finishArea(): void {
   const area = $result.get();
   if (!area) return;
   const { past } = $editing.get();
-  showWholeArea();
   leaveArea();
+  onceSheetRests(() => showWholeArea(area));
   if (!past.length) return;
   const { playArea, stations } = $doc.get();
   if (!playArea) return startMap(NEW_MAP, playAreaFrom(simplifyArea(area), NEW_MAP));

@@ -7,6 +7,8 @@ import { computed, map } from "nanostores";
 export interface Job {
   name: string;
   state: "waiting" | "loading" | "done" | "none" | "failed";
+  /** The map is ready without it: borders and railways of a whole country take their time. */
+  isLate?: boolean;
   /** When it tries again by itself. */
   retryAt?: number;
   /** For the details view: what went wrong. */
@@ -18,5 +20,13 @@ export const $jobs = map<Record<string, Job>>({});
 
 export const isOpen = ({ state }: Job): boolean => state === "waiting" || state === "loading";
 
-/** How many downloads are still on their way. */
-export const $openJobs = computed($jobs, (jobs) => Object.values(jobs).filter(isOpen).length);
+/** How many downloads the map still waits for. */
+export const $openJobs = computed(
+  $jobs,
+  (jobs) => Object.values(jobs).filter((job) => isOpen(job) && !job.isLate).length,
+);
+
+/** Those that are welcome whenever they come. */
+export const $lateJobs = computed($jobs, (jobs) =>
+  Object.values(jobs).filter((job) => isOpen(job) && job.isLate),
+);

@@ -61,7 +61,6 @@ export interface LegacyDraft {
   extraHidingZones: HidingZoneFeature[];
   tierOverrides: Record<string, number>;
   layers: LegacyLayer[];
-  customEndpoint: string;
   maxKmlLayers: number;
   includePlayAreaKml: boolean;
   includeCirclesKml: boolean;

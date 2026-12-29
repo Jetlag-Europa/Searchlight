@@ -36,9 +36,19 @@ export const SIZE_DEFAULTS: Record<GameScale, SizeDefaults> = {
     radius: 500,
     radars: [500, 1000, 2000, 5000, 10000, 15000, 40000, 80000],
     miles: { radius: 0.5, radars: [0.25, 0.5, 1, 3, 5, 10, 25, 50] },
-    stationRules: { modes: ["rail", "suburban", "metro"], spacing: 750, keepRail: false },
+    stationRules: { modes: ["rail", "suburban", "metro"], spacing: 750, keepRail: true },
   },
 };
+
+/** What pins put on the map are called until they get a name. */
+export const NEW_STATION = "New station";
+export const NEW_PLACE = "New place";
+
+/** "Graz (Copy)", then "Graz (Copy 2)" */
+export function copyName(name: string): string {
+  const copy = /^(.*) \(Copy(?: (\d+))?\)$/.exec(name);
+  return copy ? `${copy[1]} (Copy ${Number(copy[2] ?? 1) + 1})` : `${name} (Copy)`;
+}
 
 export const newMapId = () => crypto.randomUUID();
 
@@ -69,7 +79,6 @@ export function emptyDoc(size: GameScale = "medium", unit: DistanceUnit = "meter
     extraZones: [],
     layers: [],
     englishNames: false,
-    customEndpoint: "",
     kml: { maxLayers: MY_MAPS_MOBILE_MAX_LAYERS, playArea: true, circles: true },
     preserved: null,
     replaces: null,

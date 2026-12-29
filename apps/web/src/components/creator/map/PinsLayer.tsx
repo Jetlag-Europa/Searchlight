@@ -5,17 +5,16 @@ import { layerIcon } from "@/components/creator/icons";
 import { CanvasLayer, type Draw } from "@/components/creator/map/CanvasLayer";
 import { placePosition } from "@/components/creator/map/items";
 import { Labels } from "@/components/creator/map/labels";
-import { $drag } from "@/components/creator/map/mapState";
+import { $drag, CLOSE_ZOOM } from "@/components/creator/map/mapState";
 import { type Arrivals, DROP_MS, eased, Glide } from "@/components/creator/map/motion";
 import type { IconPictures } from "@/components/creator/map/PinIcons";
 import {
   CROWD,
+  FAINT,
   hasIcons,
   NAMES_FROM_ZOOM,
-  OTHER,
   type PinColors,
   PLACE_RADIUS,
-  RAIL,
   sizeAt,
 } from "@/components/creator/map/pinLooks";
 import {
@@ -99,11 +98,12 @@ export function PinsLayer({
       const labels = new Labels(ctx);
       /** Drawn last, on top of all pins; the first ones take the room. */
       const names: (() => void)[] = [];
+      const placeNames: typeof names = [];
 
       ctx.globalAlpha = 0.45;
       for (const { lng, lat } of faint) {
         const [x, y] = onScreen(view, worldX(lng), worldY(lat));
-        if (x !== null) drawDot(ctx, x, y, { ...OTHER, radius: 4 * size, ring: 1 });
+        if (x !== null) drawDot(ctx, x, y, { ...FAINT, radius: FAINT.radius * size });
       }
       ctx.globalAlpha = 1;
       for (const { lng, lat } of removed) {
@@ -130,9 +130,9 @@ export function PinsLayer({
             drawIconPin(ctx, x, y, color, icon);
           } else if (isChosen) drawSelected(ctx, x, y, 7);
           else drawDot(ctx, x, y, { color: colors.ofPlace(layer, place.uid), radius, ring: 1.25 });
-          if (isFocused && isNamed) {
-            names.push(() => labels.name(place.name, x, y + radius + 8));
-          }
+          const name = () => labels.name(place.name, x, y + radius + 8);
+          if (isFocused && isNamed) names.push(name);
+          else if (view.zoom >= CLOSE_ZOOM && !focused) placeNames.push(name);
         }
         ctx.globalAlpha = 1;
       };
@@ -148,13 +148,13 @@ export function PinsLayer({
         if (elapsed < 0) continue;
         const arrived = eased(elapsed, DROP_MS);
         const top = y - (1 - arrived) * 14;
-        const look = dot.isRail ? RAIL : OTHER;
+        const { look } = dot;
         const radius = look.radius * size;
         ctx.globalAlpha = arrived * opacity;
         if (chosen.has(dot.uid)) drawSelected(ctx, x, top);
         else {
           const color = colors.ofStation?.(dot.uid) ?? look.color;
-          drawDot(ctx, x, top, { color, radius, ring: 2 * size });
+          drawDot(ctx, x, top, { ...look, color, radius, ring: 2 * size });
         }
         if (isNamed && !focused) stationNames.push(() => labels.name(dot.name, x, y + radius + 8));
       }
@@ -171,6 +171,7 @@ export function PinsLayer({
       for (const name of names) name();
       // The most important stations are last.
       for (const name of stationNames.reverse()) name();
+      for (const name of placeNames) name();
       return arrivals.isMoving(now) || others.isMoving(now);
     },
     [dots, arrivals, questions, focused, shapes, colors, faint, removed, selection, drag, others],

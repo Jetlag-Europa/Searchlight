@@ -5,6 +5,7 @@ import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
 import { findRegionLevels, type RegionLevel, retryJob } from "@/lib/creator/build/build";
 import { issueTips } from "@/lib/creator/checks/issues";
 import { questionTips } from "@/lib/creator/checks/questions";
+import { namingTips } from "@/lib/creator/checks/sameness";
 import type { Tip } from "@/lib/creator/checks/tip";
 import { zoneTips } from "@/lib/creator/checks/zones";
 import type { CheckReply, CheckRequest } from "@/lib/creator/creatorCheck.worker";
@@ -16,7 +17,17 @@ import { readStorage, writeStorage } from "@/lib/safeStorage";
 
 const LEVELS = ["blocker", "problem", "tip"];
 /** Checks whose tips are the least urgent of their level, by the start of the id. */
-const LAST = ["twin", "radar", "many", "far", "doubles", "zones-doubles", "zones-twins", "plural"];
+const LAST = [
+  "twin",
+  "radar",
+  "many",
+  "far",
+  "doubles",
+  "zones-same-spot",
+  "zones-doubles",
+  "zones-twins",
+  "plural",
+];
 /** Good advice nobody reads is no advice. */
 const MOST_TIPS = 6;
 const CHECK_DELAY_MS = 400;
@@ -62,7 +73,12 @@ export function findTips(
   { game, issues = [], jobs = {}, levels = [] }: Findings,
 ): Tip[] {
   if (!doc.playArea) return [];
-  const tips = [...zoneTips(doc), ...failedTips(jobs), ...questionTips(doc, levels)];
+  const tips = [
+    ...zoneTips(doc),
+    ...namingTips(doc),
+    ...failedTips(jobs),
+    ...questionTips(doc, levels),
+  ];
   if (game.ok) tips.push(...issueTips(doc, game.definition, issues));
   else if (!tips.some((t) => t.level === "blocker")) tips.push(brokenTip(game.errors[0]));
   const rank = (t: Tip) => LEVELS.indexOf(t.level) * 100 + LAST.indexOf(t.id.split(":")[0]);

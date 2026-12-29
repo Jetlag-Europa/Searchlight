@@ -1,4 +1,4 @@
-import { normalizeMatchName } from "@/lib/creator/names";
+import { allNamesOf, coreName, coreNamesOf, normalizeMatchName } from "@/lib/creator/names";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
 export interface StationNameMatches {
@@ -7,13 +7,6 @@ export interface StationNameMatches {
   /** Names that fit several stations, or one only nearly, which the user has to decide on. */
   unsure: { name: string; options: string[] }[];
 }
-
-// "Hayes and Harlington" = "Hayes & Harlington", as normalizeMatchName drops the "&".
-const normalize = (name: string) => normalizeMatchName(name.replace(/\band\b/gi, "&"));
-const withoutStation = (normalized: string) =>
-  normalized.replace(/( (underground|dlr|rail|railway))? station$/, "");
-/** "Swinton (Manchester)" → "swinton", "Bank Underground Station" → "bank". */
-const baseName = (name: string) => withoutStation(normalize(name.replace(/\(.*?\)/g, " ")));
 
 /** "1. Peel", "• Peel" or "[x] Peel" → "Peel" */
 const withoutBullet = (line: string) =>
@@ -39,37 +32,50 @@ function typos(a: string, b: string, most: number): number {
 }
 
 /** Short names differ by a letter without being the same ("Bern", "Berg"). */
-const mostTypos = (name: string) => (name.length < 5 ? 0 : name.length < 9 ? 1 : 2);
+function isTypo(typed: string, name: string): boolean {
+  const most = typed.length < 5 ? 0 : typed.length < 9 ? 1 : 2;
+  return most > 0 && typos(typed, name, most) <= most;
+}
 
 /**
  * Finds pasted station names (one per line, or separated by commas) among the
- * loaded stations. "Swinton" finds "Swinton (Manchester)" and "Bank" finds "Bank
- * Underground Station", but "Bolton" only suggests "Bolton-upon-Dearne": lists
- * often name stations outside the play area, which aren't loaded. A likely typo
- * is only suggested, too.
+ * loaded stations, by any of their names. "Swinton" finds "Swinton (Manchester)"
+ * and "Zurich HB" finds "Zürich Hauptbahnhof", but "Bolton" only suggests
+ * "Bolton-upon-Dearne": lists often name stations outside the play area, which
+ * aren't loaded. A likely typo is only suggested, too.
  */
 export function matchStationNames(
   text: string,
   stations: readonly CreatorPointItem[],
 ): StationNameMatches {
-  const candidates = stations.map((station) => ({
-    station,
-    full: normalize(station.name),
-    base: baseName(station.name),
-  }));
+  const candidates = stations.map((station) => {
+    const [name, ...others] = allNamesOf(station).map(normalizeMatchName);
+    return { station, name, others: new Set(others), cores: [...coreNamesOf(station)] };
+  });
   const find = (name: string) => {
-    const wanted = normalize(name);
-    const same = candidates.filter((c) => c.full === wanted);
-    return same.length > 0 ? same : candidates.filter((c) => c.base === withoutStation(wanted));
+    const wanted = normalizeMatchName(name);
+    const same = candidates.filter((c) => c.name === wanted);
+    if (same.length > 0) return same;
+    const called = candidates.filter((c) => c.others.has(wanted));
+    // What is left out of a short form may be what tells it apart: "Bury (Suffolk)".
+    if (called.length > 0 || /[,(]/.test(name)) return called;
+    const core = coreName(name);
+    return core ? candidates.filter((c) => c.cores.includes(core)) : [];
   };
   const suggest = (name: string) => {
-    const partly = candidates.filter(
-      (c) => c.base === baseName(name) || c.full.startsWith(`${normalize(name)} `),
+    const wanted = coreName(name);
+    if (!wanted) return [];
+    const partly = candidates.filter((c) =>
+      c.cores.some((core) => core === wanted || core.startsWith(`${wanted} `)),
     );
     if (partly.length > 0) return partly;
-    const wanted = baseName(name);
-    const most = mostTypos(wanted);
-    return most ? candidates.filter((c) => typos(wanted, c.base, most) <= most) : [];
+    const plain = normalizeMatchName(name);
+    return candidates.filter(
+      (c) =>
+        isTypo(plain, c.name) ||
+        [...c.others].some((other) => isTypo(plain, other)) ||
+        c.cores.some((core) => isTypo(wanted, core)),
+    );
   };
 
   // Some names contain a comma ("Dübendorf, Ringwiesen"), so try the whole line first.
@@ -84,7 +90,7 @@ export function matchStationNames(
   for (const name of new Set(names)) {
     const found = find(name);
     const options = new Map(
-      (found.length > 0 ? found : suggest(name)).map((c) => [c.full, c.station.name]),
+      (found.length > 0 ? found : suggest(name)).map((c) => [c.name, c.station.name]),
     );
     if (options.size === 0) result.notFound.push(name);
     else if (found.length > 0 && options.size === 1) {

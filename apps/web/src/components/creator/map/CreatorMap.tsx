@@ -6,7 +6,7 @@ import { AttributionControl, MapContainer, TileLayer, useMap, useMapEvent } from
 import { AreaLayers } from "@/components/creator/area/AreaLayers";
 import { GameLayers } from "@/components/creator/map/GameLayers";
 import { fitArea, MapControls } from "@/components/creator/map/MapControls";
-import { $map, fitBounds, flyTo } from "@/components/creator/map/mapState";
+import { $isClose, $map, CLOSE_ZOOM, fitBounds, flyTo } from "@/components/creator/map/mapState";
 import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
@@ -28,10 +28,12 @@ export function CreatorMap() {
   const { panel } = useStore($ui, { keys: ["panel"] });
   useMapKeys();
   return (
-    <div
+    <section
+      aria-label="Map"
       className={cn(
         "absolute inset-0",
         "[&_.leaflet-container]:!h-full [&_.leaflet-container]:touch-none [&_.leaflet-container]:!bg-[#d8e3e6]",
+        "[&_.leaflet-container:focus-visible]:after:pointer-events-none [&_.leaflet-container:focus-visible]:after:absolute [&_.leaflet-container:focus-visible]:after:inset-0 [&_.leaflet-container:focus-visible]:after:z-[900] [&_.leaflet-container:focus-visible]:after:ring-2 [&_.leaflet-container:focus-visible]:after:ring-inset [&_.leaflet-container:focus-visible]:after:ring-blue-500",
         "[&_.leaflet-tile-pane]:brightness-[1.02] [&_.leaflet-tile-pane]:saturate-[.55]",
         // The credits stay readable above the sheet on phones.
         "max-md:[&_.leaflet-bottom]:mb-[--map-covered] [&_.leaflet-control-attribution]:!bg-slate-950/60 [&_.leaflet-control-attribution]:!text-slate-300 [&_.leaflet-control-attribution_a]:!text-slate-200",
@@ -64,7 +66,7 @@ export function CreatorMap() {
         {panel.id === "area" ? <AreaLayers /> : <GameLayers />}
       </MapContainer>
       <MapControls />
-    </div>
+    </section>
   );
 }
 
@@ -81,6 +83,7 @@ function MapBehavior() {
   }, [mapId, isEmpty]);
   useMapEvent("moveend", () => {
     hasMoved.current = true;
+    $isClose.set(map.getZoom() >= CLOSE_ZOOM);
   });
 
   const { fit, preview } = useStore($ui, { keys: ["fit", "preview"] });

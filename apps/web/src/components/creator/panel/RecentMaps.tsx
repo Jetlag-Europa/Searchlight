@@ -1,13 +1,14 @@
 import { History, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { offerUndo } from "@/components/creator/notify";
 import { OutlineThumb } from "@/components/creator/panel/OutlineThumb";
 import { IconButton } from "@/components/creator/panel/parts";
 import { FLOATING } from "@/components/creator/ui";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { showArea } from "@/lib/creator/distance";
-import { deleteMap, listMaps, readMap, type SavedMap } from "@/lib/creator/state/savedMaps";
-import { openDoc } from "@/lib/creator/state/store";
+import { deleteMap, listMaps, type SavedMap } from "@/lib/creator/state/savedMaps";
+import { openSaved } from "@/lib/creator/state/saving";
 import { timeAgo } from "@/lib/manageGames";
 import { cn } from "@/lib/utils";
 
@@ -32,13 +33,14 @@ export function RecentMaps() {
   if (maps.length === 0) return null;
 
   const open = async ({ mapId }: SavedMap) => {
-    const doc = await readMap(mapId);
-    if (doc) openDoc(doc);
-    else setMaps((list) => list.filter((m) => m.mapId !== mapId));
+    if (!(await openSaved(mapId))) setMaps((list) => list.filter((m) => m.mapId !== mapId));
   };
-  const remove = ({ mapId }: SavedMap) => {
-    void deleteMap(mapId);
-    setMaps((list) => list.filter((m) => m.mapId !== mapId));
+  const remove = async (map: SavedMap) => {
+    setMaps((list) => list.filter((m) => m !== map));
+    const restore = await deleteMap(map.mapId);
+    offerUndo(`${map.name || "Unnamed map"} deleted`, () => {
+      void restore().then(listMaps).then(setMaps);
+    });
   };
 
   return (
@@ -78,7 +80,7 @@ export function RecentMaps() {
               <IconButton
                 label="Delete this map"
                 aria-label={`Delete ${map.name || "unnamed map"}`}
-                onClick={() => remove(map)}
+                onClick={() => void remove(map)}
               >
                 <X />
               </IconButton>

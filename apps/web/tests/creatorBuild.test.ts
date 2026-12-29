@@ -1,11 +1,23 @@
-import { afterEach, expect, it, vi } from "vitest";
+import type { PlayAreaFeatureCollection } from "@searchlight/shared";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { checkGameQuality } from "@/game-definition/inspect";
-import { changeArea, knownCount, retryJob, startMap, stopBuild } from "@/lib/creator/build/build";
+import {
+  changeArea,
+  findNearest,
+  keepDownloading,
+  knownCount,
+  retryJob,
+  startMap,
+  stopBuild,
+} from "@/lib/creator/build/build";
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
-import { $jobs } from "@/lib/creator/jobs";
+import { $jobs, $lateJobs, $openJobs } from "@/lib/creator/jobs";
+import { playAreaBounds } from "@/lib/creator/playArea";
 import type { StationTypeId } from "@/lib/creator/presets";
+import { fromParts, noteChange } from "@/lib/creator/sources/parts";
+import { curateStations } from "@/lib/creator/state/curate";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 
 import {
@@ -18,12 +30,13 @@ import {
   zurich,
 } from "./helpers/creatorFixtures";
 
+beforeAll(keepDownloading);
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-const PRIORITY: Partial<Record<StationTypeId, number>> = { rail: 6, tram: 3, bus: 1 };
+const PRIORITY: Partial<Record<StationTypeId, number>> = { rail: 6, metro: 4, tram: 3, bus: 1 };
 /** `count` stations about 220 m apart. */
 const row = (mode: StationTypeId, count: number, lat: number) =>
   Array.from({ length: count }, (_, i) =>
@@ -69,6 +82,55 @@ it("adds buses only when there are too few zones, and spaces them out when there
   const { rules } = zones(many);
   expect(rules.keepRail).toBe(false);
   expect(rules.spacing).toBeGreaterThan(200);
+});
+
+it("keeps the metros of a big city: trams go first, and then never the busiest", () => {
+  const metro = [
+    ...row("metro", 132, 47.351),
+    ...row("metro", 132, 47.355).map((s) => ({ ...s, uid: `b${s.uid}` })),
+  ];
+  const trams = row("tram", 132, 47.39);
+  expect(zones([...metro, ...trams]).rules).toMatchObject({
+    modes: ["rail", "suburban", "metro"],
+    keepRail: true,
+  });
+  const many = [
+    ...metro,
+    ...trams.map((s) => ({ ...s, modes: ["metro" as const], modePriority: 4 })),
+  ];
+  const busiest = many.map((s, i) => ({ ...s, importance: i > 40 && i < 50 ? 1 : 0 }));
+  const { rules } = zones(busiest);
+  expect(rules.keepRail).toBe(false);
+  const chosen = curateStations(busiest, rules, zurich()).filter((s) => s.enabled);
+  expect(chosen.filter((s) => s.importance === 1)).toHaveLength(9);
+  expect(chosen.length).toBeLessThan(300);
+});
+
+it("asks only for what was added to an area, however its border was drawn again", async () => {
+  const askedFor = async (area: PlayAreaFeatureCollection) => {
+    const boxes: number[][] = [];
+    await fromParts(
+      area,
+      async (part) => {
+        boxes.push(playAreaBounds(part).map((n) => Math.round(n * 100) / 100));
+        return [];
+      },
+      String,
+    );
+    return boxes;
+  };
+  const wider = rectanglePlayArea([8.5, 47.3503, 8.64, 47.42]);
+  noteChange(zurich(), wider);
+  expect(await askedFor(wider)).toEqual([
+    [8.5, 47.35, 8.6, 47.42],
+    [8.6, 47.35, 8.64, 47.42],
+  ]);
+  const smaller = rectanglePlayArea([8.5, 47.35, 8.62, 47.42]);
+  noteChange(wider, smaller);
+  expect(await askedFor(smaller)).toHaveLength(2);
+  const elsewhere = rectanglePlayArea([8.62, 47.35, 8.9, 47.42]);
+  noteChange(wider, elsewhere);
+  expect(await askedFor(elsewhere)).toEqual([[8.62, 47.35, 8.9, 47.42]]);
 });
 
 const LAKE = box(8.52, 47.4, 8.53, 47.41).map(([lon, lat]) => ({ lon, lat }));
@@ -220,4 +282,28 @@ it("doesn't say there are no train stations when the stations didn't load", asyn
   retryJob("stations");
   await until(() => stateOf("rail_station") === "none");
   expect([stateOf("stations"), stateOf("rail_station")]).toEqual(["done", "none"]);
+});
+
+it("is ready without the borders of a whole country, which come when they come", async () => {
+  answers(() => []);
+  startMap("Country", rectanglePlayArea([6, 46, 8, 47.5]));
+  const jobs = $jobs.get();
+  expect(Object.keys(jobs).filter((key) => jobs[key].isLate)).toEqual([
+    "water",
+    "coastline",
+    "international-border",
+    "high-speed-line",
+  ]);
+  await vi.waitFor(() => expect($openJobs.get()).toBe(0));
+  await vi.waitFor(() => expect($lateJobs.get()).toEqual([]));
+});
+
+it("finds the nearest airport outside", async () => {
+  const airport = { aeroway: "aerodrome", iata: "ZRH", name: "Zurich Airport" };
+  answers(() => []);
+  startMap("Zurich", zurich());
+  stubServices({ overpass: () => ({ elements: [osmNode(1, 8.7, 47.38, airport)] }) });
+  const nearest = await findNearest("airport", new AbortController().signal);
+  expect(nearest).toMatchObject({ name: "Zurich Airport", marginKm: 9 });
+  expect(nearest?.km).toBeCloseTo(7.5, 1);
 });

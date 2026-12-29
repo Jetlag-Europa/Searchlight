@@ -11,15 +11,18 @@ export function dispatchWithUndo(action: CreatorAction, label: string): void {
   offerUndo(label);
 }
 
-/** Offers to take back the last change, until there is another one. */
-export function offerUndo(label: string): void {
+/** Offers to take back the last change, or whatever `onUndo` does, until there is another change. */
+export function offerUndo(label: string, onUndo: () => void = undo): void {
   const render = (
     <div className="flex w-full items-center justify-between gap-3">
       <span>{label}</span>
       <button
         type="button"
         className="shrink-0 rounded-md border border-current px-3 py-1 text-sm font-semibold"
-        onClick={undo}
+        onClick={() => {
+          toast.dismiss(TOAST_ID);
+          onUndo();
+        }}
       >
         Undo
       </button>
@@ -28,7 +31,6 @@ export function offerUndo(label: string): void {
   const options = {
     autoClose: 8000,
     closeOnClick: false,
-    theme: "dark",
     // Below the readiness and Finish buttons.
     className: "md:mt-14",
   } as const;

@@ -2,19 +2,29 @@ import { Command } from "cmdk";
 import { MapPin, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { aimAt, focusMap } from "@/components/creator/map/placing";
-import { findSpots, type FoundSpot } from "@/components/creator/map/spots";
+import { focusMap } from "@/components/creator/map/mapState";
+import { findSpots, type FoundSpot, type SearchIn } from "@/components/creator/map/spots";
 import { Chip } from "@/components/creator/panel/parts";
 import { FLOATING } from "@/components/creator/ui";
 import { useDebounce } from "@/hooks/useDebounce";
-import { $doc } from "@/lib/creator/state/store";
 import { cn } from "@/lib/utils";
 
 const TYPING_MS = 300;
 const MIN_LETTERS = 3;
 
-/** Finds an address or place and brings the pin there. */
-export function SpotFinder() {
+/** Finds an address or place by name, to do something with. The list opens above it, or in line. */
+export function SpotFinder({
+  label,
+  getWhere,
+  onChoose,
+  isInline,
+}: {
+  label: string;
+  /** Where to search, asked for each time. */
+  getWhere: () => SearchIn;
+  onChoose: (spot: FoundSpot) => void;
+  isInline?: boolean;
+}) {
   const [text, setText] = useState("");
   const settled = useDebounce(text.trim(), TYPING_MS);
   const [spots, setSpots] = useState<FoundSpot[] | "failed" | null>(null);
@@ -24,11 +34,10 @@ export function SpotFinder() {
   const thorough = entered !== null && entered === settled;
 
   useEffect(() => {
-    const { playArea } = $doc.get();
-    if (settled.length < MIN_LETTERS || !playArea) return setSpots(null);
+    if (settled.length < MIN_LETTERS) return setSpots(null);
     const request = new AbortController();
     const { signal } = request;
-    findSpots(settled, playArea, { signal, thorough }).then(setSpots, () => {
+    findSpots(settled, getWhere(), { signal, thorough }).then(setSpots, () => {
       if (!signal.aborted) setSpots("failed");
     });
     return () => request.abort();
@@ -40,14 +49,15 @@ export function SpotFinder() {
   const choose = (spot: FoundSpot) => {
     setText("");
     setSpots(null);
-    aimAt(spot);
+    onChoose(spot);
+    focusMap();
   };
 
   return (
     <Command
       shouldFilter={false}
-      label="Address or place"
-      className="relative w-56 max-md:w-full"
+      label={label}
+      className={cn("relative max-md:w-full", isInline ? "flex w-full flex-col-reverse" : "w-56")}
       onKeyDown={(e) => {
         if (e.key === "Enter" && canLookFurther) setEntered(settled);
         if (e.key !== "Escape") return;
@@ -59,8 +69,8 @@ export function SpotFinder() {
       {spots && (
         <Command.List
           className={cn(
-            FLOATING,
-            "absolute inset-x-0 bottom-[calc(100%+12px)] max-h-64 overflow-y-auto p-1",
+            "overflow-y-auto p-1",
+            isInline ? "pt-2" : [FLOATING, "absolute inset-x-0 bottom-[calc(100%+12px)] max-h-64"],
           )}
         >
           {spots === "failed" || !spots.length ? (
@@ -94,7 +104,7 @@ export function SpotFinder() {
         <Command.Input
           value={text}
           onValueChange={setText}
-          placeholder="Address or place"
+          placeholder={label}
           className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground max-md:text-base"
         />
       </div>

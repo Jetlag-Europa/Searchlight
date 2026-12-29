@@ -23,6 +23,10 @@ export type NewShape =
   /** Of the parts of a file, one or (`null`) all. */
   | { id: "file"; parts: readonly { name: string; area: Area }[]; chosen: number | null };
 
+/** Whether its corners are still being placed. */
+export const isDrawing = (shape: NewShape | null): shape is NewShape & { id: "corners" } =>
+  shape?.id === "corners" && !shape.isClosed;
+
 interface Step {
   /** Null before there is any. */
   area: Area | null;

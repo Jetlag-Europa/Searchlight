@@ -3,9 +3,17 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { normalizeMatchName } from "@/lib/creator/names";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
-import { findPlaces, type FoundPlace } from "@/lib/creator/sources/osmPlaces";
+import { openStreetMap } from "@/lib/creator/sources/osmPlaces";
+import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
-import type { Category, FetchContext, OsmPlace, PlaceRule } from "@/lib/creator/sources/types";
+import type {
+  Category,
+  FetchContext,
+  FoundPlace,
+  OsmPlace,
+  PlaceRule,
+  PlaceSource,
+} from "@/lib/creator/sources/types";
 import { askWikipedias } from "@/lib/creator/sources/wikipedias";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
@@ -14,6 +22,9 @@ type PlaceCategory = Category & { source: PlaceRule };
 
 export const isPlaceCategory = (category: Category): category is PlaceCategory =>
   "tags" in category.source;
+
+/** Where places come from; those that several have are joined. */
+const SOURCES: readonly PlaceSource[] = [openStreetMap];
 
 const wikidataOf = (place: { tags: Record<string, string> }) =>
   /Q\d+/.exec(place.tags.wikidata ?? "")?.[0];
@@ -152,8 +163,14 @@ export async function loadPlaces(
   marginKm = 0,
 ): Promise<Map<string, Place[]>> {
   const rules = categories.map((c) => c.source);
-  const area = buildPlayAreaMask(ctx.playArea, marginKm);
-  const found = await findPlaces(rules, area, ctx);
+  const found = await fromParts(
+    marginKm ? buildPlayAreaMask(ctx.playArea, marginKm) : ctx.playArea,
+    async (part) => {
+      const answers = SOURCES.map((source) => source.find(rules, part, ctx.signal));
+      return (await Promise.all(answers)).flat();
+    },
+    (place) => place.ref,
+  );
   const inside = insideArea(found, ctx.playArea, marginKm);
   // The likely known ones first, as not all may be looked up.
   const chances = inside.flatMap((p) => {

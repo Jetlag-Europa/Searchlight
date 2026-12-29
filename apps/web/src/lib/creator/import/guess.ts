@@ -4,17 +4,17 @@ import { CATALOGUE } from "@/lib/creator/catalogue";
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import { colorName } from "@/lib/creator/import/colorName";
 import { BY_STYLE, groupBy, kindFieldOf, sharedKind } from "@/lib/creator/import/groups";
-import { ROOT_FOLDER } from "@/lib/creator/import/kml";
-import { asQuestionName, detectNameFields, nameFeaturesBy } from "@/lib/creator/import/names";
+import { asQuestionName, withFoundNames } from "@/lib/creator/import/names";
 import { circleOf, enclosedArea } from "@/lib/creator/import/outlines";
-import type { ImportedFolder, ImportedRawFeature } from "@/lib/creator/import/parsed";
-import type { KmlSettings } from "@/lib/creator/kmlSettings";
 import {
-  FEATURE_ICON_META,
-  type GameScale,
-  inferLayerIcon,
-  parseMyMapsStyleUrl,
-} from "@/lib/creator/presets";
+  type ImportedFolder,
+  type ImportedRawFeature,
+  ROOT_FOLDER,
+  SUBFOLDER,
+} from "@/lib/creator/import/parsed";
+import { AREA_NAME, CIRCLE_NAME, knownSubject, STATION_NAME } from "@/lib/creator/import/subjects";
+import type { KmlSettings } from "@/lib/creator/kmlSettings";
+import { type GameScale, parseMyMapsStyleUrl } from "@/lib/creator/presets";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** What a part of a file becomes. */
@@ -38,26 +38,8 @@ export interface ImportRow {
   areSeparate?: boolean;
 }
 
-const AREA_NAME =
-  /(play|game|playing) ?(area|zone)|boundary|outline|spiel(gebiet|feld)|speelgebied|zone de jeu|area de juego/i;
-const CIRCLE_NAME = /circle|radius|radii|hiding ?zones?|kreise|cirkel|cercle/i;
-const STATION_NAME =
-  /station|stops?\b|hiding|haltes?\b|haltestelle|bahnh[oö]f|gares?\b|transit|verstecke?|arr[eê]ts?\b/i;
-
 /** My Maps marks where a game starts with a pin that is not part of any question. */
 const isStart = (name: string) => /^start/i.test(name.trim());
-
-/** The usual name for what a folder or its pins are about; null when it is something else. */
-function knownSubject(name: string, styleUrl?: string): string | null {
-  const own = asQuestionName(name);
-  const category = CATALOGUE.find((c) =>
-    [c.name, ...(c.keywords ?? [])].some((w) => w.toLowerCase() === own.toLowerCase()),
-  );
-  if (category) return category.name;
-  if (own && inferLayerIcon(own) !== "pin") return own;
-  const { icon } = parseMyMapsStyleUrl(styleUrl);
-  return icon && icon !== "pin" && icon !== "star" ? FEATURE_ICON_META[icon].label : null;
-}
 
 export interface FileContext {
   /** Every pin in the file, to tell the shape around all of them. */
@@ -67,6 +49,8 @@ export interface FileContext {
   hasArea: boolean;
   /** The folders are only named after the file. */
   isNamedAfterFile: boolean;
+  /** There is nothing beside its only folder. */
+  isOneFolder: boolean;
   settings?: KmlSettings;
 }
 
@@ -100,10 +84,7 @@ const FAMILY_NAMES: Record<GeometryFamily, string> = {
 /** The rows for one folder, split into the kinds of thing it holds. */
 export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = true): ImportRow[] {
   const isNamed = folder.name !== ROOT_FOLDER;
-  const nameField = folder.features.every((f) => f.unnamed)
-    ? detectNameFields(folder.features)[0]
-    : undefined;
-  const features = nameField ? nameFeaturesBy(folder.features, nameField) : folder.features;
+  const { features, areSeparate } = withFoundNames(folder.features);
   const families = (["points", "lines", "polygons"] as const)
     .map((family) => features.filter((f) => f.family === family))
     .filter((list) => list.length > 0);
@@ -122,7 +103,7 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
     const kind = sharedKind(list);
     const isKnown =
       kind && (file.settings?.questions.some((q) => q.name === kind) || knownSubject(kind));
-    const label = isNamed ? folder.name : "Everything";
+    const label = isNamed ? folder.name : file.isOneFolder ? "Everything" : "Without a folder";
     const row: ImportRow = {
       id: `${folder.name}|${family}`,
       folder: folder.name,
@@ -131,7 +112,7 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
       use,
       ...about(isKnown ? kind : isTelling ? folder.name : "", styleUrl),
       color: parseMyMapsStyleUrl(styleUrl).color,
-      ...(nameField && { areSeparate: true }),
+      ...(areSeparate && { areSeparate }),
     };
     const field = use === "question" ? kindFieldOf(list, family === "points") : null;
     if (!field) return [row];
@@ -139,7 +120,9 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
     return groupBy(list, field).map(({ key, features: group }) => {
       const { color } = parseMyMapsStyleUrl(group[0].styleUrl);
       // A plain pin's color says nothing about what it stands for.
-      const subject = about(field === BY_STYLE ? "" : key, group[0].styleUrl);
+      // Those right in the folder, beside its subfolders, go by its own name.
+      const named = field === BY_STYLE ? "" : key || (field === SUBFOLDER ? folder.name : "");
+      const subject = about(named, group[0].styleUrl);
       const looks = color ? colorName(color) : "other";
       const name = subject.question || `${looks[0].toUpperCase()}${looks.slice(1)}`;
       return {
@@ -147,7 +130,7 @@ export function rowsFor(folder: ImportedFolder, file: FileContext, isSplit = tru
         id: `${row.id}|${key}`,
         label: name,
         features: group,
-        use: isStart(key) ? ("skip" as const) : use,
+        use: useFor(key, group, file),
         ...subject,
         color,
         isSplit,
@@ -183,6 +166,7 @@ export function contextOf(
     ),
     hasArea: folders.some((f) => AREA_NAME.test(f.name) && enclosedArea(f.features[0])),
     isNamedAfterFile,
+    isOneFolder: folders.length === 1,
     settings,
   };
 }

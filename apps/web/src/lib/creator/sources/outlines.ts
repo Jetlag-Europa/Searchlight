@@ -11,14 +11,14 @@ import { shapeFromWays } from "@/lib/creator/geometry/rings";
 import { simplifyPathMeters } from "@/lib/creator/geometry/simplifyPath";
 import { askOverpass } from "@/lib/creator/overpass";
 import { cleanPolygon, playAreaBounds } from "@/lib/creator/playArea";
-import { askQlever, parseWktGeometry } from "@/lib/creator/qlever";
-import { areaQuery, defaultTolerance } from "@/lib/creator/sources/areaShape";
+import { askQlever, parseWktGeometry, parseWktPoint, touching } from "@/lib/creator/qlever";
+import { areaQuery, areaWkt, defaultTolerance, sideOf } from "@/lib/creator/sources/areaShape";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { AROUND, type PhotonPlace, type PlaceSuggestion } from "@/lib/creator/sources/geocode";
 import { askPhoton } from "@/lib/creator/sources/geocoders";
 import { metersBetween } from "@/lib/creator/sources/grid";
 import { firstAnswer, SourceError } from "@/lib/creator/sources/net";
-import { askRegions, listRegions, townSet } from "@/lib/creator/sources/osmRegions";
+import { askRegions, listRegions, type Region, townSet } from "@/lib/creator/sources/osmRegions";
 import { townLevel } from "@/lib/creator/sources/regionNames";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
@@ -129,7 +129,8 @@ async function lookUpOutline(
   const simpler = polygonUnion([withFewerPoints(border)]);
   const shape = simpler && cleanPolygon(simpler.geometry);
   if (!shape) throw new SourceError(`No outline for ${place.id}`);
-  const outline = outlineOf(place.name, await withoutSea(shape, signal));
+  const [dry] = await withoutSea([{ shape }], signal);
+  const outline = outlineOf(place.name, dry.shape);
   if (place.country) countries.set(outline.features, place.country);
   return outline;
 }
@@ -168,6 +169,46 @@ export function joinShapes(shapes: readonly Shape[]): Shape {
   );
 }
 
+const NEARBY_METERS = 6000;
+/** As many routes make it a junction; each direction is one. */
+const JUNCTION_ROUTES = 10;
+const LONGEST_WAIT_MS = 6000;
+
+/**
+ * Towns close to a city where many of its metros and trains stop, though another town lies
+ * between: Ermesinde is Porto's junction. None when that can't be found out soon.
+ */
+async function townsOnLines(
+  city: PlayAreaFeatureCollection,
+  country: string | undefined,
+  signal: AbortSignal,
+): Promise<Region[]> {
+  const patience = AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
+  const around = areaQuery(city, NEARBY_METERS / sideOf(city));
+  try {
+    const [towns, stops] = await Promise.all([
+      askRegions(townSet(country), around, patience),
+      askQlever(
+        `SELECT DISTINCT ?r ?wkt WHERE {
+{ SELECT DISTINCT ?r WHERE { VALUES ?route { "train" "subway" "light_rail" } ?r osmkey:route ?route ; osmrel:member/osmrel:member_id ?s . ?s a osm:node . ${touching(areaWkt(city, 0))} } }
+?r osmrel:member/osmrel:member_id ?s . ?s a osm:node . ${touching(around.wkt)} }`,
+        patience,
+      ),
+    ]);
+    const calls = stops.flatMap(({ r, wkt = "" }) => {
+      const at = parseWktPoint(wkt);
+      return at ? [{ r, at }] : [];
+    });
+    return towns.filter(({ shape }) => {
+      const routes = new Set(calls.flatMap(({ r, at }) => (pointInArea(at, shape) ? [r] : [])));
+      return routes.size >= JUNCTION_ROUTES;
+    });
+  } catch {
+    signal.throwIfAborted();
+    return [];
+  }
+}
+
 async function loadMetro(
   place: PlaceSuggestion,
   signal: AbortSignal,
@@ -176,16 +217,18 @@ async function loadMetro(
   const city = await lookUpOutline({ ...place, id }, signal);
   const country = await countryAt(city, signal);
   // The city's outline again with all its detail, so that its border meets that of the towns.
-  const query = areaQuery(city, 0.002);
-  const [own, towns] = await Promise.all([
+  const [own, neighbours, onLines] = await Promise.all([
     id.startsWith("R") ? askBorder(id, signal) : null,
-    askRegions(townSet(country), query, signal),
+    askRegions(townSet(country), areaQuery(city, 0.002), signal),
+    townsOnLines(city, country, signal),
   ]);
+  const towns = new Map([...neighbours, ...onLines].map((town) => [town.ref, town]));
   const [{ geometry }] = city.features;
-  const shapes = [own ?? geometry, ...towns.map((t) => t.shape)].map((shape) =>
+  const shapes = [own ?? geometry, ...[...towns.values()].map((t) => t.shape)].map((shape) =>
     withoutFarParts(shape as Shape),
   );
-  const outline = outlineOf(place.name, await withoutSea(joinShapes(shapes), signal));
+  const [dry] = await withoutSea([{ shape: joinShapes(shapes) }], signal);
+  const outline = outlineOf(place.name, dry.shape);
   if (country) countries.set(outline.features, country);
   return outline;
 }

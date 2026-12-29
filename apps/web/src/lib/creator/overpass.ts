@@ -44,15 +44,11 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 const BUSY_WAITS_MS = [1000, 2500];
 
-/** Runs a query, given without its settings, on the public server or on `endpoint`. */
-export async function askOverpass(
-  query: string,
-  signal: AbortSignal,
-  endpoint?: string,
-): Promise<OverpassElement[]> {
+/** Runs a query, given without its settings. */
+export async function askOverpass(query: string, signal: AbortSignal): Promise<OverpassElement[]> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await ask(endpoint?.trim() || OVERPASS_URL, {
+      return await ask(OVERPASS_URL, {
         form: { data: `[out:json][timeout:60];${query}` },
         signal,
         turn: inTurn,
@@ -86,16 +82,15 @@ export function askOverpassShapes(
   filters: readonly string[],
   box: Bounds,
   signal: AbortSignal,
-  endpoint = "",
 ): Promise<OverpassElement[]> {
-  const key = `${endpoint} ${overpassBox(box)}`;
+  const key = overpassBox(box);
   let batch = batches.get(key);
   if (!batch) {
     const all = new Set<string>();
     const answer = sleep(0, signal).then(() => {
       batches.delete(key);
       const parts = [...all].map((filter) => `${filter}(${overpassBox(box)});`);
-      return askOverpass(`(${parts.join("")});out geom;`, signal, endpoint);
+      return askOverpass(`(${parts.join("")});out geom;`, signal);
     });
     answer.catch(() => batches.delete(key));
     batches.set(key, (batch = { filters: all, answer }));

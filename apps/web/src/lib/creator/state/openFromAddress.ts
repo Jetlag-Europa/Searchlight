@@ -4,7 +4,7 @@ import {
   sanitizeDefinitionForCreatorCopy,
 } from "@/lib/creator/handoff";
 import { docFromGame } from "@/lib/creator/state/fromGame";
-import { readMap } from "@/lib/creator/state/savedMaps";
+import { openSaved } from "@/lib/creator/state/saving";
 import { $ui, openDoc } from "@/lib/creator/state/store";
 
 /** Opens the game handed over from /games (`?open=`), or the map of the last visit (`?map=`). */
@@ -24,15 +24,20 @@ export async function openFromAddress(): Promise<void> {
         : docFromGame(sanitizeDefinitionForCreatorCopy(definition)),
     );
     void clearCreatorOpenHandoff(openId);
-    window.history.replaceState(null, "", window.location.pathname);
+    removeParam("open");
     return;
   }
   const mapId = params.get("map");
-  const saved = mapId ? await readMap(mapId) : null;
-  if (saved) openDoc(saved);
+  const isOpen = mapId !== null && (await openSaved(mapId));
   if (!params.has("finish")) return;
   // Back from the login, to go on adding the map.
-  if (saved) $ui.setKey("dialog", "finish");
-  params.delete("finish");
-  window.history.replaceState(null, "", `?${params}`);
+  if (isOpen) $ui.setKey("dialog", "finish");
+  removeParam("finish");
+}
+
+/** So that a reload doesn't do it again. The address has the opened map's ID by now. */
+function removeParam(name: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete(name);
+  window.history.replaceState(null, "", url);
 }

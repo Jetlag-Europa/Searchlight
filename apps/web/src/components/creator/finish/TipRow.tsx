@@ -1,6 +1,6 @@
 import { CircleAlert, Lightbulb, TriangleAlert, X } from "lucide-react";
 
-import { applyFix, showOnMap } from "@/components/creator/finish/tipActions";
+import { applyFix, nameOnMap, showOnMap } from "@/components/creator/finish/tipActions";
 import { IconButton } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import type { Tip } from "@/lib/creator/checks/tip";
@@ -40,7 +40,7 @@ export function TipRow({
       <Icon className={cn("size-4 shrink-0", color)} aria-hidden />
       <span className="min-w-0 flex-1 basis-36 leading-snug">{tip.text}</span>
       <span className="ml-auto flex items-center gap-1">
-        {shows && (
+        {shows && !tip.asksName && (
           <Button
             variant="ghost"
             size="sm"
@@ -51,6 +51,19 @@ export function TipRow({
             }}
           >
             Show
+          </Button>
+        )}
+        {tip.asksName && shows && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 px-3 text-[13px] [@media(pointer:coarse)]:h-11"
+            onClick={() => {
+              nameOnMap(shows);
+              onDone?.("shown");
+            }}
+          >
+            Name it
           </Button>
         )}
         {fix && (
@@ -68,7 +81,7 @@ export function TipRow({
         )}
         {tip.level !== "blocker" && !tip.isWrong && (
           <IconButton
-            label="Hide this tip"
+            label={tip.keep ?? "Hide this tip"}
             className="size-7"
             onClick={() => {
               clear();

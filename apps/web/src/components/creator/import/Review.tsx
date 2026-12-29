@@ -1,0 +1,125 @@
+import type { FeatureEnabledFor } from "@searchlight/shared";
+import { useMemo, useRef, useState } from "react";
+
+import { KIND_ICONS } from "@/components/creator/icons";
+import { FilePreview } from "@/components/creator/import/FilePreview";
+import { finishImport, type Review as ReviewState } from "@/components/creator/import/flow";
+import { Problems } from "@/components/creator/import/Problems";
+import { RowEditor } from "@/components/creator/import/RowEditor";
+import { KINDS } from "@/components/creator/panel/questionTexts";
+import { Button } from "@/components/ui/button";
+import { CATALOGUE } from "@/lib/creator/catalogue";
+import { regionsAsArea } from "@/lib/creator/import/apply";
+import { isUnsure } from "@/lib/creator/import/guess";
+import { useDoc } from "@/lib/creator/state/store";
+
+/** What each part of the file was taken for, to correct before it goes on the map. */
+export function Review(state: ReviewState) {
+  const { rows, context } = state;
+  const isEmpty = useDoc((doc) => doc.playArea === null);
+  const list = useRef<HTMLUListElement>(null);
+  const [pointedAt, setPointedAt] = useState<string | null>(null);
+  const used = rows.filter((r) => r.use !== "skip");
+  const unsure = used.filter(isUnsure).length;
+  const hasArea = used.some((r) => r.use === "area");
+  const hasStations = used.some((r) => r.use === "stations");
+  const regions = useMemo(() => (hasArea ? null : regionsAsArea(rows)), [hasArea, rows]);
+  // A file with its own area and stations is a map, not something to add to this one.
+  const isMap = hasArea && hasStations;
+  const finish = (how: "add" | "new") => () => {
+    if (unsure) list.current?.querySelector<HTMLInputElement>("[data-missing]")?.focus();
+    else finishImport(how);
+  };
+  const buttons = [
+    <Button
+      key="new"
+      variant={isMap || isEmpty ? "default" : "outline"}
+      disabled={used.length === 0}
+      onClick={finish("new")}
+    >
+      {isEmpty ? "Open" : "Open as new map"}
+    </Button>,
+    !isEmpty && (
+      <Button
+        key="add"
+        variant={isMap ? "outline" : "default"}
+        disabled={used.length === 0}
+        onClick={finish("add")}
+      >
+        Add to this map
+      </Button>
+    ),
+  ];
+  const notes = [
+    isEmpty &&
+      !hasArea &&
+      `No play area in the file: it will ${regions ? `be all of ${regions.label}` : "go around the pins"}.`,
+    (isEmpty || isMap) &&
+      hasStations &&
+      !context.settings &&
+      "Radars and other rules aren't in the file, so you get the usual ones.",
+  ].filter(Boolean);
+  return (
+    <>
+      <div className="space-y-3 px-5 pb-3">
+        <Problems {...state} />
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+          {unsure ? "Say what the ones with a yellow frame are." : "Is this right?"}
+          {used.some((r) => r.use === "question") && <KindLegend />}
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 gap-4 px-5 max-md:flex-col md:overflow-hidden">
+        <ul ref={list} className="min-w-0 flex-1 divide-y md:overflow-y-auto">
+          {rows.map((row, i) => (
+            <RowEditor
+              key={row.id}
+              row={row}
+              size={state.size}
+              isFirstOfFolder={rows.findIndex((r) => r.folder === row.folder) === i}
+              onPoint={setPointedAt}
+            />
+          ))}
+        </ul>
+        <FilePreview folders={state.folders} rows={rows} pointedAt={pointedAt} />
+      </div>
+      <datalist id="question-names">
+        {CATALOGUE.map((c) => (
+          <option key={c.id} value={c.name} />
+        ))}
+      </datalist>
+      <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3 max-md:mt-3 max-md:[&_button]:h-11 max-md:[&_button]:flex-1">
+        <p className="mr-auto basis-60 text-xs text-muted-foreground md:flex-1">
+          {used.length === 0 && "Everything is left out."}
+          {unsure > 0 ? (
+            <span className="text-amber-400">
+              {unsure === 1 ? "One still needs a name." : `${unsure} still need a name.`}
+            </span>
+          ) : (
+            notes.join(" ")
+          )}
+        </p>
+        {isMap ? buttons.reverse() : buttons}
+      </footer>
+    </>
+  );
+}
+
+const KIND_NAMES: Record<FeatureEnabledFor, string> = {
+  matching: "Same",
+  measuring: "Closer",
+  tentacle: "Which one",
+};
+
+const KindLegend = () => (
+  <span className="flex gap-3 text-xs">
+    {KINDS.map((kind) => {
+      const Icon = KIND_ICONS[kind];
+      return (
+        <span key={kind} className="flex items-center gap-1">
+          <Icon className="size-3.5" aria-hidden />
+          {KIND_NAMES[kind]}
+        </span>
+      );
+    })}
+  </span>
+);

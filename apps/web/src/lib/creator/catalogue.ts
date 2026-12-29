@@ -4,7 +4,7 @@ import { normalizeMatchName } from "@/lib/creator/names";
 import { type GameScale, inferLayerColor, inferLayerIcon } from "@/lib/creator/presets";
 import { COASTLINE, loadLandmasses } from "@/lib/creator/sources/coast";
 import { customRule } from "@/lib/creator/sources/customPlaces";
-import { loadLines, loadRailStations } from "@/lib/creator/sources/lines";
+import { loadRailStations } from "@/lib/creator/sources/lines";
 import type { Category, OsmPlace } from "@/lib/creator/sources/types";
 import { loadWater } from "@/lib/creator/sources/water";
 
@@ -184,7 +184,12 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["fish", "sea life"],
     kmlGroup: "Places of Interest",
-    source: { tags: { tourism: ["aquarium"] }, sameWithinMeters: 300 },
+    source: {
+      tags: { tourism: ["aquarium"] },
+      // A museum's seal tank is tagged as one, too.
+      judge: knownOr(({ tags, area }) => Boolean(tags.website) || area > 1000),
+      sameWithinMeters: 300,
+    },
   },
   {
     id: "theme_park",
@@ -343,7 +348,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["sea", "ocean", "shore"],
     kmlGroup: "Borders",
-    source: loadLines({ filter: COASTLINE, as: "Coastline" }),
+    source: { ways: COASTLINE, as: "Coastline" },
   },
   {
     id: "international-border",
@@ -355,10 +360,10 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["country", "frontier"],
     kmlGroup: "Borders",
-    source: loadLines({
-      filter: '["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
+    source: {
+      ways: '["boundary"="administrative"]["admin_level"="2"]["maritime"!="yes"]',
       as: "International Border",
-    }),
+    },
   },
   {
     id: "high-speed-line",
@@ -370,10 +375,10 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NOT_SMALL,
     keywords: ["tgv", "ice", "shinkansen", "hs2"],
     kmlGroup: "Borders",
-    source: loadLines({
-      filter: '["railway"="rail"]["highspeed"="yes"][!"service"]',
+    source: {
+      ways: '["railway"="rail"]["highspeed"="yes"][!"service"]',
       as: "High-Speed Rail Line",
-    }),
+    },
   },
   {
     id: "rail-line",
@@ -385,10 +390,10 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NEVER,
     keywords: ["train", "track"],
     kmlGroup: "Borders",
-    source: loadLines({
-      filter: '["railway"="rail"]["usage"~"^(main|branch)$"][!"service"]',
+    source: {
+      ways: '["railway"="rail"]["usage"~"^(main|branch)$"][!"service"]',
       as: "Rail Line",
-    }),
+    },
   },
   {
     id: "metro-line",
@@ -400,7 +405,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NEVER,
     keywords: ["subway", "underground", "tube", "u-bahn"],
     kmlGroup: "Borders",
-    source: loadLines({ routes: ["subway"] }),
+    source: { routes: ["subway"] },
   },
   {
     id: "tram-line",
@@ -412,7 +417,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NEVER,
     keywords: ["streetcar"],
     kmlGroup: "Borders",
-    source: loadLines({ routes: ["tram"] }),
+    source: { routes: ["tram"] },
   },
   {
     id: "light-rail-line",
@@ -424,7 +429,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NEVER,
     keywords: ["s-bahn", "suburban", "tram"],
     kmlGroup: "Borders",
-    source: loadLines({ routes: ["light_rail"] }),
+    source: { routes: ["light_rail"] },
   },
   {
     id: "river",
@@ -436,7 +441,7 @@ export const CATALOGUE: readonly Category[] = [
     draftIn: NEVER,
     keywords: ["stream", "water"],
     kmlGroup: "Borders",
-    source: loadLines({ filter: '["waterway"="river"]["name"]' }),
+    source: { ways: '["waterway"="river"]["name"]' },
   },
   ...extraPlaces([
     {
@@ -621,13 +626,14 @@ export function categoryOf(key: string | undefined): Category | null {
   const known = BY_ID.get(key);
   if (known) return known;
   if (key.startsWith(CUSTOM_PREFIX)) return customCategory(key);
-  if (key.startsWith(REGIONS_PREFIX)) return { ...REGIONS, id: key };
+  if (key.startsWith(REGIONS_PREFIX)) {
+    return { ...REGIONS, id: key, source: { regions: key.slice(REGIONS_PREFIX.length) } };
+  }
   return null;
 }
 
 /** A set of regions; its name comes with the download. */
-const REGIONS: Category = {
-  id: "regions",
+const REGIONS: Omit<Category, "id" | "source"> = {
   name: "Regions",
   group: "Borders",
   family: "polygons",
@@ -636,7 +642,6 @@ const REGIONS: Category = {
   draftIn: EVERY_SIZE,
   keywords: ["district", "borough", "ward", "municipality", "province", "admin division"],
   kmlGroup: "Borders",
-  source: { load: () => Promise.reject(new Error("Regions are found per map")) },
 };
 
 /** Places found by a word ("osm:bakery") or a tag filter (`osm:["shop"="bakery"]`). */

@@ -3,7 +3,7 @@ import type { DistanceUnit } from "@searchlight/shared";
 import { CaseSensitive, Plus, Radar, Thermometer } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { JobRow } from "@/components/creator/panel/JobRow";
+import { FailedJobs, JobRow } from "@/components/creator/panel/JobRow";
 import { Chip, Count, IconTile } from "@/components/creator/panel/parts";
 import { QuestionRow } from "@/components/creator/panel/QuestionRow";
 import { QuestionsLegend } from "@/components/creator/panel/QuestionsLegend";
@@ -32,6 +32,7 @@ export function QuestionsSection() {
       job.state !== "none" &&
       !layers.some((l) => l.source?.key === key),
   );
+  const failed = jobs.filter(([, job]) => job.state === "failed").map(([key]) => key);
   const rows = [
     ...layers.map((layer) => ({
       key: layer.id,
@@ -67,6 +68,7 @@ export function QuestionsSection() {
       <ToggleRow icon={<CaseSensitive />} setting="stationNameLength">
         Station name length
       </ToggleRow>
+      {failed.length > 1 && <FailedJobs keys={failed} />}
       {rows.length > 0 && <QuestionsLegend />}
       <ul>
         {rows.map(({ key, row }) => (

@@ -60,7 +60,9 @@ export function idbStore(dbName: string, storeName: string) {
     writeNow(fn: (store: IDBObjectStore) => void): boolean {
       if (!cached) return false;
       try {
-        fn(cached.transaction(storeName, "readwrite").objectStore(storeName));
+        const tx = cached.transaction(storeName, "readwrite");
+        fn(tx.objectStore(storeName));
+        tx.commit(); // on its own it would wait for the puts, and be dropped with the page
         return true;
       } catch {
         return false;

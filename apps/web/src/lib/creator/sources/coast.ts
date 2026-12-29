@@ -1,5 +1,4 @@
 import type {
-  Bounds,
   MultiPolygonGeometry,
   PlayAreaFeatureCollection,
   PolygonGeometry,
@@ -12,13 +11,14 @@ import { cleanPolygon } from "@/lib/creator/playArea";
 import { areaBox, areaQuery, boxQuery, defaultTolerance } from "@/lib/creator/sources/areaShape";
 import { askWays } from "@/lib/creator/sources/lines";
 import { askRegions } from "@/lib/creator/sources/osmRegions";
+import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 import { polygonDifference, polygonIntersect } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 type Shape = PolygonGeometry | MultiPolygonGeometry;
-type AskContext = Pick<FetchContext, "customEndpoint" | "signal">;
+type AskContext = Pick<FetchContext, "signal">;
 
 export const COASTLINE = '["natural"="coastline"]';
 
@@ -37,17 +37,23 @@ export function landOf(area: PlayAreaFeatureCollection, ctx: AskContext): Promis
   return known;
 }
 
-async function findLand(area: PlayAreaFeatureCollection, ctx: AskContext): Promise<Shape | null> {
-  const [w, s, e, n] = areaBox(area, 0.1);
-  const box: Bounds = [w, s, e, n];
+const findLand = async (
+  area: PlayAreaFeatureCollection,
+  ctx: AskContext,
+): Promise<Shape | null> => {
+  const coast = await loadCoast(area, ctx);
+  return coast && shapeOf(coast.land, area);
+};
+
+/** The coasts in the box around an area, and what is land there; null without any. */
+async function loadCoast(area: PlayAreaFeatureCollection, ctx: AskContext) {
+  const box = areaBox(area, 0.1);
   if (turf.area(turf.bboxPolygon(box)) > LARGEST_BOX_M2) return null;
-  const coast = await askWays(COASTLINE, boxQuery(box), { ...ctx, englishNames: false });
+  const pieces = await askWays(COASTLINE, boxQuery(box), { ...ctx, englishNames: false });
   const tolerance = defaultTolerance(area) / 2;
-  const found = landInBox(
-    coast.map((piece) => simplifyPathMeters(piece.path, tolerance)),
-    box,
-  );
-  return found && shapeOf(found, area);
+  const paths = pieces.map((piece) => simplifyPathMeters(piece.path, tolerance));
+  const land = landInBox(paths, box);
+  return land && { land, boxes: paths.map((path) => turf.bbox(turf.multiPoint(path))) };
 }
 
 function shapeOf({ land, sea }: Land, area: PlayAreaFeatureCollection): Shape | null {
@@ -68,28 +74,45 @@ function shapeOf({ land, sea }: Land, area: PlayAreaFeatureCollection): Shape | 
 
 /** Less sea than this stays: a harbour is part of its city. */
 const MOST_SEA = 0.15;
+const MOST_SEA_M2 = 1e8;
 const SMALLEST_ISLAND_M2 = 100_000;
 const LONGEST_WAIT_MS = 4000;
 
 /**
- * An outline without the sea that countries and coastal towns include up to their
- * border. It stays as it is when the coast isn't to be had soon.
+ * Outlines without the sea that countries and coastal towns include up to their
+ * border. They stay as they are when the coast isn't to be had soon.
  */
-export async function withoutSea(shape: Shape, signal: AbortSignal): Promise<Shape> {
-  const area: PlayAreaFeatureCollection = {
-    type: "FeatureCollection",
-    features: [{ type: "Feature", properties: null, geometry: shape }],
-  };
+export async function withoutSea<T extends { shape: Shape }>(
+  places: readonly T[],
+  signal: AbortSignal,
+): Promise<T[]> {
   try {
     const patience = AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
-    const dry = await landOf(area, { signal: patience });
-    if (!dry || turf.area(dry) > turf.area(shape) * (1 - MOST_SEA)) return shape;
-    return withShore(dry, shape, Math.max(50, defaultTolerance(area)));
+    const coast = await loadCoast(areaAround(places.map((p) => p.shape)), { signal: patience });
+    if (!coast) return [...places];
+    return await mapInSlices(places, signal, (place) => {
+      const { shape } = place;
+      const [west, south, east, north] = turf.bbox(shape);
+      const isCoastal = coast.boxes.some(
+        ([w, s, e, n]) => w < east && e > west && s < north && n > south,
+      );
+      const area = areaAround([shape]);
+      const dry = isCoastal && shapeOf(coast.land, area);
+      const sea = dry ? turf.area(shape) - turf.area(dry) : 0;
+      if (!dry || sea < Math.min(MOST_SEA_M2, turf.area(shape) * MOST_SEA)) return place;
+      const meters = Math.max(50, defaultTolerance(area));
+      return { ...place, shape: withShore(dry, shape, meters) };
+    });
   } catch {
     signal.throwIfAborted();
-    return shape;
+    return [...places];
   }
 }
+
+const areaAround = (shapes: readonly Shape[]): PlayAreaFeatureCollection => ({
+  type: "FeatureCollection",
+  features: shapes.map((geometry) => ({ type: "Feature", properties: null, geometry })),
+});
 
 /** The land with a strip of water around it, so that piers and ferry stops are on the map too. */
 function withShore(dry: Shape, whole: Shape, meters: number): Shape {

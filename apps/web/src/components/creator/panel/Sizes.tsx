@@ -3,91 +3,72 @@ import { X } from "lucide-react";
 import { MODE_ICONS } from "@/components/creator/icons";
 import { SizeField, TextField } from "@/components/creator/panel/fields";
 import { Count, IconButton } from "@/components/creator/panel/parts";
-import { radiusOf } from "@/lib/creator/derive";
-import { stationsByGroup } from "@/lib/creator/modes";
-import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
+import { kindTierOf, stationsByGroup } from "@/lib/creator/modes";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
-import { removeSizeAction, renameSizeAction, sizeAction } from "@/lib/creator/zoneSizes";
+import { kindSizeAction, removeSizeAction, renameSizeAction } from "@/lib/creator/zoneSizes";
 
 /** The size of every zone that has none of its own. */
 export function NormalSize() {
   const radius = useDoc((doc) => doc.radius);
   const unit = useDoc((doc) => doc.unit);
   return (
-    <div className="flex min-h-9 items-center justify-between">
+    <div className="flex min-h-10 items-center justify-between">
       Normal size
       <SizeField
         aria-label="Normal zone size"
         value={radius}
         unit={unit}
         onSave={(size) => dispatch({ type: "set", patch: { radius: size } })}
-        className="-mr-1.5"
       />
     </div>
   );
 }
 
-/** One zone size per kind of transport: "Tram 36 — 300 m". */
+/** A zone size per kind of transport, also for its stations that come later. */
 export function SizesByTransport() {
   const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
+  const radius = useDoc((doc) => doc.radius);
+  const tiers = useDoc((doc) => doc.tiers);
+  const unit = useDoc((doc) => doc.unit);
   return [...stationsByGroup({ stations, stationRules })].map(([group, own]) => {
     const Icon = MODE_ICONS[group.modes[0]];
     return (
-      <div key={group.name} className="flex min-h-9 items-center gap-2">
+      <div key={group.name} className="flex min-h-10 items-center gap-2">
         <Icon className="size-4 text-muted-foreground" aria-hidden />
         {group.name}
         <Count>{own.length}</Count>
-        <GroupSize name={group.name} stations={own} />
+        <SizeField
+          aria-label={`Zone size for ${group.name}`}
+          value={tiers[kindTierOf(tiers, group) ?? ""] ?? radius}
+          unit={unit}
+          onSave={(size) => dispatch(kindSizeAction($doc.get(), group, size))}
+          className="ml-auto"
+        />
       </div>
     );
   });
 }
 
-function GroupSize({ name, stations }: { name: string; stations: Station[] }) {
-  const unit = useDoc((doc) => doc.unit);
-  const size = useDoc((doc) => commonSize(doc, stations));
-  const save = (value: number) =>
-    dispatch(
-      sizeAction(
-        $doc.get(),
-        stations.map((s) => s.uid),
-        value,
-      ),
-    );
-  return (
-    <SizeField
-      aria-label={`Zone size for ${name}`}
-      value={size}
-      unit={unit}
-      onSave={save}
-      className="-mr-1.5 ml-auto"
-    />
-  );
-}
-
-function commonSize(doc: CreatorDoc, stations: Station[]): number | null {
-  const size = radiusOf(doc, stations[0]);
-  return stations.every((s) => radiusOf(doc, s) === size) ? size : null;
-}
-
-/** The sizes other than the map's own, with the names players see. */
+/** The sizes some stations have of their own, with the names players see. */
 export function SizeNames() {
   const tiers = useDoc((doc) => doc.tiers);
   const stations = useDoc((doc) => doc.stations);
   const unit = useDoc((doc) => doc.unit);
-  const names = Object.keys(tiers);
+  const stationRules = useDoc((doc) => doc.stationRules);
+  const kinds = [...stationsByGroup({ stations, stationRules }).keys()];
+  const names = Object.keys(tiers).filter((t) => !kinds.some((g) => kindTierOf(tiers, g) === t));
   if (names.length === 0) return null;
   return (
     <div className="mt-2 border-t pt-2">
-      <h3 className="text-xs text-muted-foreground">Other sizes</h3>
+      <h3 className="text-xs text-muted-foreground">Only at some stations</h3>
       {names.map((name) => (
-        <div key={name} className="flex min-h-9 items-center gap-1">
+        <div key={name} className="flex min-h-10 items-center gap-2">
           <TextField
             aria-label="Name of the size"
             value={name}
             onSave={(to) => dispatch(renameSizeAction($doc.get(), name, to))}
-            className="-ml-1.5 h-7 flex-1 px-1.5 max-md:h-11"
+            className="-ml-1.5 h-8 flex-1 border-input px-1.5 max-md:h-11"
           />
           <Count>{stations.filter((s) => s.enabled && s.tier === name).length}</Count>
           <SizeField
@@ -101,7 +82,7 @@ export function SizeNames() {
           <IconButton
             label="Use the normal size"
             aria-label={`Remove ${name}, use the normal size`}
-            className="size-7"
+            className="-mx-1 size-7"
             onClick={() => dispatch(removeSizeAction($doc.get(), name))}
           >
             <X />

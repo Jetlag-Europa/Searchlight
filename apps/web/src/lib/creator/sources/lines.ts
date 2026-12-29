@@ -1,4 +1,10 @@
-import type { LineStringGeometry, MultiLineStringGeometry, Position } from "@searchlight/shared";
+import type {
+  LineStringGeometry,
+  MultiLineStringGeometry,
+  PlayAreaFeatureCollection,
+  Position,
+} from "@searchlight/shared";
+import * as turf from "@turf/turf";
 
 import { cropLineToPlayAreaMask } from "@/lib/creator/geometry/crop";
 import { buildPlayAreaMask } from "@/lib/creator/geometry/mask";
@@ -27,8 +33,9 @@ import {
   sideOf,
 } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
+import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
-import type { FetchContext, ShapeSource } from "@/lib/creator/sources/types";
+import type { FetchContext, LineRule, RouteRule } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 
 /** A piece of a line, as mapped. */
@@ -41,7 +48,7 @@ interface Piece {
 
 const KEY_NAME = "https://www.openstreetmap.org/wiki/Key:name";
 
-type AskContext = Pick<FetchContext, "englishNames" | "customEndpoint" | "signal">;
+type AskContext = Pick<FetchContext, "englishNames" | "signal">;
 
 /** All ways with these tags that touch an area, named after themselves. */
 export function askWays(
@@ -51,7 +58,7 @@ export function askWays(
 ): Promise<Piece[]> {
   return firstAnswer(
     async (signal) => {
-      const elements = await askOverpassShapes([`way${filter}`], box, signal, ctx.customEndpoint);
+      const elements = await askOverpassShapes([`way${filter}`], box, signal);
       const predicates = parseSimpleOsmFilter(filter) ?? [];
       return elements
         .filter((el) => el.type === "way" && matchesFilter(predicates, el.tags))
@@ -89,25 +96,27 @@ function routeName({ ref, name, route }: Record<string, string>): string {
 }
 
 /** The tracks of each transit line. Its directions and branches share tracks, which count once. */
-async function askRoutes(routes: readonly string[], ctx: FetchContext): Promise<Piece[]> {
-  const pieces = await firstAnswer(
-    (signal) => routesFromOverpass(routes, ctx, signal),
-    (signal) => routesFromQlever(routes, ctx, signal),
-    ctx.signal,
+const askRoutes = (routes: readonly string[], { playArea, signal }: FetchContext) =>
+  fromParts(
+    playArea,
+    (part) =>
+      firstAnswer(
+        (s) => routesFromOverpass(routes, part, s),
+        (s) => routesFromQlever(routes, part, s),
+        signal,
+      ),
+    (piece) => `${piece.line} ${piece.ref}`,
   );
-  return [...new Map(pieces.map((p) => [`${p.line} ${p.ref}`, p])).values()];
-}
 
 async function routesFromOverpass(
   routes: readonly string[],
-  ctx: FetchContext,
+  area: PlayAreaFeatureCollection,
   signal: AbortSignal,
 ): Promise<Piece[]> {
-  const within = `(${overpassBox(areaBox(ctx.playArea))})`;
+  const within = `(${overpassBox(areaBox(area))})`;
   const elements = await askOverpass(
     `rel[type=route][route~"^(${routes.join("|")})$"]${within}->.r;.r out body;way(r.r)${within};out geom;`,
     signal,
-    ctx.customEndpoint,
   );
   const paths = new Map(
     elements.flatMap(({ type, id, geometry }) =>
@@ -128,11 +137,11 @@ async function routesFromOverpass(
 
 async function routesFromQlever(
   routes: readonly string[],
-  ctx: FetchContext,
+  area: PlayAreaFeatureCollection,
   signal: AbortSignal,
 ): Promise<Piece[]> {
   const rows = await askQlever(
-    `SELECT DISTINCT ?s ?route ?ref ?name ?wkt WHERE { VALUES ?route { ${routes.map((r) => `"${r}"`).join(" ")} } ?s osmkey:type "route" ; osmkey:route ?route . ${touching(areaWkt(ctx.playArea, FOR_PLACES))}
+    `SELECT DISTINCT ?s ?route ?ref ?name ?wkt WHERE { VALUES ?route { ${routes.map((r) => `"${r}"`).join(" ")} } ?s osmkey:type "route" ; osmkey:route ?route . ${touching(areaWkt(area, FOR_PLACES))}
 OPTIONAL { ?s osmkey:ref ?ref } OPTIONAL { ?s osmkey:name ?name } }`,
     signal,
   );
@@ -146,7 +155,12 @@ OPTIONAL { ?s osmkey:ref ?ref } OPTIONAL { ?s osmkey:name ?name } }`,
   });
 }
 
-const pathsOf = (geometry: LineStringGeometry | MultiLineStringGeometry) =>
+/** A border, coast or railway has to reach across at least a tenth of the area. */
+const LEAST_OF_SIDE = 10;
+
+type Line = LineStringGeometry | MultiLineStringGeometry;
+
+const pathsOf = (geometry: Line) =>
   geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
 
 /** One item per line, cut to the play area and simplified. */
@@ -180,23 +194,40 @@ export async function assembleLines(
   );
 }
 
-/** Lines found by a tag filter, all as one called `as` or by their own names; or transit lines. */
-export const loadLines = (
-  which: { filter: string; as?: string } | { routes: readonly string[] },
-): ShapeSource => ({
-  load: async (ctx, toleranceMeters = defaultTolerance(ctx.playArea)) => {
-    if ("routes" in which) {
-      return assembleLines(await askRoutes(which.routes, ctx), ctx, toleranceMeters);
-    }
-    const { filter, as } = which;
-    const pieces = await askWays(filter, areaQuery(ctx.playArea, FOR_PLACES), ctx);
+/** The lines in the play area, cut to it. */
+export async function loadLines(
+  rule: LineRule | RouteRule,
+  ctx: FetchContext,
+  toleranceMeters = defaultTolerance(ctx.playArea),
+): Promise<Place[]> {
+  if ("routes" in rule) {
+    return assembleLines(await askRoutes(rule.routes, ctx), ctx, toleranceMeters);
+  }
+  const { ways, as } = rule;
+  const pieces = await fromParts(
+    ctx.playArea,
+    (part) => askWays(ways, areaQuery(part, FOR_PLACES), ctx),
+    (piece) => piece.ref,
+  );
+  if (!as)
     return assembleLines(
-      as ? pieces.map((p) => ({ ...p, line: as })) : pieces.filter((p) => p.line),
+      pieces.filter((p) => p.line),
       ctx,
       toleranceMeters,
     );
-  },
-});
+  const lines = await assembleLines(
+    pieces.map((p) => ({ ...p, line: as })),
+    ctx,
+    toleranceMeters,
+  );
+  // Nobody finds the 2 km of a railway that end up in a corner of the map.
+  const least = sideOf(ctx.playArea) / LEAST_OF_SIDE;
+  return lines.filter(({ geometry }) => {
+    // Not its length, as a railway has several tracks.
+    const [west, south, east, north] = turf.bbox(geometry as Line);
+    return turf.distance([west, south], [east, north], { units: "meters" }) >= least;
+  });
+}
 
 /** The train stations among the map's stations, also those that aren't hiding zones. */
 export async function loadRailStations({ stations }: FetchContext): Promise<Place[]> {

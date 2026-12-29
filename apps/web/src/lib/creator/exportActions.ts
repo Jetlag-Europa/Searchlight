@@ -1,9 +1,10 @@
 import { formatGameDefinitionJson, resolveGameDefinitionId } from "@searchlight/shared";
 
-import { type AssembledGame, enabledStations } from "@/lib/creator/derive";
+import { type AssembledGame, enabledStations, radiusOf } from "@/lib/creator/derive";
 import { buildGameKml } from "@/lib/creator/kml";
 import type { KmlExportOptions } from "@/lib/creator/kmlPlan";
 import { buildKmzFromKml } from "@/lib/creator/kmz";
+import { copyName } from "@/lib/creator/state/defaults";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import {
   createLocalSession,
@@ -89,7 +90,7 @@ export const asNewGame = (doc: CreatorDoc) => ({
   replaces: null,
   customId: "",
   preserved: doc.preserved && { bounds: doc.preserved.bounds, center: doc.preserved.center },
-  name: `${doc.name.replace(/ \(Copy\)$/, "")} (Copy)`,
+  name: copyName(doc.name),
 });
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -115,8 +116,8 @@ export function changesOf(doc: CreatorDoc): string[] {
   ] as const;
   for (const [n, what] of stations) if (n) changes.push(`${count(n, "station")} ${what}`);
 
-  const tiers = differing((a, b) => a.tier !== b.tier);
-  if (doc.radius !== before.radius || tiers) changes.push("Zone sizes changed");
+  const sizes = differing((a, b) => radiusOf(before, a) !== radiusOf(doc, b));
+  if (doc.radius !== before.radius || sizes) changes.push("Zone sizes changed");
   if (doc.playArea !== before.playArea) changes.push("Play area changed");
 
   const oldLayers = new Map(before.layers.map((l) => [l.id, l]));

@@ -58,6 +58,27 @@ export const osmRef = (uri = "") => /(?:node|way|relation)\/\d+$/.exec(uri)?.[0]
 export const touching = (areaWkt: string) =>
   `?s geo:hasGeometry/geo:asWKT ?wkt . FILTER(geof:sfIntersects(?wkt, "${areaWkt}"^^geo:wktLiteral))`;
 
+const tagVariable = (key: string) => `tag_${key.replace(/\W/g, "_")}`;
+
+/** Asks for these tags of `subject`, whichever it has. `tagsOf` reads them from a row. */
+export const optionalTags = (keys: readonly string[], subject = "?s") => ({
+  variables: keys.map((key) => `?${tagVariable(key)}`).join(" "),
+  patterns: keys
+    .map((key) => `OPTIONAL { ${subject} ${osmKeyIri(key)} ?${tagVariable(key)} }`)
+    .join("\n"),
+});
+
+export const tagsOf = <Key extends string>(
+  row: SparqlRow,
+  keys: readonly Key[],
+): Partial<Record<Key, string>> =>
+  Object.fromEntries(
+    keys.flatMap((key) => {
+      const value = row[tagVariable(key)];
+      return value ? [[key, value]] : [];
+    }),
+  ) as Partial<Record<Key, string>>;
+
 function escapeSparqlString(value: string): string {
   return value
     .replace(/\\/g, "\\\\")
@@ -70,7 +91,7 @@ function isSafeOsmKey(key: string): boolean {
   return key.length > 0 && !/[\s<>"{}|^`\\]/.test(key);
 }
 
-function osmKeyIri(key: string): string {
+export function osmKeyIri(key: string): string {
   return `<${OSM_KEY_PREFIX}${key}>`;
 }
 

@@ -6,9 +6,8 @@ import { type Shape, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { buildSurroundingPlayArea, playAreaFrom } from "@/lib/creator/import/area";
 import { type ImportRow, kindsOf, type Use } from "@/lib/creator/import/guess";
 import { placesFrom } from "@/lib/creator/import/items";
-import { ROOT_FOLDER } from "@/lib/creator/import/kml";
 import { type Circle, circleOf, enclosedArea } from "@/lib/creator/import/outlines";
-import type { ImportedRawFeature } from "@/lib/creator/import/parsed";
+import { type ImportedRawFeature, ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import { type ImportedStations, stationsFrom } from "@/lib/creator/import/stations";
 import type { KmlSettings } from "@/lib/creator/kmlSettings";
 import {

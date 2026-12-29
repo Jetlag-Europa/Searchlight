@@ -198,8 +198,8 @@ function layerTips(doc: CreatorDoc, layer: Layer, levels: RegionLevel[]): Tip[] 
         ? {
             id: `none:${id}`,
             level: "problem",
-            text: `${name}: only ${unsure.length} that ${unsure.length === 1 ? "looks" : "look"} odd`,
-            fix: { label: "Use anyway", action: { type: "places/on", id, uids: unsure, on: true } },
+            text: `${name} is left out until you pick one`,
+            fix: { label: "Choose", action: open(layer) },
             shows: { layerId: id, uids: unsure },
           }
         : {

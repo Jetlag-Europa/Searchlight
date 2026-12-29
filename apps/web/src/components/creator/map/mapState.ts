@@ -1,11 +1,12 @@
 import type { Bounds } from "@searchlight/shared";
 import type * as L from "leaflet";
-import { atom } from "nanostores";
+import { atom, computed } from "nanostores";
 
 import { coveredBottom } from "@/components/creator/map/covered";
 import type { ItemRef, Spot } from "@/components/creator/map/items";
 import { MOBILE_BREAKPOINT } from "@/lib/context";
 import { $doc, $ui } from "@/lib/creator/state/store";
+import { readStorage, writeStorage } from "@/lib/safeStorage";
 
 export const $map = atom<L.Map | null>(null);
 
@@ -32,6 +33,29 @@ export const $announcement = atom("");
 
 /** Moves the focus to the card of the selected item, to name it; each new object asks again. */
 export const $naming = atom<object | null>(null);
+
+const SHOW_PLACES = "creator-show-places";
+/** Whether the places of all questions are on the map, instead of just those pointed at. */
+export const $showPlaces = atom(readStorage("localStorage", SHOW_PLACES) === "on");
+$showPlaces.listen((on) => writeStorage("localStorage", SHOW_PLACES, on ? "on" : "off"));
+
+/** The question places were last added to by hand: it stays on the map even so. */
+export const $workedOn = atom<string | null>(null);
+
+/** Close enough for every pin to have room. */
+export const CLOSE_ZOOM = 15;
+export const $isClose = atom(false);
+export const $hasPlaces = computed([$showPlaces, $isClose], (show, isClose) => show || isClose);
+
+/** What `items.ts` needs to know to tell what is on the map. */
+export const shownNow = () => ({
+  ...$ui.get(),
+  hasPlaces: $hasPlaces.get(),
+  workedOn: $workedOn.get(),
+});
+
+/** Whether the keyboard is used to place pins, which then says how. */
+export const $byKeyboard = atom(false);
 
 export const isPhone = () => window.innerWidth < MOBILE_BREAKPOINT;
 export const isStill = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -107,3 +131,20 @@ export function isInFreePart([west, south, east, north]: Bounds): boolean {
     bottomRight.y <= size.y - bottom
   );
 }
+
+/** Shows a place found by name. */
+export function showSpot({
+  lng,
+  lat,
+  bounds,
+}: {
+  lng: number;
+  lat: number;
+  bounds?: Bounds;
+}): void {
+  if (bounds) fitBounds(bounds);
+  else flyTo([lng, lat]);
+}
+
+/** Moves the focus to the map, where the keys for its tools work. */
+export const focusMap = () => $map.get()?.getContainer().focus({ preventScroll: true });

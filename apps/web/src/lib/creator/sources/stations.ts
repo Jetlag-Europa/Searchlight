@@ -1,5 +1,7 @@
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { round6 } from "@/lib/creator/geometry/positions";
+import { normalizeMatchName } from "@/lib/creator/names";
+import { fromParts } from "@/lib/creator/sources/parts";
 import {
   addLines,
   type MergedStation,
@@ -19,20 +21,45 @@ const STATION_SOURCES: readonly StationSource[] = [openStreetMap, timetables];
 
 /**
  * Bus stops of the timetables, which know how important each is, with the stations
- * OpenStreetMap has; all of its stops where there are no timetables.
+ * OpenStreetMap has; all of its stops where there are no timetables to be had.
  */
 async function loadBuses(ctx: FetchContext): Promise<Stop[]> {
+  const inParts = (load: (ctx: FetchContext) => Promise<Stop[]>) =>
+    fromParts(
+      ctx.playArea,
+      (part) => load({ ...ctx, playArea: part }),
+      (stop) => stop.ref,
+    );
   const [stops, stations] = await Promise.all([
-    timetables.loadBuses(ctx),
-    openStreetMap.loadBusStations(ctx).catch(() => []),
+    inParts(timetables.loadBuses).catch(() => []),
+    inParts(openStreetMap.loadBusStations).catch(() => []),
   ]);
   ctx.signal.throwIfAborted();
-  return stops.length > 0 ? [...stations, ...stops] : openStreetMap.loadBuses(ctx);
+  return stops.length > 0 ? [...stations, ...stops] : inParts(openStreetMap.loadBuses);
+}
+
+/** A source's data for all parts of the play area. */
+async function loadParts(source: StationSource, ctx: FetchContext): Promise<StationData> {
+  const parts: StationData[] = [];
+  const stops = await fromParts(
+    ctx.playArea,
+    async (part) => {
+      const data = await source.load({ ...ctx, playArea: part });
+      parts.push(data);
+      return data.stops;
+    },
+    (stop) => stop.ref,
+  );
+  return {
+    stops,
+    lines: parts.flatMap((p) => p.lines ?? []),
+    cities: [...new Set(parts.flatMap((p) => p.cities ?? []))],
+  };
 }
 
 /** What the sources have; one that doesn't answer is done without, unless none knows a stop. */
 async function askSources(ctx: FetchContext): Promise<StationData[]> {
-  const answers = await Promise.allSettled(STATION_SOURCES.map((source) => source.load(ctx)));
+  const answers = await Promise.allSettled(STATION_SOURCES.map((source) => loadParts(source, ctx)));
   ctx.signal.throwIfAborted();
   const data = answers.map((a) => (a.status === "fulfilled" ? a.value : { stops: [] }));
   const failed = answers.find((a) => a.status === "rejected");
@@ -42,12 +69,17 @@ async function askSources(ctx: FetchContext): Promise<StationData[]> {
 
 const byNumber = new Intl.Collator("en", { numeric: true });
 
-function toStation(station: MergedStation, englishNames: boolean, allKnown: boolean): Station {
-  const { members, lines } = station;
+function toStation(
+  station: MergedStation,
+  englishNames: boolean,
+  linesKnown: boolean,
+  busesKnown: boolean,
+): Station {
+  const { members, lines, lineModes } = station;
   const [best] = members;
   const english = englishNames && members.find((m) => m.nameEn)?.nameEn;
   const modes = modesOf(station);
-  const isServed = lines.size > 0 || members.some((m) => m.isScheduled);
+  const isServed = lineModes.size > 0 || members.some((m) => m.isScheduled);
   return {
     uid: `st-${best.ref}`,
     osmId: best.ref,
@@ -59,8 +91,18 @@ function toStation(station: MergedStation, englishNames: boolean, allKnown: bool
     modePriority: MODE_PRIORITY[modes[0]],
     importance: Math.max(...members.map((m) => m.importance ?? 0)),
     ...(lines.size > 0 && { lines: [...lines].sort(byNumber.compare) }),
-    ...(allKnown && !isServed && { unserved: true }),
+    ...((modes[0] === "bus" ? busesKnown : linesKnown) && !isServed && { unserved: true }),
   };
+}
+
+/** Every name its stops have, but the one it goes by. */
+function altNamesOf({ members }: MergedStation, name: string): string[] {
+  const others = new Map([[normalizeMatchName(name), name]]);
+  for (const other of members.flatMap((m) => [m.name, ...(m.altNames ?? [])])) {
+    const plain = normalizeMatchName(other);
+    if (!others.has(plain)) others.set(plain, other);
+  }
+  return [...others.values()].slice(1);
 }
 
 /** The city the map is about; a map with several cities needs their names. */
@@ -86,13 +128,15 @@ export async function loadStations(ctx: FetchContext, withBuses: boolean): Promi
   addLines(merged, lines);
   // A station that no line or timetable has is a museum railway's or closed, if they have the others.
   const scheduled = merged.filter((m) => m.members.some((s) => s.isScheduled)).length;
-  const allKnown = lines.length > 0 || scheduled > merged.length / 2;
-  const stations = merged.map((m) => toStation(m, ctx.englishNames, allKnown));
+  const linesKnown = lines.length > 0 || scheduled > merged.length / 2;
+  // Only timetables have the lines of buses.
+  const busesKnown = buses.some((stop) => stop.isScheduled);
+  const stations = merged.map((m) => toStation(m, ctx.englishNames, linesKnown, busesKnown));
   const names = withoutTown(
     stations.map((s) => s.name),
     townsOf(ctx, data),
   );
   return stations
-    .map((s, i) => ({ ...s, name: names[i] }))
+    .map((s, i) => ({ ...s, name: names[i], altNames: altNamesOf(merged[i], names[i]) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

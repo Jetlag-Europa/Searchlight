@@ -14,6 +14,10 @@ export interface Tip {
   text: string;
   /** What fixes it with one click. */
   fix?: Fix;
+  /** What it means to wave the tip away, when that is a choice too: "Keep both". */
+  keep?: string;
+  /** The pins it shows want names: offers to type them. */
+  asksName?: boolean;
   /** What to point out on the map. */
   shows?: { layerId?: string; uids: string[] };
   /** Players would get wrong answers, so it can't be waved away. */

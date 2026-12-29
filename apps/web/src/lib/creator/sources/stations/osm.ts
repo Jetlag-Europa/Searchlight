@@ -2,13 +2,65 @@ import type { Bounds } from "@searchlight/shared";
 
 import { askOverpass, overpassBox, type OverpassElement } from "@/lib/creator/overpass";
 import type { StationTypeId } from "@/lib/creator/presets";
-import { askQlever, osmRef, parseWktPoint, touching } from "@/lib/creator/qlever";
+import {
+  askQlever,
+  optionalTags,
+  osmRef,
+  parseWktPoint,
+  tagsOf,
+  touching,
+} from "@/lib/creator/qlever";
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { firstAnswer } from "@/lib/creator/sources/net";
 import type { Line, StationData, Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
 
-type Tags = Record<string, string>;
+/** Everything read from OpenStreetMap is listed here, as QLever only sends what it is asked for. */
+const NAME_TAGS = [
+  "name",
+  "name:en",
+  "name:de",
+  "name:fr",
+  "name:nl",
+  "name:sv",
+  "name:zh",
+  "alt_name",
+  "alt_name:en",
+  "official_name",
+  "short_name",
+] as const;
+const USE_TAGS = [
+  "disused",
+  "abandoned",
+  "construction",
+  "proposed",
+  "state",
+  "opening_date",
+  "start_date",
+  "usage",
+  "station",
+] as const;
+const STOP_TAGS = [
+  ...NAME_TAGS,
+  ...USE_TAGS,
+  "place",
+  "railway",
+  "amenity",
+  "highway",
+  "aerialway",
+  "train",
+  "light_rail",
+  "subway",
+  "monorail",
+  "tram",
+  "funicular",
+  "wikidata",
+] as const;
+const ROUTE_TAGS = [...USE_TAGS, "route", "ref", "name"] as const;
+
+type Tags<Key extends string> = Partial<Record<Key, string>>;
+type StopTags = Tags<(typeof STOP_TAGS)[number]>;
+type RouteTags = Tags<(typeof ROUTE_TAGS)[number]>;
 
 // ── Reading tags ───────────────────────────────────────────────────────────
 
@@ -23,13 +75,14 @@ const ROUTE_MODES: Record<string, StationTypeId> = {
 };
 
 /** The kinds of transport the tags say stop there; none for a station of unknown kind. */
-function modesOf(tags: Tags): StationTypeId[] {
+function modesOf(tags: StopTags): StationTypeId[] {
   if (tags.railway === "tram_stop") return ["tram"];
   if (tags.amenity === "ferry_terminal") return ["ferry"];
   if (tags.highway === "bus_stop" || tags.amenity === "bus_station") return ["bus"];
   if (tags.aerialway) return ["cable"];
-  const says = (...values: string[]) =>
-    values.some((v) => tags[v] === "yes" || tags.station?.split(";").includes(v));
+  const says = (
+    ...values: ("train" | "light_rail" | "subway" | "monorail" | "tram" | "funicular")[]
+  ) => values.some((v) => tags[v] === "yes" || tags.station?.split(";").includes(v));
   return [
     ...(says("train") ? (["rail"] as const) : []),
     ...(says("light_rail") ? (["suburban"] as const) : []),
@@ -43,25 +96,25 @@ const today = new Date().toISOString().slice(0, 10);
 const isLater = (date = "") => /^\d{4}/.test(date) && date > today;
 
 /** Not a closed one, one still being built, or a toy railway's. */
-const isInUse = (tags: Tags) =>
-  !["disused", "abandoned", "construction", "proposed"].some((k) => tags[k] && tags[k] !== "no") &&
+const isInUse = (tags: Tags<(typeof USE_TAGS)[number]>) =>
+  !(["disused", "abandoned", "construction", "proposed"] as const).some(
+    (k) => tags[k] && tags[k] !== "no",
+  ) &&
   !/construction|proposed|planned/.test(tags.state ?? "") &&
   !isLater(tags.opening_date) &&
   !isLater(tags.start_date) &&
   !/miniature/.test(tags.usage ?? tags.station ?? "");
 
-const NAME_KEY = /^(name|alt_name|official_name)(:[a-z]{2,3}(-\w+)?)?$/;
-
-function toStop(ref: string, tags: Tags, lng: number, lat: number): Stop[] {
+function toStop(ref: string, tags: StopTags, lng: number, lat: number): Stop[] {
   if (!tags.name || !isInUse(tags)) return [];
   const modes = modesOf(tags);
-  const names = Object.keys(tags).flatMap((k) => (NAME_KEY.test(k) ? tags[k].split(";") : []));
+  const names = NAME_TAGS.flatMap((key) => tags[key]?.split(";") ?? []);
   return [
     {
       ref,
       name: tags.name,
       nameEn: tags["name:en"],
-      otherNames: [...new Set(names)],
+      altNames: [...new Set(names)],
       wikidata: tags.wikidata,
       lng,
       lat,
@@ -73,17 +126,25 @@ function toStop(ref: string, tags: Tags, lng: number, lat: number): Stop[] {
   ];
 }
 
-/** Names of the lines of a route: "DT;Z" is two; a train number stands for its kind of train. */
-export function lineNames({ ref, name, from, to }: Tags): string[] {
-  const refs = (ref ?? "")
-    .split(";")
-    .map((r) => r.replace(/\s+/g, ""))
-    .filter((r) => r && r.length <= 6 && !/\d{3,}$/.test(r));
-  if (refs.length > 0) return refs;
-  if (ref) return [ref.replace(/[\s\d]+$/, "") || ref];
-  if (from && to) return [[from, to].sort().join(" – ")];
-  return name ? [name.replace(/\s*(=>|→|->).*$/, "")] : [];
+/**
+ * What a line is called on signs, from its route: "DT;Z" is two, "79(NT)" is "79". Of
+ * a train only the kind, as "IC 10815" is a single one, and names of trains that say
+ * from where to where are none.
+ */
+export function lineNames({ route, ref, name = "" }: RouteTags): string[] {
+  const isTrain = route === "train";
+  const names = (ref ?? (isTrain ? "" : name)).split(/[;,]/).map((r) =>
+    r
+      .replace(/\(.*?\)/g, "")
+      .replace(isTrain ? /[\s-]*(\d{3,}|\p{Lu}{3}[–-]\p{Lu}{3}$).*$/u : "", "")
+      .trim(),
+  );
+  return [...new Set(names)].filter(
+    (n) => n && n.length <= MOST_LETTERS && !/[:→>]| [-–] /.test(n),
+  );
 }
+
+const MOST_LETTERS = 20;
 
 // ── Overpass ───────────────────────────────────────────────────────────────
 
@@ -106,75 +167,78 @@ function readAll(elements: OverpassElement[]): StationData {
   const firstRoute = elements.findIndex((el) => el.tags?.type === "route");
   const mapped = firstRoute < 0 ? elements : elements.slice(0, firstRoute);
   const lines: Line[] = [];
+  let isUsed = false;
   for (const { tags, lat, lon } of elements.slice(mapped.length)) {
     if (tags) {
-      const names = isInUse(tags) ? lineNames(tags) : [];
-      lines.push({ names, mode: ROUTE_MODES[tags.route], stops: [] });
-    } else if (lat !== undefined && lon !== undefined) {
+      isUsed = isInUse(tags);
+      if (isUsed) lines.push({ names: lineNames(tags), mode: ROUTE_MODES[tags.route], stops: [] });
+    } else if (isUsed && lat !== undefined && lon !== undefined) {
       lines[lines.length - 1].stops.push({ lng: lon, lat });
     }
   }
   return {
     stops: readStops(mapped.filter((el) => !el.tags?.place)),
-    lines: lines.filter((line) => line.names.length > 0),
+    lines,
     cities: mapped.flatMap((el) => (el.tags?.place ? [el.tags.name] : [])),
   };
 }
 
 // ── QLever ─────────────────────────────────────────────────────────────────
 
-const TAGS = ["place", "railway", "station", "subway", "train", "light_rail", "tram", "amenity"];
-const MORE_TAGS = ["aerialway", "disused", "construction", "state", "wikidata", "alt_name"];
-const ALL_TAGS = [...TAGS, ...MORE_TAGS];
-const keyIri = (key: string) => `<https://www.openstreetmap.org/wiki/Key:${key}>`;
+async function askStops(what: string, area: string, signal: AbortSignal) {
+  const { variables, patterns } = optionalTags(STOP_TAGS);
+  const rows = await askQlever(
+    `SELECT DISTINCT ?s ${variables} (geof:centroid(?wkt) AS ?at) WHERE {
+${what} ?s osmkey:name [] . ${touching(area)}
+${patterns} }`,
+    signal,
+  );
+  return rows.map((row) => ({ s: row.s, at: row.at, tags: tagsOf(row, STOP_TAGS) }));
+}
+
+const readRows = (rows: Awaited<ReturnType<typeof askStops>>): Stop[] =>
+  rows.flatMap(({ s, at, tags }) => {
+    const place = parseWktPoint(at ?? "");
+    return place ? toStop(osmRef(s), tags, ...place) : [];
+  });
 
 async function fromQlever(ctx: FetchContext, signal: AbortSignal): Promise<StationData> {
   const area = areaWkt(ctx.playArea, FOR_PLACES);
-  const [stations, calls] = await Promise.all([
-    askQlever(
-      `SELECT DISTINCT ?s ?name ?name_en ${ALL_TAGS.map((k) => `?${k}`).join(" ")} (geof:centroid(?wkt) AS ?at) WHERE {
-{ VALUES ?kind { "station" "halt" "tram_stop" } ?s osmkey:railway ?kind } UNION { ?s osmkey:amenity "ferry_terminal" }
-UNION { ?s osmkey:aerialway "station" } UNION { ?s osmkey:place "city" ; a osm:node }
-?s osmkey:name ?name . ${touching(area)} OPTIONAL { ?s ${keyIri("name:en")} ?name_en }
-${ALL_TAGS.map((k) => `OPTIONAL { ?s osmkey:${k} ?${k} }`).join("\n")} }`,
+  const { variables, patterns } = optionalTags(ROUTE_TAGS, "?r");
+  const [mapped, calls] = await Promise.all([
+    askStops(
+      `{ VALUES ?kind { "station" "halt" "tram_stop" } ?s osmkey:railway ?kind } UNION { ?s osmkey:amenity "ferry_terminal" }
+UNION { ?s osmkey:aerialway "station" } UNION { ?s osmkey:place "city" ; a osm:node }`,
+      area,
       signal,
     ),
     askQlever(
-      `SELECT DISTINCT ?route ?r ?ref ?name ?wkt WHERE { VALUES ?route { ${Object.keys(ROUTE_MODES)
+      `SELECT DISTINCT ?r ${variables} ?wkt WHERE { VALUES ?route { ${Object.keys(ROUTE_MODES)
         .map((r) => `"${r}"`)
         .join(" ")} }
 ?r osmkey:route ?route ; osmrel:member/osmrel:member_id ?s . ?s a osm:node . ${touching(area)}
-OPTIONAL { ?r osmkey:ref ?ref } OPTIONAL { ?r osmkey:name ?name } }`,
+${patterns} }`,
       signal,
     ),
   ]);
-  const stops = stations.flatMap(({ s, at, name_en: nameEn, ...rest }) => {
-    const [lng, lat] = parseWktPoint(at ?? "") ?? [];
-    if (lng === undefined || lat === undefined || rest.place) return [];
-    const tags = Object.fromEntries(
-      Object.entries({ ...rest, "name:en": nameEn }).filter((e): e is [string, string] =>
-        Boolean(e[1]),
-      ),
-    );
-    return toStop(osmRef(s), tags, lng, lat);
-  });
   const lines = new Map<string, Line>();
-  for (const { route = "", r = "", ref = "", name = "", wkt = "" } of calls) {
+  for (const row of calls) {
+    const { r = "", wkt = "" } = row;
     const at = parseWktPoint(wkt);
-    if (!at) continue;
-    let line = lines.get(r);
-    if (!line) {
-      lines.set(
-        r,
-        (line = { names: lineNames({ ref, name }), mode: ROUTE_MODES[route], stops: [] }),
-      );
-    }
+    const tags = tagsOf(row, ROUTE_TAGS);
+    if (!at || !isInUse(tags)) continue;
+    const line = lines.get(r) ?? {
+      names: lineNames(tags),
+      mode: ROUTE_MODES[tags.route ?? ""],
+      stops: [],
+    };
+    lines.set(r, line);
     line.stops.push({ lng: at[0], lat: at[1] });
   }
   return {
-    stops,
+    stops: readRows(mapped.filter(({ tags }) => !tags.place)),
     lines: [...lines.values()],
-    cities: stations.flatMap((r) => (r.place && r.name ? [r.name] : [])),
+    cities: mapped.flatMap(({ tags }) => (tags.place && tags.name ? [tags.name] : [])),
   };
 }
 
@@ -182,21 +246,26 @@ OPTIONAL { ?r osmkey:ref ?ref } OPTIONAL { ?r osmkey:name ?name } }`,
 export const openStreetMap = {
   load: (ctx: FetchContext) =>
     firstAnswer(
-      async (signal) =>
-        readAll(
-          await askOverpass(stationsQuery(areaBox(ctx.playArea)), signal, ctx.customEndpoint),
-        ),
+      async (signal) => readAll(await askOverpass(stationsQuery(areaBox(ctx.playArea)), signal)),
       (signal) => fromQlever(ctx, signal),
       ctx.signal,
     ),
-  loadBuses: (ctx: FetchContext) => askBuses(ctx, "node[highway=bus_stop]", BUS_STATION),
-  loadBusStations: (ctx: FetchContext) => askBuses(ctx, BUS_STATION),
+  loadBuses: (ctx: FetchContext) => askBuses(ctx, true),
+  loadBusStations: (ctx: FetchContext) => askBuses(ctx, false),
 };
 
-const BUS_STATION = "nwr[amenity=bus_station]";
-
-async function askBuses(ctx: FetchContext, ...filters: string[]): Promise<Stop[]> {
-  const within = `(${overpassBox(areaBox(ctx.playArea))})`;
-  const query = `(${filters.map((f) => `${f}[name]${within};`).join("")});out center tags;`;
-  return readStops(await askOverpass(query, ctx.signal, ctx.customEndpoint));
-}
+const askBuses = (ctx: FetchContext, withStops: boolean): Promise<Stop[]> =>
+  firstAnswer(
+    async (signal) => {
+      const within = `[name](${overpassBox(areaBox(ctx.playArea))});`;
+      const stops = withStops ? `node[highway=bus_stop]${within}` : "";
+      const query = `(${stops}nwr[amenity=bus_station]${within});out center tags;`;
+      return readStops(await askOverpass(query, signal));
+    },
+    async (signal) => {
+      const stops = withStops ? ` UNION { ?s osmkey:highway "bus_stop" }` : "";
+      const what = `{ ?s osmkey:amenity "bus_station" }${stops}`;
+      return readRows(await askStops(what, areaWkt(ctx.playArea, FOR_PLACES), signal));
+    },
+    ctx.signal,
+  );

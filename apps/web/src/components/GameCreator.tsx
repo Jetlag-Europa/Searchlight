@@ -4,6 +4,7 @@ import { useStore } from "@nanostores/react";
 import { useEffect, useState } from "react";
 
 import { AreaEditor } from "@/components/creator/area/AreaEditor";
+import { ChangedElsewhere } from "@/components/creator/ChangedElsewhere";
 import { CommandButton } from "@/components/creator/commands/CommandButton";
 import { Commands } from "@/components/creator/commands/Commands";
 import { FinishDialog } from "@/components/creator/finish/FinishDialog";
@@ -15,8 +16,10 @@ import { ToolBar } from "@/components/creator/map/ToolBar";
 import { Panel } from "@/components/creator/panel/Panel";
 import { StartCard } from "@/components/creator/panel/StartCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { keepDownloading } from "@/lib/creator/build/build";
 import { openFromAddress } from "@/lib/creator/state/openFromAddress";
-import { $doc, $ui, startSaving, useDoc } from "@/lib/creator/state/store";
+import { startSaving } from "@/lib/creator/state/saving";
+import { $doc, $ui, useDoc } from "@/lib/creator/state/store";
 
 /** The Map Creator: the map fills the window, everything else floats on it. */
 export function GameCreator() {
@@ -26,6 +29,7 @@ export function GameCreator() {
 
   useEffect(() => {
     const stopSaving = startSaving();
+    const stopDownloading = keepDownloading();
     void openFromAddress().finally(() => setReady(true));
     // The address names the open map, so a reload brings it back.
     const stopAddress = $doc.subscribe((doc) => {
@@ -36,6 +40,7 @@ export function GameCreator() {
     });
     return () => {
       stopSaving();
+      stopDownloading();
       stopAddress();
     };
   }, []);
@@ -58,6 +63,7 @@ export function GameCreator() {
         <Commands />
         <FinishDialog />
         <ImportReview />
+        <ChangedElsewhere />
       </div>
     </TooltipProvider>
   );

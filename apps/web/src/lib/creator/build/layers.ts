@@ -6,6 +6,7 @@ import { type Downloads } from "@/lib/creator/build/downloads";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import { type GameScale, REGION_POLY_PALETTE } from "@/lib/creator/presets";
+import { loadLines } from "@/lib/creator/sources/lines";
 import { isPlaceCategory, loadPlaces } from "@/lib/creator/sources/places";
 import { loadRegions } from "@/lib/creator/sources/regions";
 import type { Category, FetchContext } from "@/lib/creator/sources/types";
@@ -53,11 +54,11 @@ function itemsFor(
   ctx: FetchContext,
   { toleranceMeters, marginKm }: LayerOptions,
 ): Promise<Place[]> {
-  if (isRegions(category.id)) {
-    return loadRegions(category.id.slice(REGIONS_PREFIX.length), ctx, toleranceMeters);
-  }
-  if ("load" in category.source) return category.source.load(ctx, toleranceMeters);
-  if (!isPlaceCategory(category)) return Promise.resolve([]);
+  const { source } = category;
+  if ("load" in source) return source.load(ctx, toleranceMeters);
+  if ("regions" in source) return loadRegions(source.regions, ctx, toleranceMeters);
+  if ("ways" in source || "routes" in source) return loadLines(source, ctx, toleranceMeters);
+  if (!isPlaceCategory(category)) throw new Error(`Nothing finds ${category.id}`);
   const isShared = !marginKm && PLACE_CATEGORIES.includes(category);
   const places = isShared ? allPlaces(downloads, ctx) : loadPlaces([category], ctx, marginKm);
   return places.then((found) => found.get(category.id) ?? []);
