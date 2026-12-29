@@ -31,7 +31,8 @@ the problem was there at the last release's tag.
 | 2.0.0   | `ce3f572c3` (2026-10-21)       | Importable games, and everything since 1.0                 |
 | 2.1.0   | `f6e8661eb` (2026-11-04)       | Installable app, Google Maps, spectators, question history |
 | 2.2.0   | `a11328c7c` (2026-11-23)       | Local play, Map Creator, question files, shared zones      |
-| 2.3.0   | the commit that adds this file | Open Casual uploads, deleting games, waiting questions     |
+| 2.3.0   | `eb38ea6fb` (2026-12-08)       | Open Casual uploads, deleting games, waiting questions     |
+| 2.4.0   | the commit that adds this file | New Map Creator, faster map and downloads                  |
 
 ## Publishing a release
 
