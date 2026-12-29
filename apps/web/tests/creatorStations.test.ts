@@ -175,6 +175,23 @@ describe("one station from several stops", () => {
   });
 });
 
+it("counts the traffic for the station the stop is in front of, not for another of its name", async () => {
+  const stop = (name: string, lng: number, extra: Partial<Stop>): Stop => ({
+    ...{ ref: name, name, lng, lat: 51.4925, modes: ["metro"], ...extra },
+  });
+  // Hammersmith's two stations are 250 m apart, the timetable has one stop for both.
+  const mapped = [
+    stop("Hammersmith (District line)", -0.2236, { wikidata: "Q1" }),
+    stop("Hammersmith (Circle line)", -0.2272, { wikidata: "Q2" }),
+  ];
+  const scheduled = [stop("Hammersmith Bus Station", -0.2231, { importance: 1 })];
+  const stations = await mergeStops([mapped, scheduled], [], signal);
+  expect(stations.map((s) => s.members.map((m) => m.name)).sort()).toEqual([
+    ["Hammersmith (Circle line)"],
+    ["Hammersmith (District line)", "Hammersmith Bus Station"],
+  ]);
+});
+
 it("notes lines on the station of their kind rather than on a closer one", async () => {
   const stop = (name: string, lng: number, mode: StationTypeId): Stop => ({
     ...{ ref: name, name, lng, lat: 47, modes: [mode] },

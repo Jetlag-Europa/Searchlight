@@ -125,11 +125,13 @@ const stopAlike = (a: Member, b: Member) => {
 function sameness(a: Member, b: Member): "name" | "place" | null {
   const meters = metersBetween(a, b);
   if (shareCore(a, b) && meters <= sameNameReach(a, b)) return "name";
+  const areBig = a.heavy && b.heavy;
+  // Before how close they are: "Hammersmith Bus Station" is in front of one of two Hammersmiths.
+  if (areBig && meters <= alikeReach(a, b) && areAlike(a, b, meters)) return "name";
   if (a.source !== b.source && meters <= OTHER_SOURCE_STOP_METERS && stopAlike(a, b))
     return "place";
   if (haveSameItem(a, b) && meters <= SAME_SPOT_METERS) return "place";
-  if (!a.heavy || !b.heavy) return null;
-  if (meters <= alikeReach(a, b) && areAlike(a, b, meters)) return "name";
+  if (!areBig) return null;
   return meters <= (a.source === b.source ? SAME_SPOT_METERS : OTHER_SOURCE_METERS)
     ? "place"
     : null;
