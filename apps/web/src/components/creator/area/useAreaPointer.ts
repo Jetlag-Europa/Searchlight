@@ -161,12 +161,18 @@ export function useAreaPointer(map: L.Map): void {
         if (!handleAt(point)) change({ shape: { ...shape, center: at } });
       } else if (isDrawing(shape)) {
         const handle = handleAt(point);
+        // The second half of a double click.
+        if (handle && shape.corners.length > 1 && handle.at === shape.corners.at(-1)) return;
         addCorner(at, handle !== undefined && handle.at === shape.corners[0]);
       }
     };
     const onDoubleClick = (e: L.LeafletMouseEvent) => {
       const { shape } = $editing.get();
-      if (shape?.id !== "corners" || !shape.isClosed) return;
+      if (shape?.id !== "corners") return;
+      if (!shape.isClosed) {
+        if (shape.corners.length >= 3) closeCorners(shape);
+        return;
+      }
       const without = handleAt([e.containerPoint.x, e.containerPoint.y])?.remove?.();
       if (without) change({ shape: without });
     };

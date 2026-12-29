@@ -174,6 +174,11 @@ test.describe("desktop", () => {
     }
     await page.mouse.click(corners[0].x, corners[0].y);
     await expect(said).toHaveText("Shape closed");
+    await page.keyboard.press("Control+z");
+    await expect(page.getByText("Click the first corner to finish")).toBeVisible();
+    // Or with a double click at the last one.
+    await page.mouse.dblclick(700, 500);
+    await expect(page.getByText(/Drag the corners/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Done", exact: true })).toBeEnabled();
   });
 
