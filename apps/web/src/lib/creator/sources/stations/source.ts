@@ -24,6 +24,8 @@ export interface Stop extends LngLat {
 /** A line with the places it stops at. */
 export interface Line {
   names: string[];
+  /** A train without a number: steam trains and rail bikes for tourists, but also those of some small railways. */
+  isUnnumbered?: boolean;
   mode: StationTypeId;
   stops: LngLat[];
 }

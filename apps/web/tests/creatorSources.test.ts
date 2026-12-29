@@ -202,6 +202,35 @@ it("fails with the wait a service asked for when no source answers", async () =>
   expect(() => failed.get("museum")).toThrow(expect.objectContaining({ retryAfter: 18 }));
 });
 
+it("lists a place once that is mapped in two languages, or with its operator's name", async () => {
+  const hospital = (id: number, lng: number, name: string, english?: string) =>
+    osmArea(id, lng, 47.38, 0.0002, {
+      ...{ amenity: "hospital", emergency: "yes", name },
+      ...(english && { "name:en": english }),
+    });
+  stubServices({
+    overpass: () => ({
+      elements: [
+        hospital(1, 8.52, "京都第一赤十字病院", "Red Cross Hospital"),
+        hospital(2, 8.523, "京都第一赤十字病院"),
+        hospital(3, 8.54, "京都南病院"),
+        hospital(4, 8.5404, "総合病院京都南病院"),
+        // Near each other, but two.
+        hospital(5, 8.56, "St. Mary Hospital"),
+        hospital(6, 8.5604, "St. Anna Hospital"),
+      ],
+    }),
+  });
+  const ctx = fetchContext({ englishNames: true });
+  const found = await loadPlaces(categories("hospital"), ctx);
+  expect(shown(found.get("hospital")).sort()).toEqual([
+    "Red Cross Hospital",
+    "St. Anna Hospital",
+    "St. Mary Hospital",
+    "京都南病院",
+  ]);
+});
+
 it("takes places from several sources, and does without one that fails", async () => {
   const at = { lng: 8.55, lat: 47.38, area: 0 };
   const register: PlaceSource = {

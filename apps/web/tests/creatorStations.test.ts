@@ -5,7 +5,7 @@ import type { StationTypeId } from "@/lib/creator/presets";
 import { loadStations } from "@/lib/creator/sources/stations";
 import { addLines, mergeStops, modesOf } from "@/lib/creator/sources/stations/merge";
 import { withoutPlatforms } from "@/lib/creator/sources/stations/names";
-import type { StationSource, Stop } from "@/lib/creator/sources/stations/source";
+import type { Line, StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import { timetables } from "@/lib/creator/sources/stations/timetables";
 
 import { fetchContext, stubServices } from "./helpers/creatorFixtures";
@@ -134,6 +134,26 @@ it("notes lines on the station of their kind rather than on a closer one", async
   );
   const lines = Object.fromEntries(stations.map((s) => [s.members[0].name, [...s.lines]]));
   expect(lines).toEqual({ Hall: [], Kerb: ["4"] });
+});
+
+it("leaves out the stops of steam trains, but only where timetables have the other trains", async () => {
+  const stop = (name: string, lng: number, isScheduled = false): Stop => ({
+    ...{ ref: `${name} ${isScheduled}`, name, lng, lat: 47.38, modes: ["rail"], isScheduled },
+  });
+  const line = (lng: number, isUnnumbered: boolean): Line => ({
+    ...{ names: [], isUnnumbered, mode: "rail", stops: [{ lng, lat: 47.38 }] },
+  });
+  const stops = [stop("Main", 8.51), stop("Hill", 8.53), stop("Steam", 8.55), stop("New", 8.57)];
+  const lines = [line(8.51, true), line(8.53, true), line(8.55, true), line(8.57, false)];
+  const unserved = async (...scheduled: Stop[]) => {
+    const mapped: StationSource = { name: "Mapped", load: async () => ({ stops, lines }) };
+    const timetable: StationSource = { name: "T", load: async () => ({ stops: scheduled }) };
+    const found = await loadStations(fetchContext(), false, [mapped, timetable]);
+    return found.flatMap((s) => (s.unserved ? [s.name] : []));
+  };
+  const [main, hill] = stops.map((s) => stop(s.name, s.lng, true));
+  expect(await unserved(main, hill, stop("Far", 8.59, true))).toEqual(["Steam"]);
+  expect(await unserved(main)).toEqual([]);
 });
 
 it("takes the buses of the first source that has any, and bus stations of the others", async () => {

@@ -5,7 +5,11 @@ import { Chip } from "@/components/creator/panel/parts";
 import { Button } from "@/components/ui/button";
 import { count } from "@/lib/creator/checks/tip";
 import { $doc } from "@/lib/creator/state/store";
-import { matchStationNames, stationFinder, type StationNameMatches } from "@/lib/creator/stationNames";
+import {
+  matchStationNames,
+  stationFinder,
+  type StationNameMatches,
+} from "@/lib/creator/stationNames";
 
 /** Keeps just the stations on a pasted list, such as those a ticket is valid for. */
 export function KeepOnly() {

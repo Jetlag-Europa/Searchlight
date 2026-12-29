@@ -2,7 +2,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import { round6 } from "@/lib/creator/geometry/positions";
-import { normalizeMatchName } from "@/lib/creator/names";
+import { containsName, normalizeMatchName, plainNamesOf } from "@/lib/creator/names";
 import { distinctNames } from "@/lib/creator/sources/distinctNames";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { openStreetMap } from "@/lib/creator/sources/osmPlaces";
@@ -36,6 +36,7 @@ const GONE =
 
 /** Nearly as the rules want it: `tags` is empty when the source has none. */
 interface Rated extends Omit<OsmPlace, "wikipedias"> {
+  altNames?: string[];
   isTagged: boolean;
   /** Undefined when it couldn't be found out, which isn't the same as 0. */
   wikipedias: number | undefined;
@@ -84,10 +85,14 @@ const scoreOf = ({ wikipedias = 0, wikidata, tags, area }: Rated): number =>
   (tags.opening_hours ? 2 : 0);
 
 interface Ranked extends Rated {
+  /** Every name it has, as they are compared. */
+  names: string[];
   score: number;
   extra: boolean;
 }
 
+/** Two with nearly the same name this close are one, mapped by two people in two languages. */
+const ALIKE_METERS = 50;
 /** Within a town. */
 const TWIN_METERS = 5000;
 
@@ -107,9 +112,9 @@ function withoutTwins(places: Ranked[], rule: PlaceRule): Ranked[] {
     );
   };
   for (const p of places.toSorted((a, b) => b.score - a.score || b.area - a.area)) {
-    const name = `name ${normalizeMatchName(p.name)}`;
+    const names = p.names.map((name) => `name ${name}`);
     const item = p.wikidata;
-    const sameName = known.get(name) ?? [];
+    const sameName = names.flatMap((name) => known.get(name) ?? []);
     const twin = rulesFor(p, rule).twinOf?.(asKnownIn(p.wikipedias ?? 0, p));
     const sameTwin = (twin && known.get(twin)) || [];
     const sameItem = (item && known.get(item)) || [];
@@ -118,12 +123,15 @@ function withoutTwins(places: Ranked[], rule: PlaceRule): Ranked[] {
         (q) => metersBetween(p, q) <= Math.max(sameWithinMeters, Math.sqrt(q.area / Math.PI)),
       ) ||
       sameItem.some((q) => metersBetween(p, q) <= 2 * sameWithinMeters) ||
-      nearby.near(p).some((q) => isPartOf(p, q, metersBetween(p, q))) ||
+      nearby.near(p).some((q) => {
+        const meters = metersBetween(p, q);
+        return isPartOf(p, q, meters) || (meters <= ALIKE_METERS && containsName(p.names, q.names));
+      }) ||
       sameTwin.some((q) => metersBetween(p, q) <= TWIN_METERS);
     if (isTwin) continue;
     kept.push(p);
     nearby.add(p, p);
-    known.set(name, [...sameName, p]);
+    for (const name of names) known.set(name, [...(known.get(name) ?? []), p]);
     if (item) known.set(item, [...sameItem, p]);
     if (twin) known.set(twin, [...sameTwin, p]);
   }
@@ -143,7 +151,7 @@ async function placesOf(
     const extra = verdict !== "yes" || isNameless(place);
     const bonus = own.bonus?.(asKnownIn(place.wikipedias ?? 0, place)) ?? 0;
     const score = scoreOf(place) + bonus - (extra ? 1000 : 0);
-    return [{ ...place, score, extra }];
+    return [{ ...place, names: plainNamesOf(place), score, extra }];
   });
   const places = withoutTwins(ranked.flat(), rule);
   const isShared = new Set(places.map((p) => normalizeMatchName(p.name))).size < places.length;
@@ -271,6 +279,7 @@ export async function loadPlaces(
     const places = inside.get(category.id)?.map((p) => ({
       ...p,
       name: ((ctx.englishNames && p.nameEn) || p.name).split(";")[0].trim(),
+      altNames: [p.name, p.nameEn ?? ""].flatMap((name) => name.split(";")),
       lng: round6(p.lng),
       lat: round6(p.lat),
       wikipedias: p.wikidata ? wikipedias.get(p.wikidata) : 0,

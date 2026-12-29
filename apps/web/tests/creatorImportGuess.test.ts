@@ -90,15 +90,40 @@ it("makes a map of it: outline to area, circles to zone sizes, pins to questions
   ]);
 
   // Added to a map that has stations, the file's sizes become sizes of their own.
-  const both = reduce(doc, addToMap(doc, readRows("Zürich", guessRows([myMap[1], myMap[2]]))));
-  expect(both.radius).toBe(400);
-  expect(both.stations).toHaveLength(6);
-  expect(both.stations[3].tier).toBeUndefined();
-  const other = addToMap(
-    { ...doc, radius: 500 },
-    readRows("Zürich", guessRows([myMap[1], myMap[2]])),
+  const stationsOnly = readRows("Zürich", guessRows([myMap[1], myMap[2]]));
+  const larger = { ...doc, radius: 500, stations: [doc.stations[0]] };
+  const both = reduce(larger, addToMap(larger, stationsOnly));
+  expect(both.radius).toBe(500);
+  expect(both.stations.map((s) => s.tier)).toEqual(["400 m", "400 m", "600 m"]);
+});
+
+it("adds no station the map has, and can leave out all others", () => {
+  const file = readRows(
+    "Mine",
+    guessRows([folder("Stations", pin("Oxford Road", 8.54, 47.37), pin("New", 8.6, 47.4))]),
   );
-  expect(reduce({ ...doc, radius: 500 }, other).stations[3].tier).toBe("400 m");
+  const doc = mapFromFile(
+    readRows(
+      "Zürich",
+      guessRows([
+        folder(
+          "Stations",
+          pin("Manchester Oxford Road", 8.5405, 47.3705),
+          pin("Enge", 8.53, 47.36),
+        ),
+      ]),
+    ),
+  )!;
+  const zonesOf = (d: typeof doc) => d.stations.filter((s) => s.enabled).map((s) => s.name);
+  expect(zonesOf(reduce(doc, addToMap(doc, file)))).toEqual([
+    "Manchester Oxford Road",
+    "Enge",
+    "New",
+  ]);
+  const only = reduce(doc, addToMap(doc, file, { onlyThese: true }));
+  expect(zonesOf(only)).toEqual(["Manchester Oxford Road", "New"]);
+  // Left out, not gone.
+  expect(only.stations).toHaveLength(3);
 });
 
 it("reads stations from circles alone, and draws the area along the regions they are in", () => {

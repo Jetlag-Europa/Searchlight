@@ -165,6 +165,13 @@ const MOST_LETTERS = 20;
 
 // ── Overpass ───────────────────────────────────────────────────────────────
 
+const toLine = (tags: RouteTags): Line => ({
+  names: lineNames(tags),
+  ...(tags.route === "train" && !tags.ref && { isUnnumbered: true }),
+  mode: ROUTE_MODES[tags.route ?? ""],
+  stops: [],
+});
+
 /** Everything with a name and one of these tags. */
 const named = (tags: TagValues, within: string) =>
   overpassFilters(tags)
@@ -194,7 +201,7 @@ function readAll(elements: OverpassElement[]): StationData {
   for (const { tags, lat, lon } of elements.slice(mapped.length)) {
     if (tags) {
       isUsed = isInUse(tags);
-      if (isUsed) lines.push({ names: lineNames(tags), mode: ROUTE_MODES[tags.route], stops: [] });
+      if (isUsed) lines.push(toLine(tags));
     } else if (isUsed && lat !== undefined && lon !== undefined) {
       lines[lines.length - 1].stops.push({ lng: lon, lat });
     }
@@ -245,11 +252,7 @@ ${patterns} }`,
     const at = parseWktPoint(wkt);
     const tags = tagsOf(row, ROUTE_TAGS);
     if (!at || !isInUse(tags)) continue;
-    const line = lines.get(r) ?? {
-      names: lineNames(tags),
-      mode: ROUTE_MODES[tags.route ?? ""],
-      stops: [],
-    };
+    const line = lines.get(r) ?? toLine(tags);
     lines.set(r, line);
     line.stops.push({ lng: at[0], lat: at[1] });
   }

@@ -32,6 +32,8 @@ export interface MergedStation {
   lines: Set<string>;
   /** Kinds of lines that stop there. */
   lineModes: Set<StationTypeId>;
+  /** All of them are trains without a number, if there are any. */
+  isUnnumbered?: boolean;
 }
 
 /** Both directions of a stop, and its poles around a crossing. */
@@ -186,7 +188,7 @@ export async function addLines(
   for (const station of stations) {
     for (const stop of station.members) nearby.add(stop, { stop, station });
   }
-  await mapInSlices(lines, signal, ({ names, mode, stops }) => {
+  await mapInSlices(lines, signal, ({ names, isUnnumbered = false, mode, stops }) => {
     for (const at of stops) {
       let nearest = LINE_REACH_METERS;
       let served: MergedStation | undefined;
@@ -198,8 +200,10 @@ export async function addLines(
           served = station;
         }
       }
-      for (const name of names) served?.lines.add(name);
-      served?.lineModes.add(mode);
+      if (!served) continue;
+      for (const name of names) served.lines.add(name);
+      served.lineModes.add(mode);
+      served.isUnnumbered = isUnnumbered && served.isUnnumbered !== false;
     }
   });
 }

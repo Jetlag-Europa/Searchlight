@@ -97,17 +97,25 @@ async function askSources(
 
 const byNumber = new Intl.Collator("en", { numeric: true });
 
-function toStation(
-  station: MergedStation,
-  englishNames: boolean,
-  linesKnown: boolean,
-  busesKnown: boolean,
-): Station {
+const isTrainStation = ({ members }: MergedStation) =>
+  members.some((m) => m.modes.some((mode) => mode === "rail" || mode === "suburban"));
+
+/** Whose service the sources know, so that a station without any has none. */
+interface Known {
+  lines: boolean;
+  /** Timetables have most train stations. */
+  trains: boolean;
+  buses: boolean;
+}
+
+function toStation(station: MergedStation, englishNames: boolean, known: Known): Station {
   const { members, lines, lineModes } = station;
   const [best] = members;
   const english = englishNames && members.find((m) => m.nameEn)?.nameEn;
   const modes = modesOf(station);
-  const isServed = lineModes.size > 0 || members.some((m) => m.isScheduled);
+  // A train without a number that no timetable has is for tourists: Puffing Billy near Melbourne.
+  const isOnLine = lineModes.size > 0 && !(known.trains && station.isUnnumbered);
+  const isServed = isOnLine || members.some((m) => m.isScheduled);
   return {
     uid: `st-${best.ref}`,
     osmId: best.ref,
@@ -119,7 +127,7 @@ function toStation(
     modePriority: MODE_PRIORITY[modes[0]],
     importance: Math.max(...members.map((m) => m.importance ?? 0)),
     ...(lines.size > 0 && { lines: [...lines].sort(byNumber.compare) }),
-    ...((modes[0] === "bus" ? busesKnown : linesKnown) && !isServed && { unserved: true }),
+    ...((modes[0] === "bus" ? known.buses : known.lines) && !isServed && { unserved: true }),
   };
 }
 
@@ -163,12 +171,16 @@ export async function loadStations(
   const lines = data.flatMap((d) => d.lines ?? []);
   await addLines(merged, lines, ctx.signal);
   // A station that no line or timetable has is a museum railway's or closed, if they have the others.
-  const scheduled = merged.filter((m) => m.members.some((s) => s.isScheduled)).length;
-  const linesKnown = lines.length > 0 || scheduled > merged.length / 2;
-  // Only timetables have the lines of buses.
-  const busesKnown = buses.some((stop) => stop.isScheduled);
+  const areScheduled = (all: readonly MergedStation[]) =>
+    all.filter((m) => m.members.some((s) => s.isScheduled)).length > all.length / 2;
+  const known: Known = {
+    lines: lines.length > 0 || areScheduled(merged),
+    trains: areScheduled(merged.filter(isTrainStation)),
+    // Only timetables have the lines of buses.
+    buses: buses.some((stop) => stop.isScheduled),
+  };
   const stations = await mapInSlices(merged, ctx.signal, (m) =>
-    toStation(m, ctx.englishNames, linesKnown, busesKnown),
+    toStation(m, ctx.englishNames, known),
   );
   const stops = merged.map(({ members }, i) => ({
     name: stations[i].name,

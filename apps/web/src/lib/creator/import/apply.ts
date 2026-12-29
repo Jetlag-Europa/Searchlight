@@ -13,6 +13,7 @@ import { type Circle, circleOf, enclosedArea } from "@/lib/creator/import/outlin
 import { type ImportedRawFeature, ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import { type ImportedStations, stationsFrom } from "@/lib/creator/import/stations";
 import type { KmlSettings } from "@/lib/creator/kmlSettings";
+import { containsName, plainNamesOf } from "@/lib/creator/names";
 import {
   convertDistanceUnit,
   type GameScale,
@@ -20,7 +21,15 @@ import {
   inferLayerIcon,
   parseMyMapsStyleUrl,
 } from "@/lib/creator/presets";
-import { type CreatorAction, type CreatorDoc, type Layer, reduce } from "@/lib/creator/state/doc";
+import { metersBetween } from "@/lib/creator/sources/grid";
+import {
+  type CreatorAction,
+  type CreatorDoc,
+  isSameStation,
+  type Layer,
+  reduce,
+  type Station,
+} from "@/lib/creator/state/doc";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** Kilometers around the outermost stations when a file has no play area. */
@@ -183,8 +192,54 @@ export function readRows(
   };
 }
 
-/** Puts what the file has into a map. Its usual zone size becomes the map's, unless stations have that already. */
-export function addToMap(doc: CreatorDoc, content: FileContent): CreatorAction {
+/** Lists rarely have a station's exact place and full name: "Oxford Road", "Manchester Oxford Road". */
+const ALIKE_METERS = 150;
+const isAlike = (a: Station, b: Station): boolean =>
+  metersBetween(a, b) <= ALIKE_METERS && containsName(plainNamesOf(a), plainNamesOf(b));
+
+/** The station on the map that is meant, one in the game before one left out. */
+function twinOf(station: Station, inOrder: readonly Station[]): Station | undefined {
+  return inOrder.find((s) => isSameStation(s, station)) ?? inOrder.find((s) => isAlike(s, station));
+}
+
+/** Adds stations; those the map has already are switched on, as they know their lines and transport. */
+function addStations(
+  { stations }: CreatorDoc,
+  added: readonly Station[],
+  onlyThese: boolean,
+): CreatorAction[] {
+  const inOrder = [...stations.filter((s) => s.enabled), ...stations.filter((s) => !s.enabled)];
+  const fresh: Station[] = [];
+  const known = new Set<string>();
+  const bySize = new Map<string, string[]>();
+  for (const station of added) {
+    const twin = twinOf(station, inOrder);
+    if (!twin) fresh.push(station);
+    else known.add(twin.uid);
+    if (twin && station.tier) {
+      bySize.set(station.tier, [...(bySize.get(station.tier) ?? []), twin.uid]);
+    }
+  }
+  const others = stations.filter((s) => s.enabled && !known.has(s.uid)).map((s) => s.uid);
+  return [
+    ...(onlyThese ? [{ type: "stations/on" as const, uids: others, on: false }] : []),
+    { type: "stations/on", uids: [...known], on: true },
+    ...[...bySize].map(
+      ([tier, uids]): CreatorAction => ({ type: "stations/edit", uids, patch: { tier } }),
+    ),
+    { type: "stations/add", stations: fresh },
+  ];
+}
+
+/**
+ * Puts what the file has into a map. Its usual zone size becomes the map's, unless stations
+ * have that already. `onlyThese`: its stations take the place of the others.
+ */
+export function addToMap(
+  doc: CreatorDoc,
+  content: FileContent,
+  { onlyThese = false } = {},
+): CreatorAction {
   const { stations, radius, tiers } = content.stations;
   const toUnit = (meters: number) => convertDistanceUnit(meters, "meters", doc.unit);
   const actions: CreatorAction[] = [];
@@ -200,10 +255,11 @@ export function addToMap(doc: CreatorDoc, content: FileContent): CreatorAction {
         type: "set",
         patch: { tiers: { ...converted, ...doc.tiers }, ...(isFirst && size && { radius: size }) },
       },
-      {
-        type: "stations/add",
-        stations: usual ? stations.map((s) => ({ tier: usual, ...s })) : stations,
-      },
+      ...addStations(
+        doc,
+        usual ? stations.map((s) => ({ tier: usual, ...s })) : stations,
+        onlyThese,
+      ),
     );
   }
   for (const layer of content.layersFor(doc.size)) actions.push({ type: "layer/add", layer });

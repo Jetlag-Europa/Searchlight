@@ -1,7 +1,8 @@
 import { useStore } from "@nanostores/react";
-import { Check, ListChecks } from "lucide-react";
+import { Check, FileUp, ListChecks } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { openImport } from "@/components/creator/import/flow";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { CuratedList } from "@/components/creator/panel/CuratedList";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
@@ -26,8 +27,11 @@ export function StationsPanel({ showChoice }: { showChoice?: boolean }) {
         <SizesByTransport />
         <SizeNames />
       </Disclosure>
-      <Disclosure title="Keep only stations from a list">
+      <Disclosure title="Use your own list">
         <KeepOnly />
+        <Chip dashed className="mt-2" onClick={() => openImport()}>
+          <FileUp aria-hidden /> From a file
+        </Chip>
       </Disclosure>
       <StationList />
     </SubPanel>

@@ -7,6 +7,7 @@ import { finishImport, type Review as ReviewState } from "@/components/creator/i
 import { Problems } from "@/components/creator/import/Problems";
 import { QuestionNames } from "@/components/creator/import/QuestionNames";
 import { RowEditor, SplitButton } from "@/components/creator/import/RowEditor";
+import { SwitchRow } from "@/components/creator/panel/fields";
 import { KINDS } from "@/components/creator/panel/questionTexts";
 import { Button } from "@/components/ui/button";
 import { regionsAsArea } from "@/lib/creator/import/apply";
@@ -18,6 +19,8 @@ import { useDoc } from "@/lib/creator/state/store";
 export function Review(state: ReviewState) {
   const { rows, context, where } = state;
   const isEmpty = useDoc((doc) => doc.playArea === null);
+  const hasZones = useDoc((doc) => doc.stations.some((s) => s.enabled));
+  const [onlyThese, setOnlyThese] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const used = rows.filter((r) => r.use !== "skip");
@@ -29,7 +32,7 @@ export function Review(state: ReviewState) {
   const isMap = hasArea && hasStations;
   const finish = (how: "add" | "new") => () => {
     if (unsure) list.current?.querySelector<HTMLInputElement>("[data-missing]")?.focus();
-    else void finishImport(how);
+    else void finishImport(how, onlyThese);
   };
   const buttons = [
     <Button
@@ -47,7 +50,7 @@ export function Review(state: ReviewState) {
         disabled={used.length === 0}
         onClick={finish("add")}
       >
-        Add to this map
+        {onlyThese ? "Use in this map" : "Add to this map"}
       </Button>
     ),
   ];
@@ -80,6 +83,11 @@ export function Review(state: ReviewState) {
       </div>
       <QuestionNames />
       <footer className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-5 py-3 max-md:mt-3 max-md:[&_button]:h-11 max-md:[&_button]:flex-1">
+        {hasZones && hasStations && !isMap && (
+          <SwitchRow checked={onlyThese} onCheckedChange={setOnlyThese} className="w-full">
+            Only these stations, leave out the others
+          </SwitchRow>
+        )}
         <p className="mr-auto basis-60 text-xs text-muted-foreground md:flex-1">
           {used.length === 0 && "Everything is left out."}
           {unsure > 0 ? (

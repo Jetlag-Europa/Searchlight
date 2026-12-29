@@ -142,3 +142,20 @@ export function shareName(a: Named, b: Named): boolean {
   const names = coreNamesOf(a);
   return [...coreNamesOf(b)].some((name) => names.has(name));
 }
+
+/** All names, for finding the same place written the same way. */
+export const plainNamesOf = (place: Named): string[] => [
+  ...new Set(allNamesOf(place).map(normalizeMatchName).filter(Boolean)),
+];
+
+/** Shorter names are in many others by chance. */
+const SHORTEST_CONTAINED = 3;
+
+/** Whether one has a name of the other with more around it: "総合病院京都南病院" and "京都南病院". */
+export function containsName(a: readonly string[], b: readonly string[]): boolean {
+  const isIn = (short: string, long: string) =>
+    short.length >= SHORTEST_CONTAINED &&
+    // Without spaces between words, any place in it will do.
+    (isInOtherScript(short) ? long.includes(short) : ` ${long} `.includes(` ${short} `));
+  return a.some((x) => b.some((y) => isIn(x, y) || isIn(y, x)));
+}

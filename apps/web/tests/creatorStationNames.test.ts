@@ -73,6 +73,12 @@ it("finds every stop with the same name, such as a rail station and its tram sto
   expect(match("Bury", [...stations, tram]).found).toEqual(["Bury", "tram"]);
 });
 
+it("means the station with trains, not a closed one of the same name", () => {
+  const closed = { ...stations[0], uid: "closed", unserved: true };
+  expect(match("Bury", [closed, ...stations]).found).toEqual(["Bury"]);
+  expect(match("Bury", [closed]).found).toEqual(["closed"]);
+});
+
 it("suggests the likely one for a typo, but not another short name", () => {
   const list = ["Kasuku Center", "Bern"].map((name) => ({ ...stations[0], uid: name, name }));
   expect(match("Kasuku Cetner, Berg", list)).toEqual({

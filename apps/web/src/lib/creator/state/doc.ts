@@ -149,6 +149,10 @@ const TWIN_DEGREES = 0.004;
 const close = (a: [number, number], b: [number, number]) =>
   Math.abs(a[0] - b[0]) < TWIN_DEGREES * 1.5 && Math.abs(a[1] - b[1]) < TWIN_DEGREES;
 
+type Spot = Pick<Station, "name" | "lng" | "lat">;
+export const isSameStation = (a: Spot, b: Spot): boolean =>
+  close([a.lng, a.lat], [b.lng, b.lat]) && shareName(a, b);
+
 const editItems = <T extends { uid: string }>(
   items: T[],
   uids: readonly string[],
@@ -347,7 +351,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         mergeDownload(doc.stations, knownAsBefore(action.stations, doc.stations), {
           refOf: (s) => s.osmId,
           isOwn: (s) => Boolean(s.custom),
-          isTwin: (own, s) => close([own.lng, own.lat], [s.lng, s.lat]) && shareName(own, s),
+          isTwin: isSameStation,
           position: ({ lng, lat }) => ({ lng, lat }),
         }),
         { respace: true },

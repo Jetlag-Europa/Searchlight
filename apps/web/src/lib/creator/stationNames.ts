@@ -63,7 +63,7 @@ export function stationFinder<S extends CreatorPointItem>(stations: readonly S[]
     const [name, ...others] = allNamesOf(station).map(normalizeMatchName);
     return { station, name, others: new Set(others), cores: [...coreNamesOf(station)] };
   });
-  const find = (name: string): Candidate<S>[] => {
+  const findAll = (name: string): Candidate<S>[] => {
     const wanted = normalizeMatchName(name);
     const same = candidates.filter((c) => c.name === wanted);
     if (same.length > 0) return same;
@@ -72,6 +72,12 @@ export function stationFinder<S extends CreatorPointItem>(stations: readonly S[]
     if (called.length > 0 || /[,(]/.test(name)) return called;
     const core = coreName(name);
     return core ? candidates.filter((c) => c.cores.includes(core)) : [];
+  };
+  /** Nobody means the closed station of a museum railway when there is one with trains. */
+  const find = (name: string): Candidate<S>[] => {
+    const found = findAll(name);
+    const served = found.filter((c) => !c.station.unserved);
+    return served.length > 0 ? served : found;
   };
   const suggest = (name: string): Candidate<S>[] => {
     const wanted = coreName(name);

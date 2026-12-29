@@ -287,7 +287,7 @@ async function contentFor({ name, context }: Review, used: ImportRow[]): Promise
 }
 
 /** Adds the file's content to the open map, or opens it as one of its own. */
-export async function finishImport(how: "add" | "new"): Promise<void> {
+export async function finishImport(how: "add" | "new", onlyThese = false): Promise<void> {
   const state = $import.get();
   if (state?.step !== "review") return;
   const used = state.rows.filter((r) => r.use !== "skip");
@@ -310,7 +310,8 @@ export async function finishImport(how: "add" | "new"): Promise<void> {
     if (!doc) return fail(content.stations.stations.length ? TOO_SPREAD : NOTHING);
     openDoc(doc);
   } else {
-    dispatchWithUndo(addToMap($doc.get(), content), `${state.name} added`);
+    const action = addToMap($doc.get(), content, { onlyThese });
+    dispatchWithUndo(action, `${state.name} added`);
     openPanel({ id: "home" });
   }
   closeImport();
