@@ -13,6 +13,7 @@ import { regionsAsArea, unusableAreas } from "@/lib/creator/import/apply";
 import { type ImportRow, isUnsure } from "@/lib/creator/import/guess";
 import { describePlaces, ROOT_FOLDER } from "@/lib/creator/import/parsed";
 import { useDoc } from "@/lib/creator/state/store";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 /** What each part of the file was taken for, to correct before it goes on the map. */
 export function Review(state: ReviewState) {
@@ -86,7 +87,7 @@ export function Review(state: ReviewState) {
       </div>
       <div className="flex gap-4 px-5 max-md:flex-col md:min-h-0 md:flex-1 md:overflow-hidden max-md:[&_:is(input,button)]:scroll-mb-32">
         <ul ref={list} className="min-w-0 flex-1 divide-y md:overflow-y-auto">
-          {[...Map.groupBy(rows, (r) => r.folder)].map(([folder, same]) => (
+          {[...groupedBy(rows, (r) => r.folder)].map(([folder, same]) => (
             <Folder key={folder} rows={same} size={state.size} onPoint={setPointedAt} />
           ))}
         </ul>

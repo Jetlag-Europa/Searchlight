@@ -22,6 +22,7 @@ import { askRegions } from "@/lib/creator/sources/osmRegions";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
+import { anySignal } from "@/lib/newerBrowsers";
 import { polygonDifference, polygonIntersect } from "@/maps/geo-utils/polygonOps";
 import { pointInArea, ringBbox } from "@/maps/geo-utils/ringRuns";
 
@@ -114,7 +115,7 @@ export async function withoutSea<T extends { shape: Shape }>(
   signal: AbortSignal,
 ): Promise<T[]> {
   try {
-    const patience = AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
+    const patience = anySignal([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
     const shapes = places.map((p) => p.shape);
     // From the sum of their areas, as joining hundreds of towns takes longer than all the rest.
     const side = Math.sqrt(shapes.reduce((sum, shape) => sum + turf.area(shape), 0));

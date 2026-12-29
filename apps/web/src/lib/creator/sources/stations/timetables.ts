@@ -5,6 +5,7 @@ import { areaBox, isWide } from "@/lib/creator/sources/areaShape";
 import { ask, SourceError } from "@/lib/creator/sources/net";
 import type { StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 const TRANSITOUS_URL = "https://api.transitous.org/api/v6/map/stops";
 
@@ -44,7 +45,7 @@ const ABBREVIATED = /\p{L}\.[\p{L}\d]|(^|\s)\p{L}\./u;
  * it: six stops along the Garibaldi are called that.
  */
 function withCrossings(stops: readonly TransitousStop[]): (TransitousStop & { called?: string })[] {
-  const uses = Map.groupBy(stops, (s) => s.name);
+  const uses = groupedBy(stops, (s) => s.name);
   return stops.map((stop) => {
     const { name = "", description = "" } = stop;
     const isShared = uses.get(name)?.some((s) => s.description !== description);

@@ -28,6 +28,7 @@ import {
 } from "@/lib/creator/import/subjects";
 import type { KmlSettings } from "@/lib/creator/kmlSettings";
 import { type GameScale, parseMyMapsStyleUrl } from "@/lib/creator/presets";
+import { groupedBy } from "@/lib/newerBrowsers";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** What a part of a file becomes. */
@@ -174,7 +175,7 @@ export function guessRows(folders: readonly ImportedFolder[], file: FileContext)
   if (isLoneList && !knownSubject(rows[0].folder)) rows[0].use = "stations";
   // Those only the user can tell come first, with the others of their folder behind them.
   const unsureFirst = (a: ImportRow, b: ImportRow) => Number(isUnsure(b)) - Number(isUnsure(a));
-  return [...Map.groupBy(rows.sort(unsureFirst), (r) => r.folder).values()].flat();
+  return [...groupedBy(rows.sort(unsureFirst), (r) => r.folder).values()].flat();
 }
 
 export function contextOf(

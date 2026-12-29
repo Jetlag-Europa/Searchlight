@@ -7,6 +7,7 @@ import { splitOf } from "@/lib/creator/split";
 import { NEW_PLACE, NEW_QUESTION, NEW_STATION } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { openPanel } from "@/lib/creator/state/store";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 /** Stations with the same name this close are one station mapped twice. */
 const SAME_STATION_METERS = 300;
@@ -114,7 +115,7 @@ function sameNameTips(doc: CreatorDoc, stations: readonly Station[]): Tip[] {
   const named = stations.filter((s) => s.name !== NEW_STATION && normalizeMatchName(s.name));
   const doubles: Station[] = [];
   const twins: Station[][] = [];
-  for (const same of Map.groupBy(named, (s) => normalizeMatchName(s.name)).values()) {
+  for (const same of groupedBy(named, (s) => normalizeMatchName(s.name)).values()) {
     if (same.length < 2) continue;
     const kept: Station[] = [];
     for (const s of same) {

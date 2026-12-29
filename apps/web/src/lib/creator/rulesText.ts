@@ -8,6 +8,7 @@ import { SIZE_DEFAULTS } from "@/lib/creator/state/defaults";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { isRuled, stationChoice } from "@/lib/creator/stationChoice";
 import { kindOfTier } from "@/lib/creator/zoneSizes";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 /** What fits into one message on Discord. */
 const MOST_CHARACTERS = 2000;
@@ -40,7 +41,7 @@ function zoneSizes(doc: CreatorDoc, most: number): string[] {
   const usual = mostCommon(sizesOf(stations), doc.radius);
 
   // Most have the size of their kind of transport; the rest is named.
-  const kinds = Map.groupBy(
+  const kinds = groupedBy(
     stations,
     (s) => (s.tier && kindOfTier(doc, s.tier)) || kindOf(s, doc.stationRules.modes),
   );
@@ -55,7 +56,7 @@ function zoneSizes(doc: CreatorDoc, most: number): string[] {
       byKind.push([size, `at ${others.length ? "" : "all "}${stopsOf(kind)}`]);
     }
   }
-  const others = Map.groupBy(exceptions, (s) => radiusOf(doc, s));
+  const others = groupedBy(exceptions, (s) => radiusOf(doc, s));
   const lines = [
     ...byKind,
     ...[...others].map(([size, own]): [number, string] => [

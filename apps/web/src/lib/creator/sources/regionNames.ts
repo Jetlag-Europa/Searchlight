@@ -1,4 +1,5 @@
 import { COUNTRIES } from "@/lib/creator/sources/countries";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 const COMMON_WORDS: Record<string, string> = {
   3: "Region",
@@ -27,7 +28,7 @@ const IN_NAMES = new Set(
 
 /** The most common one, if this share of all has it. */
 function mostCommon(all: readonly string[], share: number): string | undefined {
-  const [[value, same] = ["", []]] = [...Map.groupBy(all, (v) => v)].sort(
+  const [[value, same] = ["", []]] = [...groupedBy(all, (v) => v)].sort(
     (a, b) => b[1].length - a[1].length,
   );
   return same.length > all.length * share ? value : undefined;

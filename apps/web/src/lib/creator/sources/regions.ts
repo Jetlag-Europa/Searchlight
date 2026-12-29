@@ -35,6 +35,7 @@ import { mapInSlices } from "@/lib/creator/sources/slices";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import { SAME_REGIONS_SHARE, sameGroupsShare } from "@/lib/creator/split";
 import type { Place } from "@/lib/creator/state/doc";
+import { groupedBy } from "@/lib/newerBrowsers";
 import { requestGeometry } from "@/maps/geo-utils/geometryClient";
 
 /** A set of regions that divides the play area. */
@@ -86,7 +87,7 @@ async function fitRegions(
     return [{ ...region, name: (englishNames && region.nameEn) || region.name, geometry }];
   });
   const fitted = inside.flat();
-  const uses = Map.groupBy(fitted, (r) => r.name);
+  const uses = groupedBy(fitted, (r) => r.name);
   const names = withoutSharedStart(
     fitted.map(({ name, longName }) => (longName && uses.get(name)!.length > 1 ? longName : name)),
   );
@@ -246,7 +247,7 @@ export async function findRegionSets(
   const codes = [...listed.flatMap((region) => region.iso ?? []), country ?? ""];
   const total = sideOf(ctx.playArea) ** 2;
   const zones = await zonesOf(ctx);
-  const byLevel = Map.groupBy(listed, (r) => r.level);
+  const byLevel = groupedBy(listed, (r) => r.level);
 
   const check = async (id: RegionSetId, types: string[] = []): Promise<RegionSet[]> => {
     const { items, covered } = await loadFitted(id, ctx);

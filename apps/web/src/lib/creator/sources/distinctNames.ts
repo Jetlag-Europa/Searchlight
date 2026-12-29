@@ -1,5 +1,6 @@
 import { normalizeMatchName } from "@/lib/creator/names";
 import { directionsOf, Grid, type LngLat, metersBetween } from "@/lib/creator/sources/grid";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 interface Named extends LngLat {
   name: string;
@@ -70,7 +71,7 @@ export function distinctNames(
   ];
   const names = places.map((p) => p.name);
   for (const [round, way] of ways.entries()) {
-    for (const same of Map.groupBy(names.keys(), (i) => normalizeMatchName(names[i])).values()) {
+    for (const same of groupedBy(names.keys(), (i) => normalizeMatchName(names[i])).values()) {
       if (same.length === 1) continue;
       const texts = way(same);
       // The first hint is the best one, even if some need another one, too.

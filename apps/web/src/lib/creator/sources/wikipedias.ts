@@ -1,5 +1,6 @@
 import { askQlever } from "@/lib/creator/qlever";
 import { ask, firstAnswer } from "@/lib/creator/sources/net";
+import { anySignal } from "@/lib/newerBrowsers";
 
 const WIKIDATA_URL = "https://www.wikidata.org/w/api.php";
 const WIKIDATA_BATCH = 50;
@@ -49,7 +50,7 @@ export const askStationWikipedias = (items: readonly string[], signal: AbortSign
   askNew(
     items,
     (unknown) =>
-      wikipediasFromQlever(unknown, AbortSignal.any([signal, AbortSignal.timeout(PATIENCE_MS)])),
+      wikipediasFromQlever(unknown, anySignal([signal, AbortSignal.timeout(PATIENCE_MS)])),
     signal,
   );
 

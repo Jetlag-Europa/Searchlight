@@ -15,6 +15,7 @@ import { metersBetween } from "@/lib/creator/sources/grid";
 import { firstAnswer, SourceError } from "@/lib/creator/sources/net";
 import { askRegions, listRegions, type Region, townSet } from "@/lib/creator/sources/osmRegions";
 import { townLevel } from "@/lib/creator/sources/regionNames";
+import { anySignal } from "@/lib/newerBrowsers";
 import { polygonUnion } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -174,7 +175,7 @@ async function townsOnLines(
   country: string | undefined,
   signal: AbortSignal,
 ): Promise<Region[]> {
-  const patience = AbortSignal.any([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
+  const patience = anySignal([signal, AbortSignal.timeout(LONGEST_WAIT_MS)]);
   const around = areaQuery(city, NEARBY_METERS / sideOf(city));
   try {
     const [towns, stops] = await Promise.all([

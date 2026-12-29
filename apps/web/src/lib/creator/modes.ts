@@ -1,6 +1,7 @@
 import type { StationTypeId } from "@/lib/creator/presets";
 import { curateStations } from "@/lib/creator/state/curate";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 export interface ModeGroup {
   name: string;
@@ -44,7 +45,7 @@ export function stationsByGroup({
   stations,
   stationRules,
 }: Pick<CreatorDoc, "stations" | "stationRules">): Map<ModeGroup, Station[]> {
-  const byGroup = Map.groupBy(
+  const byGroup = groupedBy(
     stations.filter((s) => s.enabled),
     (s) => kindOf(s, stationRules.modes),
   );

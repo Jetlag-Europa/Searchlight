@@ -6,6 +6,7 @@ import { askQlever, osmRef } from "@/lib/creator/qlever";
 import { askPhoton, type NominatimPlace, searchNominatim } from "@/lib/creator/sources/geocoders";
 import { metersBetween } from "@/lib/creator/sources/grid";
 import { askWikipedias } from "@/lib/creator/sources/wikipedias";
+import { anySignal } from "@/lib/newerBrowsers";
 
 /** A place chosen in the search. */
 export interface PlaceSuggestion {
@@ -275,7 +276,7 @@ async function decideRivals(
   if (cities.length === 1) return [{ ...inOrder[0], isClear: true }, ...inOrder.slice(1)];
   let fame: Fame[] = [];
   try {
-    fame = await fameOf(cities, AbortSignal.any([signal, AbortSignal.timeout(DECIDE_MS)]));
+    fame = await fameOf(cities, anySignal([signal, AbortSignal.timeout(DECIDE_MS)]));
   } catch {
     signal.throwIfAborted();
   }

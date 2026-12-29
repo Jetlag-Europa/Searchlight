@@ -1,5 +1,7 @@
 import type { GameDefinition } from "@searchlight/shared";
 
+import { groupedBy } from "@/lib/newerBrowsers";
+
 /**
  * Google Maps mobile displays at most 9 layers from a Google My Maps KML
  * (desktop My Maps allows 10). Default to 9 so mobile players see every layer.
@@ -78,7 +80,7 @@ function familyOf({ data }: FeatureLayer): Group["family"] {
 }
 
 function groupsOf(layers: readonly FeatureLayer[], themes: Map<string, string>): Group[] {
-  const chosen = Map.groupBy(layers, (l) => l.kmlFolder?.trim() || l);
+  const chosen = groupedBy(layers, (l) => l.kmlFolder?.trim() || l);
   return [...chosen].map(([folder, own]) => {
     const isChosen = typeof folder === "string";
     const [{ name }] = own;

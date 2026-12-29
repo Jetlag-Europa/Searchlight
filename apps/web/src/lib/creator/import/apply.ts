@@ -30,6 +30,7 @@ import {
   reduce,
   type Station,
 } from "@/lib/creator/state/doc";
+import { groupedBy } from "@/lib/newerBrowsers";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
 /** Kilometers around the outermost stations when a file has no play area. */
@@ -97,7 +98,7 @@ function sizedStations(rows: readonly ImportRow[]): ImportedRawFeature[] {
     const circle = circleOf(f);
     return circle ? [{ ...circle, name: f.name }] : [];
   });
-  const byName = Map.groupBy(all, (circle) => circle.name);
+  const byName = groupedBy(all, (circle) => circle.name);
   const around = (at: Position, found: readonly Circle[] = []) =>
     found.find((c) => turf.distance(at, c.center, { units: "meters" }) < c.meters / 2);
   return featuresFor(rows, "stations").flatMap((feature): ImportedRawFeature[] => {
@@ -121,7 +122,7 @@ function sizedStations(rows: readonly ImportRow[]): ImportedRawFeature[] {
 /** One question per name: rows given the same one come together. */
 function layersOf(rows: readonly ImportRow[], size: GameScale, settings?: KmlSettings): Layer[] {
   const questions = rows.filter((r) => r.use === "question");
-  const byQuestion = Map.groupBy(questions, (r) => `${r.question.trim()}|${r.features[0].family}`);
+  const byQuestion = groupedBy(questions, (r) => `${r.question.trim()}|${r.features[0].family}`);
   return [...byQuestion.values()].map((same, i) => {
     const [row] = same;
     const name = row.question.trim();

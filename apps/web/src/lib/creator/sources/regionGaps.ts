@@ -6,6 +6,7 @@ import { polygonsOf, type Shape } from "@/lib/creator/geometry/shapes";
 import { sideOf } from "@/lib/creator/sources/areaShape";
 import type { LngLat } from "@/lib/creator/sources/grid";
 import type { Place } from "@/lib/creator/state/doc";
+import { groupedBy } from "@/lib/newerBrowsers";
 import { polygonDifference } from "@/maps/geo-utils/polygonOps";
 import { pointInArea } from "@/maps/geo-utils/ringRuns";
 
@@ -76,7 +77,7 @@ export async function fillGaps(
  */
 export async function withDistinctNames(regions: Place[], coarser: Loaders): Promise<Place[]> {
   const isShared = (all: readonly Place[]) => {
-    const uses = Map.groupBy(all, (r) => r.name);
+    const uses = groupedBy(all, (r) => r.name);
     return (r: Place) => uses.get(r.name)!.length > 1;
   };
   let named = regions;
@@ -94,7 +95,7 @@ export async function withDistinctNames(regions: Place[], coarser: Loaders): Pro
     });
     if (around.length > 1) break;
   }
-  return [...Map.groupBy(named, (r) => r.name).values()].map(([first, ...others]) => {
+  return [...groupedBy(named, (r) => r.name).values()].map(([first, ...others]) => {
     if (others.length === 0) return first;
     const coordinates = [first, ...others].map(shapeOf).flatMap(polygonsOf);
     return { ...first, geometry: { type: "MultiPolygon", coordinates } };

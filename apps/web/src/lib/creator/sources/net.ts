@@ -1,6 +1,8 @@
 // Asks the public map services, and keeps their answers for a day: undoing, picking the
 // same city again or opening a second question about it needs no new download.
 
+import { anySignal } from "@/lib/newerBrowsers";
+
 /** A service that didn't answer. */
 export class SourceError extends Error {
   /** It had too many requests from here. */
@@ -98,7 +100,7 @@ async function load(
         }),
       },
       body,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: signal ? anySignal([signal, timeout]) : timeout,
     });
     const text = await res.text();
     if (!res.ok) {
@@ -139,7 +141,7 @@ export async function firstAnswer<T>(
   signal: AbortSignal,
 ): Promise<T> {
   const done = new AbortController();
-  const both = AbortSignal.any([signal, done.signal]);
+  const both = anySignal([signal, done.signal]);
   const main = first(both);
   const failed = main.then(
     () => new Promise<void>(() => {}),

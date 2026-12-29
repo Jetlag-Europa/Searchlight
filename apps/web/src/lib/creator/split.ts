@@ -1,5 +1,6 @@
 import { metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorDoc, Layer, Place, Station } from "@/lib/creator/state/doc";
+import { groupedBy } from "@/lib/newerBrowsers";
 import { pointInArea, ringBbox } from "@/maps/geo-utils/ringRuns";
 
 /** How a question divides the hiding zones: one group per possible answer. */
@@ -192,9 +193,9 @@ export const SAME_REGIONS_SHARE = 0.8;
 export function sameGroupsShare(answers: readonly (readonly [unknown, unknown])[]): number {
   // Each region of either set counts with the other set's region it shares most zones with.
   const share = (side: 0 | 1) => {
-    const own = Map.groupBy(answers, (pair) => pair[side]);
+    const own = groupedBy(answers, (pair) => pair[side]);
     const most = [...own.values()].map((pairs) =>
-      Math.max(...[...Map.groupBy(pairs, (p) => p[1 - side]).values()].map((p) => p.length)),
+      Math.max(...[...groupedBy(pairs, (p) => p[1 - side]).values()].map((p) => p.length)),
     );
     return most.reduce((sum, n) => sum + n, 0) / answers.length;
   };
