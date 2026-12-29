@@ -5,10 +5,10 @@ import { useDeferredValue, useMemo } from "react";
 import { SizeField, SliderRow, StepSlider } from "@/components/creator/panel/fields";
 import { FailedJob } from "@/components/creator/panel/JobRow";
 import { ModeChips } from "@/components/creator/panel/ModeChips";
-import { Count, Section } from "@/components/creator/panel/parts";
+import { Chip, Count, Section } from "@/components/creator/panel/parts";
 import { Spacing, StationChoiceLine } from "@/components/creator/panel/StationChoice";
 import { zoneCoverage } from "@/lib/creator/coverage";
-import { zoneCount } from "@/lib/creator/derive";
+import { tierOf, zoneCount } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
 import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
@@ -65,8 +65,21 @@ function Coverage() {
 function ZoneSize() {
   const radius = useDoc((doc) => doc.radius);
   const unit = useDoc((doc) => doc.unit);
+  // As in a game with a size for each kind of transport: this one would change nothing.
+  const isUnused = useDoc(
+    (doc) =>
+      zoneCount(doc) > 0 &&
+      !doc.stations.some((s) => s.enabled && !doc.tiers[tierOf(doc, s) ?? ""]),
+  );
   const save = (value: number, group?: string) =>
     dispatch({ type: "set", patch: { radius: value } }, { group });
+  if (isUnused) {
+    return (
+      <Chip className="mt-2.5" onClick={() => openPanel({ id: "stations" })}>
+        Zones have different sizes <ChevronRight aria-hidden />
+      </Chip>
+    );
+  }
   return (
     <SliderRow name="Zone size" explanation="From the station to the edge">
       <StepSlider

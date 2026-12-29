@@ -58,7 +58,7 @@ export const $game = computed($doc, assembleGame);
 export type ZoneSizes = Pick<CreatorDoc, "radius" | "tiers" | "stationRules">;
 
 /** The name of a station's zone size: its own, or that of its kind of transport; none for the usual one. */
-function tierOf({ tiers, stationRules }: ZoneSizes, station: Station): string | undefined {
+export function tierOf({ tiers, stationRules }: ZoneSizes, station: Station): string | undefined {
   if (station.tier) return station.tier;
   const kind = kindOf(station, stationRules.modes);
   return kind && kindTierOf(tiers, kind);

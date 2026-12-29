@@ -26,10 +26,12 @@ export async function mainTownIn(area: PlayAreaFeatureCollection): Promise<strin
   const [west, south, east, north] = playAreaBounds(area);
   const middle = { lng: (west + east) / 2, lat: (south + north) / 2 };
   const reach = metersBetween(middle, { lng: east, lat: north }) / 1000;
+  // Of a whole country only the towns around the middle would be found.
+  if (reach > MOST_KM) return null;
   const query = new URLSearchParams({
     lon: middle.lng.toFixed(4),
     lat: middle.lat.toFixed(4),
-    radius: Math.min(MOST_KM, Math.max(LEAST_KM, reach)).toFixed(0),
+    radius: Math.max(LEAST_KM, reach).toFixed(0),
     limit: "50",
   });
   for (const kind of KINDS) query.append("osm_tag", `place:${kind}`);
