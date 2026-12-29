@@ -204,6 +204,42 @@ describe("game imports and definition access", () => {
         });
       });
 
+      test("import answers and the export name the revision that is current then", async () => {
+        const def = file(SERVER_A, `${KEY_PREFIX}ids`);
+        const importIt = async (radars: boolean, query = "") =>
+          (await importAs(CREATOR, { ...def, radars }, `?allowUpdate=true${query}`)).json();
+        const exported = async () =>
+          (await send(CREATOR, `GET /games/${created.gameId}/export`)).headers["x-revision-id"];
+        expect(await importIt(true, "&dryRun=true")).not.toHaveProperty("revisionId");
+        const created = await importIt(true);
+        const { currentRevisionId } = await prisma.game.findUniqueOrThrow({
+          where: { id: created.gameId },
+        });
+        expect([created.status, created.revisionId]).toEqual(["created", currentRevisionId]);
+        expect(await exported()).toBe(created.revisionId);
+
+        const trial = await importIt(false, "&dryRun=true");
+        expect(trial).not.toHaveProperty("revisionId");
+        expect(trial.existing.currentRevisionId).toBe(created.revisionId);
+        const updated = await importIt(false);
+        expect([updated.status, updated.revisionId === created.revisionId]).toEqual([
+          "updated",
+          false,
+        ]);
+        expect(await exported()).toBe(updated.revisionId);
+        for (const query of ["", "&dryRun=true"]) {
+          expect(await importIt(false, query)).toMatchObject({
+            status: "unchanged",
+            revisionId: updated.revisionId,
+          });
+        }
+        // An older version sent again is current again, as the revision it was.
+        expect(await importIt(true)).toMatchObject({
+          status: "updated",
+          revisionId: created.revisionId,
+        });
+      });
+
       test("only accepts a boolean true for body allowUpdate", async () => {
         const game = file(SERVER_A, GAME_A_KEY);
         for (const allowUpdate of ["false", 1]) {

@@ -22,6 +22,8 @@ import { acquireUploadSlot, assertWithinWriteLimit } from "../lib/write-limit.js
 // past Fastify's 1 MiB default. Much larger ones stall the event loop while
 // parsed and time out the import transaction.
 const MAX_GAME_IMPORT_BYTES = 10 * 1024 * 1024;
+// Which revision an export is, for whoever changes it and sends it back.
+export const REVISION_ID_HEADER = "X-Revision-Id";
 // A broken multi-MB definition can produce an issue per feature; the message
 // still states the total.
 const MAX_REPORTED_ISSUES = 100;
@@ -321,6 +323,7 @@ export async function gameImportRoutes(app: FastifyInstance) {
       notFoundError: "Game definition not found",
       headers: {
         "Content-Disposition": attachmentDisposition(`${game.gameKey}.game.json`),
+        [REVISION_ID_HEADER]: revision.id,
       },
     });
   });
