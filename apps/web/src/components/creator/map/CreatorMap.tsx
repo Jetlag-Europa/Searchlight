@@ -28,6 +28,8 @@ const credit = (name: string, url: string) =>
 const CREDITS = [
   credit("OpenStreetMap", "https://www.openstreetmap.org/copyright"),
   credit("CARTO", "https://carto.com/attributions"),
+  // Stations come from its timetables; it asks for this link.
+  credit("Transitous", "https://transitous.org/sources/"),
 ].join(", ");
 
 /** The map behind everything: it fills the window and is where most things are changed. */
