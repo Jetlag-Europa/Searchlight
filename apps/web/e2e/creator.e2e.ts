@@ -71,6 +71,14 @@ async function swipe(page: Page, [from, ...path]: Point[], holdMs = 0) {
   await touch("touchEnd");
 }
 
+/** Finds the Casino with the command bar: it is selected and in the middle of the free map then. */
+async function selectCasino(page: Page) {
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Casino");
+  await page.getByRole("option", { name: "Casino" }).click();
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Casino");
+}
+
 // The map jumps instead of flying, so nothing has to wait for it.
 test.use({ contextOptions: { reducedMotion: "reduce" } });
 
@@ -105,6 +113,36 @@ test.describe("desktop", () => {
     expect(await savedCasino(page)).toEqual(CASINO);
     await page.getByRole("button", { name: "Redo" }).click();
     expect(await savedCasino(page)).toEqual(moved);
+  });
+
+  test("drags the pin that is grabbed, not one nearby, and offers to take it back", async ({
+    page,
+  }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const pin = { x: 790, y: 354 };
+    const drag = async (dx: number, isCancelled = false) => {
+      await page.mouse.move(pin.x + dx, pin.y);
+      await page.mouse.down();
+      await page.mouse.move(pin.x + dx + 60, pin.y + 60, { steps: 5 });
+      if (isCancelled) await page.keyboard.press("Escape");
+      await page.mouse.up();
+    };
+    const undo = page.getByRole("alert").getByRole("button", { name: "Undo" });
+
+    await drag(0, true);
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+    await drag(0);
+    await expect(page.getByText("Casino moved")).toBeVisible();
+    await undo.click();
+    expect(await savedCasino(page)).toEqual(CASINO);
+
+    await page.getByRole("button", { name: "Lasso select" }).click();
+    await drag(3);
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+    await drag(9);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+    expect(await savedCasino(page)).toEqual(CASINO);
   });
 
   test("shows what the tool does again after a pin was undone", async ({ page }) => {
@@ -493,5 +531,39 @@ test.describe("phone", () => {
     await expect(slider).toHaveAttribute("aria-valuenow", "0");
     await undo.tap();
     await expect(slider).toHaveAttribute("aria-valuetext", before!);
+  });
+
+  test("moves a pin with a finger on it, and the map beside it", async ({ page }) => {
+    await buildZug(page);
+    await selectCasino(page);
+    const canvas = page.locator(".leaflet-container");
+    const pin = (): Promise<Point> =>
+      canvas.evaluate((el) => {
+        const card = document.querySelector('[role="group"][aria-label="Casino"]')!;
+        return [el.clientWidth / 2, (72 + card.getBoundingClientRect().top) / 2];
+      });
+    const by = ([x, y]: Point, dx: number, dy: number): Point => [x + dx, y + dy];
+    const at = await pin();
+    const undo = page.getByRole("button", { name: "Undo", exact: true }).first();
+    const moved = page.getByText("Casino moved");
+
+    await swipe(page, [at, by(at, 60, 60)]);
+    await expect(moved).toBeVisible();
+    await undo.tap();
+    await expect(undo).toBeDisabled();
+    await expect(moved).toBeHidden();
+
+    await swipe(page, [by(at, 18, 0), by(at, 78, 60)], 600);
+    await expect(moved).toBeVisible();
+    await undo.tap();
+    await expect(undo).toBeDisabled();
+    await expect(moved).toBeHidden();
+
+    const pane = page.locator(".leaflet-map-pane");
+    const position = () => pane.evaluate((el) => getComputedStyle(el).transform);
+    const before = await position();
+    await swipe(page, [by(at, 10, 0), by(at, 70, 60)]);
+    expect(await position()).not.toBe(before);
+    await expect(undo).toBeDisabled();
   });
 });

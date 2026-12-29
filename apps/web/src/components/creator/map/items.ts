@@ -251,12 +251,17 @@ export function countText(selection: Selection): string {
   return `${count.toLocaleString("en")} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** Removes what is selected; says "Hardbrücke removed" or "10 stations removed". */
-export function removal(doc: CreatorDoc, selection: Selection) {
+/** "Hardbrücke" or "10 stations". */
+export function nameSelected(doc: CreatorDoc, selection: Selection): string {
   const only = onlySelected(selection);
-  const what = (only && findItem(doc, only)?.item.name) || countText(selection);
-  return { action: switchAction(selection, false), label: `${what} removed` };
+  return (only && findItem(doc, only)?.item.name) || countText(selection);
 }
+
+/** Removes what is selected. */
+export const removal = (doc: CreatorDoc, selection: Selection) => ({
+  action: switchAction(selection, false),
+  label: `${nameSelected(doc, selection)} removed`,
+});
 
 // ── Placing ────────────────────────────────────────────────────────────────
 
