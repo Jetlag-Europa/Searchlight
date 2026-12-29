@@ -491,6 +491,26 @@ test.describe("adding it to Searchlight", () => {
     expect(api.imports).toHaveLength(2);
   });
 
+  test("asks as well when the game was opened from the list of games", async ({ page }) => {
+    const api = await mockApi(page);
+    await buildZug(page);
+    const finish = page.getByRole("button", { name: "Finish" });
+    const dialog = page.getByRole("dialog");
+    await finish.click();
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+
+    await page.goto("/games");
+    await page.getByRole("button", { name: "Edit in Creator" }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+    api.revision++;
+    await page.getByRole("switch", { name: "Station name length" }).click();
+    await finish.click();
+    await dialog.getByRole("button", { name: "Update Zug" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Zug was updated since you opened it");
+    expect(api.imports).toHaveLength(1);
+  });
+
   test("an upload goes on without its dialog, and is that of its own map", async ({ page }) => {
     const api = await mockApi(page);
     let arrive = () => {};

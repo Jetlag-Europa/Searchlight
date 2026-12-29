@@ -1,7 +1,7 @@
 import type { GameDefinition } from "@searchlight/shared";
 
 import { playedKinds } from "@/lib/creator/assemble";
-import { Grid, type LngLat } from "@/lib/creator/sources/grid";
+import { Grid, type LngLat, metersBetween } from "@/lib/creator/sources/grid";
 import { type CreatorDoc, isSameStation, type Layer } from "@/lib/creator/state/doc";
 
 type Id = string | number;
@@ -69,12 +69,24 @@ function withIds<T extends Item>(
     const spot = spotOf(item);
     if (spot && !here.has(item.uid) && idOf(item) !== undefined) gone.add(spot, item);
   }
-  const twinOf = (item: T): T | undefined => {
-    const spot = spotOf(item);
-    return spot ? gone.near(spot).find((other) => isSameStation(spotOf(other)!, spot)) : undefined;
-  };
+  // The closest first, each for one: two stations of the same name keep their own.
+  const pairs = items.flatMap((item) => {
+    const spot = idOf(item) === undefined ? spotOf(item) : null;
+    if (!spot) return [];
+    return gone.near(spot).flatMap((other) => {
+      const old = spotOf(other)!;
+      return isSameStation(old, spot) ? [{ item, other, meters: metersBetween(old, spot) }] : [];
+    });
+  });
+  const twins = new Map<T, T>();
+  const taken = new Set<T>();
+  for (const { item, other } of pairs.sort((a, b) => a.meters - b.meters)) {
+    if (twins.has(item) || taken.has(other)) continue;
+    twins.set(item, other);
+    taken.add(other);
+  }
   return items.map((item) => {
-    const twin = idOf(item) === undefined && twinOf(item);
+    const twin = twins.get(item);
     const originalId = twin ? idOf(twin) : idOf(item);
     return originalId === item.originalId ? item : { ...item, originalId };
   });

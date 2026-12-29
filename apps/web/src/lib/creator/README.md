@@ -52,6 +52,16 @@ A source that others can stand in for reports itself with `ctx.lacks(name)`, whi
 `doc.downloads` and becomes a tip. None can stand in for the one the map's stations are from
 (`ctx.onMap`): they would get other names and ids. Then the download fails and the map stays.
 
+## Onto Searchlight
+
+`uploads.ts` adds a map to Searchlight or updates its game, one upload per map, also while another
+map is open. `doc.replaces` then says which game the map is. An update names the revision the map
+goes on from (`revisionId`), so it never replaces one its author hasn't seen.
+
+**Zones and places keep their ids once they are published** (`state/publishedIds.ts`): running
+sessions know switched off zones by them. So an id is never given to another zone, not even when
+its own is gone.
+
 ## To add…
 
 **A category**: an entry in `CATALOGUE`; `place` and `line` fill in what most have. Its `source` is one of

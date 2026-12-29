@@ -110,6 +110,11 @@ it("keeps the ids of zones and places through whatever happens to them after it 
   const again = layer("Museum", museums, { id: "new", source: { key: "museum" } });
   dispatch({ type: "layer/fetched", layer: again });
   expect(placeIds()).toEqual(["feature", "feature-2", "zoo"]);
+  // Another in place of one that is gone altogether doesn't get its id.
+  const [other] = layer("Other", [poi("博物館", 8.52, 47.4)]).items;
+  dispatch({ type: "layer/remove", id: "new" });
+  dispatch({ type: "layer/fetched", layer: { ...again, items: [other, ...again.items.slice(1)] } });
+  expect(placeIds()).toEqual(["feature-3", "feature-2", "zoo"]);
 });
 
 it("keeps the ids of a game that was opened, also of zones that are gone", async () => {
@@ -131,6 +136,18 @@ it("keeps the ids of a game that was opened, also of zones that are gone", async
     stations: [station("c", "中正", 8.59, 47.41, { custom: true })],
   });
   expect(Object.values(zones)).not.toContain(zoneIds()["8.59"]);
+});
+
+it("gives each of two stations with one name its own id back when both come from another source", async () => {
+  const twins = (source: string, shift: number) => [
+    downloaded(`${source}/a`, "Market Square", 8.55 + shift, 47.38),
+    downloaded(`${source}/b`, "Market Square", 8.5535 + shift, 47.38),
+  ];
+  openDoc({ ...taipei(), stations: twins("gtfs", 0) });
+  await uploadNew($doc.get(), "club", options);
+  const [first, second] = built().hidingZones.features.features.map((f) => f.id);
+  dispatch({ type: "stations/fetched", stations: twins("node", 0.0004).reverse() });
+  expect(zoneIds()).toEqual({ "8.5504": first, "8.5539": second });
 });
 
 it("goes on from what it sent, whatever is undone meanwhile or later", async () => {
