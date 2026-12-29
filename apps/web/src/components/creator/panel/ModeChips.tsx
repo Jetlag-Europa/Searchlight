@@ -4,7 +4,7 @@ import { useDeferredValue, useEffect, useMemo } from "react";
 
 import { MODE_ICONS } from "@/components/creator/icons";
 import { Chip, Count } from "@/components/creator/panel/parts";
-import { findStations, setStationMode } from "@/lib/creator/build/build";
+import { findStations, setStationModes } from "@/lib/creator/build/build";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
 import {
   addableModes,
@@ -56,7 +56,7 @@ export function ModeChips() {
 
   const toggle = ({ modes }: ModeGroup, on: boolean) => {
     $ui.setKey("ghosts", []);
-    for (const mode of modes) setStationMode(mode, on);
+    setStationModes(modes, on);
   };
 
   return (

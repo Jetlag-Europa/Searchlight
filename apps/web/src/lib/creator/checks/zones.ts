@@ -1,4 +1,4 @@
-import { findStations, setStationMode } from "@/lib/creator/build/build";
+import { findStations, setStationModes } from "@/lib/creator/build/build";
 import { count, type Fix, type Tip } from "@/lib/creator/checks/tip";
 import { zoneCoverage } from "@/lib/creator/coverage";
 import { areaKm2, radiusOf } from "@/lib/creator/derive";
@@ -130,7 +130,7 @@ function addStations(doc: CreatorDoc): Fix {
   const { group, adds } = next;
   return {
     label: `Add ${stopsOf(group)}${adds ? ` (+${adds.length})` : ""}`,
-    action: () => group.modes.forEach((mode) => setStationMode(mode, true)),
+    action: () => setStationModes(group.modes, true),
   };
 }
 

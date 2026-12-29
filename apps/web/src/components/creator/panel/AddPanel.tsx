@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { Check, FileUp, LoaderCircle, MapPinPlus, Plus, Search } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { layerIcon } from "@/components/creator/icons";
 import { openImport } from "@/components/creator/import/flow";
@@ -29,6 +29,7 @@ interface Entry extends Pick<Category, "id" | "name" | "group"> {
 /** Everything there can be questions about, with how many of each this map has. */
 export function AddPanel() {
   const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
   // Counts come in with the downloads; a map opened again has had none yet.
   useStore($jobs);
   const [, setCounted] = useState(false);
@@ -59,6 +60,10 @@ export function AddPanel() {
           label="Museum, castle, bakery"
           value={query}
           onChange={setQuery}
+          onKeyDown={(e) => {
+            const isEnter = e.key === "Enter" && typed;
+            if (isEnter) list.current?.querySelector<HTMLElement>("li button:enabled")?.click();
+          }}
           autoFocus={window.matchMedia("(pointer: fine)").matches}
         />
       </div>
@@ -78,32 +83,34 @@ export function AddPanel() {
           </ActionRow>
         </Group>
       )}
-      {GROUPS.map((group) => {
-        const own = entries.filter((e) => e.group === group);
-        return (
-          own.length > 0 && (
-            <Group key={group} name={group}>
-              {own.map((entry) => (
-                <EntryRow key={entry.id} entry={entry} />
-              ))}
-            </Group>
-          )
-        );
-      })}
-      {typed.length > 1 && !isKnown && categoryOf(CUSTOM_PREFIX + typed) && (
-        <Group name="Something else">
-          <EntryRow
-            entry={{
-              id: CUSTOM_PREFIX + typed,
-              name: `Add “${typed}”`,
-              group: "Places",
-              count: null,
-            }}
-            icon={<Search />}
-            opens
-          />
-        </Group>
-      )}
+      <div ref={list}>
+        {GROUPS.map((group) => {
+          const own = entries.filter((e) => e.group === group);
+          return (
+            own.length > 0 && (
+              <Group key={group} name={group}>
+                {own.map((entry) => (
+                  <EntryRow key={entry.id} entry={entry} />
+                ))}
+              </Group>
+            )
+          );
+        })}
+        {typed.length > 1 && !isKnown && categoryOf(CUSTOM_PREFIX + typed) && (
+          <Group name="Something else">
+            <EntryRow
+              entry={{
+                id: CUSTOM_PREFIX + typed,
+                name: `Add “${typed}”`,
+                group: "Places",
+                count: null,
+              }}
+              icon={<Search />}
+              opens
+            />
+          </Group>
+        )}
+      </div>
     </SubPanel>
   );
 }

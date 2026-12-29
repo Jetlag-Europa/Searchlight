@@ -36,6 +36,7 @@ import { distinctNames } from "@/lib/creator/sources/distinctNames";
 import { firstAnswer } from "@/lib/creator/sources/net";
 import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
+import { loadStations } from "@/lib/creator/sources/stations";
 import type { FetchContext, LineRule, RouteRule } from "@/lib/creator/sources/types";
 import type { Place } from "@/lib/creator/state/doc";
 
@@ -232,7 +233,11 @@ export async function loadLines(
 
 /** The train stations among the map's stations, also those that aren't hiding zones. */
 export async function loadRailStations(ctx: FetchContext): Promise<Place[]> {
-  const stations = (await ctx.stations()).filter((s) => !s.unserved && s.off !== "area");
+  const onMap = await ctx.stations();
+  // Those of a game or a list were chosen as zones; the nearest train station may be another one.
+  const isChosen = onMap.length > 0 && onMap.every((s) => s.custom);
+  const all = isChosen ? await loadStations(ctx, false) : onMap;
+  const stations = all.filter((s) => !s.unserved && s.off !== "area");
   const trains = stations.filter((s) => !s.removed && s.modes?.some(isTrain));
   const names = distinctNames(
     trains.map((s) => ({ ...s, tags: {} })),

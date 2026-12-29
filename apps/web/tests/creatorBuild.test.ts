@@ -10,6 +10,7 @@ import {
   retryJob,
   retryMissing,
   setEnglishNames,
+  setStationModes,
   startMap,
   stopBuild,
 } from "@/lib/creator/build/build";
@@ -141,12 +142,35 @@ it("switches zones and train stations between English and local names together",
       items.map((s) => s.name).sort(),
     );
   };
+  // One switch is one step, however many kinds of trains there are.
+  const [before] = names();
+  setStationModes(["rail", "suburban"], false);
+  expect(zonesNow()).toBe(0);
+  undo();
+  expect(zonesNow()).toBe(before.length);
+
   for (const on of [true, false]) {
     await setEnglishNames(on);
     const [zones, trains] = names();
     expect(zones[0]).toBe(on ? "Stop a" : "站丁");
     expect(trains).toEqual(zones);
   }
+});
+
+it("asks about all train stations, also when the zones are from a list", async () => {
+  const stops = [8.51, 8.53, 8.55].map((lng, i) =>
+    osmNode(i, lng, 47.37, { railway: "station", train: "yes", name: `Stop ${"abc"[i]}` }),
+  );
+  stubServices({
+    overpass: (query) => ({ elements: query.includes("railway") ? stops : [] }),
+    other: (url) => (url.includes("transitous") ? [] : { features: [] }),
+  });
+  const own = { uid: "own", name: "Mine", lng: 8.54, lat: 47.36, enabled: true, custom: true };
+  startMap("Zurich", zurich(), { stations: [own] });
+  await vi.waitFor(() => expect(stateOf("rail_station")).toBe("done"));
+  const { stations, layers } = $doc.get();
+  expect(stations).toHaveLength(1);
+  expect(layers.find((l) => l.source?.key === "rail_station")!.items).toHaveLength(3);
 });
 
 it("asks only for what was added to an area, however its border was drawn again", async () => {
@@ -207,6 +231,7 @@ const museums = [
   osmNode(3, 8.65, 47.38, { tourism: "museum", name: "Further away", website: "x" }),
 ];
 const stateOf = (key: string) => $jobs.get()[key]?.state;
+const zonesNow = () => $doc.get().stations.filter((s) => s.enabled).length;
 const layerNames = () => $doc.get().layers.map((l) => l.name);
 
 it("drafts a playable map, lists every download from the start, and keeps edits in a larger area", async () => {

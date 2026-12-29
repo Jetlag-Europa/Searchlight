@@ -401,13 +401,13 @@ export function areaChange(playArea: PlayAreaFeatureCollection): CreatorAction {
 export const changeArea = (playArea: PlayAreaFeatureCollection): void =>
   dispatch(areaChange(playArea), { label: "Play area changed" });
 
-/** Switches a kind of station on or off, downloading it the first time. */
-export function setStationMode(mode: StationTypeId, on: boolean): void {
+/** Switches kinds of stations on or off as one step, downloading them the first time. */
+export function setStationModes(modes: readonly StationTypeId[], on: boolean): void {
   const { playArea, stations, stationRules } = $doc.get();
-  const others = stationRules.modes.filter((m) => m !== mode);
-  dispatch({ type: "stations/rules", patch: { modes: on ? [...others, mode] : others } });
-  if (!on || !playArea || stations.some((s) => !s.custom && s.modes?.includes(mode))) return;
-  void findStations();
+  const others = stationRules.modes.filter((m) => !modes.includes(m));
+  dispatch({ type: "stations/rules", patch: { modes: on ? [...others, ...modes] : others } });
+  const isKnown = stations.some((s) => !s.custom && s.modes?.some((m) => modes.includes(m)));
+  if (on && playArea && !isKnown) void findStations();
 }
 
 /** Downloads the stations there are, of which the rules choose: none of a loaded game's area. */
