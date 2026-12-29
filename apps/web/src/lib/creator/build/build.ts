@@ -290,8 +290,9 @@ function runStations(downloads: Downloads): Promise<void> {
     for (;;) {
       const stations = await loadStations(ctx, buses);
       const actions: CreatorAction[] = [{ type: "stations/fetched", stations }];
-      const choice =
-        stationRules.auto && chooseStations(stations, size, downloads.area, buses, unit);
+      // Unless they were changed meanwhile.
+      const isAuto = $doc.get().stationRules.auto;
+      const choice = isAuto && chooseStations(stations, size, downloads.area, buses, unit);
       if (choice) actions.unshift({ type: "stations/rules", patch: choice.rules });
       downloads.deliver({ type: "all", actions });
       if (choice && choice.needsBuses) buses = true;

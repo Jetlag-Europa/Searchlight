@@ -379,6 +379,18 @@ it("chooses stations anew for another area, unless the user chose how", async ()
   expect($doc.get().stationRules).toMatchObject({ modes: ["tram"], spacing: 700 });
 });
 
+it("keeps the kinds of transport chosen while the buses still load", async () => {
+  answers(() => museums);
+  const stop = $doc.listen(({ stations }) => {
+    if (stations.length === 0) return;
+    stop();
+    dispatch({ type: "stations/rules", patch: { modes: ["metro"] } });
+  });
+  startMap("Zurich", rectanglePlayArea([8.5, 47.35, 8.53, 47.38]));
+  await vi.waitFor(() => expect(stateOf("stations")).toBe("done"));
+  expect($doc.get().stationRules.modes).toEqual(["metro"]);
+});
+
 it("doesn't say there are no train stations when the stations didn't load", async () => {
   let isUp = false;
   answers(() => museums);
