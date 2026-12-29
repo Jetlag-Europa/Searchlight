@@ -293,7 +293,7 @@ type Shape = PolygonGeometry | MultiPolygonGeometry;
 /** The train stations among the map's stations, also those that aren't hiding zones. */
 export async function loadRailStations({ stations }: FetchContext): Promise<Place[]> {
   return (await stations())
-    .filter((s) => !s.unserved && s.off !== "area" && s.off !== "user" && s.modes?.some(isTrain))
+    .filter((s) => !s.unserved && s.off !== "area" && !s.removed && s.modes?.some(isTrain))
     .map((s) => ({
       uid: `rail_station-${s.uid}`,
       ref: s.osmId,

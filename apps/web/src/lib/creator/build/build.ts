@@ -328,8 +328,7 @@ export function startMap(name: string, playArea: PlayAreaFeatureCollection): voi
     });
 }
 
-const isEdited = (layer: Layer) =>
-  layer.items.some((p) => p.nameEdited || p.pinned || p.off === "user");
+const isEdited = (layer: Layer) => layer.items.some((p) => p.nameEdited || p.pinned || p.removed);
 
 /** Changes the play area of the current map and downloads what is missing. */
 export function changeArea(playArea: PlayAreaFeatureCollection): void {

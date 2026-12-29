@@ -22,6 +22,8 @@ export interface Curated {
   off?: OffReason;
   /** Switched on by hand: no rule may leave it out, except the play area. */
   pinned?: boolean;
+  /** Switched off by hand: stays out, also after the play area excluded it for a while. */
+  removed?: boolean;
   /** Renamed or moved by hand: a new download keeps the edit. */
   nameEdited?: boolean;
   /** The name before it was changed by hand. */
@@ -46,29 +48,35 @@ export function withOff<T extends Curated>(item: T, off: OffReason | undefined):
 }
 
 /** Whether the user decided on this item, so that rules leave it alone. */
-const decided = (item: Curated) => item.pinned || item.off === "user";
+const decided = (item: Curated) => item.pinned || item.removed;
 
 const sameItems = <T>(before: readonly T[], after: T[]): T[] =>
   before.length === after.length && after.every((item, i) => item === before[i])
     ? (before as T[])
     : after;
 
-/** Applies the play area and the station rules to every station not decided by hand. */
+/**
+ * Applies the play area and the station rules to every station not decided by
+ * hand. Without `respace`, those left out for the spacing stay so and no others
+ * join them: changing one station by hand must not swap its neighbours.
+ */
 export function curateStations(
   stations: CreatorPointItem[],
   rules: StationRules,
   area: PlayAreaFeatureCollection | null,
+  respace = true,
 ): CreatorPointItem[] {
   const modes = new Set(rules.modes);
   const reasonOf = (s: CreatorPointItem): OffReason | undefined => {
     if (area && !s.custom && !pointInPlayAreaMask(s.lng, s.lat, area)) return "area";
-    if (s.off === "user") return "user";
+    if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
-    return s.unserved ? "unserved" : undefined;
+    if (s.unserved) return "unserved";
+    return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);
-  if (rules.spacing > 0) {
+  if (respace && rules.spacing > 0) {
     const isHeavy = (s: CreatorPointItem) => (s.modePriority ?? 0) >= 4;
     // One taken out by hand keeps its place, or the next best would turn up there.
     const index = stations.flatMap((_, i) => (reasons[i] && reasons[i] !== "user" ? [] : [i]));
@@ -117,7 +125,7 @@ export function curatePlaces<T extends Place>(
         const [lng, lat] = p.geometry.coordinates as [number, number];
         if (!pointInPlayAreaMask(lng, lat, area)) return withOff(p, "area");
       }
-      if (decided(p)) return withOff(p, p.off === "user" ? "user" : undefined);
+      if (decided(p)) return withOff(p, p.removed ? "user" : undefined);
       if (p.extra) return withOff(p, "extra");
       return withOff(p, room-- > 0 ? undefined : "limit");
     }),
@@ -155,7 +163,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
         ...(old.moved && { ...position(old), moved: true }),
         ...("tier" in old && { tier: old.tier }),
         ...(old.pinned && { pinned: true }),
-        ...(old.off === "user" && { enabled: false, off: "user" as const }),
+        ...(old.removed && { removed: true, enabled: false, off: "user" as const }),
       };
     });
   return [...own, ...fresh];

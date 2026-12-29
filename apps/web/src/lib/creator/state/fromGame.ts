@@ -119,7 +119,7 @@ export function docFromLegacyDraft(d: LegacyDraft): CreatorDoc {
     playArea: d.playArea,
     // They were picked under other rules, so keep each as it was.
     stations: d.stations.map((s) =>
-      s.enabled ? { ...s, pinned: true } : { ...s, off: "user" as const },
+      s.enabled ? { ...s, pinned: true } : { ...s, removed: true, off: "user" as const },
     ),
     stationRules: {
       modes: d.stationTypes ?? base.stationRules.modes,
@@ -132,7 +132,7 @@ export function docFromLegacyDraft(d: LegacyDraft): CreatorDoc {
       enabledFor: selected ? l.enabledFor : [],
       ...(osmFilter && { source: { key: `osm:${osmFilter}` } }),
       items: l.items.map((p) =>
-        p.enabled ? { ...p, pinned: true } : { ...p, off: "user" as const },
+        p.enabled ? { ...p, pinned: true } : { ...p, removed: true, off: "user" as const },
       ),
     })),
     englishNames: d.preferEnglishName,

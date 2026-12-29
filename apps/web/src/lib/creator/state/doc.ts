@@ -141,11 +141,15 @@ const renamed = <T extends Curated & { name: string }>(item: T, name: string | n
 
 const switched = <T extends { enabled: boolean }>(item: T, on: boolean): T =>
   on
-    ? { ...item, enabled: true, off: undefined, pinned: true }
-    : { ...item, enabled: false, off: "user", pinned: undefined };
+    ? { ...item, enabled: true, off: undefined, pinned: true, removed: undefined }
+    : { ...item, enabled: false, off: "user", pinned: undefined, removed: true };
 
-const curatedStations = (doc: CreatorDoc, stations = doc.stations): CreatorDoc => {
-  const next = curateStations(stations, doc.stationRules, doc.playArea);
+const curatedStations = (
+  doc: CreatorDoc,
+  stations = doc.stations,
+  { respace = false } = {},
+): CreatorDoc => {
+  const next = curateStations(stations, doc.stationRules, doc.playArea, respace);
   return next === doc.stations ? doc : { ...doc, stations: next };
 };
 
@@ -226,7 +230,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         preserved: doc.preserved && { ...doc.preserved, bounds: undefined, center: undefined },
       };
       return {
-        ...curatedStations(next),
+        ...curatedStations(next, next.stations, { respace: true }),
         layers: next.layers.map((l) => withItems(l, l.items, next)),
       };
     }
@@ -239,6 +243,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
           isTwin: (own, s) => sameName(own, s) && close([own.lng, own.lat], [s.lng, s.lat]),
           position: ({ lng, lat }) => ({ lng, lat }),
         }),
+        { respace: true },
       );
     case "stations/add":
       return curatedStations(
@@ -259,8 +264,10 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         doc,
         editItems(doc.stations, action.uids, (s) => switched(s, action.on)),
       );
-    case "stations/rules":
-      return curatedStations({ ...doc, stationRules: { ...doc.stationRules, ...action.patch } });
+    case "stations/rules": {
+      const next = { ...doc, stationRules: { ...doc.stationRules, ...action.patch } };
+      return curatedStations(next, next.stations, { respace: true });
+    }
     case "layer/fetched":
       return mergeLayer(doc, action.layer, action.order);
     case "layer/add": {

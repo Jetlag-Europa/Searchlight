@@ -58,6 +58,8 @@ const ZONE_TARGETS: Record<GameScale, { least: number; most: number }> = {
 const zonesWith = (stations: Station[], rules: StationRules, area: PlayAreaFeatureCollection) =>
   curateStations(stations, rules, area).filter((s) => s.enabled).length;
 
+const WIDEST_SPACING_METERS = 20_000;
+
 /** The size's own rules, or the first ones wider apart that don't leave too many zones. */
 function widened(
   rules: StationRules,
@@ -67,7 +69,8 @@ function widened(
 ): StationRules {
   if (zonesWith(stations, rules, area) <= most) return rules;
   let wider = { ...rules, keepRail: false };
-  while (zonesWith(stations, wider, area) > most) {
+  // The limit is for stations no spacing takes out, such as those added by hand.
+  while (zonesWith(stations, wider, area) > most && wider.spacing < WIDEST_SPACING_METERS) {
     const spacing = wider.spacing * 1.25;
     wider = { ...wider, spacing: Math.round(spacing / 50) * 50 };
   }

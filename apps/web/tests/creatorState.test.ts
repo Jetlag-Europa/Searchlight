@@ -6,7 +6,7 @@ import { type CreatorAction, type CreatorDoc, reduce } from "@/lib/creator/state
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import * as history from "@/lib/creator/state/history";
 
-import { layer, poi, station, zurich } from "./helpers/creatorFixtures";
+import { layer, poi, rectanglePlayArea, station, zurich } from "./helpers/creatorFixtures";
 
 const doc = (extra: Partial<CreatorDoc> = {}): CreatorDoc => ({
   ...emptyDoc(),
@@ -43,6 +43,27 @@ it("applies the station rules, but never to what was decided by hand", () => {
   expect(offs(pinned)).toEqual(["on", "on", "mode"]);
   // Loosening the rules brings back only what they had left out.
   expect(offs(run(off, { type: "stations/rules", patch: { spacing: 0 } }))).toEqual(offs(off));
+});
+
+it("keeps a removed station out after its part of the play area was away for a while", () => {
+  const removed = run(doc(), { type: "stations/on", uids: ["a"], on: false });
+  const elsewhere = rectanglePlayArea([9, 48, 9.1, 48.1]);
+  const away = run(removed, { type: "area", playArea: elsewhere });
+  expect(offs(away)).toEqual(["area", "area", "area"]);
+  expect(offs(run(away, { type: "area", playArea: zurich() }))).toEqual(["user", "on", "on"]);
+});
+
+it("doesn't swap other stations when one is added or removed by hand", () => {
+  const spaced = run(doc(), { type: "stations/rules", patch: { spacing: 300 } });
+  const mine = station("m", "Mine", 8.5501, 47.38, { custom: true });
+  const added = run(spaced, { type: "stations/add", stations: [mine] });
+  expect(offs(added)).toEqual(["on", "spacing", "on", "on"]);
+  expect(offs(run(added, { type: "stations/on", uids: ["a"], on: false }))).toEqual([
+    "user",
+    "spacing",
+    "on",
+    "on",
+  ]);
 });
 
 it("keeps edits when stations or places are downloaded again", () => {
