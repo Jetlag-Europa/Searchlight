@@ -71,8 +71,13 @@ const world = {
   stops: [] as Stop[],
   /** Without them, only the timetables know stops, under other names. */
   isMapUp: true,
+  /** Whether OpenStreetMap answers for buses, which are asked for by themselves. */
+  areBusesMapped: true,
   areTimetablesUp: true,
-  hold: {} as Partial<Record<"places" | "stations" | "regions", Promise<void>>>,
+  areRegionsUp: true,
+  /** Undefined: the service doesn't answer for them. */
+  bakeries: [] as ReturnType<typeof osmNode>[] | undefined,
+  hold: {} as Partial<Record<"places" | "stations" | "regions" | "bakeries", Promise<void>>>,
 };
 
 const TRANSITOUS_MODES: Record<Kind, string> = {
@@ -92,6 +97,8 @@ function services() {
   stubServices({
     overpass: (query) => {
       if (query.includes("admin_level")) return undefined;
+      if (query.includes("bus_station") && !world.areBusesMapped) return undefined;
+      if (query.includes("bakery")) return world.bakeries && { elements: world.bakeries };
       if (query.includes("tourism")) return { elements: MUSEUMS };
       if (!isAboutStations(query)) return { elements: [] };
       if (!world.isMapUp) return undefined;
@@ -101,7 +108,9 @@ function services() {
       };
     },
     qlever: (query) =>
-      query.includes("tourism") || (isAboutStations(query) && !world.isMapUp)
+      /tourism|bakery/.test(query) ||
+      (query.includes("bus_station") && !world.areBusesMapped) ||
+      (isAboutStations(query) && !world.isMapUp)
         ? undefined
         : qlever({ s: "node/0" }),
     other: (url) => {
@@ -131,9 +140,12 @@ function services() {
         ? world.hold.stations
         : query.includes("tourism")
           ? world.hold.places
-          : undefined;
+          : query.includes("bakery")
+            ? world.hold.bakeries
+            : undefined;
     await wait;
     init?.signal?.throwIfAborted();
+    if (isAboutRegions && !world.areRegionsUp) return new Response("busy", { status: 503 });
     if (query.includes("?border_type")) {
       return qlever(...REGIONS.map(({ s, level }) => ({ s, level, area: "4000000", iso: "XX-1" })));
     }
@@ -148,7 +160,10 @@ beforeEach(() => {
   Object.assign(world, {
     stops: grid("tram", 100, [8.5, 47.35, 8.7, 47.42]),
     isMapUp: true,
+    areBusesMapped: true,
     areTimetablesUp: true,
+    areRegionsUp: true,
+    bakeries: [],
     hold: {},
   });
   services();
@@ -198,6 +213,10 @@ const reopen = () => {
   const saved = structuredClone($history.get());
   openDoc(saved.doc, saved);
 };
+
+const BAKERY = 'osm:["shop"="bakery"]';
+const bakery = (id: number, lng: number) =>
+  osmNode(id, lng, 47.38, { shop: "bakery", name: `Bakery ${LETTERS[id % 26]}` });
 
 const layerOf = (key: string) => $doc.get().layers.find((l) => l.source?.key === key);
 const namesIn = (key: string) => layerOf(key)?.items.map((p) => p.name);
@@ -499,32 +518,167 @@ it("leaves out a question removed while it is downloaded again", async () => {
   expect(namesIn("museum")).toHaveLength(3);
 });
 
-it("asks about other regions only as long as the question they replace is there", async () => {
+it("doesn't bring a removed question back when its removal is undone and redone after a reload", async () => {
+  for (const isUndoneFirst of [true, false]) {
+    await start();
+    const release = holdBack("places");
+    changeArea(area(WIDER));
+    await pause();
+    remove("museum");
+    if (isUndoneFirst) undo();
+    reopen();
+    if (!isUndoneFirst) undo();
+    await pause();
+    release();
+    await settled();
+    expect(namesIn("museum")).toContain("Outer Museum");
+    redo();
+    await settled();
+    expect(layerOf("museum")).toBeUndefined();
+  }
+});
+
+it("asks about the same regions again after an area that has none", async () => {
+  const none: Bounds = [8.502, 47.355, 8.511, 47.415];
+  const regions = () =>
+    $doc.get().layers.flatMap((l) => l.source?.key.match(/^regions:.*/)?.[0] ?? []);
+  await start();
+  changeArea(area(none));
+  await settled();
+  expect(regions()).toEqual([]);
+  expect($replaced.get()).toEqual({ gone: ["Borough", "Ward"], instead: [] });
+  reopen();
+  changeArea(area(WIDER));
+  await settled();
+  expect(regions().sort()).toEqual(["regions:10", "regions:8"]);
+
+  // Not one that the user had removed before.
+  remove("regions:10");
+  changeArea(area(none));
+  await settled();
+  changeArea(area(CITY));
+  await settled();
+  expect(regions()).toEqual(["regions:8"]);
+  undo();
+  undo();
+  expect(regions()).toEqual(["regions:8"]);
+  undo();
+  expect(regions().sort()).toEqual(["regions:10", "regions:8"]);
+});
+
+// ── One question in place of another ───────────────────────────────────────
+
+const switchTo = (key: string, from: string) => loadLayer(key, { replaces: layerOf(from)!.id });
+const keysNow = () => $doc.get().layers.map((l) => l.source?.key);
+
+it("changes two questions as one step, and only when the other one is there", async () => {
   await start();
   remove("regions:10");
-  // Nothing is known about the regions of a map that was opened again.
   reopen();
   const release = holdBack("regions");
-  const done = loadLayer("regions:10", { replaces: layerOf("regions:8")!.id });
+  const done = switchTo("regions:10", "regions:8");
   await pause();
-  remove("regions:8");
+  expect(keysNow()).toEqual(["regions:8", "museum"]);
   release();
-  expect(await done).toBeNull();
-  await settled();
-  expect($doc.get().layers.some((l) => l.source?.key.startsWith("regions"))).toBe(false);
+  expect(await done).toBe(layerOf("regions:10")!.id);
+  expect(keysNow()).toEqual(["museum", "regions:10"]);
   undo();
-  const [found] = $doc.get().layers.filter((l) => l.source?.key.startsWith("regions"));
-  expect(found.source?.key).toBe("regions:10");
+  expect(keysNow()).toEqual(["regions:8", "museum"]);
+  await settled();
+  expect(keysNow()).toEqual(["regions:8", "museum"]);
+});
 
-  // Also in a map that is opened again meanwhile.
+it("keeps a question and its edits when the one instead fails, also in a map opened again", async () => {
   await start();
   remove("regions:10");
-  const saved = structuredClone($doc.get());
-  const replaces = saved.layers.find((l) => l.source?.key === "regions:8")!.id;
-  openDoc({ ...saved, downloads: [{ key: "regions:10", name: "Ward", replaces }] });
+  reopen();
+  world.areRegionsUp = false;
+  fakeTimers();
+  const done = switchTo("regions:10", "regions:8");
+  await untilFailed("regions:10");
+  expect(await done).toBeNull();
+  expect(tipTexts()).toContain("Regions didn't load");
+  const { id, items } = layerOf("regions:8")!;
+  dispatch({ type: "places/edit", id, uids: [items[0].uid], patch: { name: "Mine" } });
+  world.areRegionsUp = true;
+  vi.useRealTimers();
+  const { doc, past } = $history.get();
+  reopen();
   await settled();
-  const keys = $doc.get().layers.flatMap((l) => l.source?.key ?? []);
-  expect(keys.filter((key) => key.startsWith("regions"))).toEqual(["regions:10"]);
+  expect($history.get().doc).toEqual(doc);
+  expect($history.get().past).toEqual(past);
+});
+
+it("can be tried again as long as the question to replace is there", async () => {
+  await start();
+  world.bakeries = undefined;
+  fakeTimers();
+  void switchTo(BAKERY, "museum");
+  await untilFailed(BAKERY);
+  remove("museum");
+  expect($jobs.get()[BAKERY]).toBeUndefined();
+  undo();
+  expect($jobs.get()[BAKERY]?.state).toBe("failed");
+  world.bakeries = [bakery(60, 8.55), bakery(61, 8.56)];
+  vi.useRealTimers();
+  retryJob(BAKERY);
+  await vi.waitFor(() => expect(layerOf(BAKERY)).toBeDefined());
+  expect(layerOf("museum")).toBeUndefined();
+  undo();
+  expect(keysNow()).toContain("museum");
+});
+
+it("replaces nothing that was removed or changed for something else meanwhile", async () => {
+  await start();
+  world.bakeries = [bakery(60, 8.55), bakery(61, 8.56)];
+  let release = holdBack("bakeries");
+  let first = switchTo(BAKERY, "museum");
+  await pause();
+  remove("museum");
+  release();
+  expect(await first).toBeNull();
+  await settled();
+  expect(keysNow()).toEqual(["regions:8", "regions:10"]);
+  undo();
+  expect(keysNow()).toEqual(["regions:8", "regions:10", "museum"]);
+
+  // The last choice counts, whichever arrives first, also when the first one had failed.
+  release = holdBack("bakeries");
+  first = switchTo(BAKERY, "museum");
+  await pause();
+  remove("regions:10");
+  await switchTo("regions:10", "museum");
+  release();
+  expect(await first).toBeNull();
+  await settled();
+  expect(keysNow()).toEqual(["regions:8", "regions:10"]);
+});
+
+it("leaves out a replaced question whose own download is still on its way", async () => {
+  world.bakeries = [bakery(60, 8.55), bakery(61, 8.56)];
+  await start();
+  await loadLayer(BAKERY);
+  remove("regions:10");
+  const release = holdBack("bakeries");
+  const again = loadLayer(BAKERY);
+  await pause();
+  await switchTo("regions:10", BAKERY);
+  release();
+  expect(await again).toBeNull();
+  await settled();
+  expect(keysNow()).toEqual(["regions:8", "museum", "regions:10"]);
+  undo();
+  expect(keysNow()).toEqual(["regions:8", "museum", BAKERY]);
+});
+
+it("forgets about one that isn't there, instead of using it for a later area", async () => {
+  await start();
+  expect(await switchTo(BAKERY, "museum")).toBeNull();
+  world.bakeries = [bakery(60, 8.65), bakery(61, 8.64)];
+  changeArea(area(WIDER));
+  await settled();
+  expect(keysNow()).toContain("museum");
+  expect(keysNow()).not.toContain(BAKERY);
 });
 
 it("brings nothing of a map into the one opened after it", async () => {

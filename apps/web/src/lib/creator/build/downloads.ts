@@ -27,6 +27,11 @@ export class Downloads {
   counts = new Map<string, number>();
   /** Settles when the stations are there, or can't be had. */
   stationsReady: Promise<unknown> = Promise.resolve();
+  /**
+   * What is downloaded to take the place of a question, by that one's id: the user's last
+   * choice. Not saved, as the old question is fine until then.
+   */
+  replacements = new Map<string, string>();
   private work = new Map<string, Work>();
   private controller = new AbortController();
 
@@ -71,6 +76,13 @@ export class Downloads {
 
   /** Lists downloads to come, in place of the one with the key `instead` if given. */
   announce(downloads: readonly NewDownload[], instead?: string): void {
+    this.expect(downloads, instead);
+    this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
+    this.show();
+  }
+
+  /** Shows downloads as waiting that the map lists already, or that aren't to be saved with it. */
+  expect(downloads: readonly NewDownload[], instead?: string): void {
     const added = downloads.map(({ key, name }): [string, Job] => [
       key,
       { name, state: "waiting", ...(this.isLate(key) && { isLate: true }) },
@@ -80,7 +92,6 @@ export class Downloads {
     if (at < 0) jobs.push(...added);
     else jobs.splice(at, 1, ...added);
     this.jobs = Object.fromEntries(jobs);
-    this.deliver({ type: "downloads/add", downloads: [...downloads], instead });
     this.show();
   }
 
@@ -149,10 +160,17 @@ export class Downloads {
   /** Shows those the map on screen waits for: not one for a question that was removed. */
   show(): void {
     if (!this.isCurrent) return;
-    const listed = new Set($doc.get().downloads?.map((d) => d.key));
-    const isShown = ([key, job]: [string, Job]) =>
-      listed.has(key) || !(isOpen(job) || job.state === "failed");
-    $jobs.set(Object.fromEntries(Object.entries(this.jobs).filter(isShown)));
+    const { downloads = [], layers } = $doc.get();
+    const wanted = new Set([
+      ...downloads.map((d) => d.key),
+      ...layers.map((l) => this.replacements.get(l.id)),
+    ]);
+    const shown = Object.entries(this.jobs).filter(
+      ([key, job]) => wanted.has(key) || !(isOpen(job) || job.state === "failed"),
+    );
+    const before = Object.entries($jobs.get());
+    const isSame = shown.every(([key, job], i) => before[i]?.[0] === key && before[i][1] === job);
+    if (!isSame || shown.length !== before.length) $jobs.set(Object.fromEntries(shown));
   }
 
   private update(key: string, change: Omit<Job, "name" | "isLate">): void {
@@ -184,14 +202,15 @@ export function downloadsFor(area: PlayAreaFeatureCollection): Downloads {
 
 /** Shows the downloads of the play area on screen, and pauses those of a map that was closed. */
 export function followOpenMap(): () => void {
-  let { mapId, playArea, downloads: listed } = $doc.get();
+  let { mapId, playArea, downloads: listed, layers } = $doc.get();
   return $doc.listen((doc) => {
-    if (doc.mapId === mapId && doc.playArea === playArea && doc.downloads === listed) return;
+    const isSameArea = doc.mapId === mapId && doc.playArea === playArea;
+    if (isSameArea && doc.downloads === listed && doc.layers === layers) return;
     if (doc.mapId !== mapId) {
       for (const downloads of active) if (downloads.area !== doc.playArea) downloads.cancel();
       active.clear();
     }
-    ({ mapId, playArea, downloads: listed } = doc);
+    ({ mapId, playArea, downloads: listed, layers } = doc);
     const downloads = playArea && known.get(playArea);
     if (downloads) downloads.show();
     else $jobs.set({});

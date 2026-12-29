@@ -15,7 +15,7 @@ import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/m
 import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
-import type { GameScale } from "@/lib/creator/presets";
+import type { GameScale, StationTypeId } from "@/lib/creator/presets";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
@@ -81,8 +81,6 @@ export interface Download extends LayerSource {
   none?: boolean;
   /** It is there, but without these sources, as they didn't answer. */
   lacking?: string[];
-  /** Id of the question it takes the place of, as long as that is there. */
-  replaces?: string;
 }
 
 /** Whether it still has to be downloaded. */
@@ -92,8 +90,13 @@ export const isToCome = ({ none, lacking }: Download) => !none && !lacking;
 export const REGIONS_KEY = "regions";
 const isRegionSet = ({ source }: Layer) => source?.key.startsWith(`${REGIONS_KEY}:`) ?? false;
 
-/** `ifHas`: source keys; it is only listed where there is a question from one of them. */
-export type NewDownload = Download & { ifHas?: readonly string[] };
+/** Something to list only in some of the steps: where it was removed, nobody waits for it. */
+export type NewDownload = Download & {
+  /** Source keys: where one of them is on the map or listed. */
+  ifHas?: readonly string[];
+  /** Kinds of transport: where one of them is chosen, or it is listed already. */
+  ifMode?: readonly StationTypeId[];
+};
 
 export interface ReplacedGame extends CreatorReplaceTarget {
   /** The map as it was opened, to tell what updating the game changes. */
@@ -163,7 +166,8 @@ export type CreatorAction =
   | { type: "layer/fetched"; layer: Layer; order?: readonly string[]; ifWanted?: boolean }
   | { type: "layer/add"; layer: Layer }
   | { type: "layer/edit"; id: string; patch: Partial<Omit<Layer, "id" | "items">> }
-  | { type: "layer/remove"; id: string }
+  /** `isNone`: this area has none, but a larger one may: it stays listed. */
+  | { type: "layer/remove"; id: string; isNone?: boolean }
   /** Swaps the shapes, for example for simpler ones. */
   | { type: "layer/shapes"; id: string; items: Place[]; noOverlaps?: boolean }
   | { type: "places/add"; id: string; places: Place[] }
@@ -294,8 +298,8 @@ function mergeLayer(
   { layer: incoming, order = [], ifWanted }: Extract<CreatorAction, { type: "layer/fetched" }>,
 ): CreatorDoc {
   const known = doc.layers.find((l) => l.source && l.source.key === incoming.source?.key);
-  const wanted = doc.downloads?.find((d) => d.key === incoming.source?.key);
-  if (ifWanted && !known && !wanted) return doc;
+  const isListed = doc.downloads?.some((d) => d.key === incoming.source?.key);
+  if (ifWanted && !known && !isListed) return doc;
   if (!known) {
     const layer = { ...incoming, name: freeLayerName(doc.layers, incoming.name) };
     const place = order.indexOf(incoming.source?.key ?? "");
@@ -303,7 +307,7 @@ function mergeLayer(
       place < 0 ? -1 : doc.layers.findIndex((l) => order.indexOf(l.source?.key ?? "") > place);
     const layers = [...doc.layers];
     layers.splice(next < 0 ? layers.length : next, 0, withItems(layer, layer.items, doc));
-    return { ...doc, layers: layers.filter((l) => !wanted?.replaces || l.id !== wanted.replaces) };
+    return { ...doc, layers };
   }
   const items = mergeDownload(known.items, ratedAsBefore(incoming.items, known.items), {
     refOf: (p) => p.ref,
@@ -385,9 +389,11 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       };
     }
     case "downloads/add": {
-      const has = (key: string) => doc.layers.some((l) => l.source?.key === key);
-      const added = action.downloads.flatMap(({ ifHas, ...d }) =>
-        (ifHas?.some(has) ?? true) ? d : [],
+      const isListed = (key: string) => doc.downloads?.some((d) => d.key === key);
+      const has = (key: string) => doc.layers.some((l) => l.source?.key === key) || isListed(key);
+      const isOn = (mode: StationTypeId) => doc.stationRules.modes.includes(mode);
+      const added = action.downloads.flatMap(({ ifHas, ifMode, ...d }) =>
+        (ifHas?.some(has) ?? true) && (!ifMode || ifMode.some(isOn) || isListed(d.key)) ? d : [],
       );
       const keys = new Set([action.instead, ...added.map((d) => d.key)]);
       const others = (doc.downloads ?? []).filter((d) => !keys.has(d.key));
@@ -481,10 +487,14 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       const gone = doc.layers.find((l) => l.id === action.id);
       if (!gone) return doc;
       const layers = doc.layers.filter((l) => l !== gone);
+      if (action.isNone && gone.source) {
+        const none: Download = { ...gone.source, name: gone.name, none: true };
+        const others = (doc.downloads ?? []).filter((d) => d.key !== none.key);
+        return { ...doc, layers, downloads: [...others, none] };
+      }
       // Its download isn't waited for any more, or it would come back.
-      const isObsolete = ({ key, replaces }: Download) =>
+      const isObsolete = ({ key }: Download) =>
         key === gone.source?.key ||
-        replaces === gone.id ||
         (key === REGIONS_KEY && isRegionSet(gone) && !layers.some(isRegionSet));
       return { ...doc, layers, downloads: doc.downloads?.filter((d) => !isObsolete(d)) };
     }

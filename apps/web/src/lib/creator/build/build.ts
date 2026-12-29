@@ -88,7 +88,11 @@ export async function loadTowns(
     }));
     return towns.sort((a, b) => a.name.localeCompare(b.name));
   };
-  const { inside, around } = await loadRegionsAround(ctx, level, regionsIn(map).map(idOf));
+  const { inside, around } = await loadRegionsAround(
+    ctx,
+    level,
+    regionsIn(map).map((l) => idOf(l.source)),
+  );
   let isDone = false;
   void inside.then(toTowns).then(
     (towns) => !isDone && towns.length > 0 && onFirst?.(towns),
@@ -123,6 +127,10 @@ const runWanted = (downloads: Downloads, wanted: Download) =>
  * Adds or refreshes the question from a source key (see `LayerSource`), in place of the one
  * with the id `replaces` if given. Resolves to its layer's id, or null when there is nothing
  * of the kind, it can't be had, or the question to refresh or replace was removed meanwhile.
+ *
+ * The question to replace stays as it is until the other one is there. Then they change
+ * places as one step of the user's, if it is still on the map and nothing else was chosen
+ * for it since. No other step loses it, nor does a map opened again.
  */
 export async function loadLayer(
   key: string,
@@ -133,7 +141,7 @@ export async function loadLayer(
   if (!playArea || !category) return null;
   const downloads = downloadsFor(playArea);
   const before = layerWith(key);
-  const replaced = $doc.get().layers.find((l) => l.id === replaces);
+  if (replaces) downloads.replacements.set(replaces, key);
   if (before && options.toleranceMeters === undefined && options.marginKm === undefined) {
     // "Get again" wants what is new.
     await forgetAnswers();
@@ -142,15 +150,29 @@ export async function loadLayer(
   }
   const name =
     before?.name ?? (isRegions(key) ? await regionSetName(downloads, key) : null) ?? category.name;
-  const wanted: Download = { ...before?.source, ...options, key, name, replaces };
+  const wanted: Download = { ...before?.source, ...options, key, name };
+  if (replaces) downloads.expect([wanted]);
   // Not where the question was removed in the time that took.
-  const old = before ?? replaced;
-  downloads.announce([{ ...wanted, ...(old?.source && { ifHas: [old.source.key] }) }]);
+  else downloads.announce([{ ...wanted, ...(before && { ifHas: [key] }) }]);
   await downloads.run(key, async (ctx) => {
     const layer = await loadWanted(downloads, wanted, ctx);
     if (!layer) return "none";
     const action: CreatorAction = { type: "layer/fetched", layer, ifWanted: true };
     const doc = $doc.get();
+    if (replaces) {
+      const isChosen = downloads.replacements.get(replaces) === key && !ctx.signal.aborted;
+      if (isChosen && downloads.isCurrent && doc.layers.some((l) => l.id === replaces)) {
+        downloads.replacements.delete(replaces);
+        const actions: CreatorAction[] = [
+          { type: "layer/remove", id: replaces },
+          { type: "layer/fetched", layer },
+        ];
+        dispatch({ type: "all", actions });
+      }
+      // Steps that have it anyway get it like any other.
+      downloads.deliver(action);
+      return "done";
+    }
     const isWanted = layerWith(key) || doc.downloads?.some((d) => d.key === key);
     // Removed meanwhile, or for the area before: it is there when that is undone.
     if (downloads.isCurrent && isWanted) dispatch(action);
@@ -215,7 +237,7 @@ export async function findRegionLevels(
 ): Promise<RegionLevel[]> {
   const sets = await findRegionSets(
     downloadsFor(playArea).context(),
-    regionsIn($doc.get()).map(idOf),
+    regionsIn($doc.get()).map((l) => idOf(l.source)),
   );
   return sets.map(({ id, name, count, outside, example }) => ({
     key: REGIONS_PREFIX + id,
@@ -239,7 +261,8 @@ const asWanted = ({ id, name }: RegionSet): Download => ({ key: REGIONS_PREFIX +
 /** Finds out which sets of regions there are and downloads those chosen, in place of the job "regions". */
 const runRegions = (downloads: Downloads) =>
   downloads.run(REGIONS_KEY, async (ctx) => {
-    const sets = await findRegionSets(ctx, regionsBefore(downloads).map(idOf));
+    const before = regionsBefore(downloads);
+    const sets = await findRegionSets(ctx, before.map(idOf));
     const chosen = chooseRegions(downloads, sets);
     if (chosen.length === 0) return "none";
     await Promise.all(chosen.map((wanted) => runWanted(downloads, wanted)));
@@ -251,17 +274,28 @@ const regionsIn = ({ layers }: CreatorDoc) =>
   layers.flatMap(({ source, ...layer }) =>
     source && isRegions(source.key) ? [{ ...layer, source }] : [],
   );
-const idOf = ({ source }: { source: LayerSource }) => source.key.slice(REGIONS_PREFIX.length);
+const idOf = ({ key }: LayerSource) => key.slice(REGIONS_PREFIX.length);
 
-/** One question for each set, also those only in steps to undo, as when it was just removed. */
-function regionsBefore({ area }: Downloads) {
-  const all = stepsWith(area).flatMap(regionsIn);
-  return all.filter((layer, i) => all.findIndex((l) => idOf(l) === idOf(layer)) === i);
+/**
+ * Every question about regions the map has, or had until an area without any. Also those only
+ * in steps to undo, as when one was just removed.
+ */
+function regionsBefore({ area }: Downloads): Download[] {
+  const steps = stepsWith(area);
+  const all = [
+    ...steps.flatMap(regionsIn).map(({ source, name }): Download => ({ ...source, name })),
+    ...steps
+      .flatMap(({ downloads = [] }) => downloads)
+      .filter((d) => d.none && isRegions(d.key))
+      .map((d) => ({ ...d, none: undefined })),
+  ];
+  return all.filter((d, i) => all.findIndex(({ key }) => key === d.key) === i);
 }
 
 /**
  * Lists the sets that suit a new map; or those the map has. Only one that can't cover the new area
- * makes room for another, unless it was edited.
+ * makes room for another, unless it was edited. When there is no other, it waits for an area
+ * that has it.
  */
 function chooseRegions(downloads: Downloads, sets: RegionSet[]): Download[] {
   const before = regionsBefore(downloads);
@@ -271,26 +305,31 @@ function chooseRegions(downloads: Downloads, sets: RegionSet[]): Download[] {
     if (drafted.length > 0) downloads.announce(drafted, REGIONS_KEY);
     return drafted;
   }
-  const stays = (layer: (typeof before)[number]) =>
-    sets.some((set) => set.id === idOf(layer)) || isEdited(layer);
+  const layers = stepsWith(downloads.area).flatMap(regionsIn);
+  const stays = (d: Download) =>
+    sets.some((set) => set.id === idOf(d)) ||
+    layers.some((layer) => layer.source.key === d.key && isEdited(layer));
   const kept = before.filter(stays);
-  const gone = before.filter((layer) => !stays(layer));
-  const others = sets.filter((set) => !before.some((layer) => idOf(layer) === set.id));
+  const gone = before.filter((d) => !stays(d)).map((d) => d.key);
+  const others = sets.filter((set) => !before.some((d) => idOf(d) === set.id));
   const instead = draftSets(others, gone.length);
   const chosen: NewDownload[] = [
-    ...instead.map((set) => ({ ...asWanted(set), ifHas: gone.map((l) => l.source.key) })),
-    ...kept.map(({ source, name }) => ({ ...source, name, ifHas: [source.key] })),
+    ...instead.map((set) => ({ ...asWanted(set), ifHas: gone })),
+    ...kept.map((d) => ({ ...d, ifHas: [d.key] })),
   ];
   if (chosen.length > 0) downloads.announce(chosen, REGIONS_KEY);
-  const isGone = (layer: (typeof before)[number]) => gone.some((l) => idOf(l) === idOf(layer));
+  const isGone = ({ source }: (typeof layers)[number]) => gone.includes(source.key);
   const goneHere = downloads.isCurrent ? regionsIn($doc.get()).filter(isGone) : [];
   if (goneHere.length > 0) {
     $replaced.set({ gone: goneHere.map((l) => l.name), instead: instead.map((s) => s.name) });
   }
-  const everywhere = stepsWith(downloads.area).flatMap(regionsIn).filter(isGone);
-  for (const id of new Set(everywhere.map((l) => l.id))) {
-    downloads.deliver({ type: "layer/remove", id });
+  const isNone = instead.length === 0;
+  for (const id of new Set(layers.filter(isGone).map((l) => l.id))) {
+    downloads.deliver({ type: "layer/remove", id, isNone });
   }
+  // The others took the place of those that were waiting, too.
+  if (!isNone)
+    for (const key of gone) downloads.deliver({ type: "downloads/end", key, none: false });
   return chosen;
 }
 
@@ -388,7 +427,8 @@ async function runDownloads(
   doc: CreatorDoc,
   wanted: readonly Download[],
 ): Promise<void> {
-  downloads.announce(wanted);
+  // Listed already, but not in steps where it was removed.
+  downloads.expect(wanted);
   const { signal } = downloads;
   const isWanted = ({ key }: Download) => wanted.some((w) => w.key === key);
   const isNew = isWanted(REGIONS) && !doc.layers.some((l) => l.source);
@@ -460,11 +500,14 @@ export function areaChange(playArea: PlayAreaFeatureCollection): CreatorAction {
   // Also what the smaller area had none of: it may be in the larger one.
   const wanted = [...onMap, ...before.filter((d) => categoryOf(d.key) && !isListed(d.key))];
   const wantsRegions = [...before, ...onMap].some((d) => d.key === REGIONS.key || isRegions(d.key));
+  // They come back if the new area has them, which is found out first.
+  const waiting = before.filter((d) => isRegions(d.key) && !isListed(d.key));
   // Stations from a file are the organiser's choice: nothing is added to them.
   const wantsStations = stations.length === 0 || stations.some((s) => !s.custom);
   const downloads = [
     ...(wantsStations ? [stationsFor(doc, playArea)] : []),
     ...(wantsRegions ? [REGIONS] : []),
+    ...waiting.map((d) => ({ ...d, none: true, lacking: undefined })),
     ...wanted
       .filter((w) => !isRegions(w.key))
       .map((w) => ({ ...w, none: undefined, lacking: undefined })),
@@ -566,7 +609,7 @@ function again(downloads: Downloads, key: string, listed?: Download): void {
   const wanted = layer?.source ? { ...layer.source, name: layer.name } : listed;
   if (!wanted) return;
   const fresh: Download = { ...wanted, lacking: undefined };
-  downloads.announce([{ ...fresh, ...(layer && { ifHas: [key] }) }]);
+  downloads.announce([{ ...fresh, ifHas: [key] }]);
   void runWanted(downloads, fresh);
 }
 
