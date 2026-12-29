@@ -5,7 +5,12 @@ import { SizeField, TextField } from "@/components/creator/panel/fields";
 import { Count, IconButton } from "@/components/creator/panel/parts";
 import { kindTierOf, stationsByGroup } from "@/lib/creator/modes";
 import { $doc, dispatch, useDoc } from "@/lib/creator/state/store";
-import { kindSizeAction, removeSizeAction, renameSizeAction } from "@/lib/creator/zoneSizes";
+import {
+  kindSizeAction,
+  removeSizeAction,
+  renameSizeAction,
+  resizeAction,
+} from "@/lib/creator/zoneSizes";
 
 /** The size of every zone that has none of its own. */
 export function NormalSize() {
@@ -75,9 +80,7 @@ export function SizeNames() {
             aria-label={`Size of ${name}`}
             value={tiers[name]}
             unit={unit}
-            onSave={(size) =>
-              dispatch({ type: "set", patch: { tiers: { ...tiers, [name]: size } } })
-            }
+            onSave={(size) => dispatch(resizeAction($doc.get(), name, size))}
           />
           <IconButton
             label="Use the normal size"

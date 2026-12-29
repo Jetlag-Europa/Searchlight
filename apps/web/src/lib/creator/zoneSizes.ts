@@ -35,7 +35,9 @@ export function sizeAction(doc: CreatorDoc, uids: readonly string[], size: numbe
   if (others.length > 0) {
     const { tiers, unit } = doc;
     const known = Object.keys(tiers).find((t) => tiers[t] === size && !kindOfTier(doc, t));
-    const name = known ?? showDistance(size, unit);
+    const usual = showDistance(size, unit);
+    // One of that name but another size, as after a game file, keeps its stations.
+    const name = known ?? (usual in tiers ? `${usual} (2)` : usual);
     if (!known) actions.push(tiersAction({ ...tiers, [name]: size }));
     actions.push(tierAction(others, name));
   }
@@ -58,6 +60,16 @@ export function renameSizeAction(doc: CreatorDoc, from: string, to: string): Cre
     Object.entries(doc.tiers).map(([name, size]) => [name === from ? to : name, size]),
   );
   return { type: "all", actions: [tiersAction(tiers), tierAction(uidsOf(doc, from), to)] };
+}
+
+/** Gives a zone size another size, and with it another name if it was called after the old one. */
+export function resizeAction(doc: CreatorDoc, name: string, size: number): CreatorAction {
+  const resized = { ...doc, tiers: { ...doc.tiers, [name]: size } };
+  const to = showDistance(size, doc.unit);
+  const isFree = (doc.tiers[to] ?? size) === size;
+  return name === showDistance(doc.tiers[name], doc.unit) && isFree
+    ? renameSizeAction(resized, name, to)
+    : tiersAction(resized.tiers);
 }
 
 /** Removes a zone size: its stations get the usual one. */

@@ -255,7 +255,7 @@ onMount($allTips, () => {
     // Another map's tips would be wrong at once.
     const doc = $doc.get();
     const hasZones = doc.stations.some((s) => s.enabled);
-    const isObsolete = hasZones && $allTips.get()?.some((t) => t.id === "zones-none");
+    const isObsolete = $allTips.get()?.some((t) => t.id === "zones-none") === hasZones;
     if (doc.mapId !== lastDoc?.mapId || isObsolete) $allTips.set(null);
     lastDoc = doc;
     clearTimeout(timer);

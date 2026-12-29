@@ -16,6 +16,7 @@ import {
   kindSizeAction,
   removeSizeAction,
   renameSizeAction,
+  resizeAction,
   sizeAction,
 } from "@/lib/creator/zoneSizes";
 
@@ -159,6 +160,20 @@ it("names zone sizes after themselves, reuses them, and renames or removes them"
   doc = reduce(doc, removeSizeAction(doc, "Outer"));
   expect(doc.tiers).toEqual({});
   expect(doc.stations[0].tier).toBeUndefined();
+});
+
+it("never changes other stations' zone size along with the chosen ones", () => {
+  let doc = docWith([station("a", 0.01), station("b", 0.02)], { radius: 400 });
+  doc = reduce(doc, sizeAction(doc, ["a"], 600));
+  doc = reduce(doc, resizeAction(doc, "600 m", 750));
+  expect(doc.tiers).toEqual({ "750 m": 750 });
+  doc = reduce(doc, sizeAction(doc, ["b"], 600));
+  expect(doc.stations.map((s) => radiusOf(doc, s))).toEqual([750, 600]);
+
+  // As in a game file.
+  doc = { ...doc, tiers: { "600 m": 500, "750 m": 750 } };
+  doc = reduce(doc, sizeAction(doc, ["a"], 600));
+  expect(doc.stations.map((s) => radiusOf(doc, s))).toEqual([600, 500]);
 });
 
 it("sizes a kind of transport as a rule, also for stations that come later", () => {

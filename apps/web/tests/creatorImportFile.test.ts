@@ -46,6 +46,15 @@ const pin = (name: string, attributes: Record<string, string>, extra = {}): Impo
   ...extra,
 });
 
+it("reads outlines within each other as a lake and the island in it", () => {
+  const rings = [box(8, 47, 9, 48), box(8.2, 47.2, 8.8, 47.8), box(8.4, 47.4, 8.6, 47.6)];
+  const outline = { type: "MultiLineString" as const, coordinates: rings };
+  expect(enclosedArea({ ...pin("Area", {}), family: "lines", geometry: outline })).toEqual({
+    type: "MultiPolygon",
+    coordinates: [[rings[0], rings[1]], [rings[2]]],
+  });
+});
+
 it("CSV import reads quoted fields, a BOM, lat/lng aliases and tiers, and tells what it skips", () => {
   const res = readText(
     [

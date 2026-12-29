@@ -46,7 +46,7 @@ export function StartCard() {
       <div
         ref={isMobile ? coversMap : undefined}
         className={cn(
-          "absolute z-[1005] flex flex-col",
+          "group/start absolute z-[1005] flex flex-col",
           isMobile
             ? "inset-x-0 bottom-0 max-h-[92dvh] rounded-t-[20px] border-t border-input bg-background shadow-[0_-10px_30px_rgba(2,8,23,0.4)]"
             : "pointer-events-none bottom-4 left-6 top-[max(4.5rem,calc(50%-19rem))] w-[400px] *:pointer-events-auto lg:left-[72px] lg:w-[520px]",
@@ -74,7 +74,7 @@ export function StartCard() {
                 Where are you playing?
               </h1>
               <PlaceSearch onDraw={draw} />
-              <div className="mt-3.5 grid grid-cols-3 gap-2 border-t pt-4">
+              <div className={cn("mt-3.5 grid grid-cols-3 gap-2 border-t pt-4", UNLESS_SEARCHING)}>
                 <Way onClick={() => draw()}>
                   <Pentagon aria-hidden /> Draw it
                 </Way>
@@ -88,11 +88,16 @@ export function StartCard() {
             </>
           )}
         </div>
-        <RecentMaps />
+        <div className={cn("shrink-0", UNLESS_SEARCHING)}>
+          <RecentMaps />
+        </div>
       </div>
     </>
   );
 }
+
+/** On phones the results leave no room for more, or their outline on the map would be covered. */
+const UNLESS_SEARCHING = "max-md:group-has-[[role=option]]/start:hidden";
 
 const Way = (props: ComponentProps<typeof Button>) => (
   <Button variant="outline" className="h-11 gap-1.5 px-1 max-lg:text-[13px]" {...props} />

@@ -28,10 +28,21 @@ export function enclosedArea({ geometry }: ImportedRawFeature): Shape | null {
   if (!rings.length || !rings.every(isClosed)) return null;
   const within = (ring: Position[], other: Position[]) =>
     ring !== other && pointInArea(ring[0], { type: "Polygon", coordinates: [other] });
-  const outers = rings.filter((ring) => !rings.some((other) => within(ring, other)));
+  // An island in a lake is an area again: how many rings are around one tells what it is.
+  const nested = rings.map((ring) => ({
+    ring,
+    depth: rings.filter((other) => within(ring, other)).length,
+  }));
   return {
     type: "MultiPolygon",
-    coordinates: outers.map((outer) => [outer, ...rings.filter((ring) => within(ring, outer))]),
+    coordinates: nested
+      .filter(({ depth }) => depth % 2 === 0)
+      .map((outer) => [
+        outer.ring,
+        ...nested
+          .filter((r) => r.depth === outer.depth + 1 && within(r.ring, outer.ring))
+          .map((r) => r.ring),
+      ]),
   };
 }
 

@@ -11,6 +11,7 @@ import { zoneCoverage } from "@/lib/creator/coverage";
 import { tierOf, zoneCount } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { $jobs } from "@/lib/creator/jobs";
+import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
 
 /** Hiding zones: which stations have one, and how big it is. */
@@ -65,37 +66,39 @@ function Coverage() {
 function ZoneSize() {
   const radius = useDoc((doc) => doc.radius);
   const unit = useDoc((doc) => doc.unit);
+  const hasOwnSize = (doc: CreatorDoc, s: Station) => Boolean(doc.tiers[tierOf(doc, s) ?? ""]);
+  const isMixed = useDoc((doc) => doc.stations.some((s) => s.enabled && hasOwnSize(doc, s)));
   // As in a game with a size for each kind of transport: this one would change nothing.
   const isUnused = useDoc(
-    (doc) =>
-      zoneCount(doc) > 0 &&
-      !doc.stations.some((s) => s.enabled && !doc.tiers[tierOf(doc, s) ?? ""]),
+    (doc) => zoneCount(doc) > 0 && doc.stations.every((s) => !s.enabled || hasOwnSize(doc, s)),
   );
   const save = (value: number, group?: string) =>
     dispatch({ type: "set", patch: { radius: value } }, { group });
-  if (isUnused) {
-    return (
-      <Chip className="mt-2.5" onClick={() => openPanel({ id: "stations" })}>
-        Zones have different sizes <ChevronRight aria-hidden />
-      </Chip>
-    );
-  }
+  const others = (isMixed || isUnused) && (
+    <Chip className="mt-2.5" onClick={() => openPanel({ id: "stations" })}>
+      Zones have different sizes <ChevronRight aria-hidden />
+    </Chip>
+  );
+  if (isUnused) return others;
   return (
-    <SliderRow name="Zone size" explanation="From the station to the edge">
-      <StepSlider
-        aria-label="Zone size"
-        aria-valuetext={showDistance(radius, unit)}
-        steps={ZONE_STEPS[unit]}
-        value={radius}
-        onChange={save}
-      />
-      <SizeField
-        aria-label="Zone size, typed"
-        value={radius}
-        unit={unit}
-        onSave={save}
-        className="shrink-0"
-      />
-    </SliderRow>
+    <>
+      <SliderRow name="Zone size" explanation="From the station to the edge">
+        <StepSlider
+          aria-label="Zone size"
+          aria-valuetext={showDistance(radius, unit)}
+          steps={ZONE_STEPS[unit]}
+          value={radius}
+          onChange={save}
+        />
+        <SizeField
+          aria-label="Zone size, typed"
+          value={radius}
+          unit={unit}
+          onSave={save}
+          className="shrink-0"
+        />
+      </SliderRow>
+      {others}
+    </>
   );
 }
