@@ -145,6 +145,30 @@ test.describe("desktop", () => {
     expect(await savedCasino(page)).toEqual(CASINO);
   });
 
+  test("lets go of a slider when a pen is lifted beside it", async ({ page }) => {
+    await buildZug(page);
+    const slider = page.getByRole("slider", { name: "Hiding radius" });
+    const before = await slider.getAttribute("aria-valuetext");
+    const box = (await slider.locator("../..").boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const pen = (type: "mousePressed" | "mouseMoved" | "mouseReleased", dx: number, dy: number) =>
+      cdp.send("Input.dispatchMouseEvent", {
+        type,
+        x: box.x + dx,
+        y: box.y + box.height / 2 + dy,
+        button: type === "mouseMoved" ? "none" : "left",
+        buttons: type === "mouseMoved" && dy === 0 ? 0 : 1,
+        clickCount: 1,
+        pointerType: "pen",
+      });
+    await pen("mousePressed", 30, 0);
+    await pen("mouseMoved", 32, -60);
+    await pen("mouseReleased", 32, -60);
+    for (const dx of [40, 80, 120]) await pen("mouseMoved", dx, 0);
+    await expect(slider).toHaveAttribute("aria-valuetext", before!);
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  });
+
   test("shows what the tool does again after a pin was undone", async ({ page }) => {
     await buildZug(page);
     await page.getByRole("button", { name: "Station", exact: true }).click();

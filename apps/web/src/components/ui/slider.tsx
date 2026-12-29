@@ -33,6 +33,8 @@ function useTouch() {
       // The one made above is for Radix.
       if (e.pointerType === "mouse" || !e.isTrusted) return;
       touch.current ??= { id: e.pointerId, x: e.clientX, y: e.clientY, isSliding: false };
+      // Touches do this by themselves; a pen lifted elsewhere would go unnoticed.
+      (e.target as Element).setPointerCapture(e.pointerId);
       e.stopPropagation();
     },
     onPointerMoveCapture: follow,
