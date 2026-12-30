@@ -4,7 +4,7 @@ import * as turf from "@turf/turf";
 import { pointInside } from "@/lib/creator/areaOps";
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
 import type { Shape } from "@/lib/creator/geometry/shapes";
-import { askOverpass, overpassBox } from "@/lib/creator/overpass";
+import { askOverpass, overpassBox, overpassFirst } from "@/lib/creator/overpass";
 import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
 import {
   areaBox,
@@ -99,7 +99,7 @@ OPTIONAL { ?s osmkey:designation ?designation } OPTIONAL { ?s <https://www.opens
   };
   return isWide(playArea)
     ? firstAnswer(fromQlever, fromOverpass, signal)
-    : firstAnswer(fromOverpass, fromQlever, signal);
+    : overpassFirst(fromOverpass, fromQlever, signal);
 }
 
 export const TOWNS = "towns:";

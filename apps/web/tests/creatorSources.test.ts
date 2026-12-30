@@ -203,8 +203,7 @@ it("fails with the wait a service asked for when no source answers", async () =>
 });
 
 it("leaves Overpass alone for a while after too many requests, and asks QLever at once", async () => {
-  // Long ago, so that the pause is over for the other tests.
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2020-01-01") });
+  vi.useFakeTimers({ toFake: ["Date"] });
   let isQleverUp = true;
   const row = { s: "node/1", key: "tourism", value: "museum", tag_name: "Small Museum" };
   const calls = stubServices({
@@ -224,6 +223,38 @@ it("leaves Overpass alone for a while after too many requests, and asks QLever a
   vi.setSystemTime(Date.now() + 10_000);
   await expect(load()).rejects.toMatchObject({ retryAfter: 30 });
   expect(asked()).toBe(2);
+});
+
+it.each(["fails", "is slow"])("asks QLever first for a while when Overpass %s", async (how) => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  let answerLate = () => {};
+  let overpass: () => unknown = () =>
+    how === "fails"
+      ? undefined
+      : new Promise((resolve) => (answerLate = () => resolve({ elements: [] })));
+  const row = { s: "node/1", key: "tourism", value: "museum", tag_name: "Small Museum" };
+  const calls = stubServices({
+    overpass: () => overpass(),
+    qlever: () => qlever({ ...row, at: "POINT(8.54 47.37)" }),
+  });
+  const load = async () => {
+    const before = calls.length;
+    const found = loadPlaces(categories("museum"), fetchContext());
+    // Moves the clock itself, by little.
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(shown((await found).get("museum"))).toEqual(["Small Museum"]);
+    return calls.slice(before).map((c) => new URL(c.url).hostname);
+  };
+
+  expect(await load()).toEqual(["overpass-api.de", "qlever.dev"]);
+  answerLate();
+  expect(await load()).toEqual(["qlever.dev"]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  overpass = () => ({
+    elements: [osmNode(1, 8.54, 47.37, { tourism: "museum", name: "Small Museum" })],
+  });
+  expect(await load()).toEqual(["overpass-api.de"]);
 });
 
 it("lists a place once that is mapped in two languages, or with its operator's name", async () => {

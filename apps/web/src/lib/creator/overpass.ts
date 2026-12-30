@@ -1,6 +1,6 @@
 import type { Bounds } from "@searchlight/shared";
 
-import { ask, sleep, SourceError } from "@/lib/creator/sources/net";
+import { ask, firstAnswer, sleep, SourceError } from "@/lib/creator/sources/net";
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 
@@ -46,13 +46,31 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
 const PAUSE_SECONDS = 30;
 let pausedUntil = 0;
 
+/** Sooner than `firstAnswer` asks another service: its answer ends the wait for this one. */
+const SLOW_MS = 3000;
+/** Until then it counts as unreliable: it was slow or failed. */
+let shakyUntil = 0;
+const markShaky = () => {
+  shakyUntil = Date.now() + PAUSE_SECONDS * 1000;
+};
+
+/** Starts anew, for tests. */
+export function trustOverpass(): void {
+  pausedUntil = shakyUntil = 0;
+}
+
 async function unlessPaused<T>(work: () => Promise<T>): Promise<T> {
   if (Date.now() >= pausedUntil) {
+    const timer = setTimeout(markShaky, SLOW_MS);
     try {
       return await work();
     } catch (err) {
+      // Anything else is that nobody wants the answer any more.
+      if (err instanceof SourceError) markShaky();
       if (!(err instanceof SourceError && err.isBusy)) throw err;
       pausedUntil = Date.now() + (err.retryAfter ?? PAUSE_SECONDS) * 1000;
+    } finally {
+      clearTimeout(timer);
     }
   }
   const retryAfter = Math.ceil((pausedUntil - Date.now()) / 1000);
@@ -67,6 +85,16 @@ export const askOverpass = (query: string, signal: AbortSignal): Promise<Overpas
     turn: (work) => inTurn(() => unlessPaused(work)),
     read,
   });
+
+/** The first good answer, from Overpass if it can. QLever goes first while Overpass is shaky. */
+export const overpassFirst = <T>(
+  overpass: (signal: AbortSignal) => Promise<T>,
+  qlever: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> =>
+  Date.now() < shakyUntil
+    ? firstAnswer(qlever, overpass, signal)
+    : firstAnswer(overpass, qlever, signal);
 
 function read(text: string): OverpassElement[] {
   const { elements, remark } = JSON.parse(text) as {

@@ -48,7 +48,8 @@ that only the added part is asked for; the answers for the rest are kept by the 
 Overpass is asked first for places, stations and lines. QLever is for borders and how well known a
 place is, and in countries also for lakes and which regions there are. The other one is asked when
 the first is slow or fails (`firstAnswer`). Both ask for the same tags, from one list
-(`sources/osmTags.ts`). After "too many requests", Overpass is left alone for a while.
+(`sources/osmTags.ts`). When Overpass was slow or failed, QLever goes first for a while
+(`overpassFirst`); after "too many requests" Overpass isn't asked at all then.
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
 well known. Our own `fare-zones.jl-e.org` has the fare zones and tickets. Nominatim is only asked when the user
 presses a button, as its rules want it.
