@@ -14,13 +14,14 @@ import {
 import { handlesOf } from "@/components/creator/area/handles";
 import { useAreaPointer } from "@/components/creator/area/useAreaPointer";
 import { CanvasLayer, type Draw } from "@/components/creator/map/CanvasLayer";
-import { AREA_COLOR, drawSearchlight } from "@/components/creator/map/GroundLayer";
+import { AREA_COLOR, drawSearchlight, OUTSIDE } from "@/components/creator/map/GroundLayer";
 import { Labels } from "@/components/creator/map/labels";
 import { $aim } from "@/components/creator/map/mapState";
 import { drawDot, SELECTED_COLOR } from "@/components/creator/map/sprites";
 import { labelPoint } from "@/components/creator/map/useQuestionShapes";
 import {
   drawShape,
+  isInView,
   isOnScreen,
   screenX,
   screenY,
@@ -116,7 +117,11 @@ function TownsLayer() {
     },
     [area, sides, dots, hovered, unit],
   );
-  return <CanvasLayer draw={draw} zIndex={1} />;
+  const zoomOutFill = useCallback(
+    (view: View) => (area && isInView(view, area as GeoJsonGeometry) ? OUTSIDE : undefined),
+    [area],
+  );
+  return <CanvasLayer draw={draw} zIndex={1} zoomOutFill={zoomOutFill} />;
 }
 
 /** The shape being drawn, with what can be dragged on it. */

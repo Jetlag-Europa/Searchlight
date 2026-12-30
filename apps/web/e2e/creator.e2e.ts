@@ -85,6 +85,83 @@ test.use({ contextOptions: { reducedMotion: "reduce" } });
 test.describe("desktop", () => {
   test.use(desktop);
 
+  test("keeps the map dim around the shrinking play area during zoom", async ({ page }) => {
+    await buildZug(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const pane = page.locator(".leaflet-overlay-pane");
+    // Inspect the animation as soon as the shade is inserted, even on slow frames.
+    const coverage = await pane.evaluateHandle((el) => {
+      const result: Record<string, string | number> = {};
+      const observer = new MutationObserver(() => {
+        const ground = el.querySelector("canvas")!;
+        const shade = ground.previousElementSibling;
+        if (!shade) return;
+        observer.disconnect();
+        const animation = shade.getAnimations()[0];
+        animation.currentTime = Number(animation.effect!.getTiming().duration);
+        const style = getComputedStyle(shade);
+        result.color = style.borderLeftColor;
+        result.left = parseFloat(style.borderLeftWidth);
+        result.width = shade.getBoundingClientRect().width / window.innerWidth;
+        result.shadow = getComputedStyle(ground).boxShadow;
+      });
+      observer.observe(el, { childList: true });
+      return result;
+    });
+    await page.getByRole("button", { name: "Zoom out", exact: true }).click();
+    await expect
+      .poll(() => coverage.jsonValue())
+      .toMatchObject({
+        color: "rgba(11, 23, 48, 0.42)",
+        width: 1,
+        shadow: "none",
+      });
+    expect((await coverage.jsonValue()).left).toBeGreaterThan(0);
+    await expect(pane.locator(":scope > div")).toHaveCount(0);
+  });
+
+  test("fades from the current zone opacity and releases idle previews", async ({ page }) => {
+    await buildZug(page);
+    const canvases = page.locator(".leaflet-overlay-pane canvas");
+    const zones = canvases.nth(1);
+    const museums = page.getByRole("button", { name: /^Museum/ }).first();
+    await museums.hover();
+    await expect(zones).toHaveCSS("opacity", "0.4");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const start = await zones.evaluateHandle((el) => {
+      const result: string[] = [];
+      const observer = new MutationObserver(() => {
+        for (const animation of el.getAnimations()) {
+          const frames = (animation.effect as KeyframeEffect).getKeyframes();
+          if (Number(frames.at(-1)?.opacity) === 1) {
+            result.push(String(frames[0].opacity));
+            observer.disconnect();
+          }
+        }
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ["style"] });
+      return result;
+    });
+    await page.mouse.move(990, 340);
+    await expect.poll(() => start.jsonValue()).toEqual(["0.4"]);
+    await expect(zones).toHaveCSS("opacity", "1");
+
+    await page.locator('[data-opens="radar"]').click();
+    const radius = page
+      .locator('[aria-label="Radar radii"] button, [aria-label="Add a radius"] button')
+      .first();
+    const radar = canvases.nth(3);
+    await radius.hover();
+    await expect(radar).toBeVisible();
+    await expect(radar).toHaveCSS("opacity", "1");
+    await page.mouse.move(990, 340);
+    await expect(radar).toHaveJSProperty("width", 0);
+    await expect(radar).toHaveJSProperty("height", 0);
+    await radius.hover();
+    await expect(radar).toBeVisible();
+    await expect(radar).toHaveCSS("opacity", "1");
+  });
+
   test("builds a town, moves a pin, saves the file and opens as it was left", async ({ page }) => {
     await buildZug(page);
 

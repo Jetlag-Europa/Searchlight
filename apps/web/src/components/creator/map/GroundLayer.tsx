@@ -6,11 +6,11 @@ import { type Arrivals, DROP_MS, eased, GROW_MS } from "@/components/creator/map
 import { CROWD } from "@/components/creator/map/pinLooks";
 import type { StationZone } from "@/components/creator/map/stationDots";
 import type { QuestionShape } from "@/components/creator/map/useQuestionShapes";
-import { drawShape, type View } from "@/components/creator/map/world";
+import { drawShape, isInView, type View } from "@/components/creator/map/world";
 import { drawZones } from "@/components/creator/map/zones";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 
-const OUTSIDE = "rgba(11,23,48,.42)";
+export const OUTSIDE = "rgba(11,23,48,.42)";
 export const AREA_COLOR = "#2563eb";
 
 /** Dims the map except for the play area. */
@@ -59,7 +59,17 @@ export function GroundLayer({ area, shapes, isLines, colorOf }: Props) {
     },
     [areas, shapes, isLines, colorOf],
   );
-  return <CanvasLayer draw={areas.length || shapes.length ? draw : null} zIndex={1} />;
+  const zoomOutFill = useCallback(
+    (view: View) => (areas.length && areas.every((a) => isInView(view, a)) ? OUTSIDE : undefined),
+    [areas],
+  );
+  return (
+    <CanvasLayer
+      draw={areas.length || shapes.length ? draw : null}
+      zIndex={1}
+      zoomOutFill={zoomOutFill}
+    />
+  );
 }
 
 /** The hiding zones. */
