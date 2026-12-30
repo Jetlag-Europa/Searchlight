@@ -430,6 +430,39 @@ test.describe("desktop", () => {
     await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
   });
 
+  test("takes only the stations in the chosen fare zones, and fits the area to them", async ({
+    page,
+  }) => {
+    await buildZug(page);
+    const names = async () =>
+      (await savedGame(page)).hidingZones.features.features.map((f) => f.id).sort();
+    const all = await names();
+    const map = page.getByRole("region", { name: "Your map" });
+    await map.getByRole("button", { name: "Fare zones: All" }).click();
+    const zones = page.getByRole("group", { name: "Zugerpass zones" });
+    await zones.getByRole("button", { name: /^610 Stadt Zug/ }).click();
+    await expect(map.getByRole("status")).toHaveText("5 stations");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(map.getByRole("button", { name: "Fare zones: Zugerpass zone 610" })).toBeFocused();
+    // Two of them are on the border to another zone.
+    const inZone = ["casino", "chollermuli", "fridbach", "schutzengel", "zug"];
+    expect(await names()).toEqual(inZone);
+
+    await map.getByRole("button", { name: "Fare zones: Zugerpass zone 610" }).click();
+    await page.getByRole("button", { name: "Fit play area to zones" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    const area = map.getByRole("button", { name: /^Play area/ });
+    await expect(area).toContainText("Zug · ");
+    await expect(area).not.toContainText("38 km²");
+    await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    expect(await names()).toEqual(inZone);
+
+    await page.keyboard.press("Control+z");
+    await expect(area).toContainText("38 km²");
+    await page.keyboard.press("Control+z");
+    expect(await names()).toEqual(all);
+  });
+
   test("makes no step of neighbours that aren't there", async ({ page }) => {
     await buildZug(page);
     await page.getByRole("button", { name: /^Play area/ }).click();
@@ -652,6 +685,21 @@ test.describe("phone", () => {
     await expect(page.getByRole("button", { name: "Zones 9" })).toBeVisible();
   });
 
+  test("chooses fare zones", async ({ page }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: /^Zones/ }).click();
+    await page.getByRole("button", { name: "Fare zones: All" }).click();
+    await page.getByRole("button", { name: /^613 Zugerberg/ }).click();
+    await expect(page.getByRole("button", { name: /^613 Zugerberg/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Fit play area to zones" })).toBeHidden();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("button", { name: "Fare zones: All" })).toBeVisible();
+  });
+
   test("keeps the map where it was when placing is cancelled", async ({ page }) => {
     await buildZug(page);
     const pane = page.locator(".leaflet-map-pane");
@@ -687,6 +735,8 @@ test.describe("phone", () => {
       return [box.x, box.y + box.height / 2, box.width];
     };
 
+    // With the fare zones above it, it is just below the edge of the screen.
+    await slider.evaluate((el) => el.closest("[data-scroll]")!.scrollBy(0, 60));
     const [x, y, width] = await track();
     await swipe(page, [
       [x + width * 0.8, y],

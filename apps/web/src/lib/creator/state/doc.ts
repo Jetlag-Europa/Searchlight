@@ -16,6 +16,7 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { FareZone } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
@@ -50,6 +51,8 @@ export interface CreatorDoc {
   playArea: PlayAreaFeatureCollection | null;
   stations: Station[];
   stationRules: StationRules;
+  /** Every fare zone the stations are in, to choose from. Undefined when that isn't known. */
+  fareZones?: FareZone[];
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
   layers: Layer[];
@@ -154,13 +157,21 @@ export type CreatorAction =
   /** Adds what is to come, in place of the one with the key `instead` if given. */
   | { type: "downloads/add"; downloads: NewDownload[]; instead?: string }
   | { type: "downloads/end"; key: string; none: boolean; lacking?: string[] }
-  /** `isPartial`: a source didn't answer, so what the map knows from before stays. */
-  | { type: "stations/fetched"; stations: Station[]; isPartial?: boolean }
+  /**
+   * `isPartial`: a source didn't answer, so what the map knows from before stays. So do the
+   * fare zones when there are none here, as they couldn't be found out.
+   */
+  | {
+      type: "stations/fetched";
+      stations: Station[];
+      fareZones?: FareZone[];
+      isPartial?: boolean;
+    }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
-  /** `ifAuto`: only where the user hasn't chosen any. */
-  | { type: "stations/rules"; patch: Partial<StationRules>; ifAuto?: boolean }
+  /** `instead`: only where these are the rules, not in steps with others. */
+  | { type: "stations/rules"; patch: Partial<StationRules>; instead?: StationRules }
   /**
    * Adds the layer, or refreshes the one from the same source and keeps its edits.
    * `order` lists source keys, to put it before the ones that come after it there.
@@ -228,6 +239,9 @@ const switched = <T extends { enabled: boolean }>(item: T, on: boolean): T =>
     ? { ...item, enabled: true, off: undefined, pinned: true, removed: undefined }
     : { ...item, enabled: false, off: "user", pinned: undefined, removed: true };
 
+const areSameRules = (a: StationRules, b: StationRules) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
 const curatedStations = (
   doc: CreatorDoc,
   stations = doc.stations,
@@ -264,11 +278,10 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
-/** Stations are as well known and served as before when that couldn't be found out this time. */
+/** What couldn't be found out about the stations this time is as it was before. */
 function knownAsBefore(
-  stations: Station[],
+  { stations, fareZones, isPartial }: Extract<CreatorAction, { type: "stations/fetched" }>,
   before: readonly Station[],
-  isPartial?: boolean,
 ): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
   return stations.map((s) => {
@@ -278,6 +291,7 @@ function knownAsBefore(
     return {
       ...s,
       wikipedias: s.wikipedias ?? old.wikipedias,
+      ...(!fareZones && old.fareZones && { fareZones: old.fareZones }),
       ...(isPartial && { modes, modePriority, importance, lines, unserved }),
     };
   });
@@ -428,18 +442,14 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       };
     case "stations/fetched":
       return curatedStations(
-        doc,
-        mergeDownload(
-          doc.stations,
-          knownAsBefore(action.stations, doc.stations, action.isPartial),
-          {
-            keepsAll: action.isPartial,
-            refOf: (s) => s.osmId,
-            isOwn: (s) => Boolean(s.custom),
-            isTwin: isSameStation,
-            position: ({ lng, lat }) => ({ lng, lat }),
-          },
-        ),
+        action.fareZones ? { ...doc, fareZones: action.fareZones } : doc,
+        mergeDownload(doc.stations, knownAsBefore(action, doc.stations), {
+          keepsAll: action.isPartial,
+          refOf: (s) => s.osmId,
+          isOwn: (s) => Boolean(s.custom),
+          isTwin: isSameStation,
+          position: ({ lng, lat }) => ({ lng, lat }),
+        }),
         { respace: true },
       );
     case "stations/add":
@@ -471,7 +481,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         editItems(doc.stations, action.uids, (s) => switched(s, action.on)),
       );
     case "stations/rules": {
-      if (action.ifAuto && !doc.stationRules.auto) return doc;
+      if (action.instead && !areSameRules(action.instead, doc.stationRules)) return doc;
       const next = {
         ...doc,
         stationRules: {

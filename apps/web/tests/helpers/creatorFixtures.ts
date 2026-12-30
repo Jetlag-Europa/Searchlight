@@ -70,10 +70,35 @@ export const osmWay = (id: number, lon: number, lat: number, tags = {}) => ({
   tags,
 });
 
-/** Answers by service: `overpass` and `qlever` are given the query; a missing one fails. */
+/** A network of the fare zone service. */
+export interface FareNetworkStub {
+  id: string;
+  name: string;
+  bounds?: Bounds;
+  modes?: string[];
+  zones: { code: string; name?: string }[];
+  stops: [name: string, lng: number, lat: number, zones: string][];
+}
+
+/** What the fare zone service answers. */
+export function fareZoneAnswer(url: string, networks: readonly FareNetworkStub[]): unknown {
+  const id = /networks\/(.+)\.json$/.exec(url)?.[1];
+  if (id) return networks.find((n) => n.id === id);
+  return {
+    networks: networks.map(({ id, name, modes, bounds = [8, 47, 9, 48] }) => ({
+      ...{ id, name, modes, bounds },
+    })),
+  };
+}
+
+/**
+ * Answers by service: `overpass` and `qlever` are given the query; a missing one fails, but
+ * there are no fare zones then.
+ */
 export const stubServices = (answers: {
   overpass?: (query: string) => unknown;
   qlever?: (query: string) => unknown;
+  fareZones?: readonly FareNetworkStub[];
   other?: (url: string) => unknown;
 }) =>
   stubFetch((url: string, body: string) => {
@@ -82,7 +107,9 @@ export const stubServices = (answers: {
       ? answers.overpass?.(form.get("data") ?? "")
       : url.includes("qlever")
         ? answers.qlever?.(form.get("query") ?? "")
-        : answers.other?.(url);
+        : url.includes("fare-zones")
+          ? fareZoneAnswer(url, answers.fareZones ?? [])
+          : answers.other?.(url);
     return answer ?? new Response("busy", { status: 503 });
   });
 

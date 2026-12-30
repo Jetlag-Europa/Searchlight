@@ -71,6 +71,7 @@ export type Panel =
   | { id: "area" }
   /** `choice`: shows right away how they were chosen. */
   | { id: "stations"; choice?: boolean }
+  | { id: "fare-zones" }
   | { id: "settings" }
   | { id: "question"; layerId: string }
   | { id: "add" }
@@ -101,7 +102,12 @@ export interface CreatorUi {
   tool: Tool;
   selection: Selection;
   /** Shown more clearly on the map, as while pointing at it in the panel. */
-  highlight: { layerId?: string; uids?: readonly string[] } | null;
+  highlight: {
+    layerId?: string;
+    uids?: readonly string[];
+    /** They stand for the area they are in: their names would only hide it. */
+    isNameless?: true;
+  } | null;
   /** An outline shown before it is chosen: the play area on the start screen. */
   preview: PlayAreaFeatureCollection | null;
   /** Left out stations shown faintly: what a kind of transport would add. */

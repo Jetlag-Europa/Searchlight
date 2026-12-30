@@ -17,6 +17,7 @@ import {
   Redo2,
   Settings,
   Thermometer,
+  Ticket,
   TrainFront,
   Undo2,
 } from "lucide-react";
@@ -81,6 +82,16 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
       run: () => showOnPanel("zones"),
       focus: focusOn("[data-opens=stations]"),
     },
+    ...(doc.fareZones?.length
+      ? [
+          {
+            name: "Choose fare zones",
+            icon: Ticket,
+            words: "tickets tariff travelcard only stations in",
+            run: () => openPanel({ id: "fare-zones" }),
+          },
+        ]
+      : []),
     {
       name: "Change play area",
       icon: Pentagon,

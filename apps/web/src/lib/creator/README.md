@@ -49,7 +49,8 @@ that only the added part is asked for; the answers for the rest are kept by the 
 Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
 or fails (`firstAnswer`). Both ask for the same tags, from one list (`sources/osmTags.ts`).
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
-well known. Nominatim is only asked when the user presses a button, as its rules want it.
+well known. Our own `fare-zones.jl-e.org` has the fare zones. Nominatim is only asked when the user
+presses a button, as its rules want it.
 
 **What a service didn't say is unknown, not "no".** Where a rule needs to know how well known a
 place is (`wikipedias`) and that couldn't be found out, the place stays as it was on the map, and a
@@ -84,6 +85,13 @@ its own is gone.
 
 **A source of stations**: a `StationSource` (`sources/stations/source.ts`) in its own file, listed
 in `STATION_SOURCES`. If it knows `buses`, their `priority` says when it is asked. Stops of all sources are joined by `sources/stations/merge.ts`.
+
+**Fare zones of another network or country**: nothing here. The
+[fare-zones](https://github.com/Jetlag-Europa/fare-zones) repo collects them once a week and
+serves all networks in the same way; a source is added there, and the Creator finds it by the
+area it is in. `lookUpFareZones` (`sources/fareZones.ts`) gives each station the zones of the stop
+with its name, or of the one right there. They are chosen as a station rule
+(`stationRules.fareZones`), next to the kinds of transport and the spacing.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
