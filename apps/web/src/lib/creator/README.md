@@ -29,11 +29,10 @@ the components are in `src/components/creator`.
    deleted, only switched off with a reason, and changes made by hand win.
 5. `assembleGame` makes the game. `readiness.ts` checks it after every change.
 
-`changeArea` does the same for a changed area. The kinds of transport and the spacing stay as
-they are. Only while the user hasn't chosen them are they chosen anew where none of the stations is
-left, and thinned where there would be over 500 zones: buses the app had added go and the others are
-further apart, until the area is smaller again (`stationRules.unthinned`). `$rechosen` tells the
-user. Questions about regions that an area has none of stay listed as `none` and come back with an
+Station spacing defaults to zero for every map size. `changeArea` keeps the spacing and
+reconsiders automatic transport choices when no stations remain. Above 500 zones it can
+temporarily drop buses until the area shrinks again (`stationRules.unthinned`). `$rechosen`
+tells the user. Questions about missing regions stay listed as `none` and come back with an
 area that has them.
 
 A question that takes the place of another (`loadLayer` with `replaces`) isn't in `downloads`: the

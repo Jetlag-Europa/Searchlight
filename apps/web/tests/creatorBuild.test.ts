@@ -17,10 +17,9 @@ import {
 import { $missing } from "@/lib/creator/build/missing";
 import { chooseStations, newDoc, sizeOf } from "@/lib/creator/build/settings";
 import { assembleGame } from "@/lib/creator/derive";
-import { showDistance } from "@/lib/creator/distance";
 import { $jobs, $lateJobs, $openJobs, $replaced } from "@/lib/creator/jobs";
 import { playAreaBounds } from "@/lib/creator/playArea";
-import { convertDistanceUnit, type StationTypeId } from "@/lib/creator/presets";
+import type { StationTypeId } from "@/lib/creator/presets";
 import { fromParts, noteChange } from "@/lib/creator/sources/parts";
 import { curateStations } from "@/lib/creator/state/curate";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
@@ -57,7 +56,7 @@ const row = (mode: StationTypeId, count: number, lat: number) =>
     ),
   );
 const zones = (stations: ReturnType<typeof row>, hasBuses = true) =>
-  chooseStations(stations, "medium", zurich(), hasBuses, "meters");
+  chooseStations(stations, "medium", zurich(), hasBuses);
 
 it("picks a size, radius and radars that suit the area", () => {
   expect(sizeOf(rectanglePlayArea([8.5, 47.35, 8.55, 47.38]))).toBe("small");
@@ -71,11 +70,8 @@ it("picks a size, radius and radars that suit the area", () => {
     size: "large",
     unit: "miles",
     radius: 0.5,
+    stationRules: { spacing: 0 },
   });
-  const { rules } = chooseStations([], "medium", zurich(), true, "miles");
-  expect(showDistance(convertDistanceUnit(rules.spacing, "meters", "miles"), "miles")).toMatch(
-    /^0\.\d5? mi$/,
-  );
 });
 
 it("keeps a well-known terminus next to a busier station", () => {
@@ -86,22 +82,21 @@ it("keeps a well-known terminus next to a busier station", () => {
   expect(kept.map((s) => s.uid)).toContain("terminus");
 });
 
-it("adds buses only when there are too few zones, and spaces them out when there are too many", () => {
+it("adds buses only when there are too few zones, and keeps dense rail networks intact", () => {
   const trams = row("tram", 200, 47.352);
   expect(zones(trams)).toMatchObject({
     needsBuses: false,
-    rules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 600 },
+    rules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 0 },
   });
   const few = row("rail", 3, 47.36);
   expect(zones(few, false).needsBuses).toBe(true);
   expect(zones([...few, ...row("bus", 200, 47.37)]).rules.modes).toContain("bus");
   const many = Array.from({ length: 12 }, (_, i) => row("rail", 33, 47.352 + i * 0.005)).flat();
   const { rules } = zones(many);
-  expect(rules.keepRail).toBe(false);
-  expect(rules.spacing).toBeGreaterThan(200);
+  expect(rules).toMatchObject({ keepRail: true, spacing: 0 });
 });
 
-it("keeps the metros of a big city: trams go first, and then never the busiest", () => {
+it("keeps the metros of a big city: trams go first and all metros stay", () => {
   const metro = [
     ...row("metro", 132, 47.351),
     ...row("metro", 132, 47.355).map((s) => ({ ...s, uid: `b${s.uid}` })),
@@ -115,12 +110,8 @@ it("keeps the metros of a big city: trams go first, and then never the busiest",
     ...metro,
     ...trams.map((s) => ({ ...s, modes: ["metro" as const], modePriority: 4 })),
   ];
-  const busiest = many.map((s, i) => ({ ...s, importance: i > 40 && i < 50 ? 1 : 0 }));
-  const { rules } = zones(busiest);
-  expect(rules.keepRail).toBe(false);
-  const chosen = curateStations(busiest, rules, zurich()).filter((s) => s.enabled);
-  expect(chosen.filter((s) => s.importance === 1)).toHaveLength(9);
-  expect(chosen.length).toBeLessThan(300);
+  const { rules } = zones(many);
+  expect(curateStations(many, rules, zurich()).filter((s) => s.enabled)).toHaveLength(many.length);
 });
 
 it("keeps the busiest tram stops, but not those beside a train station", () => {

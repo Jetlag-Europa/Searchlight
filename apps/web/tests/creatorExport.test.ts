@@ -35,7 +35,7 @@ it("writes the rules for players", () => {
     "Medium game · 59 km² · 2 hiding zones",
     "",
     "Hiding",
-    "• Only the 2 stations on the map count: all train stations, tram stops at least 600 m apart, the busiest can be closer",
+    "• Only the 2 stations on the map count: all train and tram stations",
     "• Hiding radius: 400 m around each station, except",
     "  – 800 m at all tram stops",
     "",
@@ -49,6 +49,10 @@ it("writes the rules for players", () => {
     "• Measuring: Museum, Kreis border",
     "• Tentacles: Museum",
   ]);
+  const spaced = { ...doc.stationRules, spacing: 600 };
+  expect(rulesText({ ...doc, stationRules: spaced })).toContain(
+    "all train stations, tram stops at least 600 m apart, the busiest can be closer",
+  );
   const stations = doc.stations.map((s, i) => (i ? s : { ...s, pinned: true }));
   expect(rulesText({ ...doc, stations })).toContain("• Only the 2 stations on the map count\n");
   // Not a whole kind of transport: each station by name.

@@ -65,21 +65,8 @@ const ZONE_TARGETS: Record<GameScale, { least: number; most: number }> = {
 const zonesWith = (stations: Station[], rules: StationRules, area: PlayAreaFeatureCollection) =>
   curateStations(stations, rules, area).filter((s) => s.enabled).length;
 
-const WIDEST_SPACING_METERS = 20_000;
-
-/** A spacing that reads as a round number of miles: 600 m is 0.37 mi, so 0.4 mi. */
-const inRoundMiles = (meters: number) =>
-  convertDistanceUnit(
-    Math.ceil(convertDistanceUnit(meters, "meters", "miles") * 20) / 20,
-    "miles",
-    "meters",
-  );
-
-/**
- * Leaves out stations until there aren't too many: buses first, then trams, and only
- * when trains and metros are too many by themselves the lesser of those.
- */
-function thinned(
+/** Leave out buses, then trams, when enough stations remain without them. */
+function limitModes(
   chosen: StationRules,
   stations: Station[],
   area: PlayAreaFeatureCollection,
@@ -89,18 +76,10 @@ function thinned(
   const count = (rules: StationRules) => zonesWith(stations, rules, area);
   let rules = chosen;
   for (const mode of leftOut) {
+    if (!rules.modes.includes(mode)) continue;
     if (count(rules) <= most) return rules;
     const without = { ...rules, modes: rules.modes.filter((m) => m !== mode) };
     if (count(without) >= least) rules = without;
-  }
-  const onlyRail = { ...rules, spacing: WIDEST_SPACING_METERS };
-  if (count(onlyRail) > most) rules = { ...rules, keepRail: false };
-  // The limit is for stations no spacing takes out, such as those added by hand.
-  while (count(rules) > most && rules.spacing < WIDEST_SPACING_METERS) {
-    rules = {
-      ...rules,
-      spacing: rules.spacing + Math.max(50, Math.round(rules.spacing / 500) * 50),
-    };
   }
   return rules;
 }
@@ -117,29 +96,22 @@ interface StationChoice {
 /** From here on it is a lot of zones; those of played maps have up to 480. */
 export const MOST_ZONES = 500;
 
-/**
- * The rules for a map whose area has changed: as before, unless that would make far too many
- * zones. Then buses go, which are only there as the area was a small one, and the others are
- * further apart, until the area is smaller again. Trams and trains never go by themselves.
- */
+/** Temporarily drop buses when a larger area would have too many zones. */
 export function rulesForMore(
   rules: StationRules,
   stations: Station[],
   size: GameScale,
   area: PlayAreaFeatureCollection,
-  unit: DistanceUnit,
 ): StationRules {
   const { unthinned = rules } = rules;
   const { modes, spacing, keepRail } = unthinned;
   const { auto, fareZones } = rules;
   const usual: StationRules = { modes, spacing, keepRail, auto, ...(fareZones && { fareZones }) };
-  if (zonesWith(stations, usual, area) <= MOST_ZONES) return usual;
   const { least } = ZONE_TARGETS[size];
-  const next = thinned(usual, stations, area, { least, most: MOST_ZONES }, ["bus"]);
-  const isRounded = next.spacing !== spacing && unit === "miles";
+  const next = limitModes(usual, stations, area, { least, most: MOST_ZONES }, ["bus"]);
+  if (next === usual) return usual;
   return {
     ...next,
-    ...(isRounded && { spacing: inRoundMiles(next.spacing) }),
     unthinned: { modes, spacing, keepRail },
   };
 }
@@ -171,7 +143,6 @@ export function chooseStations(
   size: GameScale,
   area: PlayAreaFeatureCollection,
   hasBuses: boolean,
-  unit: DistanceUnit,
   fareZones?: readonly string[],
 ): StationChoice {
   const target = ZONE_TARGETS[size];
@@ -184,12 +155,6 @@ export function chooseStations(
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };
     rules = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
   }
-  // A small town: stops may be closer, until their zones begin to cover each other.
-  const closest = SIZE_DEFAULTS[size].radius;
-  while (rules.spacing > closest && zonesWith(stations, rules, area) < target.least) {
-    rules = { ...rules, spacing: Math.max(closest, rules.spacing - 50) };
-  }
-  rules = thinned(rules, stations, area, target);
-  if (unit === "miles") rules = { ...rules, spacing: inRoundMiles(rules.spacing) };
+  rules = limitModes(rules, stations, area, target);
   return { rules, needsBuses: false };
 }

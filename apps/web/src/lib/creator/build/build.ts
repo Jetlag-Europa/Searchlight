@@ -430,10 +430,10 @@ function runStations(downloads: Downloads): Promise<void> {
       const fetched: CreatorAction = { type: "stations/fetched", stations, fareZones, isPartial };
       const after = reduce(now, fetched).stations;
       const choiceFor = (step: CreatorDoc) => {
-        const { stationRules: rules, size, unit } = step;
-        if (isFirst) return chooseStations(stations, size, area, buses, unit, rules.fareZones);
+        const { stationRules: rules, size } = step;
+        if (isFirst) return chooseStations(stations, size, area, buses, rules.fareZones);
         const known = step === now ? after : reduce(step, fetched).stations;
-        return { rules: rulesForMore(rules, known, size, area, unit), needsBuses: false };
+        return { rules: rulesForMore(rules, known, size, area), needsBuses: false };
       };
       // Unless the user changed them meanwhile.
       const isAuto = now.stationRules.auto;
@@ -600,16 +600,14 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
 }
 
 /**
- * Takes only the stations in these fare zones, or in any when there are none. As long as the
- * user hasn't chosen the kinds of transport and the spacing, they are chosen anew: in London's
- * center there is room for stations that all of London has too many of.
+ * Reconsider automatic transport choices for the selected fare zones.
  */
 export function chooseFareZones(fareZones: readonly string[]): void {
-  const { playArea, stations, stationRules, size, unit } = $doc.get();
+  const { playArea, stations, stationRules, size } = $doc.get();
   if (!stationRules.auto || !playArea) {
     return dispatch({ type: "stations/rules", patch: { fareZones } });
   }
-  const { rules } = chooseStations(stations, size, playArea, true, unit, fareZones);
+  const { rules } = chooseStations(stations, size, playArea, true, fareZones);
   // Buses that aren't downloaded are the user's to add: there may be thousands around the zones.
   const hasBuses = stations.some((s) => s.modes?.includes("bus"));
   const modes = rules.modes.filter((mode) => mode !== "bus" || hasBuses);

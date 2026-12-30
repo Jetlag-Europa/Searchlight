@@ -328,13 +328,12 @@ describe("in a map", () => {
     dispatch({ type: "stations/rules", patch: { keepRail: false, spacing: 900, auto: true } });
   });
 
-  it("takes every station of a few zones that all of them had been too many for", () => {
+  it("keeps zero spacing when returning to all fare zones", () => {
     expect(zones().length).toBeLessThan(100);
     chooseFareZones(["zvv:1"]);
     expect(zones()).toHaveLength(60);
     chooseFareZones([]);
-    expect(zones().length).toBeGreaterThan(60);
-    expect(zones().length).toBeLessThanOrEqual(300);
+    expect(zones()).toHaveLength(many.length);
   });
 
   it("closes the gaps in a zone with few stations, without buses that aren't there", () => {
@@ -343,7 +342,7 @@ describe("in a map", () => {
     const { stationRules, ...doc } = $doc.get();
     openDoc({ ...doc, stations: trams, stationRules: { ...stationRules, spacing: 600 } });
     chooseFareZones(["zvv:1"]);
-    expect($doc.get().stationRules.spacing).toBeLessThan(600);
+    expect($doc.get().stationRules.spacing).toBe(0);
     expect($doc.get().stationRules.modes).not.toContain("bus");
   });
 
