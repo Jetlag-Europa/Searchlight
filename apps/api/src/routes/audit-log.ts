@@ -3,6 +3,7 @@ import { Type } from "@sinclair/typebox";
 import type { AuditAction, AuditLogFilters, AuditLogResponse } from "@searchlight/shared";
 import { Prisma } from "@prisma/client";
 import prisma from "../lib/prisma.js";
+import { atUsername, userCard } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { getUserPermissions, isAdmin } from "../lib/permissions.js";
 import { canManageGame } from "../lib/game-access.js";
@@ -121,25 +122,29 @@ export async function auditLogRoutes(app: FastifyInstance) {
       const [users, servers] = await Promise.all([
         prisma.user.findMany({
           where: { discordId: { in: page.flatMap((e) => e.actorId ?? []) } },
-          select: { discordId: true, displayName: true },
+          select: { discordId: true, username: true, displayName: true, avatarUrl: true },
         }),
         prisma.server.findMany({
           where: { id: { in: page.map((e) => e.serverId) } },
           select: { id: true, name: true },
         }),
       ]);
-      const userNames = new Map(users.map((u) => [u.discordId, u.displayName]));
+      const usersById = new Map(users.map((u) => [u.discordId, u]));
       const serverNames = new Map(servers.map((s) => [s.id, s.name]));
 
       return {
-        entries: page.map((e) => ({
-          ...e,
-          createdAt: e.createdAt.toISOString(),
-          serverName: serverNames.get(e.serverId) ?? null,
-          actorName: (e.actorId && userNames.get(e.actorId)) ?? null,
-          action: e.action as AuditAction,
-          details: e.details as Record<string, unknown>,
-        })),
+        entries: page.map((e) => {
+          const actor = e.actorId ? usersById.get(e.actorId) : undefined;
+          return {
+            ...e,
+            createdAt: e.createdAt.toISOString(),
+            serverName: serverNames.get(e.serverId) ?? null,
+            actorName: atUsername(actor?.username),
+            actorCard: actor ? userCard(actor) : null,
+            action: e.action as AuditAction,
+            details: e.details as Record<string, unknown>,
+          };
+        }),
         nextCursor: rows.length > limit ? page[page.length - 1].id : null,
       };
     },
@@ -183,11 +188,11 @@ export async function auditLogRoutes(app: FastifyInstance) {
         }),
         prisma.user.findMany({
           where: { discordId: { in: actorIds.flatMap((a) => a.actorId ?? []) } },
-          select: { discordId: true, displayName: true },
+          select: { discordId: true, username: true },
         }),
       ]);
       const serverNames = new Map(servers.map((s) => [s.id, s.name]));
-      const userNames = new Map(users.map((u) => [u.discordId, u.displayName]));
+      const userNames = new Map(users.map((u) => [u.discordId, atUsername(u.username)]));
 
       return {
         servers: serverIds.map(({ serverId: id }) => ({ id, name: serverNames.get(id) ?? null })),

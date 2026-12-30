@@ -201,14 +201,14 @@ describe("GET /sessions/:sessionId/questions/history", () => {
     expect(answered.sequence).toBeGreaterThan(added.sequence);
     expect(answered).toMatchObject({
       userId: USER2,
-      displayName: `${USER2} name`,
+      displayName: `@${USER2}`,
       changes: [
         { kind: "changed", key: K1, id: "radius", index: 0, typeIndex: 1, fields: ["within"] },
       ],
     });
     expect(added).toMatchObject({
       userId: USER1,
-      displayName: `${USER1} name`,
+      displayName: `@${USER1}`,
       changes: [{ kind: "added", key: K1 }],
     });
     expect(Math.abs(Date.parse(added.at) - Date.now())).toBeLessThan(60_000);
@@ -288,9 +288,7 @@ describe("GET /sessions/:sessionId/questions/history", () => {
     await save(USER2, [radius(K1)]);
     await revoke(SESSION, USER2);
     expect((await history("", USER2)).statusCode).toBe(403);
-    expect((await entries()).entries).toMatchObject([
-      { userId: USER2, displayName: `${USER2} name` },
-    ]);
+    expect((await entries()).entries).toMatchObject([{ userId: USER2, displayName: `@${USER2}` }]);
   });
 
   test("never shows hider positions or other events", async () => {

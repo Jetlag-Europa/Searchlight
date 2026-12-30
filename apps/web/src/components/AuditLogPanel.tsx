@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { UserName } from "@/components/UserName";
 import { verifiedUserId } from "@/lib/activeSession";
 
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
@@ -197,9 +198,12 @@ export function AuditLogPanel({ serverId, gameId }: { serverId?: string; gameId?
                 <span className="min-w-0 break-words">{e.targetName}</span>
               </div>
               <div className="text-xs text-muted-foreground break-words">
+                {new Date(e.createdAt).toLocaleString()} ·{" "}
+                <UserName
+                  name={e.actorId ? (e.actorName ?? e.actorId) : "System"}
+                  card={e.actorCard}
+                />
                 {[
-                  new Date(e.createdAt).toLocaleString(),
-                  e.actorId ? (e.actorName ?? e.actorId) : "System",
                   !serverId && (e.serverName ?? e.serverId),
                   gameId &&
                     typeof e.details.unlisted === "boolean" &&
@@ -215,7 +219,7 @@ export function AuditLogPanel({ serverId, gameId }: { serverId?: string; gameId?
                   ),
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .map((part) => ` · ${part}`)}
               </div>
             </li>
           ))}

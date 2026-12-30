@@ -10,6 +10,7 @@ import {
   type QuestionHistoryResponse,
 } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
+import { atUsername } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { resolveSessionAccess } from "../lib/session-access.js";
 
@@ -34,7 +35,7 @@ export const pageStoredBudget = { bytes: 32 * 1024 * 1024 };
 interface ReplaceRow {
   sequence: number;
   userId: string;
-  displayName: string | null;
+  username: string | null;
   serverReceivedAt: Date;
   /** Bytes as stored. */
   stored: number;
@@ -160,7 +161,7 @@ function readSaves(
 ) {
   const order = first === "newest" ? Prisma.sql`DESC` : Prisma.sql`ASC`;
   return prisma.$queryRaw<ReplaceRow[]>`
-    SELECT e."sequence", e."userId", u."displayName", e."serverReceivedAt",
+    SELECT e."sequence", e."userId", u."username", e."serverReceivedAt",
            pg_column_size(e."payloadJson")::int AS "stored"
     FROM "Event" e
     LEFT JOIN "User" u ON u."discordId" = e."userId"
@@ -224,7 +225,7 @@ async function historyEntries(
     entries.push({
       sequence: save.sequence,
       userId: save.userId,
-      displayName: save.displayName ?? save.userId,
+      displayName: atUsername(save.username) ?? save.userId,
       at: save.serverReceivedAt.toISOString(),
       changes: diff.changes,
       ...(diff.reordered ? { reordered: true as const } : {}),

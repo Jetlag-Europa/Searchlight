@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import prisma from "../lib/prisma.js";
+import { atUsername } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import {
   subscribe,
@@ -138,11 +139,11 @@ export async function eventRoutes(app: FastifyInstance) {
 
       const userRecord = await prisma.user.findUnique({
         where: { discordId: user.discordId },
-        select: { displayName: true, avatarUrl: true },
+        select: { username: true, avatarUrl: true },
       });
       const presenceUser: PresenceUser = {
         userId: user.discordId,
-        displayName: userRecord?.displayName ?? user.discordId,
+        displayName: atUsername(userRecord?.username) ?? user.discordId,
         avatarUrl: userRecord?.avatarUrl ?? "",
       };
 

@@ -2,6 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import { randomBytes, randomUUID } from "crypto";
 import prisma from "../lib/prisma.js";
+import { atUsername } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { assertGameAccess, isUnlisted, lockLiveGame } from "../lib/game-access.js";
 import { badRequest, forbidden, notFound } from "../lib/http-errors.js";
@@ -322,13 +323,13 @@ export async function sessionRoutes(app: FastifyInstance) {
 
       const participants = await prisma.sessionParticipant.findMany({
         where: { sessionId, revokedAt: null, acceptedAt: { not: null } },
-        include: { user: { select: { discordId: true, displayName: true, avatarUrl: true } } },
+        include: { user: { select: { discordId: true, username: true, avatarUrl: true } } },
       });
 
       // Also include creator even if their acceptedAt setup differs
       const creatorEntry = await prisma.sessionParticipant.findUnique({
         where: { sessionId_userId: { sessionId, userId: session.creatorId } },
-        include: { user: { select: { discordId: true, displayName: true, avatarUrl: true } } },
+        include: { user: { select: { discordId: true, username: true, avatarUrl: true } } },
       });
 
       const allParticipants = [
@@ -358,7 +359,7 @@ export async function sessionRoutes(app: FastifyInstance) {
         ),
         participants: allParticipants.map((p) => ({
           userId: p.userId,
-          displayName: p.user.displayName,
+          displayName: atUsername(p.user.username) ?? p.userId,
           avatarUrl: p.user.avatarUrl,
           role: p.role,
           acceptedAt: p.acceptedAt?.toISOString() ?? null,

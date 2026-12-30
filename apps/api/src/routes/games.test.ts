@@ -156,7 +156,8 @@ describe("game routes", () => {
       const current = game.revisions.find((r) => r.id === game.currentRevisionId)!;
       expect(res.json().games.find((g: { id: string }) => g.id === game.id)).toMatchObject({
         createdById: MANAGER,
-        createdByName: `${MANAGER} name`,
+        createdByName: `@${MANAGER}`,
+        createdByCard: { displayName: `${MANAGER} name`, avatarUrl: "https://example.com/a.png" },
         updatedAt: current.createdAt.toISOString(),
       });
     });
@@ -425,6 +426,7 @@ describe("game routes", () => {
         game: {
           size: "large",
           createdByName: null,
+          createdByCard: null,
           updatedAt: after.currentRevision!.createdAt.toISOString(),
         },
       });

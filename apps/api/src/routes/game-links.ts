@@ -1,7 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import { randomBytes } from "crypto";
+import type { UserCard } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
+import { atUsername, userCard } from "../lib/at-username.js";
 import { audit } from "../lib/audit.js";
 import { resolveSession } from "../lib/session.js";
 import { assertCanManageGame, findActiveLink, lockLiveGame } from "../lib/game-access.js";
@@ -18,13 +20,15 @@ function serializeLink(link: {
   id: string;
   token: string;
   createdAt: Date;
-  createdBy: { displayName: string };
+  createdById: string;
+  createdBy: UserCard & { username: string };
 }) {
   return {
     id: link.id,
     token: link.token,
     createdAt: link.createdAt.toISOString(),
-    createdByDisplayName: link.createdBy.displayName,
+    createdByDisplayName: atUsername(link.createdBy.username) ?? link.createdById,
+    createdByCard: userCard(link.createdBy),
   };
 }
 
@@ -46,7 +50,7 @@ export async function gameLinkManagementRoutes(app: FastifyInstance) {
 
       const links = await prisma.gameLink.findMany({
         where: { gameId: game.id, revokedAt: null },
-        include: { createdBy: { select: { displayName: true } } },
+        include: { createdBy: { select: { username: true, displayName: true, avatarUrl: true } } },
         orderBy: { createdAt: "desc" },
       });
       return { links: links.map(serializeLink) };
@@ -73,7 +77,9 @@ export async function gameLinkManagementRoutes(app: FastifyInstance) {
             gameId: game.id,
             createdById: user.discordId,
           },
-          include: { createdBy: { select: { displayName: true } } },
+          include: {
+            createdBy: { select: { username: true, displayName: true, avatarUrl: true } },
+          },
         });
         await audit(tx, {
           serverId: game.serverId,

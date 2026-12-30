@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { UserName } from "@/components/UserName";
 import { gameLinkUrl } from "@/lib/manageGames";
 
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
@@ -137,7 +138,8 @@ export function GameLinksDialog({ game }: { game: Game }) {
                   <div className="min-w-0">
                     <p className="text-xs font-mono truncate">…{l.token.slice(-8)}</p>
                     <p className="text-xs text-muted-foreground truncate">
-                      {l.createdByDisplayName} · {new Date(l.createdAt).toLocaleDateString()}
+                      <UserName name={l.createdByDisplayName} card={l.createdByCard} /> ·{" "}
+                      {new Date(l.createdAt).toLocaleDateString()}
                     </p>
                   </div>
                   <div className="flex gap-1.5 shrink-0">

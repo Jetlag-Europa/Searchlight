@@ -3,6 +3,7 @@ import { Type } from "@sinclair/typebox";
 import { Prisma } from "@prisma/client";
 import { CASUAL_SERVER_ID, type GameSettingsUpdate } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
+import { atUsername, userCard } from "../lib/at-username.js";
 import { audit } from "../lib/audit.js";
 import { resolveSession } from "../lib/session.js";
 import {
@@ -35,6 +36,10 @@ const gameShape = Type.Object({
   archivedAt: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   createdById: Type.Union([Type.String(), Type.Null()]),
   createdByName: Type.Union([Type.String(), Type.Null()]),
+  createdByCard: Type.Union([
+    Type.Object({ displayName: Type.String(), avatarUrl: Type.String() }),
+    Type.Null(),
+  ]),
   updatedAt: Type.Union([Type.String(), Type.Null()]),
 });
 
@@ -48,22 +53,26 @@ async function serializeGames(
 ) {
   const users = await prisma.user.findMany({
     where: { discordId: { in: games.flatMap((game) => game.createdById ?? []) } },
-    select: { discordId: true, displayName: true },
+    select: { discordId: true, username: true, displayName: true, avatarUrl: true },
   });
-  const names = new Map(users.map((u) => [u.discordId, u.displayName]));
-  return games.map((game) => ({
-    id: game.id,
-    gameKey: game.gameKey,
-    serverId: game.serverId,
-    name: game.name,
-    size: game.size,
-    unlisted: game.unlisted,
-    currentRevisionId: game.currentRevisionId,
-    archivedAt: game.archivedAt?.toISOString() ?? null,
-    createdById: game.createdById,
-    createdByName: (game.createdById && names.get(game.createdById)) ?? null,
-    updatedAt: game.currentRevision?.createdAt.toISOString() ?? null,
-  }));
+  const usersById = new Map(users.map((u) => [u.discordId, u]));
+  return games.map((game) => {
+    const creator = game.createdById ? usersById.get(game.createdById) : undefined;
+    return {
+      id: game.id,
+      gameKey: game.gameKey,
+      serverId: game.serverId,
+      name: game.name,
+      size: game.size,
+      unlisted: game.unlisted,
+      currentRevisionId: game.currentRevisionId,
+      archivedAt: game.archivedAt?.toISOString() ?? null,
+      createdById: game.createdById,
+      createdByName: atUsername(creator?.username),
+      createdByCard: creator ? userCard(creator) : null,
+      updatedAt: game.currentRevision?.createdAt.toISOString() ?? null,
+    };
+  });
 }
 
 export async function gameRoutes(app: FastifyInstance) {
