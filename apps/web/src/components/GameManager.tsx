@@ -23,6 +23,8 @@ import { canUpdateGame, fetchGameDefinition, gamesUrl, timeAgo } from "@/lib/man
 import { GameHistoryDialog } from "./GameHistoryDialog";
 import { GameLinksDialog } from "./GameLinksDialog";
 import { GameSettingsDialog } from "./GameSettingsDialog";
+import { UserName } from "./UserName";
+
 const API_BASE = import.meta.env.PUBLIC_API_BASE as string;
 
 // Server admins (and global admins, on every server) see each game's usage.
@@ -248,8 +250,8 @@ function GameRow({
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      {/* Text only, no buttons: <summary> is the row's toggle. Its content
-          may be phrasing or heading content, so no divs. */}
+      {/* <summary> is the row's toggle, so no buttons but the uploader's name.
+          Its content may be phrasing or heading content, so no divs. */}
       <summary
         ref={summaryRef}
         className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-lg p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
@@ -271,7 +273,11 @@ function GameRow({
         </h3>
         {(uploader || updatedAt) && (
           <span className="col-start-2 mt-0.5 text-xs text-muted-foreground">
-            {uploader && `added by ${uploader}`}
+            {uploader && (
+              <>
+                added by <UserName name={uploader} card={ownGame ? null : game.createdByCard} />
+              </>
+            )}
             {uploader && updatedAt && " · "}
             {updatedAt && (
               <span title={new Date(updatedAt).toLocaleString()}>updated {timeAgo(updatedAt)}</span>

@@ -152,7 +152,14 @@ describe("unlisted games and game links", () => {
 
   test("a link starts sessions for anyone (game managers too), survives listing changes, and stops when revoked", async () => {
     const link = await createLink(UNLISTED);
-    expect(link.createdByDisplayName).toBe(`${MANAGER} name`);
+    expect(link).toMatchObject({
+      createdByDisplayName: `@${MANAGER}`,
+      createdByCard: {
+        displayName: `${MANAGER} name`,
+        avatarUrl: "https://example.com/a.png",
+        servers: ["Game Link Server"],
+      },
+    });
     expect((await send(null, `GET /game-links/${link.token}`)).json()).toEqual({
       valid: true,
       gameName: "Unlisted",

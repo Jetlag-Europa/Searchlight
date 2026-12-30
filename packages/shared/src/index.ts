@@ -11,6 +11,12 @@ export interface User {
   avatarUrl: string;
 }
 
+/** What a user's name shows about them on hover. */
+export interface UserCard extends Pick<User, "displayName" | "avatarUrl"> {
+  /** Names of the community servers they were in when last checked. Not checked for global admins. */
+  servers: string[];
+}
+
 export interface UserPreferences {
   defaultUnit?: string;
   customInitPreference?: string;
@@ -126,8 +132,9 @@ export interface Game {
   archivedAt?: string | null;
   /** Discord id of whoever first imported it; null for preloaded and older games. */
   createdById: string | null;
-  /** Display name of createdById's user; null when not recorded or unknown. */
+  /** Username of createdById's user; null when not recorded or unknown. */
   createdByName: string | null;
+  createdByCard: UserCard | null;
   /** When the current revision was uploaded; null without a current revision. */
   updatedAt: string | null;
 }
@@ -262,6 +269,7 @@ export interface AuditLogEntry {
   // null: the system (games preloaded at API start).
   actorId: string | null;
   actorName: string | null;
+  actorCard: UserCard | null;
   action: AuditAction;
   // The game's or role's id and name when it happened.
   targetId: string;
@@ -290,6 +298,7 @@ export interface GameLinkSummary {
   token: string;
   createdAt: string;
   createdByDisplayName: string;
+  createdByCard: UserCard;
 }
 
 export interface GameLinksResponse {

@@ -471,6 +471,7 @@ describe("a game's history", () => {
       serverName: "JetLag Server",
       actorId: "u1",
       actorName: "Alice",
+      actorCard: null,
       action,
       targetId: "g1",
       targetName: "Stockholm",
@@ -500,6 +501,19 @@ describe("a game's history", () => {
       expect(text).toContain(shown);
     }
     for (const hidden of ["cl_secret", "source", "unlisted:"]) expect(text).not.toContain(hidden);
+  });
+
+  it("offers a card for a known user, not for the system", async () => {
+    const known = {
+      ...entry("k", "game.revision", {}),
+      actorCard: { displayName: "Al", avatarUrl: "", servers: [] },
+    };
+    const system = { ...entry("s", "game.revision", {}), actorId: null, actorName: null };
+    fetchMock.mockResolvedValue(json({ entries: [known, system], nextCursor: null }));
+    await panel();
+    expect(findButton("Alice")).toBeDefined();
+    expect(pageText()).toContain("System");
+    expect(findButton("System")).toBeUndefined();
   });
 
   it("says it is loading, and when it was refused", async () => {

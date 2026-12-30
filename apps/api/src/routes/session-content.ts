@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import prisma from "../lib/prisma.js";
+import { atUsername } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { broadcast, toEventRecord } from "../lib/broadcaster.js";
 import { notFound } from "../lib/http-errors.js";
@@ -388,9 +389,9 @@ export async function sessionContentRoutes(app: FastifyInstance) {
       // stored, and JSON.parse reads them as the same doubles, which Prisma
       // reading a Json value might not (see storeExactly).
       const rows = await prisma.$queryRaw<
-        Array<{ sequence: number; userId: string; displayName: string | null; questions: string }>
+        Array<{ sequence: number; userId: string; username: string | null; questions: string }>
       >`
-        SELECT e.sequence, e."userId", u."displayName",
+        SELECT e.sequence, e."userId", u."username",
           COALESCE((
             SELECT jsonb_agg(l.q->'payloadJson' ORDER BY l.i)::text
             FROM jsonb_array_elements(
@@ -418,7 +419,7 @@ export async function sessionContentRoutes(app: FastifyInstance) {
       const changes = (truncated ? rows.slice(0, QUESTION_CHANGES_LIMIT) : rows).map((e) => ({
         sequence: e.sequence,
         userId: e.userId,
-        displayName: e.displayName || e.userId,
+        displayName: atUsername(e.username) ?? e.userId,
         questions: (JSON.parse(e.questions) as unknown[]).filter((p) =>
           isRequestedKey((p as { key?: unknown } | null)?.key, keys),
         ),

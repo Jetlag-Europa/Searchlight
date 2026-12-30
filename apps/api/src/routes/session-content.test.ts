@@ -57,7 +57,7 @@ describe("session content", () => {
     app = await buildApp({ "/sessions": sessionContentRoutes });
     send = sender(app, await signIn(app, USERS));
     await Promise.all([
-      prisma.user.update({ where: { discordId: NAMELESS }, data: { displayName: "" } }),
+      prisma.user.update({ where: { discordId: NAMELESS }, data: { username: "" } }),
       createServer(SERVER),
     ]);
     const game = await createGame({ id: `${P}-game`, serverId: SERVER, gameKey: `${P}-game` });
@@ -330,7 +330,7 @@ describe("session content", () => {
     const change = (sequence: number, questions: unknown[], userId = USER) => ({
       sequence,
       userId,
-      displayName: `${userId} name`,
+      displayName: `@${userId}`,
       questions,
     });
 

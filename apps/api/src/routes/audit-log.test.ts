@@ -76,6 +76,7 @@ describe("/audit-log", () => {
     await cacheMembership([GLOBAL_ADMIN, MEMBER], SERVER_ID);
     await cacheMembership(SERVER_ADMIN, SERVER_ID, { roles: [ADMIN_ROLE] });
     await cacheMembership(MANAGER, SERVER_ID, { roles: [MANAGER_ROLE] });
+    await cacheMembership(SERVER_ADMIN, OTHER_SERVER_ID, { isMember: false });
   });
 
   afterAll(async () => {
@@ -127,7 +128,12 @@ describe("/audit-log", () => {
     ]);
     expect(entries[3]).toMatchObject({
       serverName: "Audit Server",
-      actorName: `${SERVER_ADMIN} name`,
+      actorName: `@${SERVER_ADMIN}`,
+      actorCard: {
+        displayName: `${SERVER_ADMIN} name`,
+        avatarUrl: "https://example.com/a.png",
+        servers: ["Audit Server"],
+      },
       targetId: created.gameId,
       details: { revision: 2, source: "api", name: { from: "First", to: "Second" } },
     });
@@ -145,8 +151,8 @@ describe("/audit-log", () => {
     expect(actors).toHaveLength(2);
     expect(actors).toEqual(
       expect.arrayContaining([
-        { id: SERVER_ADMIN, name: `${SERVER_ADMIN} name` },
-        { id: GLOBAL_ADMIN, name: `${GLOBAL_ADMIN} name` },
+        { id: SERVER_ADMIN, name: `@${SERVER_ADMIN}` },
+        { id: GLOBAL_ADMIN, name: `@${GLOBAL_ADMIN}` },
       ]),
     );
     // The deleted game, by its latest name.
@@ -231,6 +237,7 @@ describe("/audit-log", () => {
     expect(entries.find((e) => e.targetId === GONE)).toMatchObject({
       serverName: null,
       actorName: null,
+      actorCard: null,
     });
     const { actors } = (await read(GLOBAL_ADMIN, "/filters")).json() as AuditLogFilters;
     expect(actors).toContainEqual({ id: GONE, name: null });
