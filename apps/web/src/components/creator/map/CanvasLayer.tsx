@@ -63,10 +63,18 @@ class WholeMapLayer extends L.Layer {
     this.refresh();
   }
 
+  private isZoomAnim() {
+    return Boolean(this._map.getPane("mapPane")?.classList.contains("leaflet-zoom-anim"));
+  }
+
+  private clearShade() {
+    this.shade?.remove();
+    this.shade = undefined;
+  }
+
   private refresh() {
     if (!this.draw) {
-      this.shade?.remove();
-      this.shade = undefined;
+      this.clearShade();
       cancelAnimationFrame(this.frame);
       this.frame = 0;
       clearTimeout(this.later);
@@ -93,54 +101,112 @@ class WholeMapLayer extends L.Layer {
       // Right away, or everything trails behind the map.
       move: () => {
         this.zooming = false;
-        this.shade?.remove();
-        this.shade = undefined;
+        this.clearShade();
+        // An interrupted zoom still has Leaflet's CSS transition active on the canvas.
+        if (this.isZoomAnim()) this.canvas.style.transition = "none";
         if (!this.draw) return;
         if (this.isHeavy) this.moveAlong();
         else this.paint(performance.now());
       },
       moveend: () => this.draw && this.isHeavy && this.redraw(),
       resize: () => this.draw && this.redraw(),
+      zoomend: () => {
+        this.zooming = false;
+        this.canvas.style.transition = "";
+        this.clearShade();
+      },
       zoomanim: (event) => {
         if (!this.draw) return;
+        const map = this._map as ZoomingMap;
+        // Rapid duplicate zooms can finish synchronously before this listener runs.
+        if (!this.isZoomAnim()) return;
+        this.canvas.style.transition = "";
         const { zoom, center } = event as L.ZoomAnimEvent;
         this.zooming = true;
-        const map = this._map as ZoomingMap;
         const target = map._latLngToNewLayerPoint(this.corner, zoom, center);
         const scale = map.getZoomScale(zoom);
         L.DomUtil.setTransform(this.canvas, target, scale);
-        const fill = scale < 1 && this.zoomOutFill?.(viewOf(map));
+        const fill = this.zoomOutFill?.(viewOf(map));
         if (fill) this.shadeOutside(target, scale, fill);
       },
     };
   }
 
-  /** Match Leaflet's zoom transition with a viewport-sized border around the shrinking canvas. */
+  /** Match Leaflet's zoom transition with GPU-composited strips around the shrinking canvas. */
   private shadeOutside(target: L.Point, scale: number, color: string) {
     const origin = this._map.containerPointToLayerPoint([0, 0]);
     const { x: width, y: height } = this._map.getSize();
+    if (width <= 0 || height <= 0) return;
     const { x, y } = target.subtract(origin);
-    const right = width * (1 - scale) - x;
-    const bottom = height * (1 - scale) - y;
-    this.shade?.remove();
+    const top = Math.max(0, y);
+    const left = Math.max(0, x);
+    const right = Math.max(0, width * (1 - scale) - x);
+    const bottom = Math.max(0, height * (1 - scale) - y);
+    this.clearShade();
+    if (top <= 0 && right <= 0 && bottom <= 0 && left <= 0) return;
     const shade = (this.shade = document.createElement("div"));
     Object.assign(shade.style, {
       position: "absolute",
       pointerEvents: "none",
-      boxSizing: "border-box",
-      width: width + "px",
-      height: height + "px",
-      border: "0 solid " + color,
+      width: `${width}px`,
+      height: `${height}px`,
       zIndex: this.canvas.style.zIndex,
+      overflow: "hidden",
     });
     L.DomUtil.setPosition(shade, origin);
-    this.canvas.before(shade);
-    const borderWidth = [y, right, bottom, x].map((n) => Math.max(0, n) + "px").join(" ");
-    shade.animate([{ borderWidth: "0px" }, { borderWidth }], {
+    const timing: KeyframeAnimationOptions = {
       duration: 250,
       easing: "cubic-bezier(0,0,0.25,1)",
       fill: "forwards",
-    });
+    };
+    const strip = (style: Partial<CSSStyleDeclaration>, from: string, to: string) => {
+      const el = document.createElement("div");
+      Object.assign(el.style, { position: "absolute", background: color, ...style });
+      shade.append(el);
+      el.animate([{ transform: from }, { transform: to }], timing);
+    };
+    const midY = Math.max(0, (height - top - bottom) / height);
+    if (top > 0) {
+      strip(
+        { left: "0", top: "0", width: `${width}px`, height: `${top}px`, transformOrigin: "0 0" },
+        "scaleY(0)",
+        "scaleY(1)",
+      );
+    }
+    if (bottom > 0) {
+      strip(
+        {
+          left: "0",
+          bottom: "0",
+          width: `${width}px`,
+          height: `${bottom}px`,
+          transformOrigin: "0 100%",
+        },
+        "scaleY(0)",
+        "scaleY(1)",
+      );
+    }
+    if (left > 0 && midY > 0) {
+      strip(
+        { left: "0", top: "0", width: `${left}px`, height: `${height}px`, transformOrigin: "0 0" },
+        "translateY(0px) scale(0, 1)",
+        `translateY(${top}px) scale(1, ${midY})`,
+      );
+    }
+    if (right > 0 && midY > 0) {
+      strip(
+        {
+          right: "0",
+          top: "0",
+          width: `${right}px`,
+          height: `${height}px`,
+          transformOrigin: "100% 0",
+        },
+        "translateY(0px) scale(0, 1)",
+        `translateY(${top}px) scale(1, ${midY})`,
+      );
+    }
+    this.canvas.before(shade);
   }
 
   setOpacity(opacity: number) {
@@ -195,7 +261,7 @@ class WholeMapLayer extends L.Layer {
     clearTimeout(this.later);
     this.fade?.cancel();
     this.fade = undefined;
-    this.shade?.remove();
+    this.clearShade();
     this.canvas.width = 0;
     this.canvas.height = 0;
     this.canvas.remove();

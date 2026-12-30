@@ -28,7 +28,7 @@ const scratch = [0, 1].map(() => {
       canvas.height = h;
     }
     const paint = canvas.getContext("2d")!;
-    paint.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (width > 0 && height > 0) paint.setTransform(w / width, 0, 0, h / height, 0, 0);
     paint.clearRect(0, 0, width, height);
     return paint;
   };
@@ -54,13 +54,9 @@ export function drawZones(
 
   const paintAll = (paint: CanvasRenderingContext2D, color: string, wider: number) => {
     paint.fillStyle = color;
-    if (visible.length) {
+    for (const { x, y, r } of visible) {
       paint.beginPath();
-      for (const { x, y, r } of visible) {
-        const radius = r + wider;
-        paint.moveTo(x + radius, y);
-        paint.arc(x, y, radius, 0, 2 * Math.PI);
-      }
+      paint.arc(x, y, r + wider, 0, 2 * Math.PI);
       paint.fill();
     }
     for (const shape of shapes) {

@@ -97,12 +97,35 @@ test.describe("desktop", () => {
         const shade = ground.previousElementSibling;
         if (!shade) return;
         observer.disconnect();
-        const animation = shade.getAnimations()[0];
-        animation.currentTime = Number(animation.effect!.getTiming().duration);
-        const style = getComputedStyle(shade);
-        result.color = style.borderLeftColor;
-        result.left = parseFloat(style.borderLeftWidth);
-        result.width = shade.getBoundingClientRect().width / window.innerWidth;
+        const strips = [...shade.children];
+        const shadeRect = shade.getBoundingClientRect();
+        for (const strip of strips) {
+          const animation = strip.getAnimations()[0];
+          if (animation) animation.currentTime = Number(animation.effect!.getTiming().duration);
+        }
+        const rects = strips.map((s) => s.getBoundingClientRect());
+        const top = rects.find(
+          (r) => Math.abs(r.top - shadeRect.top) < 1 && r.width > shadeRect.width - 1,
+        );
+        const bottom = rects.find(
+          (r) => Math.abs(r.bottom - shadeRect.bottom) < 1 && r.width > shadeRect.width - 1,
+        );
+        const left = rects.find(
+          (r) => Math.abs(r.left - shadeRect.left) < 1 && r.width < shadeRect.width - 1,
+        );
+        const right = rects.find(
+          (r) => Math.abs(r.right - shadeRect.right) < 1 && r.width < shadeRect.width - 1,
+        );
+        result.color = strips[0] ? getComputedStyle(strips[0]).backgroundColor : "";
+        result.edges = [
+          top?.height ?? 0,
+          right?.width ?? 0,
+          bottom?.height ?? 0,
+          left?.width ?? 0,
+        ].every((n) => n > 0)
+          ? 4
+          : 0;
+        result.width = shadeRect.width / window.innerWidth;
         result.shadow = getComputedStyle(ground).boxShadow;
       });
       observer.observe(el, { childList: true });
@@ -113,11 +136,30 @@ test.describe("desktop", () => {
       .poll(() => coverage.jsonValue())
       .toMatchObject({
         color: "rgba(11, 23, 48, 0.42)",
+        edges: 4,
         width: 1,
         shadow: "none",
       });
-    expect((await coverage.jsonValue()).left).toBeGreaterThan(0);
     await expect(pane.locator(":scope > div")).toHaveCount(0);
+  });
+
+  test("redraws zones after a rapid double zoom and question view", async ({ page }) => {
+    await buildZug(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const zoomOut = page.getByRole("button", { name: "Zoom out", exact: true });
+    await zoomOut.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    const zones = page.locator(".leaflet-overlay-pane canvas").nth(1);
+    await page
+      .getByRole("button", { name: /^Museum/ })
+      .first()
+      .click();
+    await expect.poll(() => zones.evaluate((c: HTMLCanvasElement) => c.width)).toBe(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(zones).toHaveCSS("opacity", "1");
+    await expect.poll(() => zones.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
   });
 
   test("fades from the current zone opacity and releases idle previews", async ({ page }) => {

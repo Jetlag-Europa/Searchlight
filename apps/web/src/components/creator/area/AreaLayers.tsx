@@ -154,7 +154,7 @@ function ShapeLayer() {
     },
     [shape, mode, outline, aim],
   );
-  return <CanvasLayer draw={draw} zIndex={2} />;
+  return <CanvasLayer draw={shape ? draw : null} zIndex={2} />;
 }
 
 /** The lines so far, on to the pointer and from there back to the first corner. */
