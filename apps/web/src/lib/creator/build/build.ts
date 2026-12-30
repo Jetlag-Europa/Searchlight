@@ -410,10 +410,10 @@ function runStations(downloads: Downloads): Promise<void> {
       ctx.lacks(source);
     };
     let buses = needsBuses(downloads);
-    const withFareZones = lookUpFareZones(ctx);
+    const withFareZones = lookUpFareZones(ctx, buses);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { stations, fareZones } = await withFareZones(loading);
+      const { stations, fareZones } = await withFareZones(loading, buses);
       const now = doc();
       const fetched: CreatorAction = { type: "stations/fetched", stations, fareZones, isPartial };
       const after = reduce(now, fetched).stations;
@@ -614,7 +614,8 @@ const AROUND_ZONES_KM = 1;
 export async function fitAreaToFareZones(): Promise<void> {
   const doc = $doc.get();
   const { signal } = new AbortController();
-  const stops = await stopsInZones(chosenFareZones(doc), signal);
+  const withBuses = doc.stationRules.modes.includes("bus");
+  const stops = await stopsInZones(chosenFareZones(doc), withBuses, signal);
   const spots = stops.map((s): [number, number] => [s.lng, s.lat]);
   const old = doc.playArea?.features.find((f) => f.properties?.name)?.properties?.name;
   const name = typeof old === "string" ? old : doc.name;
@@ -656,7 +657,7 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
         lacks: () => (isPartial = true),
         onMap: asOnMap(doc.stations),
       });
-      const found = await lookUpFareZones(ctx)(loadStations(ctx, withBuses));
+      const found = await lookUpFareZones(ctx, withBuses)(loadStations(ctx, withBuses));
       return { type: "stations/fetched", ...found, isPartial };
     })();
     const ctx = downloads.context({

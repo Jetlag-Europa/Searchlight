@@ -17,19 +17,19 @@ export interface FareNetwork {
   id: string;
   /** The box all its stops are in. */
   bounds: Bounds;
-  /** Kinds of transport that are in its zones; all when left out. */
-  modes?: readonly StationTypeId[];
+  /** Whether it has stops of only buses, which are in a file of their own. */
+  buses?: boolean;
 }
 
-/** A zone that tickets are sold for. */
+/** A zone that tickets are sold for. Has a code, a name or both. */
 export interface FareZone {
-  /** Its network and number, such as "zvv:110": two networks can have a zone 10. */
+  /** Its network and its id there, such as "zvv:110": two networks can have a zone 10. */
   id: string;
   /** Who sells the tickets, as people know it: "ZVV". */
   network: string;
   /** What is on the zone map: "110". */
-  code: string;
-  /** Where that is: "Zürich". None where people only know the number. */
+  code?: string;
+  /** Where that is: "Zürich". */
   name?: string;
 }
 
@@ -37,14 +37,36 @@ export interface FareZone {
 export interface FareStop extends LngLat {
   name: string;
   /** Several for a stop on the border of two zones: a ticket for either is valid there. */
+  zones: readonly string[];
+  /** What stops there. */
+  modes: readonly StationTypeId[];
+}
+
+/** Bus stops are apart, as there are thousands of them and most maps have none. */
+export type FareStopKind = "stations" | "buses";
+
+/** Stops of a network with the zones they are in. */
+export interface FareStops {
+  /** Kinds of transport that its zones hold for, also those that stops are missing of. */
+  modes: readonly StationTypeId[];
+  /** In the order people know them. */
   zones: readonly FareZone[];
+  stops: readonly FareStop[];
 }
 
 interface NetworkFile {
   id: string;
   name: string;
-  zones: { code: string; name?: string }[];
-  stops: [name: string, lng: number, lat: number, zones: string][];
+  modes: StationTypeId[];
+  zones: { id: string; code?: string; name?: string }[];
+  /** Without modes, all those of the file stop there. */
+  stops: [
+    name: string,
+    lng: number,
+    lat: number,
+    zones: string[],
+    modes?: StationTypeId[] | null,
+  ][];
 }
 
 const load = <T>(path: string, signal: AbortSignal, read: (data: never) => T): Promise<T> =>
@@ -58,16 +80,23 @@ const load = <T>(path: string, signal: AbortSignal, read: (data: never) => T): P
 export const loadFareNetworks = (signal: AbortSignal): Promise<FareNetwork[]> =>
   load("networks", signal, (data: { networks: FareNetwork[] }) => data.networks);
 
-export const loadFareStops = (network: string, signal: AbortSignal): Promise<FareStop[]> =>
-  load(`networks/${network}`, signal, ({ id, name: network, zones, stops }: NetworkFile) => {
-    const byCode = new Map(
-      zones.map((zone): [string, FareZone] => [
-        zone.code,
-        { id: `${id}:${zone.code}`, network, ...zone },
-      ]),
-    );
-    return stops.map(([name, lng, lat, codes]) => ({
-      ...{ name, lng, lat },
-      zones: codes.split("/").flatMap((code) => byCode.get(code) ?? []),
-    }));
+export const loadFareStops = (
+  network: string,
+  kind: FareStopKind,
+  signal: AbortSignal,
+): Promise<FareStops> =>
+  load(`networks/${network}/${kind}`, signal, ({ id, name, modes, zones, stops }: NetworkFile) => {
+    if (id !== network) throw new Error(`Fare zones of ${id} instead of ${network}`);
+    const idOf = (zone: string) => `${network}:${zone}`;
+    return {
+      modes,
+      zones: zones.map(({ id, code, name: zone }) => ({
+        ...{ id: idOf(id), network: name },
+        ...(code && { code }),
+        ...(zone && { name: zone }),
+      })),
+      stops: stops.map(([stop, lng, lat, own, kinds]) => ({
+        ...{ name: stop, lng, lat, zones: own.map(idOf), modes: kinds ?? modes },
+      })),
+    };
   });

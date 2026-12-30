@@ -76,17 +76,29 @@ export interface FareNetworkStub {
   name: string;
   bounds?: Bounds;
   modes?: string[];
-  zones: { code: string; name?: string }[];
-  stops: [name: string, lng: number, lat: number, zones: string][];
+  zones: { id: string; code?: string; name?: string }[];
+  stops: [name: string, lng: number, lat: number, zones: string[], modes?: string[]][];
 }
 
-/** What the fare zone service answers. */
+const ALL_MODES = ["rail", "suburban", "metro", "tram", "ferry", "cable", "bus"];
+
+/** What the fare zone service answers: stops of only buses are in a file of their own. */
 export function fareZoneAnswer(url: string, networks: readonly FareNetworkStub[]): unknown {
-  const id = /networks\/(.+)\.json$/.exec(url)?.[1];
-  if (id) return networks.find((n) => n.id === id);
+  const [, id, kind] = /networks\/(.+)\/(stations|buses)\.json$/.exec(url) ?? [];
+  if (id) {
+    const network = networks.find((n) => n.id === id);
+    const isBus = (modes?: string[]) => modes?.join() === "bus";
+    return (
+      network && {
+        ...{ id, name: network.name, zones: network.zones },
+        modes: kind === "buses" ? ["bus"] : (network.modes ?? ALL_MODES),
+        stops: network.stops.filter((stop) => isBus(stop[4]) === (kind === "buses")),
+      }
+    );
+  }
   return {
-    networks: networks.map(({ id, name, modes, bounds = [8, 47, 9, 48] }) => ({
-      ...{ id, name, modes, bounds },
+    networks: networks.map(({ id, bounds = [8, 47, 9, 48], stops }) => ({
+      ...{ id, bounds, buses: stops.some((stop) => stop[4]?.join() === "bus") },
     })),
   };
 }

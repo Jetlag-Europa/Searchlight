@@ -6,7 +6,7 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 ## Fare zones in the Map Creator (2026-12-30)
 
-- **Choose fare zones:** under **Hiding zones**, pick the zones of a ticket, such as London zones 1–2 or ZVV zone 110, and only their stations are in the game. Stations on the border of two zones count for both, and those you added or removed by hand stay as they are.
+- **Choose fare zones:** under **Hiding zones**, pick the zones of a ticket, such as London zones 1–2 or ZVV zone 110, and only their stations are in the game. Stations on the border of two zones count for both, and those you added or removed by hand stay as they are. There are zones for about 120 networks so far, among them London, all of Switzerland, Berlin, Munich, Vienna, Paris, Madrid, Prague, Copenhagen, Oslo and New York's trains.
 - **Fit play area to zones** makes the chosen zones the play area with one click, also where they reach beyond the area you started with.
 - London has zones 1 to 9 for the Tube, the DLR, the Overground, the Elizabeth line and trains. Buses and trams there have no zones, so they are left out once you choose some. Switzerland has 18 networks, among them ZVV, Libero, Ostwind, TNW, A-Welle and Mobilis.
 - Maps you made in these places before have a **Find** button for them.

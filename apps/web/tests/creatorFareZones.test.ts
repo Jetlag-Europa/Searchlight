@@ -38,19 +38,36 @@ const zone = (network: string, code: string): FareZone => ({
 
 /** Zones 1 and 2 of ZVV with these stops. */
 const zvv = (stops: FareNetworkStub["stops"], more: Partial<FareNetworkStub> = {}) => ({
-  ...{ id: "zvv", name: "ZVV", zones: [{ code: "1", name: "Zürich" }, { code: "2" }], stops },
+  ...{
+    id: "zvv",
+    name: "ZVV",
+    zones: [
+      { id: "1", code: "1", name: "Zürich" },
+      { id: "2", code: "2" },
+    ],
+    stops,
+  },
   ...more,
 });
 
 describe("the service", () => {
-  it("has the stops of a network with their zones", async () => {
-    stubServices({ fareZones: [zvv([["Stettbach", 8.5961, 47.3972, "1/2"]])] });
-    const [stop] = await loadFareStops("zvv", signal);
-    expect(stop).toMatchObject({ name: "Stettbach", lng: 8.5961, lat: 47.3972 });
-    expect(stop.zones).toEqual([
-      { id: "zvv:1", network: "ZVV", code: "1", name: "Zürich" },
-      { id: "zvv:2", network: "ZVV", code: "2" },
-    ]);
+  it("has the stops of a network with their zones, in the order of the network", async () => {
+    const zones = [
+      { id: "p", code: "+" },
+      { id: "2b", code: "2B'" },
+      { id: "core", name: "Core" },
+    ];
+    stubServices({
+      fareZones: [zvv([["Stettbach", 8.5961, 47.3972, ["p", "core"], ["rail"]]], { zones })],
+    });
+    expect(await loadFareStops("zvv", "stations", signal)).toMatchObject({
+      zones: [
+        { id: "zvv:p", network: "ZVV", code: "+" },
+        { id: "zvv:2b", network: "ZVV", code: "2B'" },
+        { id: "zvv:core", network: "ZVV", name: "Core" },
+      ],
+      stops: [{ name: "Stettbach", lng: 8.5961, lat: 47.3972, zones: ["zvv:p", "zvv:core"] }],
+    });
   });
 
   it("is only asked for the networks in the play area", async () => {
@@ -67,15 +84,27 @@ describe("the service", () => {
     const calls = stubServices({
       fareZones: [
         zvv([
-          ["In both", 8.5, 47.4, "1/2"],
-          ["Far", 8.9, 47.9, "1"],
-          ["Other", 8.5, 47.4, "2"],
+          ["In both", 8.5, 47.4, ["1", "2"]],
+          ["Far", 8.9, 47.9, ["1"]],
+          ["Other", 8.5, 47.4, ["2"]],
         ]),
       ],
     });
-    const stops = await stopsInZones(["zvv:1"], signal);
+    const stops = await stopsInZones(["zvv:1"], false, signal);
     expect(stops.map((s) => s.name)).toEqual(["In both", "Far"]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("has the stops of buses for zones without any others", async () => {
+    stubServices({
+      fareZones: [
+        zvv([
+          ["Village", 8.5, 47.4, ["1"], ["bus"]],
+          ["Town", 8.6, 47.4, ["2"], ["rail"]],
+        ]),
+      ],
+    });
+    expect((await stopsInZones(["zvv:1"], false, signal)).map((s) => s.name)).toEqual(["Village"]);
   });
 });
 
@@ -87,8 +116,8 @@ describe("the zones of stations", () => {
     stubServices({
       fareZones: [
         zvv([
-          ["Zürich, Central", 8.5437, 47.377, "1"],
-          ["Bahnhofquai/HB", 8.5412, 47.3775, "2"],
+          ["Zürich, Central", 8.5437, 47.377, ["1"]],
+          ["Bahnhofquai/HB", 8.5412, 47.3775, ["2"]],
         ]),
       ],
     });
@@ -102,14 +131,14 @@ describe("the zones of stations", () => {
   });
 
   it("are those of every network that stops there", async () => {
-    const stops: FareNetworkStub["stops"] = [["Rapperswil", 8.55, 47.38, "1"]];
+    const stops: FareNetworkStub["stops"] = [["Rapperswil", 8.55, 47.38, ["1"]]];
     stubServices({ fareZones: [zvv(stops), zvv(stops, { id: "ostwind", name: "Ostwind" })] });
     const { stations } = await zonesFor([station("a", "Rapperswil", 8.55, 47.38)]);
     expect(stations[0].fareZones).toEqual(["zvv:1", "ostwind:1"]);
   });
 
   it("are only for the kinds of transport that have any", async () => {
-    stubServices({ fareZones: [zvv([["Central", 8.54, 47.37, "1"]], { modes: ["metro"] })] });
+    stubServices({ fareZones: [zvv([["Central", 8.54, 47.37, ["1"]]], { modes: ["metro"] })] });
     const { stations } = await zonesFor([
       station("a", "Central", 8.54, 47.37, { modes: ["metro", "bus"] }),
       station("b", "Central", 8.54, 47.37, { modes: ["bus"] }),
@@ -119,9 +148,41 @@ describe("the zones of stations", () => {
 
   it("are also found for a stop just outside the play area", async () => {
     // The play area ends at 8.6.
-    stubServices({ fareZones: [zvv([["Central", 8.6002, 47.37, "1"]])] });
+    stubServices({ fareZones: [zvv([["Central", 8.6002, 47.37, ["1"]]])] });
     const { stations } = await zonesFor([station("a", "Central", 8.5999, 47.37)]);
     expect(stations[0].fareZones).toEqual(["zvv:1"]);
+  });
+
+  it("are those of the same kind of transport, however close a bus stop is", async () => {
+    const calls = stubServices({
+      fareZones: [
+        zvv([
+          ["Hinwil", 8.5405, 47.37, ["1"], ["rail"]],
+          ["Hinwil", 8.54, 47.37, ["2"], ["bus"]],
+          ["Wald", 8.55, 47.37, ["2"], ["bus"]],
+          ["Forch", 8.56, 47.37, ["2"], ["tram"]],
+          ["Tram stop", 8.57, 47.37, ["2"], ["tram"]],
+          ["Later", 8.58, 47.37, ["2"], ["hovercraft"]],
+        ]),
+      ],
+    });
+    const stations = [
+      station("train", "Hinwil", 8.54, 47.37, { modes: ["suburban", "bus"] }),
+      station("bus", "Hinwil", 8.54, 47.37, { modes: ["bus"] }),
+      station("unlisted", "Wald", 8.55, 47.37, { modes: ["rail"] }),
+      // Some call the same trains trams, and some lists lack a station.
+      station("light rail", "Forch", 8.56, 47.37, { modes: ["suburban"] }),
+      station("beside a tram", "Station", 8.57, 47.37, { modes: ["rail"] }),
+      station("beside the unknown", "Later", 8.58, 47.37, { modes: ["rail"] }),
+    ];
+    const zonesWith = async (buses: boolean) => {
+      const found = lookUpFareZones(fetchContext(), buses)(Promise.resolve(stations));
+      return (await found).stations.map((s) => s.fareZones);
+    };
+    expect(await zonesWith(false)).toEqual([["zvv:1"], [], [], ["zvv:2"], ["zvv:2"], []]);
+    expect(calls.some((c) => c.url.includes("buses"))).toBe(false);
+    const withBuses = [["zvv:1"], ["zvv:2"], [], ["zvv:2"], ["zvv:2"], []];
+    expect(await zonesWith(true)).toEqual(withBuses);
   });
 
   it("are none where there is no network", async () => {
@@ -195,8 +256,10 @@ describe("choosing zones", () => {
   it("says which they are", () => {
     const zonesOf = (...codes: string[]) => codes.map((code) => zone("ZVV", code));
     expect(fareZonesText([zone("London", "1")])).toBe("London zone 1");
-    expect(fareZonesText(["2", "1", "3"].map((c) => zone("London", c)))).toBe("London zones 1–3");
-    expect(fareZonesText([...zonesOf("121", "110"), zone("Ostwind", "210")])).toBe(
+    expect(fareZonesText(["1", "2", "3"].map((c) => zone("London", c)))).toBe("London zones 1–3");
+    const named = { id: "vienna:core", network: "Vienna", name: "Core zone" };
+    expect(fareZonesText([named])).toBe("Vienna zone Core zone");
+    expect(fareZonesText([...zonesOf("110", "121"), zone("Ostwind", "210")])).toBe(
       "ZVV zones 110, 121 and Ostwind zone 210",
     );
     expect(fareZonesText(zonesOf("110", "120", "130", "140", "150"))).toBe("5 ZVV zones");
@@ -261,7 +324,7 @@ describe("in a map", () => {
       qlever: () => new Response("?s"),
       fareZones: [
         zvv(
-          many.map((s) => [s.name, s.lng, s.lat, s.fareZones![0].slice(4)]),
+          many.map((s) => [s.name, s.lng, s.lat, [s.fareZones![0].slice(4)]]),
           { bounds: ZURICH_BOUNDS },
         ),
       ],
@@ -279,7 +342,7 @@ describe("in a map", () => {
 
   it("doesn't fit the area to zones that were given up meanwhile", async () => {
     stubServices({
-      fareZones: [zvv([["Stop", 8.6, 47.4, "1"]])],
+      fareZones: [zvv([["Stop", 8.6, 47.4, ["1"]]])],
     });
     chooseFareZones(["zvv:1"]);
     const { playArea } = $doc.get();
@@ -300,9 +363,9 @@ describe("in a map", () => {
     stubServices({
       fareZones: [
         zvv([
-          ["Stop", 8.6, 47.4, "1"],
-          ["Stop", 8.7, 47.4, "1"],
-          ["Stop", 8.65, 47.45, "1"],
+          ["Stop", 8.6, 47.4, ["1"]],
+          ["Stop", 8.7, 47.4, ["1"]],
+          ["Stop", 8.65, 47.45, ["1"]],
         ]),
       ],
       other: () => [],
@@ -328,7 +391,7 @@ describe("in a map", () => {
       stubServices({
         overpass: () => ({ elements: [] }),
         qlever: () => new Response("?s"),
-        fareZones: [zvv([["BUS 1", 8.55, 47.365, "1"]])],
+        fareZones: [zvv([["BUS 1", 8.55, 47.365, ["1"], ["bus"]]])],
         other: (url) =>
           url.includes("transitous")
             ? stopsOf(url.includes("BUS") ? "BUS" : "REGIONAL_RAIL")
@@ -365,7 +428,7 @@ describe("in a map", () => {
     stubServices({
       overpass: () => ({ elements: [] }),
       qlever: () => new Response("?s"),
-      fareZones: [zvv([[name, lng, lat, "1"]])],
+      fareZones: [zvv([[name, lng, lat, ["1"]]])],
       other: (url) =>
         url.includes("transitous")
           ? [{ name, stopId: "x", lat, lon: lng, modes: ["SUBWAY"], importance: 1 }]

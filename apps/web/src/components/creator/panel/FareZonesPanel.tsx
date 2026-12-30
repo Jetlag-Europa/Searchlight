@@ -11,7 +11,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { chooseFareZones, findStations, fitAreaToFareZones } from "@/lib/creator/build/build";
 import { count } from "@/lib/creator/checks/tip";
 import { zoneCount } from "@/lib/creator/derive";
-import { fareZonesOf, fareZonesText, inOrder } from "@/lib/creator/fareZones";
+import { fareZonesOf, fareZonesText, zonesByNetwork } from "@/lib/creator/fareZones";
 import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { normalizeMatchName } from "@/lib/creator/names";
 import { fareNetworksIn } from "@/lib/creator/sources/fareZones";
@@ -128,13 +128,19 @@ export function FareZonesPanel() {
   const sizeOf = ({ id }: FareZone) => byZone.get(id)?.length ?? 0;
   // A chosen one stays, to be taken back, also when its kind of transport was switched off.
   const here = useMemo(
-    () => inOrder(fareZones ?? []).filter((zone) => sizeOf(zone) > 0 || chosen.includes(zone)),
+    () => (fareZones ?? []).filter((zone) => sizeOf(zone) > 0 || chosen.includes(zone)),
     [fareZones, byZone, chosen],
   );
-  const typed = normalizeMatchName(query);
-  const found = here.filter(({ code, name = "", network }) =>
-    normalizeMatchName(`${network} ${code} ${name}`).includes(typed),
-  );
+  const typed = query.trim().toLowerCase();
+  const found = here.filter(({ code = "", name = "", network }) => {
+    const text = `${network} ${code} ${name}`;
+    // Codes can be a "+", which isn't left of a name without its accents.
+    const plain = normalizeMatchName(typed);
+    return (
+      text.toLowerCase().includes(typed) ||
+      (plain !== "" && normalizeMatchName(text).includes(plain))
+    );
+  });
   const ids = chosen.map((zone) => zone.id);
   const toggle = (id: string) =>
     chooseFareZones(ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]);
@@ -157,15 +163,14 @@ export function FareZonesPanel() {
         </div>
       )}
       {/* The one with the most stations first: the others only reach into the play area. */}
-      {[...groupedBy(found, (zone) => zone.network)]
-        .map(([network, own]) => ({
-          network,
-          own,
+      {[...zonesByNetwork(found)]
+        .map(([id, own]) => ({
+          ...{ id, own, network: own[0].network },
           size: own.reduce((sum, zone) => sum + sizeOf(zone), 0),
         }))
         .sort((a, b) => b.size - a.size)
-        .map(({ network, own }) => (
-          <Section key={network}>
+        .map(({ id, network, own }) => (
+          <Section key={id}>
             <h3 className="mb-2 text-[13px] font-semibold">{network}</h3>
             <div
               role="group"
@@ -232,7 +237,9 @@ function ZoneButton({
       >
         <Check className="size-3" strokeWidth={3.5} />
       </span>
-      <span className="w-8 shrink-0 font-semibold tabular-nums text-foreground">{code}</span>
+      {code && (
+        <span className="min-w-8 shrink-0 font-semibold tabular-nums text-foreground">{code}</span>
+      )}
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <Count>{size}</Count>
     </button>

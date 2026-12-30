@@ -114,19 +114,20 @@ const FARE_ZONES: Record<string, string | undefined> = {
 /** What our own service for fare zones has: one network. */
 const fareZoneAnswer = (path: string) =>
   path === "/v1/networks.json"
-    ? { networks: [{ id: "zug", name: "Zugerpass", bounds: [8.4, 47.1, 8.6, 47.2] }] }
+    ? { networks: [{ id: "zug", bounds: [8.4, 47.1, 8.6, 47.2] }] }
     : {
-        id: "zug",
-        name: "Zugerpass",
+        ...{ id: "zug", name: "Zugerpass", modes: ["rail", "suburban", "cable", "bus"] },
         zones: [
-          { code: "610", name: "Stadt Zug" },
-          { code: "613", name: "Zugerberg" },
-          { code: "622", name: "Cham" },
-          { code: "625", name: "Walchwil" },
+          { id: "610", code: "610", name: "Stadt Zug" },
+          { id: "613", code: "613", name: "Zugerberg" },
+          { id: "622", code: "622", name: "Cham" },
+          { id: "625", code: "625", name: "Walchwil" },
         ],
-        stops: STATIONS.flatMap(([name, lat, lng]) =>
-          FARE_ZONES[name] ? [[name, lng, lat, FARE_ZONES[name]]] : [],
-        ),
+        stops: path.endsWith("/stations.json")
+          ? STATIONS.flatMap(([name, lat, lng]) =>
+              FARE_ZONES[name] ? [[name, lng, lat, FARE_ZONES[name].split("/")]] : [],
+            )
+          : [],
       };
 
 const photonAnswer = {

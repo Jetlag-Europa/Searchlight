@@ -1,10 +1,13 @@
 import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { coreName, coreNamesOf } from "@/lib/creator/names";
+import type { StationTypeId } from "@/lib/creator/presets";
 import { areaBox } from "@/lib/creator/sources/areaShape";
 import {
   type FareNetwork,
   type FareStop,
+  type FareStopKind,
+  type FareStops,
   type FareZone,
   loadFareNetworks,
   loadFareStops,
@@ -37,35 +40,68 @@ export async function fareNetworksIn(
   );
 }
 
+const loadAll = (
+  id: string,
+  kinds: readonly FareStopKind[],
+  signal: AbortSignal,
+): Promise<FareStops[]> => Promise.all(kinds.map((kind) => loadFareStops(id, kind, signal)));
+
+/** Sources don't agree on which trains are those of the city. */
+const trains = (mode: StationTypeId): StationTypeId => (mode === "suburban" ? "rail" : mode);
+
+/** What some call trams, others call trains. */
+const ON_RAILS: readonly StationTypeId[] = ["rail", "suburban", "metro", "tram", "cable"];
+
+/**
+ * How well a stop tells the zones of a station with this kind of transport: 2 when it is the same
+ * one, 1 when it goes on rails as well, 0 when it tells nothing: the bus stop in front of a
+ * station can be in another zone.
+ */
+function likenessTo(mode?: StationTypeId): (stop: FareStop) => 0 | 1 | 2 {
+  return ({ modes }) => {
+    if (!mode || modes.some((other) => trains(other) === trains(mode))) return 2;
+    return ON_RAILS.includes(mode) && modes.some((other) => ON_RAILS.includes(other)) ? 1 : 0;
+  };
+}
+
+interface Finder {
+  zones: readonly FareZone[];
+  zonesOf: (station: Station) => readonly string[];
+}
+
 /** Finds the zones a station is in: those of the nearest stop called like it, or right there. */
-async function zoneFinder(
-  { id, modes }: FareNetwork,
+async function finderFor(
+  { id, buses }: FareNetwork,
+  withBuses: boolean,
   { playArea, signal }: Pick<FetchContext, "playArea" | "signal">,
-): Promise<(station: Station) => readonly FareZone[]> {
+): Promise<Finder> {
   const box = boxOf(playArea);
-  const stops = (await loadFareStops(id, signal)).filter((stop) => isInBox(stop, box));
+  const kinds = buses && withBuses ? (["stations", "buses"] as const) : (["stations"] as const);
+  const files = await loadAll(id, kinds, signal);
+  const stops = files.flatMap((file) => file.stops.filter((stop) => isInBox(stop, box)));
   const nearby = new Grid<{ stop: FareStop; core: string }>(SAME_NAME_METERS);
   await mapInSlices(stops, signal, (stop) => nearby.add(stop, { stop, core: coreName(stop.name) }));
-  return (station) => {
-    if (modes && !station.modes?.some((mode) => modes.includes(mode))) return [];
+  const modes = new Set(files.flatMap((file) => file.modes.map(trains)));
+  const zonesOf = (station: Station) => {
+    // The first is what the station is there for.
+    const mode = station.modes?.find((mode) => modes.has(trains(mode)));
+    if (station.modes && !mode) return [];
+    const likeness = likenessTo(mode);
     const names = coreNamesOf(station);
-    let namesake: FareStop | undefined;
-    let nearest: FareStop | undefined;
-    let toNamesake = SAME_NAME_METERS;
-    let toNearest = OTHER_NAME_METERS;
+    let best: FareStop | undefined;
+    let bestScore = 0;
     for (const { stop, core } of nearby.near(station)) {
       const meters = metersBetween(station, stop);
-      if (meters <= toNamesake && names.has(core)) {
-        namesake = stop;
-        toNamesake = meters;
-      }
-      if (meters <= toNearest) {
-        nearest = stop;
-        toNearest = meters;
-      }
+      const isNamesake = names.has(core) && meters <= SAME_NAME_METERS;
+      const like = likeness(stop);
+      if (!isNamesake && meters > OTHER_NAME_METERS) continue;
+      // The kind of transport counts most, then the name, then how close it is.
+      const score = like && like * 4 + (isNamesake ? 2 : 0) + 1 - meters / (SAME_NAME_METERS + 1);
+      if (score > bestScore) [best, bestScore] = [stop, score];
     }
-    return (namesake ?? nearest)?.zones ?? [];
+    return best?.zones ?? [];
   };
+  return { zones: files.flatMap((file) => file.zones), zonesOf };
 }
 
 export interface ZonedStations {
@@ -83,33 +119,50 @@ const GRACE_MS = 4000;
  */
 export function lookUpFareZones(
   ctx: Pick<FetchContext, "playArea" | "signal">,
-): (loading: Promise<Station[]>) => Promise<ZonedStations> {
+  withBuses = false,
+): (loading: Promise<Station[]>, withBuses?: boolean) => Promise<ZonedStations> {
   const { playArea, signal } = ctx;
-  const lookingUp = fareNetworksIn(playArea, signal)
-    .then((networks) => Promise.all(networks.map((network) => zoneFinder(network, ctx))))
-    .catch(() => null);
-  return async (loading) => {
+  const lookUp = (buses: boolean) =>
+    fareNetworksIn(playArea, signal)
+      .then((networks) => Promise.all(networks.map((network) => finderFor(network, buses, ctx))))
+      .catch(() => null);
+  let lookingUp = lookUp(withBuses);
+  return async (loading, buses = withBuses) => {
+    if (buses && !withBuses) {
+      withBuses = true;
+      lookingUp = lookUp(true);
+    }
     const stations = await loading;
     const finders = await Promise.race([lookingUp, sleep(GRACE_MS, signal).then(() => null)]);
     signal.throwIfAborted();
     if (!finders) return { stations };
     if (finders.length === 0) return { stations, fareZones: [] };
-    const found = new Map<string, FareZone>();
+    const found = new Set<string>();
     const zoned = await mapInSlices(stations, signal, (station): Station => {
-      const zones = finders.flatMap((zonesOf) => zonesOf(station));
-      for (const zone of zones) found.set(zone.id, zone);
-      return { ...station, fareZones: zones.map((zone) => zone.id) };
+      const zones = finders.flatMap(({ zonesOf }) => zonesOf(station));
+      for (const zone of zones) found.add(zone);
+      return { ...station, fareZones: zones };
     });
-    return { stations: zoned, fareZones: [...found.values()] };
+    // Both files of a network have most zones.
+    const all = new Map(finders.flatMap(({ zones }) => zones.map((zone) => [zone.id, zone])));
+    return { stations: zoned, fareZones: [...all.values()].filter((zone) => found.has(zone.id)) };
   };
 }
 
 /** Every stop in the zones with these ids, wherever the play area ends. */
 export async function stopsInZones(
   ids: readonly string[],
+  withBuses: boolean,
   signal: AbortSignal,
 ): Promise<FareStop[]> {
-  const networks = new Set(ids.map((id) => id.split(":")[0]));
-  const stops = await Promise.all([...networks].map((id) => loadFareStops(id, signal)));
-  return stops.flat().filter((stop) => stop.zones.some((zone) => ids.includes(zone.id)));
+  const networks = [...new Set(ids.map((id) => id.split(":")[0]))];
+  const stopsOf = async (kind: FareStopKind) => {
+    const files = await Promise.all(networks.map((id) => loadFareStops(id, kind, signal)));
+    return files.flatMap(({ stops }) =>
+      stops.filter((stop) => stop.zones.some((zone) => ids.includes(zone))),
+    );
+  };
+  const stations = await stopsOf("stations");
+  // Some zones only have buses.
+  return withBuses || stations.length === 0 ? [...stations, ...(await stopsOf("buses"))] : stations;
 }

@@ -89,9 +89,11 @@ in `STATION_SOURCES`. If it knows `buses`, their `priority` says when it is aske
 **Fare zones of another network or country**: nothing here. The
 [fare-zones](https://github.com/Jetlag-Europa/fare-zones) repo collects them once a week and
 serves all networks in the same way; a source is added there, and the Creator finds it by the
-area it is in. `lookUpFareZones` (`sources/fareZones.ts`) gives each station the zones of the stop
-with its name, or of the one right there. They are chosen as a station rule
-(`stationRules.fareZones`), next to the kinds of transport and the spacing.
+area it is in. Its README has the format; maps are saved with its ids. `lookUpFareZones`
+(`sources/fareZones.ts`) gives each station the zones of the stop with its name, or of the one right
+there, but trains never those of a bus stop. Bus stops are in a file of their own, loaded only for
+maps with buses. The zones are chosen as a station rule (`stationRules.fareZones`), next to the
+kinds of transport and the spacing.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
