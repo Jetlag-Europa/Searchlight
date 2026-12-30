@@ -384,13 +384,25 @@ const isFirstChoice = (doc: CreatorDoc) =>
   // Maps that were saved before downloads said so have no stations yet.
   (!hasStations(doc) || Boolean(doc.downloads?.some((d) => d.key === STATIONS.key && isDraft(d))));
 
+/** Keep a selected zone visible when its only stations are disabled bus stops. */
+function needsBusesForZones(doc: CreatorDoc): boolean {
+  const zones = new Set(chosenFareZones(doc));
+  if (!zones.size) return false;
+  for (const station of doc.stations) {
+    if (station.off === "area" || station.modes?.[0] === "bus") continue;
+    for (const zone of station.fareZones ?? []) zones.delete(zone);
+  }
+  return zones.size > 0;
+}
+
 /** Whether a step that waits for the stations has buses, or gets them back in a smaller area. */
 const needsBuses = ({ area }: Downloads) =>
   stepsWith(area).some(
     (doc) =>
       !isFirstChoice(doc) &&
       doc.downloads?.some((d) => d.key === STATIONS.key) &&
-      (doc.stationRules.unthinned ?? doc.stationRules).modes.includes("bus"),
+      ((doc.stationRules.unthinned ?? doc.stationRules).modes.includes("bus") ||
+        needsBusesForZones(doc)),
   );
 
 /**
@@ -650,7 +662,7 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
     const downloads = downloadsFor(doc.playArea);
     const stations = (async (): Promise<CreatorAction | null> => {
       if (doc.stations.every((s) => s.custom)) return null;
-      const withBuses = doc.stationRules.modes.includes("bus");
+      const withBuses = doc.stationRules.modes.includes("bus") || needsBusesForZones(doc);
       let isPartial = false;
       const ctx = downloads.context({
         englishNames: on,

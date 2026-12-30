@@ -440,18 +440,25 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
           ),
         }),
       };
-    case "stations/fetched":
-      return curatedStations(
-        action.fareZones ? { ...doc, fareZones: action.fareZones } : doc,
-        mergeDownload(doc.stations, knownAsBefore(action, doc.stations), {
-          keepsAll: action.isPartial,
-          refOf: (s) => s.osmId,
-          isOwn: (s) => Boolean(s.custom),
-          isTwin: isSameStation,
-          position: ({ lng, lat }) => ({ lng, lat }),
-        }),
-        { respace: true },
-      );
+    case "stations/fetched": {
+      const stations = mergeDownload(doc.stations, knownAsBefore(action, doc.stations), {
+        keepsAll: action.isPartial,
+        refOf: (s) => s.osmId,
+        isOwn: (s) => Boolean(s.custom),
+        isTwin: isSameStation,
+        position: ({ lng, lat }) => ({ lng, lat }),
+      });
+      // Partial downloads and hand edits can keep stations absent from the new catalogue.
+      let fareZones = action.fareZones ?? doc.fareZones;
+      if (action.fareZones && doc.fareZones?.length) {
+        const missing = new Set(stations.flatMap((s) => s.fareZones ?? []));
+        for (const zone of action.fareZones) missing.delete(zone.id);
+        if (missing.size) {
+          fareZones = [...action.fareZones, ...doc.fareZones.filter((z) => missing.has(z.id))];
+        }
+      }
+      return curatedStations({ ...doc, fareZones }, stations, { respace: true });
+    }
     case "stations/add":
       return curatedStations(
         action.replace ? { ...doc, extraZones: [] } : doc,

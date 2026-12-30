@@ -5,9 +5,12 @@ import {
   findStations,
   fitAreaToFareZones,
   keepDownloading,
+  setEnglishNames,
+  setStationModes,
 } from "@/lib/creator/build/build";
 import { newDoc } from "@/lib/creator/build/settings";
-import { fareZonesText } from "@/lib/creator/fareZones";
+import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
+import { $jobs } from "@/lib/creator/jobs";
 import { playAreaBounds } from "@/lib/creator/playArea";
 import { fareNetworksIn, lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
 import { type FareZone, loadFareStops } from "@/lib/creator/sources/fareZones/service";
@@ -101,10 +104,20 @@ describe("the service", () => {
         zvv([
           ["Village", 8.5, 47.4, ["1"], ["bus"]],
           ["Town", 8.6, 47.4, ["2"], ["rail"]],
+          ["Other bus", 8.7, 47.4, ["2"], ["bus"]],
         ]),
       ],
     });
     expect((await stopsInZones(["zvv:1"], false, signal)).map((s) => s.name)).toEqual(["Village"]);
+    const mixed = await stopsInZones(["zvv:1", "zvv:2"], false, signal);
+    expect(mixed.map((s) => s.name)).toEqual(["Town", "Village"]);
+    const all = await stopsInZones(["zvv:1", "zvv:2"], true, signal);
+    expect(all.map((s) => s.name)).toEqual(["Town", "Village", "Other bus"]);
+  });
+
+  it("doesn't fit just part of the selection when a zone disappears", async () => {
+    stubServices({ fareZones: [zvv([["Town", 8.6, 47.4, ["2"], ["rail"]]])] });
+    await expect(stopsInZones(["zvv:1", "zvv:2"], false, signal)).rejects.toThrow("Missing stops");
   });
 });
 
@@ -253,6 +266,26 @@ describe("choosing zones", () => {
     expect(none.fareZones).toEqual([]);
   });
 
+  it("keeps a selected zone visible when only its old station survives a partial download", () => {
+    const one = { ...stations[0], osmId: "one" };
+    const two = { ...stations[2], osmId: "two" };
+    const doc = {
+      ...newDoc("Zürich", zurich(), "meters"),
+      stations: [one, two],
+      stationRules: { ...rules, fareZones: ["zvv:1"] },
+      fareZones: [zone("ZVV", "1"), zone("ZVV", "2")],
+    };
+    const updated = { ...zone("ZVV", "2"), name: "New name" };
+    const refresh = { type: "stations/fetched" as const, stations: [two], fareZones: [updated] };
+    const partial = reduce(doc, { ...refresh, isPartial: true });
+    expect(partial.stations.find((s) => s.uid === "two")?.off).toBe("fare");
+    expect(fareZonesOf(partial)).toEqual([zone("ZVV", "1")]);
+    expect(partial.fareZones?.filter((z) => z.id === updated.id)).toEqual([updated]);
+    const complete = reduce(partial, refresh);
+    expect(complete.fareZones).toEqual([updated]);
+    expect(complete.stations[0].enabled).toBe(true);
+  });
+
   it("says which they are", () => {
     const zonesOf = (...codes: string[]) => codes.map((code) => zone("ZVV", code));
     expect(fareZonesText([zone("London", "1")])).toBe("London zone 1");
@@ -378,6 +411,48 @@ describe("in a map", () => {
     expect([west, east].map((lng) => Math.round(lng * 100) / 100)).toEqual([8.59, 8.71]);
     expect([south, north].map((lat) => Math.round(lat * 100) / 100)).toEqual([47.39, 47.46]);
     expect(stationRules.fareZones).toEqual(["zvv:1"]);
+  });
+
+  it("keeps a bus-only zone selected after fitting and refreshing with buses off", async () => {
+    const village = station("v", "Village", 8.51, 47.4, { modes: ["bus"], fareZones: ["zvv:1"] });
+    const town = station("t", "Town", 8.58, 47.4, { modes: ["rail"], fareZones: ["zvv:2"] });
+    stubServices({
+      overpass: () => ({ elements: [] }),
+      qlever: () => new Response("?s"),
+      fareZones: [
+        zvv([
+          ["Village", village.lng, village.lat, ["1"], ["bus"]],
+          ["Town", town.lng, town.lat, ["2"], ["rail"]],
+        ]),
+      ],
+      other: (url) => {
+        if (!url.includes("transitous")) return;
+        const bus = url.includes("BUS");
+        const { name, uid, lng, lat } = bus ? village : town;
+        return [
+          {
+            name,
+            stopId: uid,
+            lon: lng,
+            lat,
+            modes: [bus ? "BUS" : "REGIONAL_RAIL"],
+            importance: 1,
+          },
+        ];
+      },
+    });
+    openDoc({ ...$doc.get(), stations: [village, town] });
+    setStationModes(["bus"], true);
+    chooseFareZones(["zvv:1", "zvv:2"]);
+    setStationModes(["bus"], false);
+    await fitAreaToFareZones();
+    await vi.waitFor(() => expect($jobs.get().stations?.state).toBe("done"));
+    expect(playAreaBounds($doc.get().playArea!)[0]).toBeLessThan(village.lng);
+    expect(fareZonesOf($doc.get())).toHaveLength(2);
+    expect(zones().map((s) => s.name)).toEqual(["Town"]);
+    expect(await setEnglishNames(true)).toEqual([]);
+    expect(fareZonesOf($doc.get())).toHaveLength(2);
+    expect(zones().map((s) => s.name)).toEqual(["Town"]);
   });
 
   it("says when they didn't load, but not when only the first round lacked them", async () => {

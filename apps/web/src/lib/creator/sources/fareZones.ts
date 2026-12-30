@@ -155,14 +155,20 @@ export async function stopsInZones(
   withBuses: boolean,
   signal: AbortSignal,
 ): Promise<FareStop[]> {
-  const networks = [...new Set(ids.map((id) => id.split(":")[0]))];
-  const stopsOf = async (kind: FareStopKind) => {
+  const stopsOf = async (kind: FareStopKind, wanted: readonly string[]) => {
+    const networks = [...new Set(wanted.map((id) => id.split(":")[0]))];
     const files = await Promise.all(networks.map((id) => loadFareStops(id, kind, signal)));
     return files.flatMap(({ stops }) =>
-      stops.filter((stop) => stop.zones.some((zone) => ids.includes(zone))),
+      stops.filter((stop) => stop.zones.some((zone) => wanted.includes(zone))),
     );
   };
-  const stations = await stopsOf("stations");
-  // Some zones only have buses.
-  return withBuses || stations.length === 0 ? [...stations, ...(await stopsOf("buses"))] : stations;
+  const stations = await stopsOf("stations", ids);
+  // Even with buses off, each bus-only zone needs its own stops to define its extent.
+  const covered = new Set(stations.flatMap((stop) => stop.zones));
+  const busZones = withBuses ? ids : ids.filter((id) => !covered.has(id));
+  if (!busZones.length) return stations;
+  const buses = await stopsOf("buses", busZones);
+  for (const stop of buses) for (const zone of stop.zones) covered.add(zone);
+  if (ids.some((id) => !covered.has(id))) throw new Error("Missing stops for a selected fare zone");
+  return [...stations, ...buses];
 }
