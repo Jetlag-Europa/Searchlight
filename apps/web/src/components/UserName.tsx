@@ -58,6 +58,9 @@ export function UserName({ name, card }: { name: string; card: UserCard | null |
         <div className="min-w-0">
           {card.displayName && <p className="break-words font-medium">{card.displayName}</p>}
           <p className="break-words text-xs text-muted-foreground">{name}</p>
+          {card.servers.length > 0 && (
+            <p className="mt-1 break-words text-xs">{card.servers.join(", ")}</p>
+          )}
         </div>
       </PopoverContent>
     </Popover>

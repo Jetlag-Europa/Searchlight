@@ -3,7 +3,7 @@ import { Type } from "@sinclair/typebox";
 import { Prisma } from "@prisma/client";
 import { CASUAL_SERVER_ID, type GameSettingsUpdate } from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
-import { atUsername, userCard } from "../lib/at-username.js";
+import { atUsername, namedUser, userCard } from "../lib/at-username.js";
 import { audit } from "../lib/audit.js";
 import { resolveSession } from "../lib/session.js";
 import {
@@ -37,7 +37,11 @@ const gameShape = Type.Object({
   createdById: Type.Union([Type.String(), Type.Null()]),
   createdByName: Type.Union([Type.String(), Type.Null()]),
   createdByCard: Type.Union([
-    Type.Object({ displayName: Type.String(), avatarUrl: Type.String() }),
+    Type.Object({
+      displayName: Type.String(),
+      avatarUrl: Type.String(),
+      servers: Type.Array(Type.String()),
+    }),
     Type.Null(),
   ]),
   updatedAt: Type.Union([Type.String(), Type.Null()]),
@@ -53,7 +57,7 @@ async function serializeGames(
 ) {
   const users = await prisma.user.findMany({
     where: { discordId: { in: games.flatMap((game) => game.createdById ?? []) } },
-    select: { discordId: true, username: true, displayName: true, avatarUrl: true },
+    select: namedUser,
   });
   const usersById = new Map(users.map((u) => [u.discordId, u]));
   return games.map((game) => {

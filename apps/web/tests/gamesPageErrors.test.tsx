@@ -506,7 +506,7 @@ describe("a game's history", () => {
   it("offers a card for a known user, not for the system", async () => {
     const known = {
       ...entry("k", "game.revision", {}),
-      actorCard: { displayName: "Al", avatarUrl: "" },
+      actorCard: { displayName: "Al", avatarUrl: "", servers: [] },
     };
     const system = { ...entry("s", "game.revision", {}), actorId: null, actorName: null };
     fetchMock.mockResolvedValue(json({ entries: [known, system], nextCursor: null }));

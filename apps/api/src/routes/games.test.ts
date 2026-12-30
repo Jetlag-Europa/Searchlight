@@ -157,7 +157,11 @@ describe("game routes", () => {
       expect(res.json().games.find((g: { id: string }) => g.id === game.id)).toMatchObject({
         createdById: MANAGER,
         createdByName: `@${MANAGER}`,
-        createdByCard: { displayName: `${MANAGER} name`, avatarUrl: "https://example.com/a.png" },
+        createdByCard: {
+          displayName: `${MANAGER} name`,
+          avatarUrl: "https://example.com/a.png",
+          servers: [SERVER_ID],
+        },
         updatedAt: current.createdAt.toISOString(),
       });
     });

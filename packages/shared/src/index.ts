@@ -12,7 +12,10 @@ export interface User {
 }
 
 /** What a user's name shows about them on hover. */
-export type UserCard = Pick<User, "displayName" | "avatarUrl">;
+export interface UserCard extends Pick<User, "displayName" | "avatarUrl"> {
+  /** Names of the community servers they were in when last checked. Not checked for global admins. */
+  servers: string[];
+}
 
 export interface UserPreferences {
   defaultUnit?: string;

@@ -76,6 +76,7 @@ describe("/audit-log", () => {
     await cacheMembership([GLOBAL_ADMIN, MEMBER], SERVER_ID);
     await cacheMembership(SERVER_ADMIN, SERVER_ID, { roles: [ADMIN_ROLE] });
     await cacheMembership(MANAGER, SERVER_ID, { roles: [MANAGER_ROLE] });
+    await cacheMembership(SERVER_ADMIN, OTHER_SERVER_ID, { isMember: false });
   });
 
   afterAll(async () => {
@@ -128,7 +129,11 @@ describe("/audit-log", () => {
     expect(entries[3]).toMatchObject({
       serverName: "Audit Server",
       actorName: `@${SERVER_ADMIN}`,
-      actorCard: { displayName: `${SERVER_ADMIN} name`, avatarUrl: "https://example.com/a.png" },
+      actorCard: {
+        displayName: `${SERVER_ADMIN} name`,
+        avatarUrl: "https://example.com/a.png",
+        servers: ["Audit Server"],
+      },
       targetId: created.gameId,
       details: { revision: 2, source: "api", name: { from: "First", to: "Second" } },
     });

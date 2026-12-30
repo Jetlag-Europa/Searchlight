@@ -3,7 +3,7 @@ import { Type } from "@sinclair/typebox";
 import type { AuditAction, AuditLogFilters, AuditLogResponse } from "@searchlight/shared";
 import { Prisma } from "@prisma/client";
 import prisma from "../lib/prisma.js";
-import { atUsername, userCard } from "../lib/at-username.js";
+import { atUsername, namedUser, userCard } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { getUserPermissions, isAdmin } from "../lib/permissions.js";
 import { canManageGame } from "../lib/game-access.js";
@@ -122,7 +122,7 @@ export async function auditLogRoutes(app: FastifyInstance) {
       const [users, servers] = await Promise.all([
         prisma.user.findMany({
           where: { discordId: { in: page.flatMap((e) => e.actorId ?? []) } },
-          select: { discordId: true, username: true, displayName: true, avatarUrl: true },
+          select: namedUser,
         }),
         prisma.server.findMany({
           where: { id: { in: page.map((e) => e.serverId) } },

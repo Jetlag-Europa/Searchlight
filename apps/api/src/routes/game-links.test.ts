@@ -154,7 +154,11 @@ describe("unlisted games and game links", () => {
     const link = await createLink(UNLISTED);
     expect(link).toMatchObject({
       createdByDisplayName: `@${MANAGER}`,
-      createdByCard: { displayName: `${MANAGER} name`, avatarUrl: "https://example.com/a.png" },
+      createdByCard: {
+        displayName: `${MANAGER} name`,
+        avatarUrl: "https://example.com/a.png",
+        servers: ["Game Link Server"],
+      },
     });
     expect((await send(null, `GET /game-links/${link.token}`)).json()).toEqual({
       valid: true,
