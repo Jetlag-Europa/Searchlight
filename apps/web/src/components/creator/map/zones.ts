@@ -54,9 +54,13 @@ export function drawZones(
 
   const paintAll = (paint: CanvasRenderingContext2D, color: string, wider: number) => {
     paint.fillStyle = color;
-    for (const { x, y, r } of visible) {
+    if (visible.length) {
       paint.beginPath();
-      paint.arc(x, y, r + wider, 0, 2 * Math.PI);
+      for (const { x, y, r } of visible) {
+        const radius = r + wider;
+        paint.moveTo(x + radius, y);
+        paint.arc(x, y, radius, 0, 2 * Math.PI);
+      }
       paint.fill();
     }
     for (const shape of shapes) {
@@ -69,7 +73,10 @@ export function drawZones(
   const put = (on: CanvasRenderingContext2D, { canvas }: CanvasRenderingContext2D) =>
     on.drawImage(canvas, 0, 0, view.width, view.height);
 
-  const ratio = (window.devicePixelRatio || 1) / (visible.length > MANY ? 2 : 1);
+  // Soft translucent zone masks don't need 2x Retina backing stores; capping at 1x cuts
+  // scratch memory and full-viewport blits by 4x on high-DPR tablets.
+  const dpr = Math.min(window.devicePixelRatio || 1, 1);
+  const ratio = dpr / (visible.length > MANY ? 2 : 1);
   const inside = scratch[0](view, ratio);
   paintAll(inside, FILL, 0);
   ctx.globalAlpha = FILL_OPACITY;

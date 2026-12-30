@@ -85,7 +85,7 @@ function TownsLayer() {
       if (lit) {
         drawSearchlight(ctx, view, [lit]);
         drawShape(ctx, view, lit, { fill: "rgba(59,130,246,.1)" });
-      } else ctx.canvas.style.boxShadow = "";
+      }
       for (const { town, isIn } of sides) {
         drawShape(ctx, view, town.outline, {
           stroke: isIn ? AREA_COLOR : lit ? "#e2e8f0" : "#475569",

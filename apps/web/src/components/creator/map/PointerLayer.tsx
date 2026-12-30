@@ -205,10 +205,19 @@ export function PointerLayer(props: Props) {
     },
     [aim, tool, only, spots, found, doc, icons],
   );
+  const hasPointer = Boolean(
+    me ||
+      markedShapes.length ||
+      pointedAt.length ||
+      named ||
+      (only && isPhone() && !drag && !isMoving) ||
+      lasso,
+  );
+  const hasAim = Boolean(found || aim);
   return (
     <>
-      <CanvasLayer draw={draw} zIndex={4} />
-      <CanvasLayer draw={drawAim} zIndex={5} />
+      <CanvasLayer draw={hasPointer ? draw : null} zIndex={4} />
+      <CanvasLayer draw={hasAim ? drawAim : null} zIndex={5} />
     </>
   );
 }

@@ -1,5 +1,6 @@
 /** Small pictures drawn once and stamped many times: far faster than drawing each pin's circles. */
 const sprites = new Map<string, { picture: HTMLCanvasElement; ratio: number }>();
+const MAX_SPRITES = 500;
 
 function stamp(
   ctx: CanvasRenderingContext2D,
@@ -12,6 +13,7 @@ function stamp(
   const ratio = window.devicePixelRatio || 1;
   let sprite = sprites.get(key);
   if (sprite?.ratio !== ratio) {
+    if (sprites.size >= MAX_SPRITES) sprites.clear();
     const picture = document.createElement("canvas");
     picture.width = picture.height = Math.ceil(size * ratio);
     const inner = picture.getContext("2d")!;
@@ -67,7 +69,8 @@ export function drawDot(
 ): void {
   // Steps of a quarter pixel, so that zooming doesn't make a sprite per frame.
   const r = Math.round(radius * 4) / 4;
-  stamp(ctx, `${shape}|${color}|${r}|${ring}`, 2 * (r + SHADOW_ROOM), x, y, (c, middle) => {
+  const qRing = Math.round(ring * 4) / 4;
+  stamp(ctx, `${shape}|${color}|${r}|${qRing}`, 2 * (r + SHADOW_ROOM), x, y, (c, middle) => {
     c.save();
     c.shadowColor = "rgba(2,8,23,.5)";
     c.shadowBlur = 3 * (window.devicePixelRatio || 1);
@@ -76,7 +79,7 @@ export function drawDot(
     c.fillStyle = "#fff";
     c.fill();
     c.restore();
-    outline(c, shape, middle, middle, Math.max(r - ring, 0.5));
+    outline(c, shape, middle, middle, Math.max(r - qRing, 0.5));
     c.fillStyle = color;
     c.fill();
   });

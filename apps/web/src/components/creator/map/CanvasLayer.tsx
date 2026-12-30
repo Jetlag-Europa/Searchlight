@@ -36,26 +36,40 @@ class WholeMapLayer extends L.Layer {
   /** Too much to draw in one frame: while the map moves, the last picture moves along. */
   private isHeavy = false;
   private later: ReturnType<typeof setTimeout> | undefined;
+  private fade: Animation | undefined;
 
   constructor(
-    private draw: Draw,
+    private draw: Draw | null,
     zIndex: number,
+    private maxDpr = Infinity,
   ) {
     super();
     this.canvas.className = "leaflet-zoom-animated";
     this.canvas.style.cssText = `pointer-events:none;z-index:${zIndex}`;
   }
 
-  setDraw(draw: Draw, isHeavy: boolean) {
+  setDraw(draw: Draw | null, isHeavy: boolean) {
     this.draw = draw;
     this.isHeavy = isHeavy;
+    if (!draw) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      clearTimeout(this.later);
+      this.later = undefined;
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+      this.canvas.style.display = "none";
+      return;
+    }
+    this.canvas.style.display = "";
     this.redraw();
   }
 
   redraw() {
+    if (!this.draw) return;
     this.frame ||= requestAnimationFrame((now) => {
       this.frame = 0;
-      if (!this.zooming) this.paint(now);
+      if (!this.zooming && this.draw) this.paint(now);
     });
   }
 
@@ -64,12 +78,14 @@ class WholeMapLayer extends L.Layer {
       // Right away, or everything trails behind the map.
       move: () => {
         this.zooming = false;
+        if (!this.draw) return;
         if (this.isHeavy) this.moveAlong();
         else this.paint(performance.now());
       },
-      moveend: () => this.isHeavy && this.redraw(),
-      resize: () => this.redraw(),
+      moveend: () => this.draw && this.isHeavy && this.redraw(),
+      resize: () => this.draw && this.redraw(),
       zoomanim: (event) => {
+        if (!this.draw) return;
         const { zoom, center } = event as L.ZoomAnimEvent;
         this.zooming = true;
         const map = this._map as ZoomingMap;
@@ -83,7 +99,11 @@ class WholeMapLayer extends L.Layer {
   }
 
   setOpacity(opacity: number) {
-    this.canvas.animate({ opacity }, { duration: isStill() ? 0 : 120, fill: "forwards" });
+    this.fade?.cancel();
+    this.fade = this.canvas.animate(
+      { opacity },
+      { duration: isStill() ? 0 : 120, fill: "forwards" },
+    );
   }
 
   private moveAlong() {
@@ -101,22 +121,27 @@ class WholeMapLayer extends L.Layer {
 
   onAdd(map: L.Map) {
     map.getPane("overlayPane")!.append(this.canvas);
-    this.redraw();
+    if (!this.draw) this.canvas.style.display = "none";
+    else this.redraw();
     return this;
   }
 
   onRemove() {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.later);
+    this.fade?.cancel();
+    this.canvas.width = 0;
+    this.canvas.height = 0;
     this.canvas.remove();
     return this;
   }
 
   private paint(now: number) {
+    if (!this.draw) return;
     const map = this._map;
     const view = viewOf(map);
     const { canvas } = this;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     const [width, height] = [Math.round(view.width * ratio), Math.round(view.height * ratio)];
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
@@ -134,28 +159,30 @@ class WholeMapLayer extends L.Layer {
   }
 }
 
-/** `draw` on the map. Keep it stable: a new one draws again. */
+/** `draw` on the map, or `null` while empty. Keep it stable: a new one draws again. */
 export function CanvasLayer({
   draw,
   zIndex,
   opacity = 1,
   isHeavy = false,
+  maxDpr = Infinity,
 }: {
-  draw: Draw;
+  draw: Draw | null;
   zIndex: number;
   opacity?: number;
   /** Set it for thousands of items. */
   isHeavy?: boolean;
+  maxDpr?: number;
 }) {
   const map = useMap();
   const layer = useRef<WholeMapLayer>(null);
   const latest = useRef(draw);
 
   useEffect(() => {
-    const added = new WholeMapLayer(latest.current, zIndex).addTo(map);
+    const added = new WholeMapLayer(latest.current, zIndex, maxDpr).addTo(map);
     layer.current = added;
     return () => void added.remove();
-  }, [map, zIndex]);
+  }, [map, zIndex, maxDpr]);
 
   useEffect(() => {
     latest.current = draw;

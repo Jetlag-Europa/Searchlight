@@ -6,7 +6,7 @@ import { type Arrivals, DROP_MS, eased, GROW_MS } from "@/components/creator/map
 import { CROWD } from "@/components/creator/map/pinLooks";
 import type { StationZone } from "@/components/creator/map/stationDots";
 import type { QuestionShape } from "@/components/creator/map/useQuestionShapes";
-import { drawShape, isInView, type View } from "@/components/creator/map/world";
+import { drawShape, type View } from "@/components/creator/map/world";
 import { drawZones } from "@/components/creator/map/zones";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 
@@ -24,9 +24,6 @@ export function drawSearchlight(
   ctx.globalCompositeOperation = "destination-out";
   for (const area of areas) drawShape(ctx, view, area, { fill: "#000" });
   ctx.globalCompositeOperation = "source-over";
-  // While Leaflet shrinks the canvas to zoom out, what comes into view around it is dim too.
-  const isWhole = areas.every((area) => isInView(view, area));
-  ctx.canvas.style.boxShadow = isWhole ? `0 0 0 100vmax ${OUTSIDE}` : "";
 }
 
 interface Props {
@@ -46,7 +43,6 @@ export function GroundLayer({ area, shapes, isLines, colorOf }: Props) {
   const draw = useCallback<Draw>(
     (ctx, view) => {
       if (areas.length) drawSearchlight(ctx, view, areas);
-      else ctx.canvas.style.boxShadow = "";
       for (const { uid, geometry } of shapes) {
         const color = colorOf(uid);
         if (isLines) {
@@ -63,7 +59,7 @@ export function GroundLayer({ area, shapes, isLines, colorOf }: Props) {
     },
     [areas, shapes, isLines, colorOf],
   );
-  return <CanvasLayer draw={draw} zIndex={1} />;
+  return <CanvasLayer draw={areas.length || shapes.length ? draw : null} zIndex={1} />;
 }
 
 /** The hiding zones. */
@@ -93,5 +89,13 @@ export function ZonesLayer({
     },
     [zones, shapes, arrivals],
   );
-  return <CanvasLayer draw={draw} zIndex={2} opacity={opacity} isHeavy={zones.length > CROWD} />;
+  return (
+    <CanvasLayer
+      draw={zones.length || shapes.length ? draw : null}
+      zIndex={2}
+      opacity={opacity}
+      isHeavy={zones.length > CROWD}
+      maxDpr={1}
+    />
+  );
 }
