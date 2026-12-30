@@ -46,7 +46,8 @@ export function StationChoiceLine() {
   const isChosen = useDoc(isRuled);
   const { how, used, found } = useStationChoice();
   const others = useDoc((doc) => doc.stations.reduce((n, s) => n + Number(s.off === "mode"), 0));
-  const apart = useSpacingText(useDoc((doc) => doc.stationRules.spacing));
+  const spacing = useDoc((doc) => doc.stationRules.spacing);
+  const apart = useSpacingText(spacing);
   if (!isChosen || (!how && !others)) return null;
   return (
     <button
@@ -60,7 +61,10 @@ export function StationChoiceLine() {
           {used.toLocaleString("en")} of {found.toLocaleString("en")} stations: {how}
         </>
       ) : (
-        `${others.toLocaleString("en")} more stations found (at least ${apart} apart)`
+        <>
+          {others.toLocaleString("en")} more stations found
+          {spacing > 0 && ` (at least ${apart} apart)`}
+        </>
       )}
     </button>
   );

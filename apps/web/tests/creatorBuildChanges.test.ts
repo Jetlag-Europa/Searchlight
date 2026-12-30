@@ -333,7 +333,7 @@ it("never changes rules the user chose, whichever step the stations arrive in", 
   expect($doc.get().stationRules).toMatchObject({ modes: ["metro"], spacing: 900 });
 });
 
-it("takes its own thinning back when the area gets smaller again", async () => {
+it("keeps zero spacing as the area grows and shrinks", async () => {
   const region: Bounds = [8.3, 47.2, 9.1, 47.7];
   world.stops = grid("tram", 1000, region, 0.012);
   await start();
@@ -341,15 +341,15 @@ it("takes its own thinning back when the area gets smaller again", async () => {
   const before = zones().length;
   changeArea(area(region));
   await settled();
-  expect($doc.get().stationRules.spacing).toBeGreaterThan(spacing);
-  expect(zones().length).toBeLessThanOrEqual(500);
+  expect($doc.get().stationRules.spacing).toBe(0);
+  expect(zones().length).toBeGreaterThan(500);
   $rechosen.set(null);
   reopen();
   changeArea(area(CITY));
   await settled();
   expect($doc.get().stationRules).toMatchObject({ modes, spacing });
   expect(zones()).toHaveLength(before);
-  expect($rechosen.get()).toEqual(["stations at least 600 m apart"]);
+  expect($rechosen.get()).toBeNull();
 });
 
 it("brings back the buses of a small town that a larger area had left out, unless the user chose", async () => {

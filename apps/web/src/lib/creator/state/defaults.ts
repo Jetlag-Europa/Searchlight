@@ -22,21 +22,21 @@ export const SIZE_DEFAULTS: Record<GameScale, SizeDefaults> = {
     radius: 400,
     radars: [500, 1000, 2000, 5000],
     miles: { radius: 0.25, radars: [0.25, 0.5, 1, 3] },
-    stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 400, keepRail: true },
+    stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 0, keepRail: true },
   },
   medium: {
     label: "Medium",
     radius: 400,
     radars: [500, 1000, 2000, 5000, 10000, 15000],
     miles: { radius: 0.25, radars: [0.25, 0.5, 1, 3, 5, 10] },
-    stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 600, keepRail: true },
+    stationRules: { modes: ["rail", "suburban", "metro", "tram"], spacing: 0, keepRail: true },
   },
   large: {
     label: "Large",
     radius: 500,
     radars: [500, 1000, 2000, 5000, 10000, 15000, 40000, 80000],
     miles: { radius: 0.5, radars: [0.25, 0.5, 1, 3, 5, 10, 25, 50] },
-    stationRules: { modes: ["rail", "suburban", "metro"], spacing: 750, keepRail: true },
+    stationRules: { modes: ["rail", "suburban", "metro"], spacing: 0, keepRail: true },
   },
 };
 
