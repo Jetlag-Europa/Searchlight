@@ -142,7 +142,7 @@ export function PointerLayer(props: Props) {
       };
 
       const places = pointedAt.map((found) => ({ found, below: drawAgain(found, true) }));
-      if (places.length <= MOST_NAMES) {
+      if (places.length <= MOST_NAMES && !highlight?.isNameless) {
         for (const { found, below } of places) {
           labels.pill(found.item.name, ...below, HOVER_COLOR);
         }
@@ -166,6 +166,7 @@ export function PointerLayer(props: Props) {
       colors,
       icons,
       pointedAt,
+      highlight,
       named,
       only,
       drag,

@@ -18,6 +18,7 @@ import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
 import { boundsToShow } from "@/lib/creator/playArea";
+import { FARE_ZONES_URL } from "@/lib/creator/sources/fareZones/service";
 import { $doc, $ui } from "@/lib/creator/state/store";
 import { retryTilesWhenOnline } from "@/lib/retryTiles";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,8 @@ const CREDITS = [
   credit("CARTO", "https://carto.com/attributions"),
   // Stations come from its timetables; it asks for this link.
   credit("Transitous", "https://transitous.org/sources/"),
+  // Its page says which transport companies the zones are from.
+  credit("Fare zones", FARE_ZONES_URL),
 ].join(", ");
 
 /** The map behind everything: it fills the window and is where most things are changed. */

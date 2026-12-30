@@ -70,10 +70,47 @@ export const osmWay = (id: number, lon: number, lat: number, tags = {}) => ({
   tags,
 });
 
-/** Answers by service: `overpass` and `qlever` are given the query; a missing one fails. */
+/** A network of the fare zone service. */
+export interface FareNetworkStub {
+  id: string;
+  name: string;
+  bounds?: Bounds;
+  modes?: string[];
+  zones: { id: string; code?: string; name?: string }[];
+  stops: [name: string, lng: number, lat: number, zones: string[], modes?: string[]][];
+}
+
+const ALL_MODES = ["rail", "suburban", "metro", "tram", "ferry", "cable", "bus"];
+
+/** What the fare zone service answers: stops of only buses are in a file of their own. */
+export function fareZoneAnswer(url: string, networks: readonly FareNetworkStub[]): unknown {
+  const [, id, kind] = /networks\/(.+)\/(stations|buses)\.json$/.exec(url) ?? [];
+  if (id) {
+    const network = networks.find((n) => n.id === id);
+    const isBus = (modes?: string[]) => modes?.join() === "bus";
+    return (
+      network && {
+        ...{ id, name: network.name, zones: network.zones },
+        modes: kind === "buses" ? ["bus"] : (network.modes ?? ALL_MODES),
+        stops: network.stops.filter((stop) => isBus(stop[4]) === (kind === "buses")),
+      }
+    );
+  }
+  return {
+    networks: networks.map(({ id, bounds = [8, 47, 9, 48], stops }) => ({
+      ...{ id, bounds, buses: stops.some((stop) => stop[4]?.join() === "bus") },
+    })),
+  };
+}
+
+/**
+ * Answers by service: `overpass` and `qlever` are given the query; a missing one fails, but
+ * there are no fare zones then.
+ */
 export const stubServices = (answers: {
   overpass?: (query: string) => unknown;
   qlever?: (query: string) => unknown;
+  fareZones?: readonly FareNetworkStub[];
   other?: (url: string) => unknown;
 }) =>
   stubFetch((url: string, body: string) => {
@@ -82,7 +119,9 @@ export const stubServices = (answers: {
       ? answers.overpass?.(form.get("data") ?? "")
       : url.includes("qlever")
         ? answers.qlever?.(form.get("query") ?? "")
-        : answers.other?.(url);
+        : url.includes("fare-zones")
+          ? fareZoneAnswer(url, answers.fareZones ?? [])
+          : answers.other?.(url);
     return answer ?? new Response("busy", { status: 503 });
   });
 

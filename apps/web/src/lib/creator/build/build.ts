@@ -23,10 +23,12 @@ import { chooseStations, newDoc, rulesChanged, rulesForMore } from "@/lib/creato
 import { hasRoomFor } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
+import { buildSurroundingPlayArea } from "@/lib/creator/import/area";
 import { $exchanged, $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
+import { lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers } from "@/lib/creator/sources/net";
 import type { Region } from "@/lib/creator/sources/osmRegions";
@@ -42,6 +44,7 @@ import {
 import { loadStations } from "@/lib/creator/sources/stations";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import { forgetWikipedias } from "@/lib/creator/sources/wikipedias";
+import { chosenFareZones } from "@/lib/creator/state/curate";
 import {
   type CreatorAction,
   type CreatorDoc,
@@ -54,6 +57,7 @@ import {
   type Station,
 } from "@/lib/creator/state/doc";
 import { $doc, $ui, dispatch, openDoc, openPanel, stepsWith } from "@/lib/creator/state/store";
+import { groupedBy } from "@/lib/newerBrowsers";
 
 export { loadOutline, type PlaceSuggestion, suggestPlaces };
 
@@ -380,13 +384,25 @@ const isFirstChoice = (doc: CreatorDoc) =>
   // Maps that were saved before downloads said so have no stations yet.
   (!hasStations(doc) || Boolean(doc.downloads?.some((d) => d.key === STATIONS.key && isDraft(d))));
 
+/** Keep a selected zone visible when its only stations are disabled bus stops. */
+function needsBusesForZones(doc: CreatorDoc): boolean {
+  const zones = new Set(chosenFareZones(doc));
+  if (!zones.size) return false;
+  for (const station of doc.stations) {
+    if (station.off === "area" || station.modes?.[0] === "bus") continue;
+    for (const zone of station.fareZones ?? []) zones.delete(zone);
+  }
+  return zones.size > 0;
+}
+
 /** Whether a step that waits for the stations has buses, or gets them back in a smaller area. */
 const needsBuses = ({ area }: Downloads) =>
   stepsWith(area).some(
     (doc) =>
       !isFirstChoice(doc) &&
       doc.downloads?.some((d) => d.key === STATIONS.key) &&
-      (doc.stationRules.unthinned ?? doc.stationRules).modes.includes("bus"),
+      ((doc.stationRules.unthinned ?? doc.stationRules).modes.includes("bus") ||
+        needsBusesForZones(doc)),
   );
 
 /**
@@ -406,24 +422,42 @@ function runStations(downloads: Downloads): Promise<void> {
       ctx.lacks(source);
     };
     let buses = needsBuses(downloads);
+    const withFareZones = lookUpFareZones(ctx, buses);
     for (;;) {
-      const stations = await loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { size, unit, ...now } = doc();
-      const fetched: CreatorAction = { type: "stations/fetched", stations, isPartial };
-      const after = reduce(doc(), fetched).stations;
+      const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
+      const { stations, fareZones } = await withFareZones(loading, buses);
+      const now = doc();
+      const fetched: CreatorAction = { type: "stations/fetched", stations, fareZones, isPartial };
+      const after = reduce(now, fetched).stations;
+      const choiceFor = (step: CreatorDoc) => {
+        const { stationRules: rules, size, unit } = step;
+        if (isFirst) return chooseStations(stations, size, area, buses, unit, rules.fareZones);
+        const known = step === now ? after : reduce(step, fetched).stations;
+        return { rules: rulesForMore(rules, known, size, area, unit), needsBuses: false };
+      };
       // Unless the user changed them meanwhile.
       const isAuto = now.stationRules.auto;
-      const choice = isFirst
-        ? chooseStations(stations, size, area, buses, unit)
-        : { rules: rulesForMore(now.stationRules, after, size, area, unit), needsBuses: false };
-      const actions: CreatorAction[] = [fetched];
-      if (isAuto) actions.unshift({ type: "stations/rules", patch: choice.rules, ifAuto: true });
-      downloads.deliver({ type: "all", actions });
+      const choice = choiceFor(now);
+      // Steps with other fare zones have rules of their own, for as many stations as those have.
+      const byRules = groupedBy(
+        stepsWith(area).filter((step) => step.stationRules.auto),
+        (step) => JSON.stringify(step.stationRules),
+      );
+      const changes = [...byRules.values()].map(
+        ([step]): CreatorAction => ({
+          type: "stations/rules",
+          patch: (step === now ? choice : choiceFor(step)).rules,
+          instead: step.stationRules,
+        }),
+      );
+      downloads.deliver({ type: "all", actions: [...changes, fetched] });
       if (isAuto && choice.needsBuses) {
         buses = true;
         continue;
       }
-      const news = isAuto ? rulesChanged(before, choice.rules, after, unit) : [];
+      // Not after the first round, as they may be there after the second.
+      if (!fareZones) ctx.lacks("Fare zones");
+      const news = isAuto ? rulesChanged(before, choice.rules, after, now.unit) : [];
       // The first draft is all new.
       if (news.length > 0 && hadStations && downloads.isCurrent) $rechosen.set(news);
       return stations.length > 0 ? "done" : "none";
@@ -565,6 +599,47 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
   if (on && playArea && !isKnown) void findStations({ ifMode: modes });
 }
 
+/**
+ * Takes only the stations in these fare zones, or in any when there are none. As long as the
+ * user hasn't chosen the kinds of transport and the spacing, they are chosen anew: in London's
+ * center there is room for stations that all of London has too many of.
+ */
+export function chooseFareZones(fareZones: readonly string[]): void {
+  const { playArea, stations, stationRules, size, unit } = $doc.get();
+  if (!stationRules.auto || !playArea) {
+    return dispatch({ type: "stations/rules", patch: { fareZones } });
+  }
+  const { rules } = chooseStations(stations, size, playArea, true, unit, fareZones);
+  // Buses that aren't downloaded are the user's to add: there may be thousands around the zones.
+  const hasBuses = stations.some((s) => s.modes?.includes("bus"));
+  const modes = rules.modes.filter((mode) => mode !== "bus" || hasBuses);
+  dispatch({ type: "stations/rules", patch: { ...rules, modes, fareZones } });
+}
+
+/** Room around the outermost stations of the fare zones, in kilometers: for the largest zones. */
+const AROUND_ZONES_KM = 1;
+
+/**
+ * Makes the chosen fare zones the play area, also where they go on outside of it. It keeps its
+ * name: stations go by theirs without that of the town.
+ */
+export async function fitAreaToFareZones(): Promise<void> {
+  const doc = $doc.get();
+  const { signal } = new AbortController();
+  const withBuses = doc.stationRules.modes.includes("bus");
+  const stops = await stopsInZones(chosenFareZones(doc), withBuses, signal);
+  const spots = stops.map((s): [number, number] => [s.lng, s.lat]);
+  const old = doc.playArea?.features.find((f) => f.properties?.name)?.properties?.name;
+  const name = typeof old === "string" ? old : doc.name;
+  const area = buildSurroundingPlayArea(spots, AROUND_ZONES_KM, name);
+  if (!area) throw new Error("No stops in these fare zones");
+  const { playArea, stationRules } = $doc.get();
+  // Not when either was changed meanwhile.
+  if (playArea === doc.playArea && stationRules.fareZones === doc.stationRules.fareZones) {
+    changeArea(area);
+  }
+}
+
 /** Downloads the stations there are, of which the rules choose: none of a loaded game's area. */
 export async function findStations(where: Pick<NewDownload, "ifHas" | "ifMode"> = {}) {
   const doc = $doc.get();
@@ -587,15 +662,15 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
     const downloads = downloadsFor(doc.playArea);
     const stations = (async (): Promise<CreatorAction | null> => {
       if (doc.stations.every((s) => s.custom)) return null;
-      const withBuses = doc.stationRules.modes.includes("bus");
+      const withBuses = doc.stationRules.modes.includes("bus") || needsBusesForZones(doc);
       let isPartial = false;
       const ctx = downloads.context({
         englishNames: on,
         lacks: () => (isPartial = true),
         onMap: asOnMap(doc.stations),
       });
-      const found = await loadStations(ctx, withBuses);
-      return { type: "stations/fetched", stations: found, isPartial };
+      const found = await lookUpFareZones(ctx, withBuses)(loadStations(ctx, withBuses));
+      return { type: "stations/fetched", ...found, isPartial };
     })();
     const ctx = downloads.context({
       englishNames: on,

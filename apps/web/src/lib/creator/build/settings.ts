@@ -131,7 +131,8 @@ export function rulesForMore(
 ): StationRules {
   const { unthinned = rules } = rules;
   const { modes, spacing, keepRail } = unthinned;
-  const usual: StationRules = { modes, spacing, keepRail, auto: rules.auto };
+  const { auto, fareZones } = rules;
+  const usual: StationRules = { modes, spacing, keepRail, auto, ...(fareZones && { fareZones }) };
   if (zonesWith(stations, usual, area) <= MOST_ZONES) return usual;
   const { least } = ZONE_TARGETS[size];
   const next = thinned(usual, stations, area, { least, most: MOST_ZONES }, ["bus"]);
@@ -171,9 +172,13 @@ export function chooseStations(
   area: PlayAreaFeatureCollection,
   hasBuses: boolean,
   unit: DistanceUnit,
+  fareZones?: readonly string[],
 ): StationChoice {
   const target = ZONE_TARGETS[size];
-  let rules: StationRules = { ...SIZE_DEFAULTS[size].stationRules, auto: true };
+  let rules: StationRules = {
+    ...SIZE_DEFAULTS[size].stationRules,
+    ...{ auto: true, ...(fareZones && { fareZones }) },
+  };
   for (const more of FILLERS) {
     if (zonesWith(stations, rules, area) >= target.least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };

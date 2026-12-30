@@ -99,6 +99,37 @@ function qleverAnswer(query: string): string {
   return [columns.join("\t"), ...lines, ""].join("\n");
 }
 
+/** The zones of the Zugerpass; two stations are on the border of the town's. */
+const FARE_ZONES: Record<string, string | undefined> = {
+  Zug: "610",
+  "Zug Casino": "610",
+  "Zug Fridbach": "610/625",
+  "Zug Oberwil": "625",
+  "Zug Chollermüli": "610/622",
+  "Zug Schutzengel": "610",
+  Schönegg: "613",
+  Zugerberg: "613",
+};
+
+/** What our own service for fare zones has: one network. */
+const fareZoneAnswer = (path: string) =>
+  path === "/v1/networks.json"
+    ? { networks: [{ id: "zug", bounds: [8.4, 47.1, 8.6, 47.2] }] }
+    : {
+        ...{ id: "zug", name: "Zugerpass", modes: ["rail", "suburban", "cable", "bus"] },
+        zones: [
+          { id: "610", code: "610", name: "Stadt Zug" },
+          { id: "613", code: "613", name: "Zugerberg" },
+          { id: "622", code: "622", name: "Cham" },
+          { id: "625", code: "625", name: "Walchwil" },
+        ],
+        stops: path.endsWith("/stations.json")
+          ? STATIONS.flatMap(([name, lat, lng]) =>
+              FARE_ZONES[name] ? [[name, lng, lat, FARE_ZONES[name].split("/")]] : [],
+            )
+          : [],
+      };
+
 const photonAnswer = {
   features: [
     {
@@ -149,6 +180,8 @@ function answer(route: Route) {
         body: qleverAnswer(query),
       });
     }
+    case "fare-zones.jl-e.org":
+      return route.fulfill({ headers, json: fareZoneAnswer(url.pathname) });
     default:
       return route.abort();
   }

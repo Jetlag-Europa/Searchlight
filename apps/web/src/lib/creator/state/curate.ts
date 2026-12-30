@@ -11,6 +11,7 @@ export type OffReason =
   | "user" // switched off by hand
   | "area" // outside the play area
   | "mode" // its kind of transport isn't chosen
+  | "fare" // in none of the chosen fare zones
   | "unserved" // no line stops there
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
@@ -36,6 +37,8 @@ export interface Curated {
 
 export interface StationRules {
   modes: StationTypeId[];
+  /** Ids of the only fare zones to have stations from; all when there are none. */
+  fareZones?: readonly string[];
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
   /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
@@ -62,6 +65,29 @@ const sameItems = <T>(before: readonly T[], after: T[]): T[] =>
     ? (before as T[])
     : after;
 
+/** Without the zones of another area, which would leave no station here. */
+function fareZonesAmong(
+  stations: readonly CreatorPointItem[],
+  { fareZones = [] }: StationRules,
+): string[] {
+  if (fareZones.length === 0) return [];
+  const here = new Set(stations.flatMap((s) => s.fareZones ?? []));
+  return fareZones.filter((zone) => here.has(zone));
+}
+
+/** The fare zones that stations are chosen from; none means all. */
+export const chosenFareZones = ({
+  stations,
+  stationRules,
+}: {
+  stations: readonly CreatorPointItem[];
+  stationRules: StationRules;
+}): string[] =>
+  fareZonesAmong(
+    stations.filter((s) => s.off !== "area"),
+    stationRules,
+  );
+
 /**
  * Applies the play area and the station rules to every station not decided by
  * hand. Without `respace`, those left out for the spacing stay so and no others
@@ -74,11 +100,22 @@ export function curateStations(
   respace = true,
 ): CreatorPointItem[] {
   const modes = new Set(rules.modes);
-  const reasonOf = (s: CreatorPointItem): OffReason | undefined => {
-    if (area && !s.custom && !s.outside && !pointInPlayAreaMask(s.lng, s.lat, area)) return "area";
+  const isOutside = (s: CreatorPointItem) =>
+    area !== null && !s.custom && !s.outside && !pointInPlayAreaMask(s.lng, s.lat, area);
+  const outside = stations.map(isOutside);
+  const zones = new Set(
+    fareZonesAmong(
+      stations.filter((_, i) => !outside[i]),
+      rules,
+    ),
+  );
+  const reasonOf = (s: CreatorPointItem, i: number): OffReason | undefined => {
+    if (outside[i]) return "area";
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
+    // One whose zones aren't known stays: that is no reason to leave it out.
+    if (zones.size > 0 && s.fareZones && !s.fareZones.some((z) => zones.has(z))) return "fare";
     if (s.unserved) return "unserved";
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };

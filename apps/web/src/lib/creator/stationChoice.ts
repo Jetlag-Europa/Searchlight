@@ -1,4 +1,5 @@
 import { showDistance } from "@/lib/creator/distance";
+import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
 import { type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
@@ -16,7 +17,9 @@ export const isRuled = ({ stations }: Pick<CreatorDoc, "stations">): boolean =>
   stations.some((s) => !s.custom);
 
 /** How the stations were chosen, and how many of those there are. */
-export function stationChoice(doc: Pick<CreatorDoc, "stations" | "stationRules" | "unit">): {
+export function stationChoice(
+  doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "unit">,
+): {
   how: string;
   /** Whether the spacing can leave any out. */
   hasSpacing: boolean;
@@ -31,10 +34,12 @@ export function stationChoice(doc: Pick<CreatorDoc, "stations" | "stationRules" 
   const kept = kinds.filter(isKept);
   const spaced = kinds.filter((g) => !isKept(g));
   const apart = showDistance(convertDistanceUnit(spacing, "meters", doc.unit), doc.unit);
+  const zones = fareZonesOf(doc);
   const how = [
     kept.length > 0 && `all ${listStops(kept)}`,
     spaced.length > 0 && `${listStops(spaced)} at least ${apart} apart`,
     spaced.some((g) => g.name !== "Bus") && "the busiest can be closer",
+    kinds.length > 0 && zones.length > 0 && `only in ${fareZonesText(zones)}`,
     doc.stations.some((s) => s.removed) && "less those left out by hand",
   ]
     .filter(Boolean)

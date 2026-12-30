@@ -22,6 +22,7 @@ type ListedReason = Exclude<OffReason, "mode">;
 const REASONS: Record<ListedReason, string> = {
   user: "Removed",
   extra: "Less certain",
+  fare: "Not known to be in the chosen fare zones",
   unserved: "No transit line found",
   spacing: "Too close to another",
   limit: "Over the place limit",

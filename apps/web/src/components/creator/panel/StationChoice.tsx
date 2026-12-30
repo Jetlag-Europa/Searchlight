@@ -29,10 +29,11 @@ const useSpacingText = (meters: number) => {
 function useStationChoice() {
   const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
+  const fareZones = useDoc((doc) => doc.fareZones);
   const unit = useDoc((doc) => doc.unit);
   return useMemo(
-    () => stationChoice({ stations, stationRules, unit }),
-    [stations, stationRules, unit],
+    () => stationChoice({ stations, stationRules, fareZones, unit }),
+    [stations, stationRules, fareZones, unit],
   );
 }
 
