@@ -14,13 +14,14 @@ import {
 import { handlesOf } from "@/components/creator/area/handles";
 import { useAreaPointer } from "@/components/creator/area/useAreaPointer";
 import { CanvasLayer, type Draw } from "@/components/creator/map/CanvasLayer";
-import { AREA_COLOR, drawSearchlight } from "@/components/creator/map/GroundLayer";
+import { AREA_COLOR, drawSearchlight, OUTSIDE } from "@/components/creator/map/GroundLayer";
 import { Labels } from "@/components/creator/map/labels";
 import { $aim } from "@/components/creator/map/mapState";
 import { drawDot, SELECTED_COLOR } from "@/components/creator/map/sprites";
 import { labelPoint } from "@/components/creator/map/useQuestionShapes";
 import {
   drawShape,
+  isInView,
   isOnScreen,
   screenX,
   screenY,
@@ -85,7 +86,7 @@ function TownsLayer() {
       if (lit) {
         drawSearchlight(ctx, view, [lit]);
         drawShape(ctx, view, lit, { fill: "rgba(59,130,246,.1)" });
-      } else ctx.canvas.style.boxShadow = "";
+      }
       for (const { town, isIn } of sides) {
         drawShape(ctx, view, town.outline, {
           stroke: isIn ? AREA_COLOR : lit ? "#e2e8f0" : "#475569",
@@ -116,7 +117,11 @@ function TownsLayer() {
     },
     [area, sides, dots, hovered, unit],
   );
-  return <CanvasLayer draw={draw} zIndex={1} />;
+  const zoomOutFill = useCallback(
+    (view: View) => (area && isInView(view, area as GeoJsonGeometry) ? OUTSIDE : undefined),
+    [area],
+  );
+  return <CanvasLayer draw={draw} zIndex={1} zoomOutFill={zoomOutFill} />;
 }
 
 /** The shape being drawn, with what can be dragged on it. */
@@ -149,7 +154,7 @@ function ShapeLayer() {
     },
     [shape, mode, outline, aim],
   );
-  return <CanvasLayer draw={draw} zIndex={2} />;
+  return <CanvasLayer draw={shape ? draw : null} zIndex={2} />;
 }
 
 /** The lines so far, on to the pointer and from there back to the first corner. */

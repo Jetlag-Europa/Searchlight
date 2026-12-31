@@ -28,7 +28,7 @@ const scratch = [0, 1].map(() => {
       canvas.height = h;
     }
     const paint = canvas.getContext("2d")!;
-    paint.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (width > 0 && height > 0) paint.setTransform(w / width, 0, 0, h / height, 0, 0);
     paint.clearRect(0, 0, width, height);
     return paint;
   };
@@ -69,7 +69,10 @@ export function drawZones(
   const put = (on: CanvasRenderingContext2D, { canvas }: CanvasRenderingContext2D) =>
     on.drawImage(canvas, 0, 0, view.width, view.height);
 
-  const ratio = (window.devicePixelRatio || 1) / (visible.length > MANY ? 2 : 1);
+  // Soft translucent zone masks don't need 2x Retina backing stores; capping at 1x cuts
+  // scratch memory and full-viewport blits by 4x on high-DPR tablets.
+  const dpr = Math.min(window.devicePixelRatio || 1, 1);
+  const ratio = dpr / (visible.length > MANY ? 2 : 1);
   const inside = scratch[0](view, ratio);
   paintAll(inside, FILL, 0);
   ctx.globalAlpha = FILL_OPACITY;

@@ -202,7 +202,13 @@ export function PinsLayer({
       others,
     ],
   );
-  return <CanvasLayer draw={draw} zIndex={3} isHeavy={dots.length > CROWD} />;
+  const isEmpty =
+    !dots.length &&
+    !faint.length &&
+    !removed.length &&
+    !questions.some((q) => q.places.length) &&
+    !(focused?.family === "polygons" && shapes.length);
+  return <CanvasLayer draw={isEmpty ? null : draw} zIndex={3} isHeavy={dots.length > CROWD} />;
 }
 
 /** The pixel of a world position, or nulls when it is out of view. */

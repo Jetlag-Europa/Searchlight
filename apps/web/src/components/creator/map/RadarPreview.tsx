@@ -41,5 +41,11 @@ export function RadarPreview() {
     },
     [size, unit],
   );
-  return <CanvasLayer draw={draw} zIndex={3} opacity={radar === null ? 0 : 1} />;
+  return (
+    <CanvasLayer
+      draw={size === null || isPhone() ? null : draw}
+      zIndex={3}
+      opacity={radar === null ? 0 : 1}
+    />
+  );
 }

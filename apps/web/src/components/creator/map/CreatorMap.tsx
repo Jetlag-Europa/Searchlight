@@ -19,7 +19,7 @@ import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
 import { boundsToShow } from "@/lib/creator/playArea";
 import { FARE_ZONES_URL } from "@/lib/creator/sources/fareZones/service";
-import { $doc, $ui } from "@/lib/creator/state/store";
+import { $ui, useDoc } from "@/lib/creator/state/store";
 import { retryTilesWhenOnline } from "@/lib/retryTiles";
 import { cn } from "@/lib/utils";
 
@@ -47,7 +47,6 @@ export function CreatorMap() {
         "absolute inset-0 isolate",
         "[&_.leaflet-container]:!h-full [&_.leaflet-container]:touch-none [&_.leaflet-container]:!bg-[#d8e3e6]",
         "[&_.leaflet-container:focus-visible:not([data-pressed])]:after:pointer-events-none [&_.leaflet-container:focus-visible:not([data-pressed])]:after:absolute [&_.leaflet-container:focus-visible:not([data-pressed])]:after:inset-0 [&_.leaflet-container:focus-visible:not([data-pressed])]:after:z-[900] [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-2 [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-inset [&_.leaflet-container:focus-visible:not([data-pressed])]:after:ring-blue-500",
-        "[&_.leaflet-tile-pane]:brightness-[1.02] [&_.leaflet-tile-pane]:saturate-[.55]",
         // The credits stay readable above the sheet on phones.
         "max-md:[&_.leaflet-bottom]:mb-[--map-covered] [&_.leaflet-control-attribution]:!bg-slate-950/60 [&_.leaflet-control-attribution]:!text-slate-300 [&_.leaflet-control-attribution_a]:!text-slate-200",
       )}
@@ -91,8 +90,8 @@ function MapBehavior() {
   useMapPointer(map);
 
   // Another map opens on its play area. When the page loads with one, right there.
-  const { mapId, playArea } = useStore($doc);
-  const isEmpty = playArea === null;
+  const mapId = useDoc((doc) => doc.mapId);
+  const isEmpty = useDoc((doc) => doc.playArea === null);
   const hasMoved = useRef(false);
   useEffect(() => {
     if (!isEmpty) fitArea(hasMoved.current);
