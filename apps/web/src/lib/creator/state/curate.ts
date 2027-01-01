@@ -73,7 +73,8 @@ const limitFor = ({ every, everyBy }: DepartureRule, kind: ServiceKind) => every
 
 /** Whether the rule leaves out anything. */
 export const isLimiting = (rule: DepartureRule | undefined): rule is DepartureRule =>
-  rule !== undefined && (rule.every > 0 || Object.values(rule.everyBy ?? {}).some((n) => n > 0));
+  rule !== undefined &&
+  (rule.every > 0 || rule.onlyListed || Object.values(rule.everyBy ?? {}).some((n) => n > 0));
 
 /**
  * Why a station doesn't have enough departures, if so. Any of its chosen kinds of transport is enough,
@@ -84,17 +85,18 @@ export function lackOfDepartures(
   rule: DepartureRule | undefined,
   chosen: ReadonlySet<StationTypeId>,
 ): "rare" | "unlisted" | undefined {
-  if (!departures || !isLimiting(rule)) return undefined;
+  if (!departures || !rule) return undefined;
   // Nobody knows what stops at the stations of a loaded game.
   const kinds = modes
     ? modes.filter((mode) => chosen.has(mode)).map(serviceKindOf)
     : (Object.keys(departures) as ServiceKind[]);
   const isEnough = (kind: ServiceKind) => {
-    const every = limitFor(rule, kind);
     const count = departures[kind];
-    if (every === 0 || count === undefined) return true;
+    if (count === undefined) return true;
+    if (count === null) return false;
+    const every = limitFor(rule, kind);
     // An hourly train has 7 departures in 7.5 hours.
-    return count !== null && count >= Math.max(1, Math.floor((rule.until - rule.from) / every));
+    return every === 0 || count >= Math.max(1, Math.floor((rule.until - rule.from) / every));
   };
   if (kinds.some(isEnough)) return undefined;
   return kinds.length === 0 || kinds.some((kind) => departures[kind] === null)

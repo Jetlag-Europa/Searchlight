@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { showCount, showDay, showMinutes, showWindow } from "@/lib/creator/departures";
 import { departuresAt, type DirectionAt } from "@/lib/creator/sources/departures";
+import { type ServiceKind, serviceKindOf } from "@/lib/creator/sources/departures/service";
 import type { Station } from "@/lib/creator/state/doc";
 import { useDoc } from "@/lib/creator/state/store";
 
@@ -10,6 +11,7 @@ const MOST_DIRECTIONS = 12;
 /** How often something leaves a station at the time of the game, and where to. */
 export function Departures({ station }: { station: Station }) {
   const rule = useDoc((doc) => doc.stationRules.departures);
+  const chosen = useDoc((doc) => doc.stationRules.modes);
   const playArea = useDoc((doc) => doc.playArea);
   const [directions, setDirections] = useState<DirectionAt[] | null>(null);
   const isCounted = station.departures !== undefined;
@@ -17,16 +19,21 @@ export function Departures({ station }: { station: Station }) {
     setDirections(null);
     if (!rule || !playArea || !isCounted) return;
     const request = new AbortController();
-    departuresAt(station, playArea, rule, request.signal).then(
+    departuresAt(station, playArea, rule, chosen, request.signal).then(
       (found) => !request.signal.aborted && setDirections(found),
       () => {}, // The count is there all the same.
     );
     return () => request.abort();
-  }, [station.uid, rule, playArea, isCounted]);
+    // The limit doesn't change what leaves.
+  }, [station.uid, rule && showWindow(rule), rule?.basedOn, chosen, playArea, isCounted]);
   if (!rule || !station.departures) return null;
 
-  const counts = Object.values(station.departures);
-  const known = counts.filter((count) => count !== null);
+  const kinds = new Set(chosen.map(serviceKindOf));
+  const counts = Object.entries(station.departures).filter(
+    ([kind]) => !station.modes || kinds.has(kind as ServiceKind),
+  );
+  if (counts.length === 0) return null;
+  const known = counts.flatMap(([, count]) => count ?? []);
   if (known.length === 0) {
     return <p className="px-0.5 text-xs text-muted-foreground">In no timetable</p>;
   }

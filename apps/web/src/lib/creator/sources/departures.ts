@@ -1,13 +1,15 @@
 import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { coreName, coreNamesOf } from "@/lib/creator/names";
+import type { StationTypeId } from "@/lib/creator/presets";
 import { areaBox } from "@/lib/creator/sources/areaShape";
 import {
+  countIn,
   type DepartureFile,
   type DepartureGroup,
   hasDepartures,
   loadDepartures,
-  minutesOf,
+  minutesIn,
   placeOf,
   type Service,
   type ServiceKind,
@@ -121,18 +123,15 @@ function dayFor(
   return same.findLast((day) => states[day] === "2") ?? same.findLast((day) => states[day] === "1");
 }
 
-const inWindow = ({ from, until }: DepartureWindow) => {
-  return (minute: number) => minute >= from && minute < until;
-};
-
-/** Departures in the best direction; null when no timetable says. */
-function countAt({ file, service }: Found, window: DepartureWindow): number | null {
-  const [, operator, ...directions] = service;
-  const day = dayFor(file, operator, window);
-  if (day === undefined) return null;
-  const isIn = inWindow(window);
-  const counts = directions.map((to) => minutesOf(file, to, day).filter(isIn).length);
-  return Math.max(0, ...counts);
+/** `dayFor` for many stations, of few operators. */
+function daysFor(window: DepartureWindow): (found: Found) => number | undefined {
+  const known = new Map<DepartureFile, Map<number, number | undefined>>();
+  return ({ file, service: [, operator] }) => {
+    let days = known.get(file);
+    if (!days) known.set(file, (days = new Map()));
+    if (!days.has(operator)) days.set(operator, dayFor(file, operator, window));
+    return days.get(operator);
+  };
 }
 
 // ── What the Creator asks for ──────────────────────────────────────────────
@@ -156,7 +155,7 @@ async function findersFor(
   };
 }
 
-const kindsOf = ({ modes }: Station): ServiceKind[] | undefined =>
+const kindsOf = ({ modes }: Pick<Station, "modes">): ServiceKind[] | undefined =>
   modes && [...new Set(modes.map(serviceKindOf))];
 
 /** Whether the lookup of a station leaves out its buses, which have large files of their own. */
@@ -168,8 +167,8 @@ export interface CountedDepartures extends DepartureDays {
 }
 
 /**
- * Counts what leaves at stations by kind of transport. Buses only when asked, and where nobody
- * knows what stops at a station, as in a loaded game, only if nothing else does.
+ * Counts what leaves at stations by kind of transport. Buses only when asked, or where nobody knows
+ * what stops at a station, as in a loaded game.
  */
 export async function countDepartures(
   stations: readonly Station[],
@@ -183,8 +182,8 @@ export async function countDepartures(
     const kinds = withoutBuses(kindsOf(station));
     return { station, found: kinds?.length === 0 ? [] : main.find(fareStation(station), kinds) };
   });
-  const isLeft = ({ station, found }: (typeof first)[number]) =>
-    station.modes ? withBuses && station.modes.includes("bus") : found.length === 0;
+  const isLeft = ({ station }: (typeof first)[number]) =>
+    station.modes ? withBuses && station.modes.includes("bus") : true;
   const buses = first.some(isLeft)
     ? await findersFor(area, window.date, ["buses"], signal)
     : undefined;
@@ -192,6 +191,7 @@ export async function countDepartures(
   const counts = new Map<string, DepartureCounts>();
   const substitutes = new Map<string, Substitute & { stations: number }>();
   const unusual = new Map<string, number>();
+  const dayOf = daysFor(window);
   let listed = 0;
   await mapInSlices(first, signal, (looked) => {
     const { station } = looked;
@@ -201,14 +201,18 @@ export async function countDepartures(
     for (const kind of kindsOf(station) ?? []) if (kind !== "bus" || withBuses) own[kind] = null;
     const asked = Object.keys(own) as ServiceKind[];
     for (const at of found) {
-      const count = countAt(at, window);
-      const [kind, operator] = at.service;
+      const [kind, operator, ...directions] = at.service;
+      const day = dayOf(at);
+      // Null when no timetable says.
+      const count =
+        day === undefined
+          ? null
+          : Math.max(0, ...directions.map((to) => countIn(at.file, to, day, window)));
       // One for another kind of transport on rails tells about the one it was found for.
       const isAsked = !station.modes || asked.includes(kind);
       for (const to of isAsked ? [kind] : asked.filter((k) => ON_RAILS.includes(k))) {
         own[to] = count === null ? (own[to] ?? null) : Math.max(own[to] ?? 0, count);
       }
-      const day = dayFor(at.file, operator, window);
       if (day === undefined) continue;
       listed++;
       const [name, states] = at.file.operators[operator];
@@ -240,30 +244,46 @@ export interface DirectionAt {
   date: string;
 }
 
-/** Everything that leaves a station, the best directions first. */
+/** Everything that leaves a station, the best directions first; only the `chosen` kinds if they are known. */
 export async function departuresAt(
   station: Station,
   area: PlayAreaFeatureCollection,
   window: DepartureWindow,
+  chosen: readonly StationTypeId[],
   signal: AbortSignal,
 ): Promise<DirectionAt[]> {
-  const kinds = kindsOf(station);
+  const modes = station.modes?.filter((mode) => chosen.includes(mode));
+  const kinds = modes && kindsOf({ modes });
   const isBus = !kinds || kinds.includes("bus");
   const groups = isBus ? (["stations", "buses"] as const) : (["stations"] as const);
   const { find } = await findersFor(area, window.date, groups, signal);
-  const isIn = inWindow(window);
-  const all = find(fareStation(station), kinds).flatMap(({ file, service }) => {
+  // At a border, two countries can have the same trains.
+  const best = new Map<string, DirectionAt>();
+  for (const found of find(fareStation(station), kinds)) {
+    const { file, service } = found;
     const [kind, operator, ...directions] = service;
     const day = dayFor(file, operator, window);
-    if (day === undefined) return [];
-    return directions.map((direction) => ({
-      ...{ kind, to: file.names[direction[0]], date: file.dates[day] },
-      minutes: minutesOf(file, direction, day).filter(isIn),
-    }));
-  });
-  return all
-    .filter(({ minutes }) => minutes.length > 0)
-    .sort((a, b) => b.minutes.length - a.minutes.length);
+    if (day === undefined) continue;
+    for (const direction of directions) {
+      const to = file.names[direction[0]];
+      const minutes = minutesIn(file, direction, day, window);
+      const known = best.get(`${kind} ${to}`)?.minutes.length ?? 0;
+      if (minutes.length > known) {
+        best.set(`${kind} ${to}`, { kind, to, minutes, date: file.dates[day] });
+      }
+    }
+  }
+  return [...best.values()].sort((a, b) => b.minutes.length - a.minutes.length);
+}
+
+/** Files that tell which days are ordinary: those of buses only where there is nothing else. */
+async function filesForDays(
+  area: PlayAreaFeatureCollection,
+  date: string,
+  signal: AbortSignal,
+): Promise<DepartureFile[]> {
+  const files = await loadDepartures(boxOf(area), date, "stations", signal);
+  return files.length > 0 ? files : loadDepartures(boxOf(area), date, "buses", signal);
 }
 
 /** Share of the stops whose operators know a day as an ordinary one. */
@@ -302,7 +322,7 @@ export async function ordinaryDay(
   date: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const files = await loadDepartures(boxOf(area), date, "stations", signal);
+  const files = await filesForDays(area, date, signal);
   const later = sameWeekday(files, date).filter((other) => other >= date);
   return nearlyBest(files, later.slice(0, WEEKS_AHEAD))[0] ?? date;
 }
@@ -313,6 +333,6 @@ export async function daysInstead(
   date: string,
   signal: AbortSignal,
 ): Promise<string[]> {
-  const files = await loadDepartures(boxOf(area), date, "stations", signal);
+  const files = await filesForDays(area, date, signal);
   return nearlyBest(files, sameWeekday(files, date)).reverse();
 }

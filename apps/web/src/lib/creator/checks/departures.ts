@@ -1,9 +1,11 @@
-import type { $newerDepartures } from "@/lib/creator/build/departures";
+import { type $newerDepartures, changedBy } from "@/lib/creator/build/departures";
 import { count, type Tip } from "@/lib/creator/checks/tip";
 import { isAhead, showDay, someOf, substitutesByDay } from "@/lib/creator/departures";
 import { isLimiting, lackOfDepartures } from "@/lib/creator/state/curate";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { isRuled } from "@/lib/creator/stationChoice";
+
+const MOST_DAYS = 3;
 
 /** What to know about a map that goes by departures on a day still to come. */
 export function departureTips(
@@ -14,23 +16,27 @@ export function departureTips(
   if (!isLimiting(rule) || !isAhead(rule)) return [];
   const day = showDay(rule.date);
   const tips: Tip[] = [];
-  if (newer?.mapId === doc.mapId) {
-    const changes = count(newer.uids.length, "station changes", "stations change");
+  // None once it was updated, or other times were chosen.
+  const news = newer?.mapId === doc.mapId ? changedBy(doc, newer.action) : [];
+  if (newer && news.length > 0) {
+    const changes = count(news.length, "station changes", "stations change");
     const wasEarly = doc.departureDays?.substitutes.length;
     tips.push({
       id: "departures-newer",
       level: "problem",
       text: `${wasEarly ? "There are new timetables" : "Timetables changed"} for ${day}: ${changes}`,
-      shows: { uids: newer.uids },
+      shows: { uids: news },
       fix: { label: "Update", action: newer.action, done: "Stations updated" },
     });
   } else if (doc.departureDays?.substitutes.length) {
-    const [{ date, operators }] = substitutesByDay(doc.departureDays);
+    const days = substitutesByDay(doc.departureDays).map(
+      ({ date, operators }) => `${someOf(operators)}: going by ${showDay(date)}.`,
+    );
     tips.push({
       id: `departures-early:${rule.date}`,
       level: "tip",
       text: `Not every timetable for ${day} is out yet`,
-      note: `${someOf(operators)}: going by ${showDay(date)}. Open this map again later to update it`,
+      note: `${days.slice(0, MOST_DAYS).join(" ")} Open this map again later to update it`,
     });
   }
   // Nobody takes stations out of a loaded game but its maker.

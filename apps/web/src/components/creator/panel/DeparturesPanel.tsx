@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
-import { type ComponentProps, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
@@ -102,11 +102,7 @@ export function DeparturesPanel() {
   const rule = useDoc((doc) => doc.stationRules.departures);
   const state = useStore($departuresState);
   const inGame = useDoc(zoneCount);
-  useEffect(() => {
-    const request = new AbortController();
-    prepareDepartures(request.signal).catch(() => {}); // It was closed meanwhile.
-    return () => request.abort();
-  }, []);
+  useEffect(() => void prepareDepartures(), []);
   const { rare, unlisted, toRemove } = useLacking();
 
   // What the rule leaves out stays on the map, faintly.
@@ -166,6 +162,7 @@ export function DeparturesPanel() {
       }
     >
       {state === "failed" && <Notice text="Departures didn't load" onRetry={retryDepartures} />}
+      {state === "none" && <Notice text="No timetables for this play area yet" />}
       {rule ? (
         <>
           <Time rule={rule} />
@@ -175,7 +172,7 @@ export function DeparturesPanel() {
           <Unlisted rule={rule} stations={unlisted} />
         </>
       ) : (
-        state !== "failed" && (
+        state === "loading" && (
           <LoaderCircle
             aria-label="Loading"
             className="mx-auto my-10 size-5 animate-spin text-muted-foreground motion-reduce:animate-none"
@@ -196,12 +193,9 @@ function useLacking() {
       s.enabled || s.off === "rare" || s.off === "unlisted" || s.off === "spacing";
     const rare: Station[] = [];
     const unlisted: Station[] = [];
-    // With any limit, what is in no timetable is the same.
-    const asked = { ...rules.departures!, every: rules.departures?.every || 60 };
     for (const s of stations) {
-      if (!rules.departures || !isCandidate(s)) continue;
-      if (lackOfDepartures(s, asked, modes) === "unlisted") unlisted.push(s);
-      else if (lackOfDepartures(s, rules.departures, modes) === "rare") rare.push(s);
+      const lack = isCandidate(s) && lackOfDepartures(s, rules.departures, modes);
+      if (lack) (lack === "rare" ? rare : unlisted).push(s);
     }
     // Rules don't touch stations that somebody chose.
     const lacking = rules.departures?.onlyListed ? [...rare, ...unlisted] : rare;
@@ -212,10 +206,10 @@ function useLacking() {
 const FIELD =
   "h-8 min-w-0 rounded-md border border-input bg-background/60 px-2 tabular-nums outline-none transition-colors [color-scheme:dark] focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 aria-[invalid=true]:border-red-400 max-md:h-11 max-md:text-base";
 
-/**
- * A native field for a day or time. `onPick` returns whether it can use the value; typing can
- * pass through others.
- */
+/** Typing a day or time passes through others. */
+const TYPING_MS = 700;
+
+/** A native field for a day or time. `onPick` returns whether it can use the value. */
 function PickField({
   value,
   onPick,
@@ -225,16 +219,35 @@ function PickField({
   ComponentProps<"input">,
   "value" | "onChange"
 >) {
+  const field = useRef<HTMLInputElement>(null);
+  const typing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [isRefused, setRefused] = useState(false);
+  const hasFailed = useStore($departuresState) === "failed";
+  useEffect(() => {
+    const input = field.current!;
+    if (hasFailed || document.activeElement !== input) input.value = value;
+  }, [value, hasFailed]);
+  useEffect(() => () => clearTimeout(typing.current), []);
+  const pick = () => {
+    clearTimeout(typing.current);
+    const wanted = field.current!.value;
+    const canUse = wanted === value || onPick(wanted);
+    setRefused(!canUse);
+    return canUse;
+  };
   return (
     <input
-      key={value}
+      ref={field}
       defaultValue={value}
       aria-invalid={isRefused}
       className={cn(FIELD, className)}
-      onChange={(e) => setRefused(e.target.value !== value && !onPick(e.target.value))}
-      onBlur={(e) => {
-        if (isRefused) e.target.value = value;
+      onChange={() => {
+        clearTimeout(typing.current);
+        typing.current = setTimeout(pick, TYPING_MS);
+      }}
+      onKeyDown={(e) => e.key === "Enter" && pick()}
+      onBlur={() => {
+        if (!pick()) field.current!.value = value;
         setRefused(false);
       }}
       {...props}
@@ -248,6 +261,8 @@ const Row = ({ name, children }: { name: string; children: ReactNode }) => (
     {children}
   </div>
 );
+
+const MIDNIGHT = 1440;
 
 function Time({ rule }: { rule: DepartureRule }) {
   const { date, from, until } = rule;
@@ -288,11 +303,11 @@ function Time({ rule }: { rule: DepartureRule }) {
           type="time"
           aria-label="Until"
           // Midnight is the end of the day here.
-          value={showTime(until % 1440)}
+          value={showTime(until % MIDNIGHT)}
           onPick={(text) => {
-            const time = readTime(text) || 1440;
-            if (!text || time <= from) return false;
-            void timeDepartures({ until: time });
+            const time = readTime(text);
+            if (time === null || (time || MIDNIGHT) <= from) return false;
+            void timeDepartures({ until: time || MIDNIGHT });
             return true;
           }}
           className="flex-1"
@@ -423,7 +438,7 @@ function ByKind({ rule }: { rule: DepartureRule }) {
       return own.length > 0 ? [{ group, own }] : [];
     });
   }, [stations, modes]);
-  if (groups.length < 2) return null;
+  if (groups.length < (rule.everyBy ? 1 : 2)) return null;
   const isMixed = showLimit(rule) === "mixed";
   return (
     <Disclosure title="Each kind of transport" value={isMixed ? "Different" : "The same"}>
@@ -468,23 +483,30 @@ function KindLimit({
   );
 }
 
-/** A number of stations; shows them on the map when pointed at, or for as long as it is pressed in. */
-function Left({ name, stations }: { name: string; stations: readonly Station[] }) {
+/** For a button that shows stations on the map when pointed at, or for as long as it is pressed in. */
+function useShowing(stations: readonly Station[]): ComponentProps<"button"> {
   const [isOn, setOn] = useState(false);
   useEffect(() => {
     if (isOn) pointAt(stations);
   }, [isOn, stations]);
+  return {
+    type: "button",
+    "aria-pressed": isOn,
+    onClick: () => {
+      setOn(!isOn);
+      if (isOn) pointAt(null);
+    },
+    onPointerEnter: (e) => e.pointerType === "mouse" && pointAt(stations),
+    onPointerLeave: () => !isOn && pointAt(null),
+  };
+}
+
+function Left({ name, stations }: { name: string; stations: readonly Station[] }) {
+  const showing = useShowing(stations);
   if (stations.length === 0) return null;
   return (
     <button
-      type="button"
-      aria-pressed={isOn}
-      onClick={() => {
-        setOn(!isOn);
-        if (isOn) pointAt(null);
-      }}
-      onPointerEnter={(e) => e.pointerType === "mouse" && pointAt(stations)}
-      onPointerLeave={() => !isOn && pointAt(null)}
+      {...showing}
       className="flex min-h-10 w-full items-center gap-2 border-b px-3.5 text-left text-[13px] font-medium outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-accent/60 max-md:min-h-12 max-md:px-4"
     >
       <span className="flex-1">{name}</span>
@@ -496,6 +518,7 @@ function Left({ name, stations }: { name: string; stations: readonly Station[] }
 const MOST_NAMED = 8;
 
 function Unlisted({ rule, stations }: { rule: DepartureRule; stations: readonly Station[] }) {
+  const showing = useShowing(stations);
   if (stations.length === 0) return null;
   const { onlyListed } = rule;
   const names = stations.slice(0, MOST_NAMED).map((s) => s.name);
@@ -514,14 +537,13 @@ function Unlisted({ rule, stations }: { rule: DepartureRule; stations: readonly 
           { value: "out", name: "Leave out" },
         ]}
       />
-      <p
-        className="mt-2 text-xs text-muted-foreground"
-        onPointerEnter={() => pointAt(stations)}
-        onPointerLeave={() => pointAt(null)}
+      <button
+        {...showing}
+        className="-mx-1.5 mt-1.5 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent/60"
       >
         {names.join(", ")}
         {more > 0 && ` and ${more.toLocaleString("en")} more`}
-      </p>
+      </button>
     </Disclosure>
   );
 }

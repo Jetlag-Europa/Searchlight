@@ -1,6 +1,8 @@
 import type { SavedDepartureRule } from "@searchlight/shared";
 
+import { MODE_GROUPS } from "@/lib/creator/modes";
 import type { DepartureDays } from "@/lib/creator/sources/departures";
+import { serviceKindOf } from "@/lib/creator/sources/departures/service";
 import { type DepartureRule, type DepartureWindow, isLimiting } from "@/lib/creator/state/curate";
 
 const DAY_MS = 86_400_000;
@@ -18,8 +20,11 @@ export function today(now = new Date()): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
-export const daysAfter = (date: string, days: number): string =>
-  new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
+/** "" when it isn't a day. */
+export function daysAfter(date: string, days: number): string {
+  const time = Date.parse(date) + days * DAY_MS;
+  return Number.isNaN(time) ? "" : new Date(time).toISOString().slice(0, 10);
+}
 
 /** The first Saturday in a week or later, from ten to six: when most games are. */
 export function usualWindow(from = today()): DepartureWindow {
@@ -120,7 +125,12 @@ export function someOf(names: readonly string[]): string {
 export function departuresText(rule: DepartureRule | undefined): string | false {
   if (!isLimiting(rule)) return false;
   const limit = showLimit(rule);
-  const often = limit === "mixed" ? "with enough departures" : `with a departure ${limit}`;
+  const often =
+    limit === "any"
+      ? "only those in a timetable"
+      : limit === "mixed"
+        ? "with enough departures"
+        : `with a departure ${limit}`;
   return `${often} on ${showWindow(rule)}`;
 }
 
@@ -135,14 +145,21 @@ export function savedRule(rule: DepartureRule | undefined): SavedDepartureRule |
   };
 }
 
+const isKind = (kind: string) =>
+  MODE_GROUPS.some(({ modes }) => modes.some((mode) => serviceKindOf(mode) === kind));
+
 /** The rule of a saved game; nothing when it makes no sense, as somebody can have edited it. */
 export function readRule(saved: SavedDepartureRule | undefined): DepartureRule | undefined {
-  if (!saved || Number.isNaN(Date.parse(saved.date))) return undefined;
+  if (!saved || daysAfter(saved.date, 0) !== saved.date) return undefined;
   const [from, until] = [readTime(saved.from), readTime(saved.to)];
   if (from === null || until === null || from >= until) return undefined;
+  const limits = Object.entries(saved.everyMinutesBy ?? {}).filter(([kind]) => isKind(kind));
+  if ([saved.everyMinutes, ...limits.map(([, every]) => every)].some((n) => !(n >= 0))) {
+    return undefined;
+  }
   return {
     ...{ date: saved.date, from, until, every: saved.everyMinutes },
-    ...(saved.everyMinutesBy && { everyBy: saved.everyMinutesBy }),
+    ...(limits.length > 0 && { everyBy: Object.fromEntries(limits) }),
     ...(saved.onlyListed && { onlyListed: true }),
   };
 }

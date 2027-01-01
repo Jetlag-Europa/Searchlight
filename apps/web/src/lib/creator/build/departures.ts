@@ -19,15 +19,11 @@ import {
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { $doc, dispatch } from "@/lib/creator/state/store";
 
-/** What is going on with the departures of the open map. */
-export const $departuresState = atom<"idle" | "loading" | "failed">("idle");
+/** What is going on with the departures of the open map. "none": there are no timetables for its area. */
+export const $departuresState = atom<"idle" | "loading" | "failed" | "none">("idle");
 
-/** Timetables that came out, or changed, since a map was last open, and would change its stations. */
-export const $newerDepartures = atom<{
-  mapId: string;
-  action: CreatorAction;
-  uids: string[];
-} | null>(null);
+/** What came out, or changed, since a map was last open, if that would change its stations. */
+export const $newerDepartures = atom<{ mapId: string; action: CreatorAction } | null>(null);
 
 const inArea = ({ stations }: CreatorDoc) => stations.filter((s) => s.off !== "area");
 
@@ -57,33 +53,57 @@ const hasUnknown = (doc: CreatorDoc): boolean => {
 /** Maps whose departures were looked up since they were opened, by their id. */
 const upToDate = new Set<string>();
 
-let running: { request: AbortController; doc: CreatorDoc; rule: DepartureRule } | undefined;
+type Work = (signal: AbortSignal) => Promise<void>;
+/** The only lookup there is: another one takes its place. */
+let running: { request: AbortController; isChoice: boolean } | undefined;
+let failed: { work: Work; isChoice: boolean } | undefined;
+/** Looks up what came while the user waited for a choice; set as long as the Creator is on screen. */
+let lookUpRest = () => {};
 
-/** Looks up what the map lacks, and delivers it to all steps with the same time. */
-async function lookUp(doc: CreatorDoc, rule: DepartureRule): Promise<void> {
+/** `isChoice`: the user waits for it, so that nothing else may stop it. */
+async function run(work: Work, isChoice = false): Promise<void> {
   running?.request.abort();
   const request = new AbortController();
-  const own = (running = { request, doc, rule });
+  const own = (running = { request, isChoice });
+  failed = undefined;
   $departuresState.set("loading");
+  const end = (state: "idle" | "failed") => {
+    if (running !== own) return;
+    running = undefined;
+    if ($departuresState.get() === "loading") $departuresState.set(state);
+    if (isChoice) lookUpRest();
+  };
   try {
-    const counted = await count(doc, rule, request.signal);
-    request.signal.throwIfAborted();
-    const action: CreatorAction = { type: "stations/counted", rule, counted };
-    const isNews = !hasUnknown(doc) && !upToDate.has(doc.mapId);
-    upToDate.add(doc.mapId);
-    const uids = isNews ? changedBy(doc, action) : [];
-    if (uids.length > 0) $newerDepartures.set({ mapId: doc.mapId, action, uids });
-    else dispatch(action, { silent: true, area: doc.playArea });
-    $departuresState.set("idle");
+    await work(request.signal);
+    end("idle");
   } catch {
-    if (!request.signal.aborted) $departuresState.set("failed");
-  } finally {
-    if (running === own) running = undefined;
+    if (running === own) failed = { work, isChoice };
+    end("failed");
   }
 }
 
+function stop(): void {
+  running?.request.abort();
+  running = failed = undefined;
+  $departuresState.set("idle");
+}
+
+/** Looks up what the map lacks, and delivers it to all steps with the same time. */
+const lookUp =
+  (doc: CreatorDoc, rule: DepartureRule): Work =>
+  async (signal) => {
+    const counted = await count(doc, rule, signal);
+    signal.throwIfAborted();
+    const action: CreatorAction = { type: "stations/counted", rule, counted };
+    const isNews = !hasUnknown(doc) && !upToDate.has(doc.mapId);
+    upToDate.add(doc.mapId);
+    if (isNews && changedBy(doc, action).length > 0) {
+      $newerDepartures.set({ mapId: doc.mapId, action });
+    } else dispatch(action, { silent: true, area: doc.playArea });
+  };
+
 /** Stations of which it is another answer whether enough leaves there. */
-function changedBy(doc: CreatorDoc, action: CreatorAction): string[] {
+export function changedBy(doc: CreatorDoc, action: CreatorAction): string[] {
   const after = new Map(reduce(doc, action).stations.map((s) => [s.uid, s]));
   const modes = new Set(doc.stationRules.modes);
   const rule = doc.stationRules.departures;
@@ -99,48 +119,49 @@ function changedBy(doc: CreatorDoc, action: CreatorAction): string[] {
  * and once for a map that is opened again, as its timetables may be out by now. Returns how to stop.
  */
 export function keepDepartures(): () => void {
-  let failed: CreatorDoc["stations"] | undefined;
-  const stop = $doc.subscribe((doc) => {
+  let last: CreatorDoc | undefined;
+  /** What was looked up last, which isn't tried again by itself when that failed. */
+  let asked: Pick<CreatorDoc, "stations"> & { rule?: DepartureRule } = { stations: [] };
+  const check = (doc: CreatorDoc) => {
     const rule = doc.stationRules.departures;
-    if ($newerDepartures.get()?.mapId !== doc.mapId) $newerDepartures.set(null);
-    if (!doc.playArea || !rule || doc.stations.length === 0) return;
+    const isOther = last && (last.mapId !== doc.mapId || last.playArea !== doc.playArea);
+    last = doc;
+    if (isOther) stop();
+    if (!doc.playArea || !rule || doc.stations.length === 0 || running?.isChoice) return;
     const isOld = isLimiting(rule) && isAhead(rule) && !upToDate.has(doc.mapId);
     if (!isOld && !hasUnknown(doc)) return;
-    const isRunning =
-      running && running.doc.stations === doc.stations && isSameWindow(running.rule, rule);
-    if (isRunning || failed === doc.stations) return;
-    failed = undefined;
-    void lookUp(doc, rule).then(() => {
-      if ($departuresState.get() === "failed") failed = doc.stations;
-    });
-  });
+    const isAsked = asked.rule && isSameWindow(asked.rule, rule);
+    if (isAsked && asked.stations === doc.stations && (running || failed)) return;
+    asked = { stations: doc.stations, rule };
+    void run(lookUp(doc, rule));
+  };
+  const stopListening = $doc.subscribe(check);
+  lookUpRest = () => check($doc.get());
   return () => {
+    stopListening();
+    lookUpRest = () => {};
     stop();
-    running?.request.abort();
   };
 }
 
-/** Tries again after the timetables didn't load. */
+/** Tries again what didn't load. */
 export function retryDepartures(): void {
-  const doc = $doc.get();
-  const rule = doc.stationRules.departures;
-  if (doc.playArea && rule) void lookUp(doc, rule);
+  if (failed) void run(failed.work, failed.isChoice);
 }
 
 /**
  * Gets a map ready to choose a limit, for the next ordinary Saturday. Nothing changes yet, so it is
  * no step to undo.
  */
-export async function prepareDepartures(signal: AbortSignal): Promise<void> {
+export async function prepareDepartures(): Promise<void> {
   const { playArea, stationRules } = $doc.get();
-  if (!playArea || stationRules.departures) return;
-  $departuresState.set("loading");
-  const usual = usualWindow();
-  const date = await ordinaryDay(playArea, usual.date, signal).catch(() => usual.date);
-  signal.throwIfAborted();
-  const doc = $doc.get();
-  if (doc.playArea !== playArea || doc.stationRules.departures) return;
-  await lookUp(doc, { ...usual, date, every: 0 });
+  if (!playArea || stationRules.departures || running?.isChoice) return;
+  await run(async (signal) => {
+    if (!(await mayHaveDepartures(playArea, signal))) return $departuresState.set("none");
+    const usual = usualWindow();
+    const date = await ordinaryDay(playArea, usual.date, signal);
+    await lookUp($doc.get(), { ...usual, date, every: 0 })(signal);
+  }, true);
 }
 
 /** Changes how often something has to leave. */
@@ -154,38 +175,24 @@ export function limitDepartures(
   }
 }
 
-let choosing: AbortController | undefined;
-
 /**
  * Changes the time that departures are counted for. The map changes once they are counted, in one
  * step; it stays as it is when they can't be.
  */
-export async function timeDepartures(patch: Partial<DepartureWindow>): Promise<void> {
-  const before = $doc.get();
-  const old = before.stationRules.departures;
-  if (!old || !before.playArea) return;
-  choosing?.abort();
-  const { signal } = (choosing = new AbortController());
-  const rule = { ...old, ...patch };
-  $departuresState.set("loading");
-  try {
-    const counted = await count(before, rule, signal);
+export const timeDepartures = (patch: Partial<DepartureWindow>): Promise<void> =>
+  run(async (signal) => {
+    const before = $doc.get();
+    const old = before.stationRules.departures;
+    if (!old || !before.playArea) return;
+    const window = { ...old, ...patch };
+    const counted = await count(before, window, signal);
     signal.throwIfAborted();
-    const doc = $doc.get();
-    if (doc.mapId !== before.mapId || doc.playArea !== before.playArea) return;
-    upToDate.add(doc.mapId);
+    upToDate.add(before.mapId);
     // The limit may have been changed meanwhile.
-    const { every, everyBy, onlyListed } = doc.stationRules.departures ?? rule;
-    dispatch({
-      type: "stations/departures",
-      rule: { ...rule, every, everyBy, onlyListed },
-      counted,
-    });
-    $departuresState.set("idle");
-  } catch {
-    if (!signal.aborted) $departuresState.set("failed");
-  }
-}
+    const { every, everyBy, onlyListed } = $doc.get().stationRules.departures ?? old;
+    const rule = { ...window, every, everyBy, onlyListed };
+    dispatch({ type: "stations/departures", rule, counted });
+  }, true);
 
 /** Whether there are timetables for an area. */
 export const canCountDepartures = (area: PlayAreaFeatureCollection, signal: AbortSignal) =>

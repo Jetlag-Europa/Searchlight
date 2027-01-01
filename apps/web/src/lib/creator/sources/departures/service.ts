@@ -68,11 +68,24 @@ const squaresIn = (region: Region, group: DepartureGroup, box: Bounds): string[]
 /** Whether there are timetables for any part of the box. */
 export async function hasDepartures(box: Bounds, signal: AbortSignal): Promise<boolean> {
   const regions = await regionsIn(box, signal);
-  return regions.some((region) => squaresIn(region, "stations", box).length > 0);
+  return regions.some((region) =>
+    (["stations", "buses"] as const).some((group) => squaresIn(region, group, box).length > 0),
+  );
 }
 
 /** Files of the last lookup, as other times of the same day need them again. */
 let kept = new Map<string, Promise<DepartureFile>>();
+
+/** Not stopped with who asked first, as others may wait for the same file. */
+function loadFile(region: string, path: string): Promise<DepartureFile> {
+  const file = load<DepartureFile>(path, new AbortController().signal).then((data) => ({
+    ...data,
+    region,
+  }));
+  // One that failed is asked for again the next time.
+  file.catch(() => kept.get(path) === file && kept.delete(path));
+  return file;
+}
 
 /** The files of a box for a day's weekday. */
 export async function loadDepartures(
@@ -84,37 +97,59 @@ export async function loadDepartures(
   const weekday = weekdayOf(date);
   const part = weekday === 6 ? "sat" : weekday === 0 ? "sun" : "week";
   const regions = await regionsIn(box, signal);
-  const needed = regions.flatMap((region) =>
-    squaresIn(region, group, box).map((square) => ({
-      region: region.id,
-      path: `${region.id}/${group}/${square}-${part}`,
-    })),
+  const files = regions.flatMap((region) =>
+    squaresIn(region, group, box).map((square) => {
+      const path = `${region.id}/${group}/${square}-${part}`;
+      return [path, kept.get(path) ?? loadFile(region.id, path)] as const;
+    }),
   );
-  const files = needed.map(({ region, path }) => {
-    const known = kept.get(path);
-    if (known) return [path, known] as const;
-    const file = load<DepartureFile>(path, signal).then((data) => ({ ...data, region }));
-    // One that failed is asked for again the next time.
-    file.catch(() => kept.delete(path));
-    return [path, file] as const;
-  });
-  const others = [...kept].filter(
-    ([path]) => path.includes(`/${group}/`) === false && path.endsWith(part),
-  );
+  const others = [...kept].filter(([path]) => !path.includes(`/${group}/`) && path.endsWith(part));
   kept = new Map([...others, ...files]);
-  return Promise.all(files.map(([, file]) => file));
+  const loaded = await Promise.all(files.map(([, file]) => file));
+  signal.throwIfAborted();
+  return loaded;
 }
 
 /** 0 is Sunday. */
 export const weekdayOf = (date: string): number => new Date(date).getUTCDay();
 
-/** When something leaves for the next station of a direction, in minutes of a day of the file. */
-export function minutesOf({ days }: DepartureFile, direction: Direction, day: number): number[] {
-  const [, ...groups] = direction;
-  const minutes = groups.flatMap(([set, ...steps]) => {
-    if (days[set][day] !== "1") return [];
+/** Calls `found` with each minute of a day of the file that something leaves in a direction, out of order. */
+function eachMinute(
+  { days }: DepartureFile,
+  [, ...groups]: Direction,
+  day: number,
+  found: (minute: number) => void,
+): void {
+  for (const [set, ...steps] of groups) {
+    if (days[set][day] !== "1") continue;
     let minute = 0;
-    return steps.map((step) => (minute += step));
+    for (const step of steps) found((minute += step));
+  }
+}
+
+/** How often something leaves in a direction from and until a minute. */
+export function countIn(
+  file: DepartureFile,
+  direction: Direction,
+  day: number,
+  { from, until }: { from: number; until: number },
+): number {
+  let count = 0;
+  eachMinute(file, direction, day, (minute) => {
+    if (minute >= from && minute < until) count++;
+  });
+  return count;
+}
+
+export function minutesIn(
+  file: DepartureFile,
+  direction: Direction,
+  day: number,
+  { from, until }: { from: number; until: number },
+): number[] {
+  const minutes: number[] = [];
+  eachMinute(file, direction, day, (minute) => {
+    if (minute >= from && minute < until) minutes.push(minute);
   });
   return minutes.sort((a, b) => a - b);
 }

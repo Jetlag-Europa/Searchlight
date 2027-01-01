@@ -32,7 +32,7 @@ import {
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import { type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { docFromGame } from "@/lib/creator/state/fromGame";
-import { $doc, openDoc, undo } from "@/lib/creator/state/store";
+import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 
 import { station, stubServices, zurich } from "./helpers/creatorFixtures";
@@ -71,6 +71,7 @@ function stubDepartures(
   stations: ReturnType<typeof file>,
   buses: ReturnType<typeof file> = file([]),
   other?: (url: string) => unknown,
+  squares: { stations?: string[]; buses?: string[] } = {},
 ) {
   const id = `country${++countries}`;
   return stubServices({
@@ -78,7 +79,7 @@ function stubDepartures(
       if (!url.includes("frequencies")) return other?.(url);
       if (url.endsWith("/regions.json")) {
         const region = { id, name: "Switzerland", bounds: [5.9, 45.8, 10.5, 47.8] };
-        return { regions: [{ ...region, stations: [SQUARE], buses: BUS_SQUARES }] };
+        return { regions: [{ ...region, stations: [SQUARE], buses: BUS_SQUARES, ...squares }] };
       }
       if (url.includes("/stations/")) return stations;
       return url.includes("16_94") ? file([]) : buses;
@@ -126,6 +127,8 @@ describe("whether enough leaves", () => {
     ).toBe("rare");
     expect(lack({ rail: 2, bus: 9 }, rule({ everyBy: { bus: 30 } }), ["rail", "bus"])).toBe("rare");
     expect(lack({ rail: 2 }, rule({ everyBy: { rail: 0 } }))).toBeUndefined();
+    expect(lack({ rail: 0 }, rule({ every: 0, onlyListed: true }))).toBeUndefined();
+    expect(lack({ rail: null }, rule({ every: 0, onlyListed: true }))).toBe("unlisted");
   });
 
   it("tells what is in no timetable from what wasn't looked up", () => {
@@ -196,7 +199,7 @@ describe("departures at the map's stations", () => {
     // Nobody knows what stops at the stations of a loaded game.
     const loaded = [hub, stop].map((s) => ({ ...s, modes: undefined, custom: true }));
     const { counts } = await count(loaded);
-    expect([counts.get("hub"), counts.get("dorf")]).toEqual([{ rail: 8 }, { bus: 0 }]);
+    expect([counts.get("hub"), counts.get("dorf")]).toEqual([{ rail: 8, bus: 48 }, { bus: 0 }]);
   });
 
   it("go by the latest ordinary day where the timetable isn't out yet", async () => {
@@ -219,7 +222,7 @@ describe("departures at the map's stations", () => {
 
   it("are listed by direction, the best one first", async () => {
     stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, every(120, 1), every(30)]]]]));
-    const found = await departuresAt(train("hub", "Hub"), zurich(), WINDOW, signal);
+    const found = await departuresAt(train("hub", "Hub"), zurich(), WINDOW, ["rail"], signal);
     expect(found.map(({ to, minutes }) => [to, minutes.length])).toEqual([
       ["Thalwil", 16],
       ["Oerlikon", 4],
@@ -266,7 +269,7 @@ describe("the map", () => {
   afterEach(() => stop());
 
   const open = async () => {
-    await prepareDepartures(signal);
+    await prepareDepartures();
     expect($departuresState.get()).toBe("idle");
   };
 
@@ -341,7 +344,7 @@ describe("the map", () => {
 
   it("stays as it is when timetables don't load, and tries again when asked", async () => {
     stubServices({});
-    await prepareDepartures(signal);
+    await prepareDepartures();
     expect($departuresState.get()).toBe("failed");
     expect(on()).toHaveLength(3);
     const saved = withStations();
@@ -351,6 +354,67 @@ describe("the map", () => {
     stubDepartures(often);
     retryDepartures();
     await vi.waitFor(() => expect(offs().quiet).toBe("rare"));
+  });
+
+  it("tries a chosen day again that didn't load, rather than the one before", async () => {
+    const calls = stubDepartures(often);
+    await open();
+    limitDepartures({ every: 60 });
+    vi.restoreAllMocks();
+    stubServices({});
+    await timeDepartures({ date: "2027-03-21" });
+    expect($departuresState.get()).toBe("failed");
+    expect($doc.get().stationRules.departures?.date).toBe(SATURDAYS[0]);
+    vi.restoreAllMocks();
+    stubDepartures({ ...often, dates: ["2027-03-14", "2027-03-21", "2027-03-28", "2027-04-04"] });
+    // The list of countries is kept by now, so files of the same one are asked for.
+    retryDepartures();
+    await vi.waitFor(() => expect($doc.get().stationRules.departures?.date).toBe("2027-03-21"));
+    expect($departuresState.get()).toBe("idle");
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it("isn't kept from a chosen day by stations that come meanwhile", async () => {
+    stubDepartures(often);
+    openDoc(withStations({ stations: [train("busy", "Busy", 8.53, 47.37)] }));
+    await open();
+    limitDepartures({ every: 60 });
+    const choosing = timeDepartures({ date: DAY });
+    const { stations } = withStations();
+    dispatch({ type: "stations/fetched", stations }, { silent: true });
+    await choosing;
+    expect($doc.get().stationRules.departures?.date).toBe(DAY);
+    await vi.waitFor(() => expect(offs().quiet).toBe("rare"));
+  });
+
+  it("keeps what is known of buses in steps that have them", () => {
+    const modes = { spacing: 0, keepRail: true, modes: ["rail", "bus"] as Station["modes"] & {} };
+    const doc = withStations({
+      stations: [
+        train("hub", "Hub", 8.54, 47.38, {
+          modes: ["rail", "bus"],
+          departures: { rail: 2, bus: 4 },
+        }),
+      ],
+      stationRules: { ...modes, departures: rule() },
+    });
+    const counted = { counts: new Map([["hub", { rail: 3 }]]), substitutes: [], unusual: [] };
+    const next = reduce(doc, { type: "stations/counted", rule: rule({ every: 30 }), counted });
+    expect(next.stations[0]).toMatchObject({ departures: { rail: 3, bus: 4 }, off: "rare" });
+    expect(next.stationRules.departures).toEqual(rule());
+    const before = { ...doc, stationRules: modes };
+    expect(reduce(before, { type: "stations/counted", rule: rule(), counted })).toBe(before);
+  });
+
+  it("says when there is no timetable for the area, and goes by buses where there is nothing else", async () => {
+    stubDepartures(often, often, undefined, { stations: [], buses: [] });
+    await prepareDepartures();
+    expect($departuresState.get()).toBe("none");
+    expect($doc.get().stationRules.departures).toBeUndefined();
+    stubDepartures(often, often, undefined, { stations: [] });
+    openDoc({ ...withStations(), mapId: "buses" });
+    await open();
+    expect($doc.get().stationRules.departures?.date).toBe(SATURDAYS[0]);
   });
 
   it("tells when a newer timetable changes stations, and changes them only when asked", async () => {
@@ -367,13 +431,13 @@ describe("the map", () => {
       },
     );
     openDoc({ ...old, mapId: "saved" });
-    await vi.waitFor(() => expect($newerDepartures.get()?.uids).toEqual(["quiet"]));
+    await vi.waitFor(() => expect($newerDepartures.get()).not.toBeNull());
     expect(on()).toHaveLength(3);
     const [tip] = departureTips($doc.get(), $newerDepartures.get());
     expect(tip.text).toBe("There are new timetables for Sat 20 Mar: 1 station changes");
     openDoc(reduce($doc.get(), tip.fix!.action as Parameters<typeof reduce>[1]));
     expect(offs()).toEqual({ busy: undefined, quiet: "rare", lost: undefined });
-    expect(departureTips($doc.get(), null)).toEqual([]);
+    expect(departureTips($doc.get(), $newerDepartures.get())).toEqual([]);
   });
 
   it("keeps the rule in the game, to check its stations again later", async () => {
@@ -433,5 +497,8 @@ describe("words", () => {
     expect(readRule(saved)).toEqual(rule({ onlyListed: true }));
     expect(readRule({ ...saved, from: "19:00" })).toBeUndefined();
     expect(readRule({ ...saved, date: "2027-19-99" })).toBeUndefined();
+    expect(readRule({ ...saved, date: "2027-02-30" })).toBeUndefined();
+    expect(readRule({ ...saved, everyMinutes: -1 })).toBeUndefined();
+    expect(readRule({ ...saved, everyMinutesBy: { helicopter: 5 } })?.everyBy).toBeUndefined();
   });
 });

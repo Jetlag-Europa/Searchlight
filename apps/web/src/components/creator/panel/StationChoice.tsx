@@ -118,7 +118,7 @@ function ChosenByRules({ isOpen }: { isOpen?: boolean }) {
         checked={keepRail}
         onCheckedChange={(on) => dispatch({ type: "stations/rules", patch: { keepRail: on } })}
       >
-        Keep every train and metro station
+        Spacing keeps every train and metro station
       </SwitchRow>
       {how && (
         <p className="text-xs tabular-nums text-muted-foreground">

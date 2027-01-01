@@ -25,6 +25,7 @@ import {
   curatePlaces,
   curateStations,
   type DepartureRule,
+  isLimiting,
   isSameWindow,
   mergeDownload,
   type StationRules,
@@ -544,8 +545,18 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     case "stations/departures":
       return withDepartures(doc, action.rule, action.counted);
     case "stations/counted": {
-      const rule = doc.stationRules.departures ?? action.rule;
-      return isSameWindow(rule, action.rule) ? withDepartures(doc, rule, action.counted) : doc;
+      const { departures: own } = doc.stationRules;
+      // A step from before there was a limit gets none.
+      if (own ? !isSameWindow(own, action.rule) : isLimiting(action.rule)) return doc;
+      const { counted } = action;
+      // This step may have buses, which others did without.
+      const before = own ? doc.stations : [];
+      const counts = new Map(counted.counts);
+      for (const { uid, departures } of before) {
+        const now = counts.get(uid);
+        if (now) counts.set(uid, { ...departures, ...now });
+      }
+      return withDepartures(doc, own ?? action.rule, { ...counted, counts });
     }
     case "stations/add":
       return curatedStations(
