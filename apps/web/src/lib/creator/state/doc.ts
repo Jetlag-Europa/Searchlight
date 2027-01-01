@@ -160,7 +160,7 @@ export type CreatorAction =
   | { type: "downloads/add"; downloads: NewDownload[]; instead?: string }
   | { type: "downloads/end"; key: string; none: boolean; lacking?: string[] }
   /**
-   * `isPartial`: a source didn't answer, so what the map knows from before stays. So do the
+   * `isPartial`: a source didn't answer, so stations that are missing here stay. So do the
    * fare zones when there are none here, as they couldn't be found out.
    */
   | {
@@ -169,6 +169,10 @@ export type CreatorAction =
       fareZones?: FareZone[];
       /** Those it looked up. What is known of others from before stays. */
       tickets?: FareZone[];
+      /** Known ones that didn't come again, looked up as well. Only for steps that keep them. */
+      others?: Station[];
+      /** Nothing was looked up for bus stops, so they keep their fare zones and tickets. */
+      withoutBuses?: boolean;
       isPartial?: boolean;
     }
   /** Where a ticket is valid, to choose it. */
@@ -229,6 +233,7 @@ const renamed = <T extends Curated & { name: string }>(item: T, name: string | n
 };
 
 type Degrees = [lng: number, lat: number];
+const stationPosition = ({ lng, lat }: Station): Degrees => [lng, lat];
 
 /** Where a change puts something that is at `from`; undefined when it doesn't move it. */
 const movedTo = ({ at, by }: ItemPatch, from: Degrees): Degrees | undefined =>
@@ -290,30 +295,49 @@ const withTickets = (doc: CreatorDoc, tickets: readonly FareZone[] = []): Creato
   return tickets.length > 0 ? { ...doc, tickets: [...others, ...tickets] } : doc;
 };
 
-/** What couldn't be found out about the stations this time is as it was before. */
-function knownAsBefore(
-  {
-    stations,
-    fareZones,
-    tickets: lookedUp = [],
-    isPartial,
-  }: Extract<CreatorAction, { type: "stations/fetched" }>,
-  before: readonly Station[],
-): Station[] {
+/** What stops at a station, which a download without all sources can get wrong. */
+export const serviceOf = ({ modes, modePriority, importance, lines, unserved }: Station) => ({
+  ...{ modes, modePriority, importance, lines, unserved },
+});
+
+type StationsFetched = Extract<CreatorAction, { type: "stations/fetched" }>;
+
+/** The fare zones and tickets of a station: as before where they weren't looked up this time. */
+function coverageOf(
+  now: Station,
+  old: Station,
+  { fareZones, tickets: lookedUp = [], withoutBuses }: StationsFetched,
+): Pick<Station, "fareZones" | "tickets"> {
+  if (withoutBuses && now.modes?.[0] === "bus") {
+    return { fareZones: old.fareZones, tickets: old.tickets };
+  }
+  // One can have been chosen after this download looked up the others.
+  const unasked = old.tickets?.filter((id) => !lookedUp.some((ticket) => ticket.id === id)) ?? [];
+  const tickets = [...(now.tickets ?? []), ...unasked];
+  return {
+    fareZones: fareZones ? now.fareZones : old.fareZones,
+    tickets: tickets.length > 0 ? tickets : undefined,
+  };
+}
+
+/** The stations that came, with what couldn't be found out about them this time as it was. */
+function knownAsBefore(action: StationsFetched, before: readonly Station[]): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
-  return stations.map((s) => {
+  return action.stations.map((s) => {
     const old = known.get(s.osmId);
     if (!old) return s;
-    const { modes, modePriority, importance, lines, unserved } = old;
-    // One can have been chosen after this download looked up the others.
-    const tickets = old.tickets?.filter((id) => !lookedUp.some((ticket) => ticket.id === id));
-    return {
-      ...s,
-      ...(tickets?.length && { tickets: [...(s.tickets ?? []), ...tickets] }),
-      wikipedias: s.wikipedias ?? old.wikipedias,
-      ...(!fareZones && old.fareZones && { fareZones: old.fareZones }),
-      ...(isPartial && { modes, modePriority, importance, lines, unserved }),
-    };
+    return { ...s, wikipedias: s.wikipedias ?? old.wikipedias, ...coverageOf(s, old, action) };
+  });
+}
+
+/** The map's stations, with what was found out about those that didn't come again. */
+function othersLookedUp(action: StationsFetched, before: Station[]): Station[] {
+  if (!action.others?.length) return before;
+  const others = new Map(action.others.map((s) => [s.osmId, s]));
+  return before.map((old) => {
+    const now = old.custom ? undefined : others.get(old.osmId);
+    // With the transport it was looked up for, which can be another one in steps to undo.
+    return now ? { ...old, ...serviceOf(now), ...coverageOf(now, old, action) } : old;
   });
 }
 
@@ -461,21 +485,21 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         }),
       };
     case "stations/fetched": {
-      const stations = mergeDownload(doc.stations, knownAsBefore(action, doc.stations), {
+      const before = othersLookedUp(action, doc.stations);
+      const stations = mergeDownload(before, knownAsBefore(action, before), {
         keepsAll: action.isPartial,
         refOf: (s) => s.osmId,
         isOwn: (s) => Boolean(s.custom),
         isTwin: isSameStation,
-        position: ({ lng, lat }) => ({ lng, lat }),
+        position: ({ lng, lat }, source) => ({ lng, lat, originalAt: stationPosition(source) }),
       });
-      // Partial downloads and hand edits can keep stations absent from the new catalogue.
-      let fareZones = action.fareZones ?? doc.fareZones;
-      if (action.fareZones && doc.fareZones?.length) {
-        const missing = new Set(stations.flatMap((s) => s.fareZones ?? []));
-        for (const zone of action.fareZones) missing.delete(zone.id);
-        if (missing.size) {
-          fareZones = [...action.fareZones, ...doc.fareZones.filter((z) => missing.has(z.id))];
-        }
+      let { fareZones } = doc;
+      if (action.fareZones) {
+        // Some may only be those of stations that other steps keep, or that only this one does.
+        const used = new Set(stations.flatMap((s) => s.fareZones ?? []));
+        const found = new Set(action.fareZones.map(({ id }) => id));
+        const old = doc.fareZones?.filter(({ id }) => !found.has(id)) ?? [];
+        fareZones = [...action.fareZones, ...old].filter(({ id }) => used.has(id));
       }
       const next = withTickets({ ...doc, fareZones }, action.tickets);
       return curatedStations(next, stations, { respace: true });
@@ -501,7 +525,12 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         const to = movedTo(action.patch, [s.lng, s.lat]);
         return {
           ...(name === undefined ? s : renamed(s, name)),
-          ...(to && { lng: to[0], lat: to[1], ...handPlaced(to, doc) }),
+          ...(to && {
+            lng: to[0],
+            lat: to[1],
+            ...handPlaced(to, doc),
+            originalAt: s.moved || s.custom ? s.originalAt : stationPosition(s),
+          }),
           ...(tier !== undefined && { tier: tier ?? undefined }),
         };
       });

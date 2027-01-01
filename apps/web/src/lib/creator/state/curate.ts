@@ -221,7 +221,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
       return {
         ...item,
         ...(old.nameEdited && { name: old.name, nameEdited: true, originalName: item.name }),
-        ...(old.moved && { ...position(old), moved: true, outside: old.outside }),
+        ...(old.moved && { ...position(old, item), moved: true, outside: old.outside }),
         ...("tier" in old && { tier: old.tier }),
         ...(old.pinned && { pinned: true }),
         ...(old.removed && { removed: true, enabled: false, off: "user" as const }),
@@ -235,7 +235,7 @@ interface MergeRules<T> {
   /** Whether the item was made by hand or loaded from a file. */
   isOwn: (item: T) => boolean;
   isTwin: (own: T, fetched: T) => boolean;
-  position: (item: T) => Partial<T>;
+  position: (old: T, fetched: T) => Partial<T>;
   /** Also those stay that didn't come again, as something was missing in the download. */
   keepsAll?: boolean;
 }

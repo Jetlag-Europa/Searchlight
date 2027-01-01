@@ -9,6 +9,7 @@ import {
   followOpenMap,
   NEEDS_STATIONS,
 } from "@/lib/creator/build/downloads";
+import { fetchedStations } from "@/lib/creator/build/fetchedStations";
 import {
   allPlaces,
   countOf,
@@ -431,11 +432,14 @@ function runStations(downloads: Downloads): Promise<void> {
     const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { failedTickets, ticketsWithoutBuses, ...zoned } = await withFareZones(loading, buses);
-      const { stations, fareZones } = zoned;
+      const found = await fetchedStations(area, loading, withFareZones, {
+        withBuses: buses,
+        isPartial: () => isPartial,
+      });
+      const { action: fetched, failedTickets, ticketsWithoutBuses } = found;
+      const { stations, fareZones } = fetched;
       const now = doc();
       checkTickets(failedTickets, now);
-      const fetched: CreatorAction = { type: "stations/fetched", ...zoned, isPartial };
       const after = reduce(now, fetched).stations;
       const choiceFor = (step: CreatorDoc) => {
         const { stationRules: rules, size } = step;
@@ -723,13 +727,14 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
         onMap: asOnMap(doc.stations),
       });
       const chosen = () => $doc.get().stationRules.fareZones ?? [];
-      const { stations, fareZones, tickets, failedTickets } = await lookUpFareZones(
-        ctx,
-        withBuses,
-        chosen,
-      )(loadStations(ctx, withBuses));
+      const { action, failedTickets } = await fetchedStations(
+        downloads.area,
+        loadStations(ctx, withBuses),
+        lookUpFareZones(ctx, withBuses, chosen),
+        { withBuses, isPartial: () => isPartial },
+      );
       checkTickets(failedTickets, $doc.get());
-      return { type: "stations/fetched", stations, fareZones, tickets, isPartial };
+      return action;
     })();
     const ctx = downloads.context({
       englishNames: on,

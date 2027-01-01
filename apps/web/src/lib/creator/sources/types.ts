@@ -11,6 +11,8 @@ import type { Curated } from "@/lib/creator/state/curate";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
 export interface CreatorPointItem extends Curated {
+  /** Source position used for fare matching after a station pin is moved. */
+  originalAt?: [lng: number, lat: number];
   uid: string;
   name: string;
   /** What else it is called, for finding it: in other languages, by other sources, with its town. */

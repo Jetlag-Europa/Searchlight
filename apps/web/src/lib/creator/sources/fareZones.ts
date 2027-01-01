@@ -90,6 +90,13 @@ interface Finder {
   zonesOf: (station: Station, isExact?: boolean) => readonly string[];
 }
 
+/** A hand-edited pin still represents the original stop in the fare data. */
+export function fareStation(s: Station): Station {
+  if (!s.originalAt && !s.originalName) return s;
+  const [lng, lat] = s.originalAt ?? [s.lng, s.lat];
+  return { ...s, lng, lat, name: s.originalName ?? s.name, originalName: undefined };
+}
+
 /** Finds the zones a station is in: those of the nearest stop called like it, or right there. */
 async function finderFor(
   { id, buses }: Pick<FareNetwork, "id" | "buses">,
@@ -170,7 +177,10 @@ export async function ticketsAt(
     const finder = await finderOfTicket(ticket).catch(() => null);
     ctx.signal.throwIfAborted();
     if (!finder) return { ticket, uids: null };
-    const isIn = (s: Station) => finder.zonesOf(s).length > 0;
+    const isIn = (s: Station) =>
+      s.moved && !s.originalAt
+        ? s.tickets?.includes(asFareZone(ticket).id)
+        : finder.zonesOf(fareStation(s)).length > 0;
     const uids = await mapInSlices(stations, ctx.signal, (s) => (isIn(s) ? s.uid : []));
     return { ticket, uids: uids.flat() };
   });

@@ -99,8 +99,10 @@ certain one. Each names the networks it is valid in. A chosen one is among the c
 `ticket:<id>`, but stations keep the tickets they are covered by (`tickets`) apart from their zones:
 unknown zones are no reason to leave a station out, while a ticket only lets in what it covers. There
 can be many near a map, so only the chosen ones are looked up with the stations; the page for choosing
-looks up the others. When a chosen one can't be looked up, the stations don't load either. On the start
-screen tickets are found next to places (`tickets.ts`) and start a map of all they cover.
+looks up the others. Stations that don't come again can stay, after a partial download or an edit, so
+theirs are looked up as well (`build/fetchedStations.ts`). When a chosen one can't be looked up, the
+stations don't load either. On the start screen tickets are found next to places (`tickets.ts`) and
+start a map of all they cover.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first

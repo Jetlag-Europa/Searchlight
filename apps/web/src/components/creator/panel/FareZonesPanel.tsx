@@ -179,7 +179,9 @@ function useTicketsHere() {
     () =>
       stations
         .filter((s) => s.off !== "area")
-        .map(({ uid, name, lng, lat, modes }) => [uid, name, lng, lat, modes].join())
+        .map(({ uid, name, originalName, lng, lat, originalAt, modes, altNames }) =>
+          [uid, originalName ?? name, originalAt ?? [lng, lat], modes, altNames].join(),
+        )
         .join("\n"),
     [stations],
   );

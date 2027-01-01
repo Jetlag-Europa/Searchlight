@@ -8,6 +8,7 @@ import {
   isValidIn,
   keepDownloading,
   loadTicketArea,
+  setEnglishNames,
   startMap,
 } from "@/lib/creator/build/build";
 import { newDoc } from "@/lib/creator/build/settings";
@@ -18,13 +19,15 @@ import { lookUpFareZones, stopsInZones, ticketsAt } from "@/lib/creator/sources/
 import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import type { PlaceSuggestion } from "@/lib/creator/sources/geocode";
 import { type CreatorAction, reduce } from "@/lib/creator/state/doc";
-import { $doc, openDoc, redo, undo } from "@/lib/creator/state/store";
+import { $doc, dispatch, openDoc, redo, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 import { findTickets, isWithin, withTickets } from "@/lib/creator/tickets";
 
 import {
   type FareNetworkStub,
+  fareZoneAnswer,
   fetchContext,
+  osmNode,
   rectanglePlayArea,
   station,
   stubServices,
@@ -316,7 +319,7 @@ describe("in a map", () => {
   /** The map with what a download of the same stations finds out. */
   const refreshed = (found: Partial<Extract<CreatorAction, { type: "stations/fetched" }>>) => {
     const doc = $doc.get();
-    const same = doc.stations.map(({ fareZones: _, tickets: __, ...s }) => s);
+    const same = doc.stations.map((s) => ({ ...s, fareZones: undefined, tickets: undefined }));
     const fetched = { type: "stations/fetched" as const, stations: same, ...found };
     return reduce(doc, fetched)
       .stations.filter((s) => s.enabled)
@@ -456,6 +459,235 @@ describe("in a map", () => {
     expect($doc.get().stationRules.fareZones).toEqual(["ticket:ga"]);
     expect(names()).toEqual(["Lake", "Town"]);
     expect($doc.get().stations.find((s) => s.name === "Peak")?.off).toBe("fare");
+  });
+
+  describe("when the stations come again", () => {
+    const TRAIN = { railway: "station", train: "yes" };
+    const town = osmNode(1, 8.51, 47.36, { ...TRAIN, name: "Town" });
+    const lake = osmNode(2, 8.53, 47.36, { ...TRAIN, name: "Lake", "name:en": "The Lake" });
+    /** So far from the station that only the name tells. */
+    const LAKE_STOP: FareNetworkStub["stops"][number] = ["Lake", 8.533, 47.36, ["1"], ["rail"]];
+    const TOWN_STOP = ga.stops[0];
+    const world = {
+      mapped: [town, lake],
+      validAt: [TOWN_STOP, LAKE_STOP],
+      /** Without them, a download is partial. */
+      areTimetablesUp: true,
+      isTicketUp: true,
+    };
+    const LAKE = "st-node/2";
+    const byUid = (uid: string) => $doc.get().stations.find((s) => s.uid === uid);
+
+    beforeEach(() => {
+      Object.assign(world, {
+        ...{ mapped: [town, lake], validAt: [TOWN_STOP, LAKE_STOP] },
+        ...{ areTimetablesUp: true, isTicketUp: true },
+      });
+      stubServices({
+        overpass: () => ({ elements: world.mapped }),
+        other: (url) =>
+          world.areTimetablesUp && url.includes("transitous")
+            ? url.includes("BUS")
+              ? []
+              : world.mapped.map(({ id, lon, lat, tags }) => ({
+                  ...{ name: (tags as typeof town.tags & { name: string }).name, lon, lat },
+                  ...{ stopId: `t${id}`, importance: 1, modes: ["REGIONAL_RAIL"] },
+                }))
+            : undefined,
+      });
+      const others = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (!url.includes("fare-zones")) return others(input, init);
+        if (url.includes("/ga/") && !world.isTicketUp) return new Response("", { status: 503 });
+        const networks = [zvv, { ...ga, stops: world.validAt }];
+        return new Response(JSON.stringify(fareZoneAnswer(url, networks, [gaTicket])));
+      });
+      const known = { ...rail, fareZones: [] };
+      openDoc({
+        ...newDoc("Zurich", zurich(), "meters"),
+        stations: [
+          station("st-node/1", "Town", 8.51, 47.36, { ...known, osmId: "node/1" }),
+          station(LAKE, "Lake", 8.53, 47.36, { ...known, osmId: "node/2" }),
+        ],
+        fareZones: [],
+      });
+      chooseTicket(gaTicket, ["st-node/1", LAKE]);
+    });
+
+    it("leaves out one that is missing in a partial download and not covered any more", async () => {
+      world.mapped = [town];
+      world.areTimetablesUp = false;
+      await findStations();
+      expect(names()).toEqual(["Lake", "Town"]);
+      world.validAt = [TOWN_STOP];
+      await findStations();
+      expect(names()).toEqual(["Town"]);
+      expect(byUid(LAKE)).toMatchObject({ enabled: false, off: "fare" });
+      // It is covered again, though it still doesn't come.
+      world.validAt = [TOWN_STOP, LAKE_STOP];
+      await findStations();
+      expect(names()).toEqual(["Lake", "Town"]);
+    });
+
+    it("goes by the transport the map knows when a partial download has another", async () => {
+      const cable = { modes: ["cable" as const], tickets: undefined };
+      const doc = $doc.get();
+      openDoc({
+        ...doc,
+        stations: doc.stations.map((s) => (s.uid === LAKE ? { ...s, ...cable } : s)),
+      });
+      world.areTimetablesUp = false;
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ modes: ["cable"], enabled: false });
+      expect(byUid(LAKE)?.tickets).toBeUndefined();
+      // A complete one knows better.
+      world.areTimetablesUp = true;
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ modes: ["rail"], tickets: ["ticket:ga"] });
+    });
+
+    it("knows a renamed one that is gone by its original name", async () => {
+      dispatch({ type: "stations/edit", uids: [LAKE], patch: { name: "Seaside" } });
+      world.mapped = [town];
+      await findStations();
+      expect(names()).toEqual(["Seaside", "Town"]);
+      world.validAt = [TOWN_STOP];
+      await findStations();
+      expect(names()).toEqual(["Town"]);
+      expect(byUid(LAKE)).toMatchObject({ name: "Seaside", off: "fare" });
+      // Nor does the edit bring it back where it wasn't made.
+      undo();
+      expect(byUid(LAKE)).toBeUndefined();
+    });
+
+    it("looks for a moved one where it was, and tells the steps to undo as well", async () => {
+      dispatch({ type: "stations/edit", uids: [LAKE], patch: { at: [8.57, 47.4] } });
+      world.mapped = [town];
+      world.areTimetablesUp = false;
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.57, enabled: true, tickets: ["ticket:ga"] });
+      world.validAt = [TOWN_STOP];
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.57, off: "fare" });
+      undo();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.53, off: "fare" });
+      redo();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.57, off: "fare" });
+      // One that does come is found where the source has it.
+      world.mapped = [town, lake];
+      world.validAt = [TOWN_STOP, LAKE_STOP];
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.57, enabled: true, tickets: ["ticket:ga"] });
+    });
+
+    it("remembers the source position across repeated full downloads and reopening", async () => {
+      dispatch({ type: "stations/edit", uids: [LAKE], patch: { at: [8.57, 47.4] } });
+      dispatch({ type: "stations/edit", uids: [LAKE], patch: { at: [8.58, 47.4] } });
+      world.mapped = [town];
+      await findStations();
+      openDoc(structuredClone($doc.get()));
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.58, enabled: true, tickets: ["ticket:ga"] });
+      const here = await ticketsAt($doc.get().stations, fetchContext());
+      expect(here.find((t) => t.ticket.id === "ga")?.uids).toContain(LAKE);
+      world.validAt = [TOWN_STOP];
+      await findStations();
+      expect(byUid(LAKE)?.off).toBe("fare");
+    });
+
+    it("keeps coverage for a legacy moved pin until the source gives its location again", async () => {
+      const doc = $doc.get();
+      openDoc({
+        ...doc,
+        stations: doc.stations.map((s) => (s.uid === LAKE ? { ...s, moved: true, lng: 8.58 } : s)),
+      });
+      world.mapped = [town];
+      await findStations();
+      expect(byUid(LAKE)?.tickets).toEqual(["ticket:ga"]);
+      world.mapped = [town, lake];
+      await findStations();
+      expect(byUid(LAKE)).toMatchObject({ lng: 8.58, originalAt: [8.53, 47.36] });
+      world.mapped = [town];
+      world.validAt = [TOWN_STOP];
+      await findStations();
+      expect(byUid(LAKE)?.off).toBe("fare");
+    });
+
+    it("does the same when the names change their language", async () => {
+      expect(await setEnglishNames(true)).toEqual([]);
+      expect(names()).toEqual(["The Lake", "Town"]);
+      world.mapped = [town];
+      world.areTimetablesUp = false;
+      world.validAt = [TOWN_STOP];
+      expect(await setEnglishNames(false)).toEqual([]);
+      expect(names()).toEqual(["Town"]);
+      expect(byUid(LAKE)?.off).toBe("fare");
+      undo();
+      expect(names()).toEqual(["The Lake", "Town"]);
+    });
+
+    it("gives a step to undo the transport its ticket was looked up for", async () => {
+      // Only this step learns that a cable car stops there, and not a train.
+      const before = $doc.get().stations;
+      const cable = before.map((s) => (s.uid === LAKE ? { ...s, modes: ["cable" as const] } : s));
+      dispatch({ type: "stations/fetched", stations: cable });
+      world.mapped = [town];
+      world.areTimetablesUp = false;
+      await findStations();
+      undo();
+      expect(byUid(LAKE)).toMatchObject({ modes: ["cable"], enabled: false });
+      expect(byUid(LAKE)?.tickets).toBeUndefined();
+    });
+
+    it("changes nothing until the ticket can be looked up, then tries again by itself", async () => {
+      vi.useFakeTimers();
+      try {
+        world.mapped = [town];
+        world.areTimetablesUp = false;
+        world.validAt = [TOWN_STOP];
+        world.isTicketUp = false;
+        const before = $doc.get().stations;
+        const done = findStations();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect($jobs.get().stations?.state).toBe("waiting");
+        expect($doc.get().stations).toBe(before);
+        world.isTicketUp = true;
+        await vi.advanceTimersByTimeAsync(20_000);
+        await done;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect($jobs.get().stations?.state).toBe("done");
+      expect(names()).toEqual(["Town"]);
+    });
+
+    it("leaves alone what was chosen by hand, and bus stops while buses are off", async () => {
+      const doc = $doc.get();
+      const tickets = ["ticket:ga"];
+      const village = { modes: ["bus" as const], fareZones: ["zvv:110"], tickets };
+      openDoc({
+        ...doc,
+        stations: [
+          ...doc.stations.map((s) => (s.uid === LAKE ? { ...s, pinned: true } : s)),
+          station("st-node/3", "Village", 8.55, 47.38, { ...village, osmId: "node/3" }),
+          station("own", "Own", 8.55, 47.4, { custom: true, tickets }),
+        ],
+        fareZones: [{ id: "zvv:110", network: "ZVV", code: "110" }],
+      });
+      // The stop is on the map as one of trains now, which a partial download can't be sure of.
+      world.mapped = [town, osmNode(3, 8.55, 47.38, { ...TRAIN, name: "Village" })];
+      world.validAt = [TOWN_STOP];
+      world.areTimetablesUp = false;
+      for (const mapped of [world.mapped, [town]]) {
+        world.mapped = mapped;
+        await findStations();
+        expect(byUid("st-node/3")).toMatchObject({ ...village, off: "mode" });
+        expect($doc.get().fareZones?.map((z) => z.id)).toContain("zvv:110");
+        expect(byUid(LAKE)).toMatchObject({ enabled: true, tickets: undefined });
+        expect(byUid("own")).toMatchObject({ enabled: true, tickets });
+      }
+    });
   });
 });
 
