@@ -118,10 +118,11 @@ function services() {
         elements: mapped.map((s) => osmNode(s.id, s.lng, s.lat, { ...TAGS[s.kind], name: s.name })),
       };
     },
+    // It never answers for what only the stand-in for Overpass knows.
     qlever: (query) =>
       /tourism|bakery/.test(query) ||
       (query.includes("bus_station") && !world.areBusesMapped) ||
-      (isAboutStations(query) && !world.isMapUp)
+      isAboutStations(query)
         ? undefined
         : qlever({ s: "node/0" }),
     other: (url) => {

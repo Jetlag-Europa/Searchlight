@@ -3,6 +3,7 @@ import type { Bounds, PlayAreaFeatureCollection, Position } from "@searchlight/s
 import { expect, vi } from "vitest";
 
 import type { CreatorDraftInput, CreatorGeometryLayer } from "@/lib/creator/assemble";
+import { trustOverpass } from "@/lib/creator/overpass";
 import type { Ticket } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorPointItem, FetchContext } from "@/lib/creator/sources/types";
 
@@ -46,12 +47,13 @@ export const triangle = () => areaOf(pts("8.5,47.35 8.6,47.35 8.5,47.42 8.5,47.3
  * `reply(url, body)`. Records every call with its body and QLever `query` parameter.
  */
 export function stubFetch(reply: unknown) {
+  trustOverpass();
   const calls: { url: string; body: string; query: string }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     const body = String(init?.body ?? "");
     calls.push({ url, body, query: new URLSearchParams(body).get("query") ?? "" });
-    const r = typeof reply === "function" ? reply(url, body) : reply;
+    const r = await (typeof reply === "function" ? reply(url, body) : reply);
     return r instanceof Response ? r : new Response(JSON.stringify(r), { status: 200 });
   });
   return calls;

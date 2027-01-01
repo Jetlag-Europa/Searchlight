@@ -14,6 +14,7 @@ import {
   askOverpassShapes,
   matchesFilter,
   overpassBox,
+  overpassFirst,
   parseSimpleOsmFilter,
 } from "@/lib/creator/overpass";
 import {
@@ -33,7 +34,6 @@ import {
   sideOf,
 } from "@/lib/creator/sources/areaShape";
 import { distinctNames } from "@/lib/creator/sources/distinctNames";
-import { firstAnswer } from "@/lib/creator/sources/net";
 import { fromParts } from "@/lib/creator/sources/parts";
 import { mapInSlices } from "@/lib/creator/sources/slices";
 import { loadStations } from "@/lib/creator/sources/stations";
@@ -58,7 +58,7 @@ export function askWays(
   { box, wkt }: AreaQuery,
   ctx: AskContext,
 ): Promise<Piece[]> {
-  return firstAnswer(
+  return overpassFirst(
     async (signal) => {
       const elements = await askOverpassShapes([`way${filter}`], box, signal);
       const predicates = parseSimpleOsmFilter(filter) ?? [];
@@ -102,7 +102,7 @@ const askRoutes = (routes: readonly string[], { playArea, signal }: FetchContext
   fromParts(
     playArea,
     (part) =>
-      firstAnswer(
+      overpassFirst(
         (s) => routesFromOverpass(routes, part, s),
         (s) => routesFromQlever(routes, part, s),
         signal,

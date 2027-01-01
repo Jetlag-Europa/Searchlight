@@ -1,6 +1,11 @@
 import type { Bounds } from "@searchlight/shared";
 
-import { askOverpass, overpassBox, type OverpassElement } from "@/lib/creator/overpass";
+import {
+  askOverpass,
+  overpassBox,
+  type OverpassElement,
+  overpassFirst,
+} from "@/lib/creator/overpass";
 import {
   askQlever,
   optionalTags,
@@ -13,7 +18,6 @@ import {
 } from "@/lib/creator/qlever";
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
 import { type LngLat, metersBetween } from "@/lib/creator/sources/grid";
-import { firstAnswer } from "@/lib/creator/sources/net";
 import { overpassFilters, sparqlFilters, type TagValues } from "@/lib/creator/sources/osmTags";
 import { COMMON_TAGS } from "@/lib/creator/sources/placeRule";
 import type { FoundPlace, PlaceRule, PlaceSource } from "@/lib/creator/sources/types";
@@ -125,7 +129,7 @@ export const openStreetMap: PlaceSource = {
   has: ({ source: { tags, filter } }) => filter !== undefined || Object.keys(tags).length > 0,
   find: async (categories, area, signal) => {
     const rules = categories.map((c) => c.source);
-    const found = await firstAnswer(
+    const found = await overpassFirst(
       async (s) => fromOverpass(await askOverpass(overpassQuery(rules, areaBox(area)), s), rules),
       async (s) =>
         fromSparql(await askQlever(sparqlQuery(rules, areaWkt(area, FOR_PLACES)), s), rules),

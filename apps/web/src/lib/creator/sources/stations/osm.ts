@@ -1,6 +1,11 @@
 import type { Bounds } from "@searchlight/shared";
 
-import { askOverpass, overpassBox, type OverpassElement } from "@/lib/creator/overpass";
+import {
+  askOverpass,
+  overpassBox,
+  type OverpassElement,
+  overpassFirst,
+} from "@/lib/creator/overpass";
 import type { StationTypeId } from "@/lib/creator/presets";
 import {
   askQlever,
@@ -11,7 +16,6 @@ import {
   touching,
 } from "@/lib/creator/qlever";
 import { areaBox, areaWkt, FOR_PLACES } from "@/lib/creator/sources/areaShape";
-import { firstAnswer } from "@/lib/creator/sources/net";
 import { overpassFilters, sparqlFilters, type TagValues } from "@/lib/creator/sources/osmTags";
 import type { Line, StationData, StationSource, Stop } from "@/lib/creator/sources/stations/source";
 import type { FetchContext } from "@/lib/creator/sources/types";
@@ -268,7 +272,7 @@ export const openStreetMap: StationSource = {
   name: "Mapped stations",
   refs: /^(node|way|relation)\//,
   load: (ctx) =>
-    firstAnswer(
+    overpassFirst(
       async (signal) => readAll(await askOverpass(stationsQuery(areaBox(ctx.playArea)), signal)),
       (signal) => fromQlever(ctx, signal),
       ctx.signal,
@@ -281,7 +285,7 @@ export const openStreetMap: StationSource = {
 };
 
 const askBuses = (ctx: FetchContext, tags: TagValues): Promise<Stop[]> =>
-  firstAnswer(
+  overpassFirst(
     async (signal) => {
       const within = `(${overpassBox(areaBox(ctx.playArea))})`;
       return readStops(await askOverpass(`(${named(tags, within)});out center tags;`, signal));

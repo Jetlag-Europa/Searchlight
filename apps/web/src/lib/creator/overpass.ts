@@ -1,6 +1,6 @@
 import type { Bounds } from "@searchlight/shared";
 
-import { ask, sleep, SourceError } from "@/lib/creator/sources/net";
+import { ask, firstAnswer, sleep, SourceError } from "@/lib/creator/sources/net";
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 
@@ -42,25 +42,59 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const BUSY_WAITS_MS = [1000, 2500];
+/** It doesn't say how long to wait after "too many requests", and blocks who keeps asking. */
+const PAUSE_SECONDS = 30;
+let pausedUntil = 0;
 
-/** Runs a query, given without its settings. */
-export async function askOverpass(query: string, signal: AbortSignal): Promise<OverpassElement[]> {
-  for (let attempt = 0; ; attempt++) {
+/** Sooner than `firstAnswer` asks another service: its answer ends the wait for this one. */
+const SLOW_MS = 3000;
+/** Until then it counts as unreliable: it was slow or failed. */
+let shakyUntil = 0;
+const markShaky = () => {
+  shakyUntil = Date.now() + PAUSE_SECONDS * 1000;
+};
+
+/** Starts anew, for tests. */
+export function trustOverpass(): void {
+  pausedUntil = shakyUntil = 0;
+}
+
+async function unlessPaused<T>(work: () => Promise<T>): Promise<T> {
+  if (Date.now() >= pausedUntil) {
+    const timer = setTimeout(markShaky, SLOW_MS);
     try {
-      return await ask(OVERPASS_URL, {
-        form: { data: `[out:json][timeout:60];${query}` },
-        signal,
-        turn: inTurn,
-        read,
-      });
+      return await work();
     } catch (err) {
-      const isBusy = err instanceof SourceError && err.isBusy;
-      if (!isBusy || attempt === BUSY_WAITS_MS.length) throw err;
-      await sleep(BUSY_WAITS_MS[attempt], signal);
+      // Anything else is that nobody wants the answer any more.
+      if (err instanceof SourceError) markShaky();
+      if (!(err instanceof SourceError && err.isBusy)) throw err;
+      pausedUntil = Math.max(pausedUntil, Date.now() + (err.retryAfter ?? PAUSE_SECONDS) * 1000);
+    } finally {
+      clearTimeout(timer);
     }
   }
+  const retryAfter = Math.ceil((pausedUntil - Date.now()) / 1000);
+  throw new SourceError("Overpass: too many requests", { retryAfter });
 }
+
+/** Runs a query, given without its settings. */
+export const askOverpass = (query: string, signal: AbortSignal): Promise<OverpassElement[]> =>
+  ask(OVERPASS_URL, {
+    form: { data: `[out:json][timeout:60];${query}` },
+    signal,
+    turn: (work) => inTurn(() => unlessPaused(work)),
+    read,
+  });
+
+/** The first good answer, from Overpass if it can. QLever goes first while Overpass is shaky. */
+export const overpassFirst = <T>(
+  overpass: (signal: AbortSignal) => Promise<T>,
+  qlever: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> =>
+  Date.now() < Math.max(shakyUntil, pausedUntil)
+    ? firstAnswer(qlever, overpass, signal)
+    : firstAnswer(overpass, qlever, signal);
 
 function read(text: string): OverpassElement[] {
   const { elements, remark } = JSON.parse(text) as {
@@ -68,7 +102,10 @@ function read(text: string): OverpassElement[] {
     remark?: string;
   };
   // It reports running out of time or memory in here, with half an answer.
-  if (!elements || remark) throw new SourceError(`Overpass: ${remark ?? "no elements"}`);
+  if (!elements || remark) {
+    markShaky();
+    throw new SourceError(`Overpass: ${remark ?? "no elements"}`);
+  }
   return elements;
 }
 

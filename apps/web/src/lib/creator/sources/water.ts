@@ -8,7 +8,7 @@ import * as turf from "@turf/turf";
 
 import { shapeFromWays } from "@/lib/creator/geometry/rings";
 import { polygonsOf } from "@/lib/creator/geometry/shapes";
-import { askOverpassShapes } from "@/lib/creator/overpass";
+import { askOverpassShapes, overpassFirst } from "@/lib/creator/overpass";
 import { askQlever, osmRef, parseWktGeometry, touching } from "@/lib/creator/qlever";
 import {
   areaBox,
@@ -94,7 +94,7 @@ export async function loadWater(
     const overpass = (s: AbortSignal) => fromOverpass(part, s);
     return isWide(playArea)
       ? firstAnswer(qlever, overpass, signal)
-      : firstAnswer(overpass, qlever, signal);
+      : overpassFirst(overpass, qlever, signal);
   };
   const waters = await fromParts(playArea, askPart, (water) => water.ref);
   const smallestIsland = (5 * toleranceMeters) ** 2;
