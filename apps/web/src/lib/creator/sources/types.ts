@@ -7,7 +7,7 @@ import type {
 
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
-import type { Curated } from "@/lib/creator/state/curate";
+import type { Curated, DepartureCounts } from "@/lib/creator/state/curate";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
 export interface CreatorPointItem extends Curated {
@@ -39,6 +39,8 @@ export interface CreatorPointItem extends Curated {
   fareZones?: string[];
   /** Ids of the tickets valid there, such as "ticket:ga". Only known for those chosen so far. */
   tickets?: string[];
+  /** What leaves there at the time of the map's rule for it. Undefined when that isn't known. */
+  departures?: DepartureCounts;
   /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
   unserved?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */

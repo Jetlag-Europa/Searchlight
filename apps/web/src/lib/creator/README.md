@@ -103,6 +103,16 @@ don't load either. The page for choosing looks up the others. On the start scree
 next to places (`tickets.ts`) and start a map of all they cover; a nationwide one asks for a part of
 the country.
 
+**Departures of another country**: nothing here. The
+[frequencies](https://github.com/Jetlag-Europa/frequencies) repo cuts timetables into files for squares
+of the map, with every departure to the minute; its README has the format. `countDepartures`
+(`sources/departures.ts`) finds the stop for each station and counts what leaves in the best direction at
+the time of the game. The counts are kept with the stations, and the limit is a station rule
+(`stationRules.departures`), so moving it needs no download. `null` means that no timetable has the
+station, and a missing count that it wasn't looked up; neither is the same as 0. Every operator's timetable
+ends on another day: for one that isn't out yet, `dayFor` takes another day. `keepDepartures`
+(`build/departures.ts`) counts for stations that come later, and once more for a map that is opened again.
+
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
 source of a category has to answer; when another one fails, a tip says so.

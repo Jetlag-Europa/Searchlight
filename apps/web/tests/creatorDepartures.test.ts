@@ -1,0 +1,431 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { startMap } from "@/lib/creator/build/build";
+import {
+  $departuresState,
+  $newerDepartures,
+  keepDepartures,
+  limitDepartures,
+  prepareDepartures,
+  retryDepartures,
+  timeDepartures,
+} from "@/lib/creator/build/departures";
+import { departureTips } from "@/lib/creator/checks/departures";
+import {
+  readRule,
+  savedRule,
+  showCount,
+  showLimit,
+  showMinutes,
+  substitutesByDay,
+  usualWindow,
+} from "@/lib/creator/departures";
+import { assembleGame } from "@/lib/creator/derive";
+import { countDepartures, departuresAt, ordinaryDay } from "@/lib/creator/sources/departures";
+import type { DepartureFile } from "@/lib/creator/sources/departures/service";
+import {
+  type DepartureCounts,
+  type DepartureRule,
+  type DepartureWindow,
+  lackOfDepartures,
+} from "@/lib/creator/state/curate";
+import { emptyDoc } from "@/lib/creator/state/defaults";
+import { type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
+import { docFromGame } from "@/lib/creator/state/fromGame";
+import { $doc, openDoc, undo } from "@/lib/creator/state/store";
+import { stationChoice } from "@/lib/creator/stationChoice";
+
+import { station, stubServices, zurich } from "./helpers/creatorFixtures";
+
+const SATURDAYS = ["2027-03-13", "2027-03-20", "2027-03-27", "2027-04-03"];
+const DAY = SATURDAYS[1];
+const WINDOW = { date: DAY, from: 600, until: 1080 };
+const rule = (more: Partial<DepartureRule> = {}): DepartureRule => ({
+  ...WINDOW,
+  every: 60,
+  ...more,
+});
+
+type Service = DepartureFile["stops"][number][3][number];
+/** Something every so many minutes between 10:00 and 18:00, on all of the file's days. */
+const every = (minutes: number, to = 0, days = 0): Service[2] => [
+  to,
+  [days, 600, ...Array.from({ length: 480 / minutes - 1 }, () => minutes)],
+];
+
+const file = (stops: DepartureFile["stops"], states = "2222"): Omit<DepartureFile, "region"> => ({
+  dates: SATURDAYS,
+  operators: [["SBB", states]],
+  days: ["1111", "0100"],
+  names: ["Thalwil", "Oerlikon"],
+  stops,
+});
+
+const SQUARE = "8_47";
+const BUS_SQUARES = ["16_94", "17_94"];
+
+let countries = 0;
+
+/** The timetables of a country of its own, as files are kept, with the same ones on every day. */
+function stubDepartures(
+  stations: ReturnType<typeof file>,
+  buses: ReturnType<typeof file> = file([]),
+  other?: (url: string) => unknown,
+) {
+  const id = `country${++countries}`;
+  return stubServices({
+    other: (url) => {
+      if (!url.includes("frequencies")) return other?.(url);
+      if (url.endsWith("/regions.json")) {
+        const region = { id, name: "Switzerland", bounds: [5.9, 45.8, 10.5, 47.8] };
+        return { regions: [{ ...region, stations: [SQUARE], buses: BUS_SQUARES }] };
+      }
+      if (url.includes("/stations/")) return stations;
+      return url.includes("16_94") ? file([]) : buses;
+    },
+  });
+}
+
+const signal = new AbortController().signal;
+const train = (uid: string, name: string, lng = 8.54, lat = 47.38, more: Partial<Station> = {}) =>
+  station(uid, name, lng, lat, { osmId: uid, modes: ["rail"], ...more });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-01T12:00:00") });
+  $newerDepartures.set(null);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("whether enough leaves", () => {
+  const ALL = new Set(["rail", "suburban", "bus", "tram"] as const);
+  const lack = (
+    departures: DepartureCounts | undefined,
+    r = rule(),
+    modes: Station["modes"] = ["rail"],
+  ) => lackOfDepartures({ modes, departures }, r, ALL);
+
+  it("counts departures on average, without asking for more than fit", () => {
+    expect(lack({ rail: 8 })).toBeUndefined();
+    expect(lack({ rail: 7 })).toBe("rare");
+    expect(lack({ rail: 7 }, rule({ until: 1050 }))).toBeUndefined();
+    expect(lack({ rail: 1 }, rule({ from: 600, until: 630 }))).toBeUndefined();
+    expect(lack({ rail: 0 }, rule({ from: 600, until: 630 }))).toBe("rare");
+  });
+
+  it("is enough with any kind of transport that is chosen", () => {
+    expect(lack({ rail: 2, bus: 32 }, rule(), ["rail", "bus"])).toBeUndefined();
+    expect(
+      lackOfDepartures(
+        { modes: ["rail", "bus"], departures: { rail: 2, bus: 32 } },
+        rule(),
+        new Set(["rail"] as const),
+      ),
+    ).toBe("rare");
+    expect(lack({ rail: 2, bus: 9 }, rule({ everyBy: { bus: 30 } }), ["rail", "bus"])).toBe("rare");
+    expect(lack({ rail: 2 }, rule({ everyBy: { rail: 0 } }))).toBeUndefined();
+  });
+
+  it("tells what is in no timetable from what wasn't looked up", () => {
+    expect(lack(undefined)).toBeUndefined();
+    expect(lack({ rail: null })).toBe("unlisted");
+    expect(lack({ rail: null, bus: 2 }, rule(), ["rail", "bus"])).toBe("unlisted");
+    expect(lack({ rail: 2 }, rule(), ["rail", "bus"]), "buses still to come").toBeUndefined();
+    const unknownKinds = (departures: DepartureCounts) =>
+      lackOfDepartures({ departures }, rule(), ALL);
+    expect(unknownKinds({})).toBe("unlisted");
+    expect(unknownKinds({ bus: 3 })).toBe("rare");
+  });
+});
+
+describe("departures at the map's stations", () => {
+  const count = (stations: Station[], window: DepartureWindow = WINDOW, withBuses = false) =>
+    countDepartures(stations, zurich(), window, withBuses, signal);
+
+  it("are those in the best direction, at the time of the game", async () => {
+    stubDepartures(file([["Zürich HB", 8.54, 47.378, [["rail", 0, every(30), every(60, 1)]]]]));
+    const hb = train("hb", "Zürich HB");
+    expect((await count([hb])).counts.get("hb")).toEqual({ rail: 16 });
+    const short = await count([hb], { ...WINDOW, from: 660, until: 720 });
+    expect(short.counts.get("hb")).toEqual({ rail: 2 });
+  });
+
+  it("go by the name first, then by what is right there, and by the kind of transport", async () => {
+    stubDepartures(
+      file([
+        ["Enge", 8.53, 47.364, [["rail", 0, every(15)]]],
+        ["Zürich, Bahnhof Enge", 8.531, 47.3645, [["tram", 0, every(10)]]],
+        ["Elsewhere", 8.55, 47.37, [["rail", 0, every(120)]]],
+      ]),
+    );
+    const { counts } = await count([
+      train("enge", "Enge", 8.531, 47.3645),
+      train("tram", "Bahnhof Enge", 8.531, 47.3645, { modes: ["tram"] }),
+      train("near", "Another name", 8.5505, 47.37),
+      train("far", "Another name", 8.556, 47.37),
+      train("light", "Enge", 8.53, 47.364, { modes: ["metro"] }),
+      train("moved", "Mine", 8.59, 47.41, { originalName: "Enge", originalAt: [8.53, 47.364] }),
+    ]);
+    expect(Object.fromEntries(counts)).toEqual({
+      enge: { rail: 32 },
+      tram: { tram: 48 },
+      near: { rail: 4 },
+      far: { rail: null },
+      light: { metro: 32 },
+      moved: { rail: 32 },
+    });
+  });
+
+  it("ask for buses only where they count", async () => {
+    const calls = stubDepartures(
+      file([["Hub", 8.54, 47.38, [["rail", 0, every(60)]]]]),
+      file([
+        ["Hub", 8.54, 47.38, [["bus", 0, every(10)]]],
+        ["Dorf", 8.55, 47.38, [["bus", 0]]],
+      ]),
+    );
+    const hub = train("hub", "Hub", 8.54, 47.38, { modes: ["rail", "bus"] });
+    expect((await count([hub])).counts.get("hub")).toEqual({ rail: 8 });
+    expect(calls.some(({ url }) => url.includes("/buses/"))).toBe(false);
+    const stop = train("dorf", "Dorf", 8.55, 47.38, { modes: ["bus"] });
+    const all = await count([hub, stop], WINDOW, true);
+    expect(all.counts.get("hub")).toEqual({ rail: 8, bus: 48 });
+    expect(all.counts.get("dorf"), "listed, but not on that day").toEqual({ bus: 0 });
+    // Nobody knows what stops at the stations of a loaded game.
+    const loaded = [hub, stop].map((s) => ({ ...s, modes: undefined, custom: true }));
+    const { counts } = await count(loaded);
+    expect([counts.get("hub"), counts.get("dorf")]).toEqual([{ rail: 8 }, { bus: 0 }]);
+  });
+
+  it("go by the latest ordinary day where the timetable isn't out yet", async () => {
+    const late = { ...WINDOW, date: "2027-04-03" };
+    stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, every(60, 0, 1)]]]], "2210"));
+    const hub = train("hub", "Hub");
+    const counted = await count([hub], late);
+    expect(counted.substitutes).toEqual([{ operator: "SBB", date: "2027-03-20" }]);
+    expect(counted.counts.get("hub")).toEqual({ rail: 8 });
+    const chosen = await count([hub], { ...late, basedOn: "2027-03-27" });
+    expect(chosen.substitutes).toEqual([{ operator: "SBB", date: "2027-03-27" }]);
+    expect(chosen.counts.get("hub")).toEqual({ rail: 0 });
+    expect((await count([hub], { ...WINDOW, date: "2027-03-27" })).unusual).toEqual(["SBB"]);
+  });
+
+  it("are unknown where no day of the timetable tells", async () => {
+    stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, every(60)]]]], "0000"));
+    expect((await count([train("hub", "Hub")])).counts.get("hub")).toEqual({ rail: null });
+  });
+
+  it("are listed by direction, the best one first", async () => {
+    stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, every(120, 1), every(30)]]]]));
+    const found = await departuresAt(train("hub", "Hub"), zurich(), WINDOW, signal);
+    expect(found.map(({ to, minutes }) => [to, minutes.length])).toEqual([
+      ["Thalwil", 16],
+      ["Oerlikon", 4],
+    ]);
+    expect(showMinutes(found[0].minutes, WINDOW)).toBe(":00 :30");
+    expect(showMinutes(found[1].minutes, WINDOW)).toBe("10:00 12:00 14:00 16:00");
+  });
+
+  it("start with an ordinary Saturday", async () => {
+    stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, every(60)]]]], "1122"));
+    expect(usualWindow("2027-03-01")).toEqual({ date: "2027-03-13", from: 600, until: 1080 });
+    expect(await ordinaryDay(zurich(), "2027-03-13", signal)).toBe("2027-03-27");
+  });
+});
+
+describe("the map", () => {
+  const often = file([
+    ["Busy", 8.53, 47.37, [["rail", 0, every(15)]]],
+    ["Quiet", 8.55, 47.39, [["rail", 0, every(120)]]],
+  ]);
+  const withStations = (more: Partial<CreatorDoc> = {}): CreatorDoc => ({
+    ...emptyDoc("medium", "meters"),
+    playArea: zurich(),
+    stations: [
+      train("busy", "Busy", 8.53, 47.37),
+      train("quiet", "Quiet", 8.55, 47.39),
+      train("lost", "Lost", 8.57, 47.4),
+    ],
+    ...more,
+  });
+  const on = () => $doc.get().stations.flatMap((s) => (s.enabled ? s.uid : []));
+  const offs = () => Object.fromEntries($doc.get().stations.map((s) => [s.uid, s.off]));
+  let stop = () => {};
+  beforeEach(() => {
+    openDoc(withStations());
+    stop = keepDepartures();
+  });
+  afterEach(() => stop());
+
+  const open = async () => {
+    await prepareDepartures(signal);
+    expect($departuresState.get()).toBe("idle");
+  };
+
+  it("leaves out stations with too few departures, and keeps those in no timetable", async () => {
+    stubDepartures(often);
+    await open();
+    expect($doc.get().stationRules.departures).toEqual({ ...WINDOW, date: SATURDAYS[0], every: 0 });
+    expect(on()).toHaveLength(3);
+    limitDepartures({ every: 60 });
+    expect(offs()).toEqual({ busy: undefined, quiet: "rare", lost: undefined });
+    expect(stationChoice($doc.get()).how).toBe(
+      "all train stations, with a departure every 60 min on Sat 13 Mar, 10:00–18:00",
+    );
+    limitDepartures({ onlyListed: true });
+    expect(offs().lost).toBe("unlisted");
+    undo();
+    undo();
+    expect(on()).toHaveLength(3);
+  });
+
+  it("keeps what was added by hand", async () => {
+    stubDepartures(often);
+    await open();
+    limitDepartures({ every: 60 });
+    openDoc(reduce($doc.get(), { type: "stations/on", uids: ["quiet"], on: true }));
+    limitDepartures({ every: 10 });
+    expect(on()).toEqual(["quiet", "lost"]);
+  });
+
+  it("checks departures before the spacing, so that a better station takes the place", async () => {
+    stubDepartures(often);
+    openDoc(
+      withStations({
+        stations: [
+          train("busy", "Busy", 8.53, 47.37, { importance: 1 }),
+          train("quiet", "Quiet", 8.532, 47.37, { importance: 9 }),
+        ],
+        stationRules: { modes: ["rail"], spacing: 1000, keepRail: false },
+      }),
+    );
+    const counts = new Map([
+      ["busy", { rail: 32 }],
+      ["quiet", { rail: 4 }],
+    ]);
+    const counted = { counts, substitutes: [], unusual: [] };
+    const next = reduce($doc.get(), { type: "stations/departures", rule: rule(), counted });
+    expect(next.stations.map((s) => s.off)).toEqual([undefined, "rare"]);
+  });
+
+  it("changes the time in one step, once it was counted", async () => {
+    stubDepartures({ ...often, days: ["1010", "0100"] });
+    await open();
+    limitDepartures({ every: 60 });
+    expect(offs().busy).toBeUndefined();
+    await timeDepartures({ date: DAY });
+    expect(offs().busy, "nothing on that day").toBe("rare");
+    undo();
+    expect($doc.get().stationRules.departures?.date).toBe(SATURDAYS[0]);
+    expect(offs().busy).toBeUndefined();
+  });
+
+  it("counts for stations that come later, also in other steps", async () => {
+    stubDepartures(often);
+    openDoc(withStations({ stations: [train("busy", "Busy", 8.53, 47.37)] }));
+    await open();
+    limitDepartures({ every: 60 });
+    const { stations } = withStations();
+    openDoc(reduce($doc.get(), { type: "stations/fetched", stations }));
+    await vi.waitFor(() => expect(offs().quiet).toBe("rare"));
+    expect($doc.get().stations.find((s) => s.uid === "busy")?.departures).toEqual({ rail: 32 });
+  });
+
+  it("stays as it is when timetables don't load, and tries again when asked", async () => {
+    stubServices({});
+    await prepareDepartures(signal);
+    expect($departuresState.get()).toBe("failed");
+    expect(on()).toHaveLength(3);
+    const saved = withStations();
+    openDoc({ ...saved, stationRules: { ...saved.stationRules, departures: rule() } });
+    await vi.waitFor(() => expect($departuresState.get()).toBe("failed"));
+    vi.restoreAllMocks();
+    stubDepartures(often);
+    retryDepartures();
+    await vi.waitFor(() => expect(offs().quiet).toBe("rare"));
+  });
+
+  it("tells when a newer timetable changes stations, and changes them only when asked", async () => {
+    stubDepartures(often);
+    const counted = { counts: new Map(), substitutes: [], unusual: [] };
+    const before = withStations();
+    const stations = before.stations.map((s) => ({ ...s, departures: { rail: 20 } }));
+    const old = reduce(
+      { ...before, stations },
+      {
+        type: "stations/departures",
+        rule: rule(),
+        counted: { ...counted, substitutes: [{ operator: "SBB", date: SATURDAYS[0] }] },
+      },
+    );
+    openDoc({ ...old, mapId: "saved" });
+    await vi.waitFor(() => expect($newerDepartures.get()?.uids).toEqual(["quiet"]));
+    expect(on()).toHaveLength(3);
+    const [tip] = departureTips($doc.get(), $newerDepartures.get());
+    expect(tip.text).toBe("There are new timetables for Sat 20 Mar: 1 station changes");
+    openDoc(reduce($doc.get(), tip.fix!.action as Parameters<typeof reduce>[1]));
+    expect(offs()).toEqual({ busy: undefined, quiet: "rare", lost: undefined });
+    expect(departureTips($doc.get(), null)).toEqual([]);
+  });
+
+  it("keeps the rule in the game, to check its stations again later", async () => {
+    stubDepartures(often);
+    await open();
+    await timeDepartures({ date: DAY, until: 1440 });
+    limitDepartures({ every: 60, everyBy: { bus: 15 } });
+    openDoc({ ...$doc.get(), name: "Zurich" });
+    const game = assembleGame($doc.get());
+    if (!game.ok) throw new Error(game.errors.join());
+    expect(game.definition.hidingZones.departures).toEqual({
+      ...{ date: DAY, from: "10:00", to: "24:00", everyMinutes: 60, everyMinutesBy: { bus: 15 } },
+    });
+    // By then, less leaves.
+    vi.restoreAllMocks();
+    stubDepartures(file([["Busy", 8.53, 47.37, [["rail", 0, every(240)]]]]));
+    openDoc(docFromGame(game.definition));
+    await vi.waitFor(() => expect($doc.get().stations[0].departures).toEqual({ rail: 2 }));
+    expect(on(), "its maker chose them").toHaveLength(2);
+    const [tip] = departureTips($doc.get(), null);
+    expect(tip.text).toBe("1 station has too few departures on Sat 20 Mar");
+  });
+
+  it("isn't asked about departures by maps without a rule", async () => {
+    const calls = stubDepartures(often);
+    startMap("Zurich", zurich(), { stations: withStations().stations });
+    await Promise.resolve();
+    expect(calls.some(({ url }) => url.includes("frequencies"))).toBe(false);
+  });
+});
+
+describe("words", () => {
+  it("say how often", () => {
+    expect(showCount(16, WINDOW)).toBe("Every 30 min");
+    expect(showCount(144, WINDOW)).toBe("Every 3 min");
+    expect(showCount(3, WINDOW)).toBe("3 departures");
+    expect(showCount(0, WINDOW)).toBe("No departures");
+    expect(showLimit(rule({ every: 120 }))).toBe("every 2 h");
+    expect(showLimit(rule({ everyBy: { bus: 15 } }))).toBe("mixed");
+  });
+
+  it("name the days to go by instead", () => {
+    const substitutes = [
+      { operator: "STIB", date: "2027-01-16" },
+      { operator: "TEC", date: "2027-02-20" },
+      { operator: "De Lijn", date: "2027-01-16" },
+    ];
+    expect(substitutesByDay({ substitutes })).toEqual([
+      { date: "2027-01-16", operators: ["STIB", "De Lijn"] },
+      { date: "2027-02-20", operators: ["TEC"] },
+    ]);
+  });
+
+  it("leave out a rule that asks for nothing, or makes no sense", () => {
+    expect(savedRule(rule({ every: 0 }))).toBeUndefined();
+    const saved = savedRule(rule({ onlyListed: true }))!;
+    expect(readRule(saved)).toEqual(rule({ onlyListed: true }));
+    expect(readRule({ ...saved, from: "19:00" })).toBeUndefined();
+    expect(readRule({ ...saved, date: "2027-19-99" })).toBeUndefined();
+  });
+});

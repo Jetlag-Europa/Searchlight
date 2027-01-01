@@ -94,7 +94,7 @@ it("adds buses only when there are too few zones, and keeps dense rail networks 
   // Nor when none of the bus stops is in the chosen fare zones.
   const buses = row("bus", 200, 47.37).map((s) => ({ ...s, fareZones: [] }));
   const zoned = few.map((s) => ({ ...s, fareZones: ["a"] }));
-  const inZone = chooseStations([...zoned, ...buses], "medium", zurich(), true, ["a"]);
+  const inZone = chooseStations([...zoned, ...buses], "medium", zurich(), true, { fareZones: ["a"] });
   expect(inZone.rules.modes).not.toContain("bus");
   const many = Array.from({ length: 12 }, (_, i) => row("rail", 33, 47.352 + i * 0.005)).flat();
   const { rules } = zones(many);

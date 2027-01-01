@@ -19,6 +19,7 @@ import { StartCard } from "@/components/creator/panel/StartCard";
 import { stepBackThroughOpen } from "@/components/creator/stepBack";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { keepDownloading } from "@/lib/creator/build/build";
+import { keepDepartures } from "@/lib/creator/build/departures";
 import { openFromAddress } from "@/lib/creator/state/openFromAddress";
 import { startSaving } from "@/lib/creator/state/saving";
 import { $ui, useDoc } from "@/lib/creator/state/store";
@@ -34,11 +35,13 @@ export function GameCreator() {
   useEffect(() => {
     const stopSaving = startSaving();
     const stopDownloading = keepDownloading();
+    const stopCounting = keepDepartures();
     const stopTelling = tellNews();
     void openFromAddress().finally(() => setReady(true));
     return () => {
       stopSaving();
       stopDownloading();
+      stopCounting();
       stopTelling();
     };
   }, []);

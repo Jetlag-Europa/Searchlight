@@ -16,6 +16,7 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { CountedDepartures, DepartureDays } from "@/lib/creator/sources/departures";
 import type { FareZone } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
@@ -23,6 +24,8 @@ import {
   type Curated,
   curatePlaces,
   curateStations,
+  type DepartureRule,
+  isSameWindow,
   mergeDownload,
   type StationRules,
 } from "@/lib/creator/state/curate";
@@ -55,6 +58,8 @@ export interface CreatorDoc {
   fareZones?: FareZone[];
   /** The tickets chosen so far, also those that aren't any more. */
   tickets?: FareZone[];
+  /** What to know about the days that departures were counted on. */
+  departureDays?: DepartureDays;
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
   layers: Layer[];
@@ -177,6 +182,10 @@ export type CreatorAction =
     }
   /** Tells at which stations a ticket is valid, without choosing it. */
   | { type: "stations/ticket"; ticket: FareZone; uids: readonly string[] }
+  /** Another rule for departures, with what was counted for it if its time changed. */
+  | { type: "stations/departures"; rule: DepartureRule; counted?: CountedDepartures }
+  /** What was counted for a rule arrived: only where the rule has the same time, or there is none. */
+  | { type: "stations/counted"; rule: DepartureRule; counted: CountedDepartures }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
@@ -325,7 +334,10 @@ function knownAsBefore(action: StationsFetched, before: readonly Station[]): Sta
   return action.stations.map((s) => {
     const old = known.get(s.osmId);
     if (!old) return s;
-    return { ...s, wikipedias: s.wikipedias ?? old.wikipedias, ...coverageOf(s, old, action) };
+    return {
+      ...{ ...s, wikipedias: s.wikipedias ?? old.wikipedias, ...coverageOf(s, old, action) },
+      ...(old.departures && { departures: old.departures }),
+    };
   });
 }
 
@@ -417,6 +429,22 @@ function inUnit(doc: CreatorDoc, unit: DistanceUnit): CreatorDoc {
     radars: Array.isArray(radars) ? (isSame ? usual : cards(0)) : radars,
   };
   return { ...doc, ...to, unit, converted: { from: { ...now, unit: doc.unit }, to } };
+}
+
+function withDepartures(
+  doc: CreatorDoc,
+  departures: DepartureRule,
+  counted?: CountedDepartures,
+): CreatorDoc {
+  const next = { ...doc, stationRules: { ...doc.stationRules, departures } };
+  if (!counted) return curatedStations(next, next.stations, { respace: true });
+  const { counts, substitutes, unusual } = counted;
+  const stations = doc.stations.map((s) => {
+    const own = counts.get(s.uid);
+    return own ? { ...s, departures: own } : s;
+  });
+  const withDays = { ...next, departureDays: { substitutes, unusual } };
+  return curatedStations(withDays, stations, { respace: true });
 }
 
 export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
@@ -512,6 +540,12 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         return s.tickets?.includes(ticket.id) ? { ...s, tickets: others } : s;
       });
       return curatedStations(withTickets(doc, [ticket]), stations);
+    }
+    case "stations/departures":
+      return withDepartures(doc, action.rule, action.counted);
+    case "stations/counted": {
+      const rule = doc.stationRules.departures ?? action.rule;
+      return isSameWindow(rule, action.rule) ? withDepartures(doc, rule, action.counted) : doc;
     }
     case "stations/add":
       return curatedStations(

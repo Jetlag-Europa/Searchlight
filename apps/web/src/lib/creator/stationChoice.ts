@@ -1,3 +1,4 @@
+import { departuresText } from "@/lib/creator/departures";
 import { showDistance } from "@/lib/creator/distance";
 import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
 import { type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
@@ -44,6 +45,7 @@ export function stationChoice(
     kinds.length > 0 &&
       zones.length > 0 &&
       `only ${hasTicket ? "those covered by" : "in"} ${fareZonesText(zones)}`,
+    kinds.length > 0 && departuresText(doc.stationRules.departures),
     doc.stations.some((s) => s.removed) && "less those left out by hand",
   ]
     .filter(Boolean)

@@ -332,6 +332,45 @@
             }
           }
         },
+        "departures": {
+          "type": "object",
+          "required": [
+            "date",
+            "from",
+            "to",
+            "everyMinutes"
+          ],
+          "properties": {
+            "date": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            "from": {
+              "pattern": "^\\d{2}:\\d{2}$",
+              "type": "string"
+            },
+            "to": {
+              "pattern": "^\\d{2}:\\d{2}$",
+              "type": "string"
+            },
+            "everyMinutes": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "everyMinutesBy": {
+              "type": "object",
+              "patternProperties": {
+                "^(.*)$": {
+                  "minimum": 0,
+                  "type": "number"
+                }
+              }
+            },
+            "onlyListed": {
+              "type": "boolean"
+            }
+          }
+        },
         "features": {
           "type": "object",
           "required": [

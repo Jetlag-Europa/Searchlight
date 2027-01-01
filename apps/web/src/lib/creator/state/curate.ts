@@ -2,6 +2,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
+import { type ServiceKind, serviceKindOf } from "@/lib/creator/sources/departures/service";
 import { isTicketId } from "@/lib/creator/sources/fareZones/service";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
@@ -14,6 +15,8 @@ export type OffReason =
   | "mode" // its kind of transport isn't chosen
   | "fare" // not covered by the chosen fare zones and tickets
   | "unserved" // no line stops there
+  | "rare" // too few departures at the time of the game
+  | "unlisted" // in no timetable, where those are to be left out
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
   | "limit"; // beyond the question's "how many"
@@ -36,10 +39,74 @@ export interface Curated {
   outside?: boolean;
 }
 
+/** The time of a game, for which departures are counted. */
+export interface DepartureWindow {
+  /** "2027-03-20" */
+  date: string;
+  /** Minutes of that day; `until` isn't part of it, and at most 24:00. */
+  from: number;
+  until: number;
+  /** The day to go by where the timetable isn't out yet; chosen by the app when left out. */
+  basedOn?: string;
+}
+
+/** How often something has to leave a station. */
+export interface DepartureRule extends DepartureWindow {
+  /** Minutes between two departures at most, on average; 0 for any. */
+  every: number;
+  /** The same for kinds of transport that differ. */
+  everyBy?: Partial<Record<ServiceKind, number>>;
+  /** Stations in no timetable are left out, too. */
+  onlyListed?: true;
+}
+
+/**
+ * Departures in the best direction by kind of transport, at the time of the rule. Null where no
+ * timetable has it, and missing when it wasn't looked up.
+ */
+export type DepartureCounts = Partial<Record<ServiceKind, number | null>>;
+
+export const isSameWindow = (a: DepartureWindow, b: DepartureWindow): boolean =>
+  a.date === b.date && a.from === b.from && a.until === b.until && a.basedOn === b.basedOn;
+
+const limitFor = ({ every, everyBy }: DepartureRule, kind: ServiceKind) => everyBy?.[kind] ?? every;
+
+/** Whether the rule leaves out anything. */
+export const isLimiting = (rule: DepartureRule | undefined): rule is DepartureRule =>
+  rule !== undefined && (rule.every > 0 || Object.values(rule.everyBy ?? {}).some((n) => n > 0));
+
+/**
+ * Why a station doesn't have enough departures, if so. Any of its chosen kinds of transport is enough,
+ * and what wasn't looked up is no reason to leave it out.
+ */
+export function lackOfDepartures(
+  { modes, departures }: Pick<CreatorPointItem, "modes" | "departures">,
+  rule: DepartureRule | undefined,
+  chosen: ReadonlySet<StationTypeId>,
+): "rare" | "unlisted" | undefined {
+  if (!departures || !isLimiting(rule)) return undefined;
+  // Nobody knows what stops at the stations of a loaded game.
+  const kinds = modes
+    ? modes.filter((mode) => chosen.has(mode)).map(serviceKindOf)
+    : (Object.keys(departures) as ServiceKind[]);
+  const isEnough = (kind: ServiceKind) => {
+    const every = limitFor(rule, kind);
+    const count = departures[kind];
+    if (every === 0 || count === undefined) return true;
+    // An hourly train has 7 departures in 7.5 hours.
+    return count !== null && count >= Math.max(1, Math.floor((rule.until - rule.from) / every));
+  };
+  if (kinds.some(isEnough)) return undefined;
+  return kinds.length === 0 || kinds.some((kind) => departures[kind] === null)
+    ? "unlisted"
+    : "rare";
+}
+
 export interface StationRules {
   modes: StationTypeId[];
   /** Ids of the chosen fare zones and tickets; none means all stations. */
   fareZones?: readonly string[];
+  departures?: DepartureRule;
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
   /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
@@ -126,6 +193,8 @@ export function curateStations(
     // Before "fare", which is only for stations that could be in the game.
     if (s.unserved) return "unserved";
     if (zones.size > 0 && !isCovered(s)) return "fare";
+    const lack = lackOfDepartures(s, rules.departures, modes);
+    if (lack === "rare" || (lack && rules.departures?.onlyListed)) return lack;
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);

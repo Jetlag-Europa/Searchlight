@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 import { layerIcon } from "@/components/creator/icons";
@@ -196,6 +196,25 @@ export function SubPanel({
       <ScrollArea>{children}</ScrollArea>
       {footer && <footer className="shrink-0 border-t">{footer}</footer>}
     </>
+  );
+}
+
+/** Says what is loading, or what didn't load. */
+export function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  return (
+    <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
+      <span
+        role="status"
+        className={cn("min-w-0", onRetry ? "text-amber-400" : "text-muted-foreground")}
+      >
+        {text}
+      </span>
+      {onRetry && (
+        <Chip className="ml-auto shrink-0" onClick={onRetry}>
+          <RotateCw aria-hidden /> Try again
+        </Chip>
+      )}
+    </div>
   );
 }
 

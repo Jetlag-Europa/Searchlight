@@ -20,7 +20,13 @@ import {
   loadWanted,
 } from "@/lib/creator/build/layers";
 import { $missing } from "@/lib/creator/build/missing";
-import { chooseStations, newDoc, rulesChanged, rulesForMore } from "@/lib/creator/build/settings";
+import {
+  chooseStations,
+  chosenByUser,
+  newDoc,
+  rulesChanged,
+  rulesForMore,
+} from "@/lib/creator/build/settings";
 import { hasRoomFor } from "@/lib/creator/build/suits";
 import { CATALOGUE, categoryOf, REGIONS_PREFIX } from "@/lib/creator/catalogue";
 import { buildPlayAreaMask, pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
@@ -447,7 +453,7 @@ function runStations(downloads: Downloads): Promise<void> {
           const { fareZones } = rules;
           const isWithoutBuses =
             !!fareZones?.length && fareZones.every((id) => ticketsWithoutBuses.includes(id));
-          return chooseStations(stations, size, area, buses || isWithoutBuses, fareZones);
+          return chooseStations(stations, size, area, buses || isWithoutBuses, chosenByUser(rules));
         }
         const known = step === now ? after : reduce(step, fetched).stations;
         return { rules: rulesForMore(rules, known, size, area), needsBuses: false };
@@ -650,7 +656,8 @@ export function chooseFareZones(fareZones: readonly string[], known?: CreatorAct
   };
   const { playArea, stations, stationRules, size } = known ? reduce(doc, known) : doc;
   if (!stationRules.auto || !playArea) return choose({});
-  const { rules } = chooseStations(stations, size, playArea, true, fareZones);
+  const kept = chosenByUser({ ...stationRules, fareZones });
+  const { rules } = chooseStations(stations, size, playArea, true, kept);
   // Buses that aren't downloaded are the user's to add: there may be thousands around the zones.
   const hasBuses = stations.some((s) => s.modes?.includes("bus"));
   const modes = rules.modes.filter((mode) => mode !== "bus" || hasBuses);

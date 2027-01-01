@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { FinishButton } from "@/components/creator/finish/FinishButton";
 import { Readiness } from "@/components/creator/finish/Readiness";
 import { AddPanel } from "@/components/creator/panel/AddPanel";
+import { DeparturesPanel } from "@/components/creator/panel/DeparturesPanel";
 import { FareZonesPanel } from "@/components/creator/panel/FareZonesPanel";
 import { MapMenu, MapName, PanelHeader, Trouble } from "@/components/creator/panel/PanelHeader";
 import { LinkRow, ScrollArea, Segments } from "@/components/creator/panel/parts";
@@ -67,6 +68,8 @@ function usePage() {
       return <StationsPanel showChoice={panel.choice} />;
     case "fare-zones":
       return <FareZonesPanel />;
+    case "departures":
+      return <DeparturesPanel />;
     case "settings":
       return <SettingsPanel />;
     case "question":
