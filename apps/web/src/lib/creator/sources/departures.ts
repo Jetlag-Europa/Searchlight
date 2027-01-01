@@ -162,6 +162,9 @@ const kindsOf = ({ modes }: Pick<Station, "modes">): ServiceKind[] | undefined =
 const withoutBuses = (kinds: readonly ServiceKind[] | undefined) =>
   kinds?.filter((kind) => kind !== "bus");
 
+/** Nobody needs to know about a boat with two piers on a map of a whole country. */
+const TOLD_SHARE = 0.02;
+
 export interface CountedDepartures extends DepartureDays {
   counts: Map<string, DepartureCounts>;
 }
@@ -225,13 +228,17 @@ export async function countDepartures(
     }
     counts.set(station.uid, own);
   });
-  const isMuch = [...unusual.values()].reduce((a, b) => a + b, 0) >= listed / 4;
+  const isWorthTelling = (stations: number) => stations >= listed * TOLD_SHARE;
   return {
     counts,
     substitutes: [...substitutes.values()]
+      .filter((substitute) => isWorthTelling(substitute.stations))
       .sort((a, b) => b.stations - a.stations)
       .map(({ operator, date }) => ({ operator, date })),
-    unusual: isMuch ? [...unusual].sort(([, a], [, b]) => b - a).map(([name]) => name) : [],
+    unusual: [...unusual]
+      .filter(([, stations]) => isWorthTelling(stations))
+      .sort(([, a], [, b]) => b - a)
+      .map(([name]) => name),
   };
 }
 
