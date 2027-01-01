@@ -177,10 +177,11 @@ export async function ticketsAt(
     const finder = await finderOfTicket(ticket).catch(() => null);
     ctx.signal.throwIfAborted();
     if (!finder) return { ticket, uids: null };
+    // Legacy pins may only have a saved match or their current position to go by.
+    const id = asFareZone(ticket).id;
     const isIn = (s: Station) =>
-      s.moved && !s.originalAt
-        ? s.tickets?.includes(asFareZone(ticket).id)
-        : finder.zonesOf(fareStation(s)).length > 0;
+      (s.moved && !s.originalAt && s.tickets?.includes(id)) ||
+      finder.zonesOf(fareStation(s)).length > 0;
     const uids = await mapInSlices(stations, ctx.signal, (s) => (isIn(s) ? s.uid : []));
     return { ticket, uids: uids.flat() };
   });

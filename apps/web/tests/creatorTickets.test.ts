@@ -596,6 +596,24 @@ describe("in a map", () => {
       expect(byUid(LAKE)?.off).toBe("fare");
     });
 
+    it("lets a moved pin in a pre-ticket draft choose its first ticket", async () => {
+      const doc = $doc.get();
+      openDoc({
+        ...doc,
+        tickets: undefined,
+        stationRules: { ...doc.stationRules, fareZones: [] },
+        stations: doc.stations.map((s) => ({
+          ...s,
+          tickets: undefined,
+          ...(s.uid === LAKE && { moved: true, lng: 8.5301 }),
+        })),
+      });
+      const here = await ticketsAt($doc.get().stations, fetchContext());
+      const ga = here.find((t) => t.ticket.id === "ga")!;
+      chooseTicket(ga.ticket, ga.uids!);
+      expect(byUid(LAKE)).toMatchObject({ enabled: true, tickets: ["ticket:ga"] });
+    });
+
     it("keeps coverage for a legacy moved pin until the source gives its location again", async () => {
       const doc = $doc.get();
       openDoc({
