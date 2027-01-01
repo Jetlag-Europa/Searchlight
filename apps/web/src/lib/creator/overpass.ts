@@ -68,7 +68,7 @@ async function unlessPaused<T>(work: () => Promise<T>): Promise<T> {
       // Anything else is that nobody wants the answer any more.
       if (err instanceof SourceError) markShaky();
       if (!(err instanceof SourceError && err.isBusy)) throw err;
-      pausedUntil = Date.now() + (err.retryAfter ?? PAUSE_SECONDS) * 1000;
+      pausedUntil = Math.max(pausedUntil, Date.now() + (err.retryAfter ?? PAUSE_SECONDS) * 1000);
     } finally {
       clearTimeout(timer);
     }
@@ -92,7 +92,7 @@ export const overpassFirst = <T>(
   qlever: (signal: AbortSignal) => Promise<T>,
   signal: AbortSignal,
 ): Promise<T> =>
-  Date.now() < shakyUntil
+  Date.now() < Math.max(shakyUntil, pausedUntil)
     ? firstAnswer(qlever, overpass, signal)
     : firstAnswer(overpass, qlever, signal);
 
@@ -102,7 +102,10 @@ function read(text: string): OverpassElement[] {
     remark?: string;
   };
   // It reports running out of time or memory in here, with half an answer.
-  if (!elements || remark) throw new SourceError(`Overpass: ${remark ?? "no elements"}`);
+  if (!elements || remark) {
+    markShaky();
+    throw new SourceError(`Overpass: ${remark ?? "no elements"}`);
+  }
   return elements;
 }
 
