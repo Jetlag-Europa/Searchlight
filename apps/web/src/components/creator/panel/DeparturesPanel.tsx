@@ -427,7 +427,7 @@ function Limit({ rule }: { rule: DepartureRule }) {
   return (
     <Section className="text-[13px]">
       <h3 className="mb-1 font-semibold">Something leaves at least</h3>
-      <div className="flex min-h-9 items-center gap-3">
+      <div className="mb-1.5 flex min-h-9 items-center gap-3">
         <EverySlider
           name="Something leaves at least"
           value={rule.every}
