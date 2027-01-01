@@ -16,6 +16,7 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { FoundTickets } from "@/lib/creator/sources/fareZones";
 import { type FareZone, isTicketId } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
@@ -168,6 +169,8 @@ export type CreatorAction =
       type: "stations/fetched";
       stations: Station[];
       fareZones?: FareZone[];
+      /** What it found out about tickets. What is known of others from before stays. */
+      tickets?: Pick<FoundTickets, "zones" | "checked">;
       isPartial?: boolean;
     }
   /** Where a ticket is valid, to choose it. */
@@ -285,22 +288,21 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
 
 /** What couldn't be found out about the stations this time is as it was before. */
 function knownAsBefore(
-  { stations, fareZones, isPartial }: Extract<CreatorAction, { type: "stations/fetched" }>,
+  { stations, fareZones, tickets, isPartial }: Extract<CreatorAction, { type: "stations/fetched" }>,
   before: readonly Station[],
 ): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
-  const isKnown = new Set(fareZones?.map((zone) => zone.id));
+  const isNew = (id: string) => (isTicketId(id) ? tickets?.checked.includes(id) : fareZones);
   return stations.map((s) => {
     const old = known.get(s.osmId);
     if (!old) return s;
     const { modes, modePriority, importance, lines, unserved } = old;
-    // A ticket can have been chosen after this download looked up where others are valid.
-    const tickets = old.fareZones?.filter((id) => isTicketId(id) && !isKnown.has(id)) ?? [];
+    const kept = old.fareZones?.filter((id) => !isNew(id));
+    const zones = (s.fareZones || kept?.length) && [...(s.fareZones ?? []), ...(kept ?? [])];
     return {
       ...s,
       wikipedias: s.wikipedias ?? old.wikipedias,
-      ...(tickets.length > 0 && { fareZones: [...(s.fareZones ?? []), ...tickets] }),
-      ...(!fareZones && old.fareZones && { fareZones: old.fareZones }),
+      ...(zones && { fareZones: zones }),
       ...(isPartial && { modes, modePriority, importance, lines, unserved }),
     };
   });
@@ -458,14 +460,14 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         position: ({ lng, lat }) => ({ lng, lat }),
       });
       // Partial downloads and hand edits can keep stations absent from the new catalogue.
-      let fareZones = action.fareZones ?? doc.fareZones;
-      if (action.fareZones && doc.fareZones?.length) {
-        const missing = new Set(stations.flatMap((s) => s.fareZones ?? []));
-        for (const zone of action.fareZones) missing.delete(zone.id);
-        if (missing.size) {
-          fareZones = [...action.fareZones, ...doc.fareZones.filter((z) => missing.has(z.id))];
-        }
-      }
+      const found = [...(action.fareZones ?? []), ...(action.tickets?.zones ?? [])];
+      const isFound = new Set(found.map((zone) => zone.id));
+      const used = new Set(stations.flatMap((s) => s.fareZones ?? []));
+      const others = doc.fareZones?.filter(
+        ({ id }) => !isFound.has(id) && (used.has(id) || (!action.fareZones && !isTicketId(id))),
+      );
+      const isKnown = action.fareZones ?? doc.fareZones ?? (found.length > 0 || undefined);
+      const fareZones = isKnown && [...found, ...(others ?? [])];
       return curatedStations({ ...doc, fareZones }, stations, { respace: true });
     }
     case "stations/ticket": {
@@ -474,7 +476,9 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       const stations = doc.stations.map((s) => {
         const others = s.fareZones?.filter((id) => id !== ticket.id) ?? [];
         if (covered.has(s.uid)) return { ...s, fareZones: [...others, ticket.id] };
-        return s.fareZones?.includes(ticket.id) ? { ...s, fareZones: others } : s;
+        // Now it is known where the others aren't valid, which for those by hand doesn't matter.
+        const isChanged = s.fareZones?.includes(ticket.id) || (!s.fareZones && !s.custom);
+        return isChanged ? { ...s, fareZones: others } : s;
       });
       const others = doc.fareZones?.filter((zone) => zone.id !== ticket.id) ?? [];
       return curatedStations({ ...doc, fareZones: [...others, ticket] }, stations);

@@ -26,7 +26,7 @@ const LISTS = {
  * With "and" for those a station is in.
  */
 export function fareZonesText(zones: readonly FareZone[], list: keyof typeof LISTS = "or"): string {
-  const tickets = zones.filter((zone) => isTicketId(zone.id)).map((ticket) => ticket.network);
+  const tickets = zones.filter((zone) => isTicketId(zone.id)).map(labelOf);
   const texts = [...zonesByNetwork(zones).values()].map((own) => {
     const [{ network }] = own;
     const labels = labelsText(own.map(labelOf));

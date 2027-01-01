@@ -21,11 +21,11 @@ export interface FareNetwork {
   buses?: boolean;
 }
 
-/** A zone that tickets are sold for, with a code, a name or both; or a whole ticket, without them. */
+/** A zone that tickets are sold for, with a code, a name or both; or a whole ticket, by its name. */
 export interface FareZone {
   /** Its network and its id there, such as "zvv:110": two networks can have a zone 10. */
   id: string;
-  /** Who sells the tickets, as people know it: "ZVV". Of a whole ticket, its name. */
+  /** Who sells the tickets, as people know it: "ZVV". */
   network: string;
   /** What is on the zone map: "110". */
   code?: string;
@@ -60,10 +60,12 @@ export interface Ticket {
 
 const TICKET = "ticket:";
 
-/** A ticket among the fare zones, as if it were one: "ticket:kent-rover". Maps are saved with it. */
+/**
+ * A ticket among the fare zones, as if it were one of a network: "ticket:kent-rover". Maps are saved
+ * with it.
+ */
 export const asFareZone = ({ id, name }: Pick<Ticket, "id" | "name">): FareZone => ({
-  id: TICKET + id,
-  network: name,
+  ...{ id: TICKET + id, network: "Ticket", name },
 });
 /** Whether the fare zone with this id is a whole ticket. */
 export const isTicketId = (id: string): boolean => id.startsWith(TICKET);

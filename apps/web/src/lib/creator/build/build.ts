@@ -28,10 +28,10 @@ import { $exchanged, $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
-import { lookUpFareZones, stopsInZones, type TicketHere } from "@/lib/creator/sources/fareZones";
+import { type FoundTickets, lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
 import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
-import { forgetAnswers } from "@/lib/creator/sources/net";
+import { forgetAnswers, SourceError } from "@/lib/creator/sources/net";
 import type { Region } from "@/lib/creator/sources/osmRegions";
 import { countryAt, loadOutline } from "@/lib/creator/sources/outlines";
 import { noteChange } from "@/lib/creator/sources/parts";
@@ -428,9 +428,12 @@ function runStations(downloads: Downloads): Promise<void> {
     const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { stations, fareZones } = await withFareZones(loading, buses);
+      const { stations, fareZones, tickets } = await withFareZones(loading, buses);
       const now = doc();
-      const fetched: CreatorAction = { type: "stations/fetched", stations, fareZones, isPartial };
+      checkTickets(tickets, now);
+      const fetched: CreatorAction = {
+        ...{ type: "stations/fetched", stations, fareZones, tickets, isPartial },
+      };
       const after = reduce(now, fetched).stations;
       const choiceFor = (step: CreatorDoc) => {
         const { stationRules: rules, size } = step;
@@ -468,6 +471,13 @@ function runStations(downloads: Downloads): Promise<void> {
   });
   downloads.stationsReady = ready;
   return ready;
+}
+
+/** Stations that the chosen ticket doesn't cover would get into the game without anybody noticing. */
+function checkTickets({ failed }: FoundTickets, { stationRules }: CreatorDoc): void {
+  if (stationRules.fareZones?.some((id) => failed.includes(id))) {
+    throw new SourceError("Couldn't find out where the ticket is valid");
+  }
 }
 
 const STATIONS: Download = { key: "stations", name: "Stations" };
@@ -609,7 +619,7 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
 }
 
 /** Chooses a ticket, next to the fare zones and tickets that are chosen already. */
-export function chooseTicket({ ticket, uids }: TicketHere): void {
+export function chooseTicket(ticket: Ticket, uids: readonly string[]): void {
   const zone = asFareZone(ticket);
   const others = chosenFareZones($doc.get()).filter((id) => id !== zone.id);
   chooseFareZones([...others, zone.id], { type: "stations/ticket", ticket: zone, uids });
@@ -653,7 +663,20 @@ async function areaOfFareZones(
 
 /** Everything a ticket covers, to start a map with. */
 export const loadTicketArea = (ticket: Ticket, signal: AbortSignal) =>
-  areaOfFareZones([asFareZone(ticket).id], false, ticket.name, signal);
+  areaOfFareZones([asFareZone(ticket).id], Boolean(ticket.buses), ticket.name, signal);
+
+/** Whether a ticket is valid anywhere in an area. */
+export async function isValidIn(
+  ticket: Ticket,
+  area: PlayAreaFeatureCollection,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const hasStops = async (withBuses: boolean) => {
+    const stops = await stopsInZones([asFareZone(ticket).id], withBuses, signal);
+    return stops.some((s) => pointInPlayAreaMask(s.lng, s.lat, area));
+  };
+  return (await hasStops(false)) || (Boolean(ticket.buses) && hasStops(true));
+}
 
 /**
  * Makes the chosen fare zones and tickets the play area, also where they go on outside of it. It keeps its
@@ -704,6 +727,7 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
       });
       const chosen = () => $doc.get().stationRules.fareZones ?? [];
       const found = await lookUpFareZones(ctx, withBuses, chosen)(loadStations(ctx, withBuses));
+      checkTickets(found.tickets, $doc.get());
       return { type: "stations/fetched", ...found, isPartial };
     })();
     const ctx = downloads.context({

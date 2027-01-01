@@ -644,9 +644,12 @@ test.describe("desktop", () => {
     await expect(map.getByRole("button", { name: /^Play area/ })).not.toContainText("38 km²");
     await expect(map.getByRole("button", { name: "Ticket or zones: Lake ticket" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    const row = (text: string) => map.getByRole("button", { name: `Ticket or zones: ${text}` });
     await page.keyboard.press("Control+z");
+    await expect(map.getByRole("button", { name: /^Play area/ })).toContainText("38 km²");
     await page.keyboard.press("Control+z");
-    await expect(map.getByRole("button", { name: "Ticket or zones: GA" })).toBeHidden();
+    await expect(row("Lake ticket or Zugerpass zone 613")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Hiding zones 5/ })).toBeVisible();
   });
 
   test("makes no step of neighbours that aren't there", async ({ page }) => {

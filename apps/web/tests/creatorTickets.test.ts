@@ -5,6 +5,7 @@ import {
   chooseTicket,
   findStations,
   fitAreaToFareZones,
+  isValidIn,
   keepDownloading,
   loadTicketArea,
   startMap,
@@ -24,6 +25,7 @@ import { findTickets, isWithin, withTickets } from "@/lib/creator/tickets";
 import {
   type FareNetworkStub,
   fetchContext,
+  rectanglePlayArea,
   station,
   stubServices,
   ticketStub,
@@ -87,6 +89,30 @@ describe("where tickets are valid", () => {
     expect(here.uids).toContain("village");
   });
 
+  it("is unknown for a ticket that doesn't load, which the others don't mind", async () => {
+    stubServices({ ...services, tickets: [ticketStub("gone"), zvvTicket] });
+    const found = await ticketsAt(stations, fetchContext());
+    expect(found.map(({ ticket, uids }) => [ticket.id, uids])).toEqual([
+      ["gone", null],
+      ["zvv", ["town"]],
+    ]);
+  });
+
+  it("is not at a funicular beside one of its train stations", async () => {
+    stubServices({
+      tickets: [gaTicket],
+      fareZones: [{ ...ga, stops: [["Wabern bei Bern", 8.51, 47.36, ["1"], ["rail"]]] }],
+    });
+    const [here] = await ticketsAt(
+      [
+        station("train", "Wabern", 8.5101, 47.36, rail),
+        station("funicular", "Gurtenbahn", 8.5102, 47.36, { modes: ["cable"] }),
+      ],
+      fetchContext(),
+    );
+    expect(here.uids).toEqual(["train"]);
+  });
+
   it("comes with the fare zones of a download only for the chosen ones", async () => {
     const calls = stubServices(services);
     const loading = () => Promise.resolve(stations);
@@ -95,10 +121,11 @@ describe("where tickets are valid", () => {
     expect(calls.some((c) => c.url.includes("tickets"))).toBe(false);
     const chosen = lookUpFareZones(fetchContext(), false, () => ["ticket:ga", "zvv:110"]);
     const found = await chosen(loading());
-    expect(found.fareZones).toEqual([
-      { id: "zvv:110", network: "ZVV", code: "110" },
-      { id: "ticket:ga", network: "GA travelcard" },
-    ]);
+    expect(found.fareZones).toEqual([{ id: "zvv:110", network: "ZVV", code: "110" }]);
+    expect(found.tickets).toEqual({
+      zones: [{ id: "ticket:ga", network: "Ticket", name: "GA travelcard" }],
+      ...{ checked: ["ticket:ga"], failed: [] },
+    });
     expect(found.stations.map((s) => s.fareZones)).toEqual([
       ["zvv:110", "ticket:ga"],
       ["ticket:ga"],
@@ -108,22 +135,55 @@ describe("where tickets are valid", () => {
 
   it("is looked up again when a ticket was chosen during the download", async () => {
     stubServices(services);
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("networks.json")) await held;
+      return working(input, init);
+    });
     let chosen: string[] = [];
-    const withZones = lookUpFareZones(fetchContext(), false, () => chosen);
+    const finding = lookUpFareZones(fetchContext(), false, () => chosen)(Promise.resolve(stations));
+    // The stations are there, but not the zones yet.
+    await new Promise((resolve) => setTimeout(resolve));
     chosen = ["ticket:ga"];
-    const found = await withZones(Promise.resolve(stations));
-    expect(found.stations[1].fareZones).toEqual(["ticket:ga"]);
+    answer();
+    expect((await finding).stations[1].fareZones).toEqual(["ticket:ga"]);
   });
 
-  it("is ignored once it isn't listed any more, but unknown when its stops don't load", async () => {
-    const zonesWithGa = async () => {
-      const withZones = lookUpFareZones(fetchContext(), false, () => ["ticket:ga"]);
-      return (await withZones(Promise.resolve(stations))).fareZones?.map((zone) => zone.id);
+  describe("when something doesn't load", () => {
+    const withGa = async (chosen = ["ticket:ga"]) => {
+      const withZones = lookUpFareZones(fetchContext(), false, () => chosen);
+      const { stations: zoned, fareZones, tickets } = await withZones(Promise.resolve(stations));
+      return { zones: zoned.map((s) => s.fareZones), fareZones, tickets };
     };
-    stubServices({ fareZones: [zvv], tickets: [] });
-    expect(await zonesWithGa()).toEqual(["zvv:110"]);
-    stubServices({ fareZones: [zvv], tickets: [gaTicket] });
-    expect(await zonesWithGa()).toBeUndefined();
+
+    it("is known without the fare zones of others", async () => {
+      // A network that is listed, but has no files.
+      const listed = { ...zvv, id: "ostwind" };
+      stubServices({ fareZones: [ga, listed], tickets: [gaTicket] });
+      const working = vi.mocked(fetch).getMockImplementation()!;
+      vi.mocked(fetch).mockImplementation(async (input, init) =>
+        String(input).includes("/ostwind/")
+          ? new Response("", { status: 503 })
+          : working(input, init),
+      );
+      const found = await withGa();
+      expect(found.fareZones).toBeUndefined();
+      expect(found.zones).toEqual([["ticket:ga"], ["ticket:ga"], []]);
+      // Those it doesn't cover may be in the zone that was chosen as well.
+      expect((await withGa(["ticket:ga", "ostwind:1"])).zones[2]).toBeUndefined();
+    });
+
+    it("leaves the fare zones as they are, and says so", async () => {
+      stubServices({ fareZones: [zvv], tickets: [gaTicket] });
+      const { zones, tickets } = await withGa();
+      expect(zones).toEqual([["zvv:110"], [], []]);
+      expect(tickets).toEqual({ zones: [], checked: [], failed: ["ticket:ga"] });
+      // One that isn't listed any more didn't fail.
+      stubServices({ fareZones: [zvv], tickets: [] });
+      expect((await withGa()).tickets).toEqual({ zones: [], checked: [], failed: [] });
+    });
   });
 
   it("has all its stops, with zones next to it", async () => {
@@ -148,7 +208,7 @@ describe("in a map", () => {
       .get()
       .stations.filter((s) => s.enabled)
       .map((s) => s.uid);
-  const here = (id: string, ...uids: string[]) => ({ ticket: ticketStub(id), uids });
+  const choose = (id: string, ...uids: string[]) => chooseTicket(ticketStub(id), uids);
 
   beforeEach(() => {
     const doc = newDoc("Zurich", zurich(), "meters");
@@ -161,7 +221,7 @@ describe("in a map", () => {
   });
 
   it("keeps the stations a ticket is valid at, and undoes that in one step", () => {
-    chooseTicket(here("ga", "town", "lake"));
+    choose("ga", "town", "lake");
     expect(on()).toEqual(["town", "lake"]);
     expect(fareZonesText(fareZonesOf($doc.get()))).toBe("GA");
     undo();
@@ -171,11 +231,11 @@ describe("in a map", () => {
   });
 
   it("adds up with zones and other tickets", () => {
-    chooseTicket(here("ga", "town"));
+    choose("ga", "town");
     chooseFareZones([...($doc.get().stationRules.fareZones ?? []), "zvv:110"]);
     expect(on()).toEqual(["town", "peak"]);
     expect(stationChoice($doc.get()).how).toContain("only those covered by GA or ZVV zone 110");
-    chooseTicket(here("kent", "lake"));
+    choose("kent", "lake");
     expect(on()).toHaveLength(3);
     chooseFareZones(["ticket:kent"]);
     expect(on()).toEqual(["lake"]);
@@ -183,10 +243,27 @@ describe("in a map", () => {
     expect(on()).toHaveLength(3);
   });
 
+  it("leaves out the others where there are no fare zones at all", async () => {
+    // As downloaded, and as saved by an earlier version.
+    stubServices({});
+    const { stations: zoned, fareZones } = await lookUpFareZones(fetchContext())(
+      Promise.resolve(stations),
+    );
+    for (const some of [zoned, stations]) {
+      openDoc({
+        ...$doc.get(),
+        stations: [...some, station("own", "Own", 8.55, 47.4, { custom: true })],
+        fareZones,
+      });
+      choose("kent", "town");
+      expect(on()).toEqual(["town", "own"]);
+    }
+  });
+
   it("knows a ticket by what it covers now", () => {
-    chooseTicket(here("ga", "town"));
+    choose("ga", "town");
     chooseFareZones([]);
-    chooseTicket(here("ga", "lake"));
+    choose("ga", "lake");
     expect(on()).toEqual(["lake"]);
   });
 
@@ -215,32 +292,69 @@ describe("in a map", () => {
 
   it("keeps the ticket when the stations come again", async () => {
     stubTrains();
-    chooseTicket({ ticket: gaTicket, uids: ["town", "lake"] });
+    chooseTicket(gaTicket, ["town", "lake"]);
     await findStations();
     expect($doc.get().stationRules.fareZones).toEqual(["ticket:ga"]);
     expect(names()).toEqual(["Lake", "Town"]);
   });
 
-  it("keeps a ticket chosen after a download looked up the others", () => {
+  it("changes only what a download found out about tickets", () => {
     openDoc({ ...$doc.get(), stations: $doc.get().stations.map((s) => ({ ...s, osmId: s.name })) });
-    const before = $doc.get();
-    chooseTicket(here("other", "lake"));
-    const fetched = before.stations.map(({ fareZones: _, ...s }) => ({ ...s, fareZones: [] }));
-    const after = reduce($doc.get(), {
-      type: "stations/fetched",
-      stations: fetched,
+    choose("other", "lake");
+    const fetched = {
+      type: "stations/fetched" as const,
+      stations: $doc.get().stations.map((s) => ({ ...s, fareZones: [] })),
       fareZones: [],
-    });
-    expect(after.stations.filter((s) => s.enabled).map((s) => s.uid)).toEqual(["lake"]);
+    };
+    const onAfter = (checked: string[]) =>
+      reduce($doc.get(), { ...fetched, tickets: { zones: [], checked } })
+        .stations.filter((s) => s.enabled)
+        .map((s) => s.uid);
+    // It was chosen after the download looked up the others.
+    expect(onAfter([])).toEqual(["lake"]);
+    // It is valid nowhere here any more, so like a zone of another area it chooses nothing.
+    expect(onAfter(["ticket:other"])).toHaveLength(3);
+  });
+
+  it("doesn't let in stations when the chosen ticket can't be looked up", async () => {
+    stubTrains();
+    const working = vi.mocked(fetch).getMockImplementation()!;
+    chooseTicket(gaTicket, ["town", "lake"]);
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).includes("/ga/") ? new Response("", { status: 503 }) : working(input, init),
+    );
+    const before = $doc.get().stations;
+    void findStations();
+    // It tries again by itself a few times.
+    const error = "Couldn't find out where the ticket is valid";
+    await vi.waitFor(() => expect($jobs.get().stations).toMatchObject({ state: "waiting", error }));
+    expect($doc.get().stations).toBe(before);
   });
 
   it("makes all of a ticket the play area", async () => {
     stubTrains();
-    chooseTicket({ ticket: gaTicket, uids: ["town", "lake"] });
+    chooseTicket(gaTicket, ["town", "lake"]);
     await fitAreaToFareZones();
     const [west, , east, north] = playAreaBounds($doc.get().playArea!);
     expect([west, east, north].map((d) => Math.round(d * 10) / 10)).toEqual([8.5, 8.9, 47.9]);
     expect($doc.get().stationRules.fareZones).toEqual(["ticket:ga"]);
+  });
+
+  it("covers the stops of buses, too, when it starts a map", async () => {
+    const bus: FareNetworkStub["stops"][number] = ["Hamlet", 8.1, 47.1, ["1"], ["bus"]];
+    stubServices({ tickets: [gaTicket], fareZones: [{ ...ga, stops: [...ga.stops, bus] }] });
+    const [west] = playAreaBounds(await loadTicketArea(gaTicket, signal));
+    expect(west).toBeLessThan(8.1);
+  });
+
+  it("is only played with where it has a stop", async () => {
+    stubServices(services);
+    expect(await isValidIn(gaTicket, zurich(), signal)).toBe(true);
+    // Within its box, and only with a bus stop.
+    const around = (lng: number, lat: number) =>
+      rectanglePlayArea([lng - 0.001, lat - 0.001, lng + 0.001, lat + 0.001]);
+    expect(await isValidIn(gaTicket, around(8.53, 47.36), signal)).toBe(true);
+    expect(await isValidIn(gaTicket, around(8.7, 47.6), signal)).toBe(false);
   });
 
   it("starts with a ticket: its area, and only its stations", async () => {
@@ -302,6 +416,10 @@ describe("the search", () => {
     expect(clear("kent", place("Kent", "x", { isClear: true }))).toEqual([true, false]);
     // Any of the British ones.
     expect(clear("great")[0]).toBe(false);
+    // The places didn't load, and London is one.
+    expect(withTickets("london", [], tickets, true)[0]).toMatchObject({
+      ...{ name: "Oyster", isClear: false },
+    });
   });
 
   it("only offers places where the ticket can be valid", () => {
@@ -312,6 +430,8 @@ describe("the search", () => {
   });
 
   it("names a ticket among the fare zones", () => {
-    expect(asFareZone(tickets[2])).toEqual({ id: "ticket:kent-rover", network: "Kent Rover" });
+    expect(asFareZone(tickets[2])).toEqual({
+      ...{ id: "ticket:kent-rover", network: "Ticket", name: "Kent Rover" },
+    });
   });
 });

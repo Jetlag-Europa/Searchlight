@@ -98,6 +98,8 @@ kinds of transport and the spacing.
 certain one. Each names the networks it is valid in, and a chosen one is among the fare zones as
 `ticket:<id>`: stations get that id, and all rules are those for zones. There can be many near a map,
 so only the chosen ones are looked up with the stations; the page for choosing looks up the others.
+When a chosen one can't be looked up, the stations don't load either: those it doesn't cover would get
+into the game.
 On the start screen they are found next to places (`tickets.ts`) and start a map of all they cover.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says

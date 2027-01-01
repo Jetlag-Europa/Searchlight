@@ -1,5 +1,13 @@
 import { useStore } from "@nanostores/react";
-import { Check, ChevronRight, ExternalLink, LoaderCircle, Maximize, Plus } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  ExternalLink,
+  LoaderCircle,
+  Maximize,
+  Plus,
+  RotateCw,
+} from "lucide-react";
 import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 
@@ -25,7 +33,12 @@ import {
   ticketsAt,
   ticketsIn,
 } from "@/lib/creator/sources/fareZones";
-import { asFareZone, type FareZone, isTicketId } from "@/lib/creator/sources/fareZones/service";
+import {
+  asFareZone,
+  type FareZone,
+  isTicketId,
+  type Ticket,
+} from "@/lib/creator/sources/fareZones/service";
 import type { Station } from "@/lib/creator/state/doc";
 import { $ui, openPanel, useDoc } from "@/lib/creator/state/store";
 import { isRuled } from "@/lib/creator/stationChoice";
@@ -134,11 +147,14 @@ const TICKETS_MS = 1500;
  * The tickets valid at the map's stations, the one this map is most about first: a ZVV pass
  * before the one for all of Switzerland. `null` while they load.
  */
-function useTicketsHere(): { tickets: readonly TicketHere[] | null; isSlow: boolean } {
+function useTicketsHere() {
   const stations = useDoc((doc) => doc.stations);
   const playArea = useDoc((doc) => doc.playArea);
   const [tickets, setTickets] = useState<readonly TicketHere[] | null>(null);
   const [isSlow, setSlow] = useState(false);
+  /** Some, or all of them, didn't load. */
+  const [hasFailed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // What stations are on or off doesn't matter, nor which ticket is chosen.
   const key = useMemo(
     () => stations.flatMap((s) => (s.off === "area" ? [] : s.uid)).join("\n"),
@@ -149,21 +165,29 @@ function useTicketsHere(): { tickets: readonly TicketHere[] | null; isSlow: bool
     const request = new AbortController();
     const { signal } = request;
     const timer = setTimeout(() => setSlow(true), TICKETS_MS);
-    const share = ({ ticket, uids }: TicketHere) => uids.length ** 2 / ticket.stations;
+    const share = ({ ticket, uids }: TicketHere) => (uids?.length ?? 0) ** 2 / ticket.stations;
     ticketsAt(
       stations.filter((s) => s.off !== "area"),
       { playArea, signal },
     ).then(
-      (found) => !signal.aborted && setTickets(found.sort((a, b) => share(b) - share(a))),
-      // The zones can still be chosen.
-      () => !signal.aborted && setTickets([]),
+      (found) => {
+        if (signal.aborted) return;
+        setTickets(found.sort((a, b) => share(b) - share(a)));
+        setFailed(found.some(({ uids }) => !uids));
+      },
+      () => {
+        if (signal.aborted) return;
+        // The zones can still be chosen.
+        setTickets((before) => before ?? []);
+        setFailed(true);
+      },
     );
     return () => {
       request.abort();
       clearTimeout(timer);
     };
-  }, [key, playArea]);
-  return { tickets, isSlow };
+  }, [key, playArea, attempt]);
+  return { tickets, isSlow, hasFailed, retry: () => setAttempt((n) => n + 1) };
 }
 
 /** Picks the tickets and fare zones whose stations are in the game. */
@@ -172,7 +196,7 @@ export function FareZonesPanel() {
   const fareZones = useDoc((doc) => doc.fareZones);
   const inGame = useDoc(zoneCount);
   const chosen = useChosen();
-  const { tickets, isSlow } = useTicketsHere();
+  const { tickets, isSlow, hasFailed, retry } = useTicketsHere();
   const [query, setQuery] = useState("");
   useEffect(() => () => pointAt(null), []);
 
@@ -206,22 +230,25 @@ export function FareZonesPanel() {
     chooseFareZones(ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id]);
 
   const byUid = useMemo(() => new Map(stations.map((s) => [s.uid, s])), [stations]);
-  const options = [
-    ...(tickets ?? []).map((here) => ({
-      zone: asFareZone(here.ticket),
-      here,
-      own: usable(here.uids.flatMap((uid) => byUid.get(uid) ?? [])),
-    })),
-    // Chosen before, but what is known of it didn't load.
+  const all: TicketOption[] = [
+    ...(tickets ?? []).map(({ ticket, uids }) => {
+      const zone = asFareZone(ticket);
+      // Where a chosen one is valid is known from before.
+      const own = uids ? usable(uids.flatMap((uid) => byUid.get(uid) ?? [])) : byZone.get(zone.id);
+      return { zone, ticket, uids, own: own ?? [] };
+    }),
+    // Chosen before, but nothing else is known of it now.
     ...chosen
       .filter(({ id }) => isTicketId(id) && !tickets?.some((t) => asFareZone(t.ticket).id === id))
-      .map((zone) => ({ zone, here: undefined, own: byZone.get(zone.id) ?? [] })),
-  ].filter(({ zone, own }) => own.length > 0 || ids.includes(zone.id));
-  const foundTickets = options.filter(({ zone, here }) =>
-    isFound([zone.network, ...(here?.ticket.also ?? [])].join(" ")),
+      .map((zone) => ({ zone, uids: null, own: byZone.get(zone.id) ?? [] })),
+  ];
+  const options = all.filter(({ zone, own }) => own.length > 0 || ids.includes(zone.id));
+  const foundTickets = options.filter(({ zone, ticket }) =>
+    isFound([zone.name, ...(ticket?.also ?? [])].join(" ")),
   );
-  const isNationwide = options.some(
-    ({ zone, here }) => ids.includes(zone.id) && here?.ticket.nationwide,
+  // Not to all of a country, which is hardly ever wanted.
+  const canFit = options.every(
+    ({ zone, ticket }) => !ids.includes(zone.id) || (ticket && !ticket.nationwide),
   );
   // Zones that move down once the tickets are there would be hard to hit.
   const isWaiting = !tickets && !isSlow;
@@ -240,8 +267,7 @@ export function FareZonesPanel() {
         chosen.length > 0 && (
           <Footer
             stations={inGame}
-            // To all of a country, which is hardly ever wanted.
-            fitTo={isNationwide ? null : ids.some(isTicketId) ? "ticket" : "zones"}
+            fitTo={!canFit ? null : ids.some(isTicketId) ? "ticket" : "zones"}
           />
         )
       }
@@ -264,10 +290,22 @@ export function FareZonesPanel() {
               key={typed}
               options={foundTickets}
               chosen={ids}
-              onToggle={({ zone, here }) =>
-                here && !ids.includes(zone.id) ? chooseTicket(here) : toggle(zone.id)
+              onToggle={({ zone, ticket, uids }) =>
+                ticket && uids && !ids.includes(zone.id)
+                  ? chooseTicket(ticket, uids)
+                  : toggle(zone.id)
               }
             />
+          )}
+          {hasFailed && (
+            <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
+              <span role="status" className="min-w-0 text-amber-400">
+                {options.length > 0 ? "Some tickets" : "Tickets"} didn&apos;t load
+              </span>
+              <Chip className="ml-auto shrink-0" onClick={retry}>
+                <RotateCw aria-hidden /> Try again
+              </Chip>
+            </div>
           )}
           {/* The one with the most stations first: the others only reach into the play area. */}
           {[...zonesByNetwork(foundZones)]
@@ -298,7 +336,7 @@ export function FareZonesPanel() {
                 </div>
               </Section>
             ))}
-          {foundZones.length + foundTickets.length === 0 && (
+          {foundZones.length + foundTickets.length === 0 && (query || !hasFailed) && (
             <p className="px-3.5 py-6 text-center text-[13px] text-muted-foreground">
               {query
                 ? `No ticket or zone called “${query.trim()}”`
@@ -313,7 +351,9 @@ export function FareZonesPanel() {
 
 interface TicketOption {
   zone: FareZone;
-  here?: TicketHere;
+  ticket?: Ticket;
+  /** Where it is valid, when that is known. */
+  uids: readonly string[] | null;
   /** Its stations that are, or would be, in the game. */
   own: readonly Station[];
 }
@@ -337,25 +377,25 @@ function Tickets({
       <h3 className="mb-2 text-[13px] font-semibold">Tickets</h3>
       <div role="group" aria-label="Tickets" className="-mx-2" onPointerLeave={() => pointAt(null)}>
         {shown.map((option) => {
-          const { zone, here, own } = option;
+          const { zone, ticket, own } = option;
           const isOn = chosen.includes(zone.id);
           return (
             <div key={zone.id}>
               <ZoneButton
-                zone={{ ...zone, name: zone.network }}
+                zone={zone}
                 stations={own}
                 aria-pressed={isOn}
                 onClick={() => onToggle(option)}
               />
-              {isOn && here && (
+              {isOn && ticket && (
                 <p className="pb-2 pl-8 pr-2 text-xs text-muted-foreground">
-                  {here.ticket.note && `${here.ticket.note}. `}
+                  {ticket.note && `${ticket.note}. `}
                   Some trains or times may not be included.{" "}
                   <a
-                    href={here.ticket.url}
+                    href={ticket.url}
                     target="_blank"
                     rel="noreferrer"
-                    aria-label={`Rules of ${zone.network}`}
+                    aria-label={`Rules of ${ticket.name}`}
                     className="inline-flex items-center gap-1 rounded text-blue-400 underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:py-2"
                   >
                     Rules

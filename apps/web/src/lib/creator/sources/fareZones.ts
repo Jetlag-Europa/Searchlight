@@ -82,7 +82,8 @@ function likenessTo(mode?: StationTypeId): (stop: FareStop) => 0 | 1 | 2 {
 
 interface Finder {
   zones: readonly FareZone[];
-  zonesOf: (station: Station) => readonly string[];
+  /** `isExact`: a stop with another name only counts for the same kind of transport. */
+  zonesOf: (station: Station, isExact?: boolean) => readonly string[];
 }
 
 /** Finds the zones a station is in: those of the nearest stop called like it, or right there. */
@@ -98,7 +99,7 @@ async function finderFor(
   const nearby = new Grid<{ stop: FareStop; core: string }>(SAME_NAME_METERS);
   await mapInSlices(stops, signal, (stop) => nearby.add(stop, { stop, core: coreName(stop.name) }));
   const modes = new Set(files.flatMap((file) => file.modes.map(trains)));
-  const zonesOf = (station: Station) => {
+  const zonesOf = (station: Station, isExact = false) => {
     // The first is what the station is there for.
     const mode = station.modes?.find((mode) => modes.has(trains(mode)));
     if (station.modes && !mode) return [];
@@ -110,7 +111,7 @@ async function finderFor(
       const meters = metersBetween(station, stop);
       const isNamesake = names.has(core) && meters <= SAME_NAME_METERS;
       const like = likeness(stop);
-      if (!isNamesake && meters > OTHER_NAME_METERS) continue;
+      if (!isNamesake && (meters > OTHER_NAME_METERS || (isExact && like < 2))) continue;
       // The kind of transport counts most, then the name, then how close it is.
       const score = like && like * 4 + (isNamesake ? 2 : 0) + 1 - meters / (SAME_NAME_METERS + 1);
       if (score > bestScore) [best, bestScore] = [stop, score];
@@ -135,21 +136,20 @@ function finders(withBuses: boolean, ctx: Pick<FetchContext, "playArea" | "signa
       const { in: networks, buses } = ticket;
       const all = await Promise.all(networks.map((id) => finderOf({ id, buses })));
       const zone = asFareZone(ticket);
-      return {
-        zones: [zone],
-        zonesOf: (s) => (all.some(({ zonesOf }) => zonesOf(s).length > 0) ? [zone.id] : []),
-      };
+      // In the zone of the train station, a funicular beside it can still need another ticket.
+      const isIn = (s: Station) => all.some(({ zonesOf }) => zonesOf(s, true).length > 0);
+      return { zones: [zone], zonesOf: (s) => (isIn(s) ? [zone.id] : []) };
     },
   };
 }
 
-/** A ticket, with the stations of the map it is valid at. */
+/** A ticket, with the stations of the map it is valid at; null when that couldn't be found out. */
 export interface TicketHere {
   ticket: Ticket;
-  uids: string[];
+  uids: readonly string[] | null;
 }
 
-/** The tickets that are valid at any of these stations. */
+/** The tickets that are valid at any of these stations, and those that may be. */
 export async function ticketsAt(
   stations: readonly Station[],
   ctx: Pick<FetchContext, "playArea" | "signal">,
@@ -157,17 +157,31 @@ export async function ticketsAt(
   const withBuses = stations.some((s) => s.modes?.includes("bus"));
   const { finderOfTicket } = finders(withBuses, ctx);
   const all = (await ticketsIn(ctx.playArea, ctx.signal)).map(async (ticket) => {
-    const { zonesOf } = await finderOfTicket(ticket);
-    const uids = await mapInSlices(stations, ctx.signal, (s) => (zonesOf(s).length ? s.uid : []));
+    const finder = await finderOfTicket(ticket).catch(() => null);
+    ctx.signal.throwIfAborted();
+    if (!finder) return { ticket, uids: null };
+    const isIn = (s: Station) => finder.zonesOf(s).length > 0;
+    const uids = await mapInSlices(stations, ctx.signal, (s) => (isIn(s) ? s.uid : []));
     return { ticket, uids: uids.flat() };
   });
-  return (await Promise.all(all)).filter(({ uids }) => uids.length > 0);
+  return (await Promise.all(all)).filter(({ uids }) => uids?.length !== 0);
+}
+
+/** What was found out about the chosen tickets. */
+export interface FoundTickets {
+  /** Those valid at any of the stations. */
+  zones: FareZone[];
+  /** Ids of all that were looked up, also of those valid nowhere here. */
+  checked: string[];
+  /** Ids of those that didn't load. */
+  failed: string[];
 }
 
 export interface ZonedStations {
   stations: Station[];
-  /** Every zone the stations are in, and the chosen tickets that are valid there. Undefined when that couldn't be found out. */
+  /** Every zone the stations are in. Undefined when that couldn't be found out. */
   fareZones?: FareZone[];
+  tickets: FoundTickets;
 }
 
 /** Stations don't wait longer than this for their fare zones: without them, there is still a map. */
@@ -176,7 +190,7 @@ const GRACE_MS = 4000;
 /**
  * Starts looking up the fare zones of an area, at the same time as its stations load. Returns
  * what gives stations theirs, once they are there. Of tickets, only those among the `chosen` zones
- * are looked up: there can be many.
+ * are looked up, as there can be many; each on its own, so that none depends on another service.
  */
 export function lookUpFareZones(
   ctx: Pick<FetchContext, "playArea" | "signal">,
@@ -184,20 +198,24 @@ export function lookUpFareZones(
   chosen: () => readonly string[] = () => [],
 ): (loading: Promise<Station[]>, withBuses?: boolean) => Promise<ZonedStations> {
   const { playArea, signal } = ctx;
-  const chosenTickets = () => chosen().filter(isTicketId);
-  let asked: readonly string[] = [];
-  const lookUp = async (buses: boolean): Promise<Finder[] | null> => {
-    asked = chosenTickets();
+  const chosenTickets = () => [...new Set(chosen().filter(isTicketId))];
+  const lookUp = (buses: boolean) => {
     const { finderOf, finderOfTicket } = finders(buses, ctx);
-    try {
-      const [networks, tickets] = await Promise.all([
-        fareNetworksIn(playArea, signal),
-        asked.length > 0 ? ticketsIn(playArea, signal).then((all) => ticketsOf(asked, all)) : [],
-      ]);
-      return await Promise.all([...networks.map(finderOf), ...tickets.map(finderOfTicket)]);
-    } catch {
-      return null;
-    }
+    const networks = fareNetworksIn(playArea, signal)
+      .then((all) => Promise.all(all.map(finderOf)))
+      .catch(() => null);
+    const tickets = new Map<string, Promise<Finder | "none" | "failed">>();
+    const find = async (id: string) => {
+      const [ticket] = ticketsOf([id], await ticketsIn(playArea, signal));
+      return ticket ? finderOfTicket(ticket) : "none";
+    };
+    const ticketBy = (id: string) => {
+      const finder = tickets.get(id) ?? find(id).catch(() => "failed" as const);
+      tickets.set(id, finder);
+      return finder;
+    };
+    chosenTickets().forEach(ticketBy);
+    return { networks, ticketBy };
   };
   let lookingUp = lookUp(withBuses);
   return async (loading, buses = withBuses) => {
@@ -206,21 +224,41 @@ export function lookUpFareZones(
       lookingUp = lookUp(true);
     }
     const stations = await loading;
-    // Another ticket was chosen meanwhile.
-    if (chosenTickets().some((id) => !asked.includes(id))) lookingUp = lookUp(withBuses);
-    const finders = await Promise.race([lookingUp, sleep(GRACE_MS, signal).then(() => null)]);
-    signal.throwIfAborted();
-    if (!finders) return { stations };
-    if (finders.length === 0) return { stations, fareZones: [] };
-    const found = new Set<string>();
-    const zoned = await mapInSlices(stations, signal, (station): Station => {
-      const zones = finders.flatMap(({ zonesOf }) => zonesOf(station));
-      for (const zone of zones) found.add(zone);
-      return { ...station, fareZones: zones };
-    });
-    // Both files of a network have most zones.
-    const all = new Map(finders.flatMap(({ zones }) => zones.map((zone) => [zone.id, zone])));
-    return { stations: zoned, fareZones: [...all.values()].filter((zone) => found.has(zone.id)) };
+    const { networks, ticketBy } = lookingUp;
+    const own = await Promise.race([networks, sleep(GRACE_MS, signal).then(() => null)]);
+    // Again when another ticket is chosen while this goes on.
+    for (;;) {
+      const ids = chosenTickets();
+      const all = await Promise.all(ids.map(async (id) => ({ id, finder: await ticketBy(id) })));
+      signal.throwIfAborted();
+      const tickets = all.flatMap(({ finder }) => (typeof finder === "string" ? [] : finder));
+      // Without zones, a station that no ticket covers may still be in one of those chosen.
+      const isKnown = own !== null || (tickets.length > 0 && chosen().every(isTicketId));
+      const finders = [...(own ?? []), ...tickets];
+      const found = new Set<string>();
+      const zoned = await mapInSlices(stations, signal, (station): Station => {
+        const zones = finders.flatMap(({ zonesOf }) => zonesOf(station));
+        for (const zone of zones) found.add(zone);
+        return isKnown || zones.length > 0 ? { ...station, fareZones: zones } : station;
+      });
+      if (chosenTickets().some((id) => !ids.includes(id))) continue;
+      const zonesOf = (some: readonly Finder[]) => {
+        // Both files of a network have most zones.
+        const byId = new Map(some.flatMap(({ zones }) => zones.map((zone) => [zone.id, zone])));
+        return [...byId.values()].filter((zone) => found.has(zone.id));
+      };
+      const idsWhere = (test: (finder: Finder | string) => boolean) =>
+        all.flatMap(({ id, finder }) => (test(finder) ? id : []));
+      return {
+        stations: zoned,
+        ...(own && { fareZones: zonesOf(own) }),
+        tickets: {
+          zones: zonesOf(tickets),
+          checked: idsWhere((finder) => typeof finder !== "string"),
+          failed: idsWhere((finder) => finder === "failed"),
+        },
+      };
+    }
   };
 }
 

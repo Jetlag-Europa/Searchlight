@@ -14,6 +14,7 @@ import { Chip } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
+  isValidIn,
   loadOutline,
   loadTicketArea,
   type PlaceSuggestion,
@@ -66,8 +67,8 @@ export function PlaceSearch({
   const [text, setText] = useState("");
   /** Asked for with Enter or a button, as opposed to while typing. */
   const [asked, setAsked] = useState<{ query: string } | null>(null);
-  /** The place pointed at; none while it isn't clear which one is meant. */
-  const [active, setActive] = useState<number | null>(null);
+  /** The id of the place pointed at; none while it isn't clear which one is meant. */
+  const [active, setActive] = useState<string | null>(null);
   /** Enter came before the places did: it acts once they are there. */
   const [isWaiting, setWaiting] = useState(false);
   /** Enter was pressed, but several places could be meant. */
@@ -83,6 +84,8 @@ export function PlaceSearch({
   useEffect(() => stopStarting, []);
   /** The place whose outline couldn't be had. */
   const [failed, setFailed] = useState<Suggestion | null>(null);
+  /** The place that has no stop of the ticket to play with. */
+  const [invalid, setInvalid] = useState<Suggestion | null>(null);
   const results = useSuggestions(text.trim(), asked, within);
   const places = useMemo((): Suggestion[] => {
     if (results.state !== "found" && results.state !== "failed") return [];
@@ -91,9 +94,10 @@ export function PlaceSearch({
       results.query,
       within ? found.filter((place) => isWithin(place, within)) : found,
       tickets,
+      results.state === "failed",
     );
   }, [results, tickets, within]);
-  const chosen = active === null ? undefined : places[active];
+  const chosen = places.find((place) => place.id === active);
   const outlines = useOutlinePreview(chosen);
 
   // Places found for the letters before the last ones aren't what Enter means.
@@ -108,7 +112,7 @@ export function PlaceSearch({
 
   useEffect(() => {
     const isClear = places[0]?.isClear === true;
-    setActive(isClear || (isWaiting && isCurrent && places.length > 0) ? 0 : null);
+    setActive((isClear || (isWaiting && isCurrent) ? places[0]?.id : null) ?? null);
     if (!isWaiting || (!isCurrent && results.state !== "failed")) return;
     if (canSearchMore && results.state === "found") return searchMore();
     setWaiting(false);
@@ -125,9 +129,16 @@ export function PlaceSearch({
     opening.current = own;
     setStarting(place.id);
     setFailed(null);
+    setInvalid(null);
     try {
-      const outline = outlines[place.id] ?? (await loadAreaOf(place, own.stop.signal));
+      const { signal } = own.stop;
+      const outline = outlines[place.id] ?? (await loadAreaOf(place, signal));
+      const isValid = !within || (await isValidIn(within, outline, signal));
       if (opening.current !== own) return;
+      if (!isValid) {
+        setInvalid(place);
+        return stopStarting();
+      }
       onChoose(place.name, outline, { ticket });
     } catch {
       if (opening.current !== own) return;
@@ -145,13 +156,13 @@ export function PlaceSearch({
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;
-      const from = active ?? (step === 1 ? -1 : 0);
-      setActive((from + step + places.length) % places.length);
+      const from = chosen ? places.indexOf(chosen) : step === 1 ? -1 : 0;
+      setActive(places[(from + step + places.length) % places.length].id);
       setUnclear(false);
     } else if (e.key === "Enter") {
       if (chosen) void start(chosen);
       else {
-        setActive(0);
+        setActive(places[0].id);
         setUnclear(true);
       }
     }
@@ -166,6 +177,7 @@ export function PlaceSearch({
           setText(next);
           stopStarting();
           setFailed(null);
+          setInvalid(null);
           setWaiting(false);
           setUnclear(false);
         }}
@@ -184,6 +196,9 @@ export function PlaceSearch({
             {onDraw && !failed.ticket && <Chip onClick={() => onDraw(failed)}>Draw area</Chip>}
           </Notice>
         )}
+        {invalid && within && (
+          <Notice text={`${within.name} isn't valid at any stop in ${invalid.name}.`} />
+        )}
         {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
         {isUnclear && isCurrent && <Notice text="Which one do you mean?" />}
         {results.state === "failed" && !isWaiting && (
@@ -201,14 +216,14 @@ export function PlaceSearch({
       </div>
       {places.length > 0 && (
         <ul id="places-found" role="listbox" aria-label="Places" className="mt-2">
-          {places.map((place, i) => (
+          {places.map((place) => (
             <PlaceOption
               key={place.id}
               place={place}
               outline={outlines[place.id]}
-              active={i === active}
+              active={place === chosen}
               starting={starting === place.id}
-              onPoint={() => setActive(i)}
+              onPoint={() => setActive(place.id)}
               onChoose={() => void start(place)}
             />
           ))}
@@ -276,7 +291,8 @@ function useOutlinePreview(place: Suggestion | undefined) {
   }, [known]);
 
   useEffect(() => {
-    if (!place || known) return;
+    // That of a whole country is large, and only looked at when it is chosen.
+    if (!place || known || place.ticket?.nationwide) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       loadAreaOf(place, controller.signal).then(
