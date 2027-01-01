@@ -16,8 +16,7 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
-import type { FoundTickets } from "@/lib/creator/sources/fareZones";
-import { type FareZone, isTicketId } from "@/lib/creator/sources/fareZones/service";
+import type { FareZone } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
@@ -52,11 +51,10 @@ export interface CreatorDoc {
   playArea: PlayAreaFeatureCollection | null;
   stations: Station[];
   stationRules: StationRules;
-  /**
-   * Every fare zone the stations are in, to choose from, and the tickets that were chosen.
-   * Undefined when that isn't known.
-   */
+  /** Every fare zone the stations are in, to choose from. Undefined when that isn't known. */
   fareZones?: FareZone[];
+  /** What the tickets are called that are or were chosen. */
+  tickets?: FareZone[];
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
   layers: Layer[];
@@ -169,8 +167,8 @@ export type CreatorAction =
       type: "stations/fetched";
       stations: Station[];
       fareZones?: FareZone[];
-      /** What it found out about tickets. What is known of others from before stays. */
-      tickets?: Pick<FoundTickets, "zones" | "checked">;
+      /** Those it looked up. What is known of others from before stays. */
+      tickets?: FareZone[];
       isPartial?: boolean;
     }
   /** Where a ticket is valid, to choose it. */
@@ -286,23 +284,34 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
+/** Adds the names of these tickets. */
+const withTickets = (doc: CreatorDoc, tickets: readonly FareZone[] = []): CreatorDoc => {
+  const others = doc.tickets?.filter(({ id }) => !tickets.some((ticket) => ticket.id === id)) ?? [];
+  return tickets.length > 0 ? { ...doc, tickets: [...others, ...tickets] } : doc;
+};
+
 /** What couldn't be found out about the stations this time is as it was before. */
 function knownAsBefore(
-  { stations, fareZones, tickets, isPartial }: Extract<CreatorAction, { type: "stations/fetched" }>,
+  {
+    stations,
+    fareZones,
+    tickets: lookedUp = [],
+    isPartial,
+  }: Extract<CreatorAction, { type: "stations/fetched" }>,
   before: readonly Station[],
 ): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
-  const isNew = (id: string) => (isTicketId(id) ? tickets?.checked.includes(id) : fareZones);
   return stations.map((s) => {
     const old = known.get(s.osmId);
     if (!old) return s;
     const { modes, modePriority, importance, lines, unserved } = old;
-    const kept = old.fareZones?.filter((id) => !isNew(id));
-    const zones = (s.fareZones || kept?.length) && [...(s.fareZones ?? []), ...(kept ?? [])];
+    // One can have been chosen after this download looked up the others.
+    const tickets = old.tickets?.filter((id) => !lookedUp.some((ticket) => ticket.id === id));
     return {
       ...s,
+      ...(tickets?.length && { tickets: [...(s.tickets ?? []), ...tickets] }),
       wikipedias: s.wikipedias ?? old.wikipedias,
-      ...(zones && { fareZones: zones }),
+      ...(!fareZones && old.fareZones && { fareZones: old.fareZones }),
       ...(isPartial && { modes, modePriority, importance, lines, unserved }),
     };
   });
@@ -460,28 +469,26 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         position: ({ lng, lat }) => ({ lng, lat }),
       });
       // Partial downloads and hand edits can keep stations absent from the new catalogue.
-      const found = [...(action.fareZones ?? []), ...(action.tickets?.zones ?? [])];
-      const isFound = new Set(found.map((zone) => zone.id));
-      const used = new Set(stations.flatMap((s) => s.fareZones ?? []));
-      const others = doc.fareZones?.filter(
-        ({ id }) => !isFound.has(id) && (used.has(id) || (!action.fareZones && !isTicketId(id))),
-      );
-      const isKnown = action.fareZones ?? doc.fareZones ?? (found.length > 0 || undefined);
-      const fareZones = isKnown && [...found, ...(others ?? [])];
-      return curatedStations({ ...doc, fareZones }, stations, { respace: true });
+      let fareZones = action.fareZones ?? doc.fareZones;
+      if (action.fareZones && doc.fareZones?.length) {
+        const missing = new Set(stations.flatMap((s) => s.fareZones ?? []));
+        for (const zone of action.fareZones) missing.delete(zone.id);
+        if (missing.size) {
+          fareZones = [...action.fareZones, ...doc.fareZones.filter((z) => missing.has(z.id))];
+        }
+      }
+      const next = withTickets({ ...doc, fareZones }, action.tickets);
+      return curatedStations(next, stations, { respace: true });
     }
     case "stations/ticket": {
       const { ticket, uids } = action;
       const covered = new Set(uids);
       const stations = doc.stations.map((s) => {
-        const others = s.fareZones?.filter((id) => id !== ticket.id) ?? [];
-        if (covered.has(s.uid)) return { ...s, fareZones: [...others, ticket.id] };
-        // Now it is known where the others aren't valid, which for those by hand doesn't matter.
-        const isChanged = s.fareZones?.includes(ticket.id) || (!s.fareZones && !s.custom);
-        return isChanged ? { ...s, fareZones: others } : s;
+        const others = s.tickets?.filter((id) => id !== ticket.id) ?? [];
+        if (covered.has(s.uid)) return { ...s, tickets: [...others, ticket.id] };
+        return s.tickets?.includes(ticket.id) ? { ...s, tickets: others } : s;
       });
-      const others = doc.fareZones?.filter((zone) => zone.id !== ticket.id) ?? [];
-      return curatedStations({ ...doc, fareZones: [...others, ticket] }, stations);
+      return curatedStations(withTickets(doc, [ticket]), stations);
     }
     case "stations/add":
       return curatedStations(

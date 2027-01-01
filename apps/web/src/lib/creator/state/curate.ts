@@ -2,6 +2,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
+import { isTicketId } from "@/lib/creator/sources/fareZones/service";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import { hubsOf, isHeavy, thinStationsBySpacing } from "@/lib/creator/spacing";
@@ -65,17 +66,20 @@ const sameItems = <T>(before: readonly T[], after: T[]): T[] =>
     ? (before as T[])
     : after;
 
-/** Without the zones of another area, which would leave no station here. */
+/**
+ * Without the zones of another area, which would leave no station here. Tickets stay, as someone
+ * who has one can't go elsewhere with it.
+ */
 function fareZonesAmong(
   stations: readonly CreatorPointItem[],
   { fareZones = [] }: StationRules,
 ): string[] {
   if (fareZones.length === 0) return [];
   const here = new Set(stations.flatMap((s) => s.fareZones ?? []));
-  return fareZones.filter((zone) => here.has(zone));
+  return fareZones.filter((zone) => here.has(zone) || isTicketId(zone));
 }
 
-/** The fare zones that stations are chosen from; none means all. */
+/** The fare zones and tickets that stations are chosen from; none means all. */
 export const chosenFareZones = ({
   stations,
   stationRules,
@@ -109,13 +113,17 @@ export function curateStations(
       rules,
     ),
   );
+  const hasZones = [...zones].some((id) => !isTicketId(id));
+  /** One whose zones aren't known may be in those chosen: that is no reason to leave it out. */
+  const isCovered = ({ fareZones, tickets = [] }: CreatorPointItem) =>
+    tickets.some((id) => zones.has(id)) ||
+    (fareZones ? fareZones.some((id) => zones.has(id)) : hasZones);
   const reasonOf = (s: CreatorPointItem, i: number): OffReason | undefined => {
     if (outside[i]) return "area";
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
-    // One whose zones aren't known stays: that is no reason to leave it out.
-    if (zones.size > 0 && s.fareZones && !s.fareZones.some((z) => zones.has(z))) return "fare";
+    if (zones.size > 0 && !isCovered(s)) return "fare";
     if (s.unserved) return "unserved";
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };

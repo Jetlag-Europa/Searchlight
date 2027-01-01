@@ -52,7 +52,8 @@ const asSuggestion = (ticket: Ticket): Suggestion => {
 /**
  * The places found with the tickets that fit, too: behind the likeliest place, or before it when
  * they fit better. "kent" is the county first, "ga" the travelcard. Without all places
- * (`isPartial`), none is clearly meant: "London" is more than another name for Oyster.
+ * (`isPartial`), none is clearly meant, nor by another name alone when there are none: "London" is
+ * more than Oyster.
  */
 export function withTickets(
   query: string,
@@ -65,7 +66,10 @@ export function withTickets(
   const bestMatch = best ? matchOf(normalizeMatchName(query.split(",")[0]), best.name) : -1;
   const before = found.filter(({ match }) => match > bestMatch);
   const isClear =
-    !isPartial && before.length > 0 && before.every((m, i) => i === 0 || m.match < before[0].match);
+    !isPartial &&
+    before.length > 0 &&
+    (places.length > 0 || matchOf(normalizeMatchName(query), before[0].ticket.name) > 0) &&
+    before.every((m, i) => i === 0 || m.match < before[0].match);
   const likeliest = places[1]?.id.endsWith(AROUND) ? 2 : 1;
   return [
     ...before.map(({ ticket }, i) => ({ ...asSuggestion(ticket), isClear: isClear && i === 0 })),

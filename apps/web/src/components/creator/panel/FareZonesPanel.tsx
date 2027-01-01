@@ -1,13 +1,5 @@
 import { useStore } from "@nanostores/react";
-import {
-  Check,
-  ChevronRight,
-  ExternalLink,
-  LoaderCircle,
-  Maximize,
-  Plus,
-  RotateCw,
-} from "lucide-react";
+import { Check, ChevronRight, ExternalLink, LoaderCircle, Maximize, RotateCw } from "lucide-react";
 import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 
@@ -54,9 +46,10 @@ function useChosen(): FareZone[] {
   const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
   const fareZones = useDoc((doc) => doc.fareZones);
+  const tickets = useDoc((doc) => doc.tickets);
   return useMemo(
-    () => fareZonesOf({ stations, stationRules, fareZones }),
-    [stations, stationRules, fareZones],
+    () => fareZonesOf({ stations, stationRules, fareZones, tickets }),
+    [stations, stationRules, fareZones, tickets],
   );
 }
 
@@ -86,15 +79,11 @@ function useMayHave(asked: boolean): boolean {
 export function FareZonesRow() {
   const fareZones = useDoc((doc) => doc.fareZones);
   const isRuledMap = useDoc(isRuled);
-  const job = useStore($jobs).stations;
   const chosen = useChosen();
-  // A map from before there were fare zones, or they didn't load.
-  const isUnknown = !fareZones;
-  const isNone = !fareZones?.length;
+  const isNone = !fareZones?.length && chosen.length === 0;
   const mayHave = useMayHave(isRuledMap && isNone);
   if (!isRuledMap || (isNone && !mayHave)) return null;
-  const isFinding = job !== undefined && isOpen(job);
-  const text = isUnknown ? "Find" : chosen.length > 0 ? fareZonesText(chosen) : "All";
+  const text = chosen.length > 0 ? fareZonesText(chosen) : "All";
   return (
     <div className="mt-2 flex items-center gap-x-3 text-[13px]">
       <Tooltip label="Only use the stations a ticket is valid for">
@@ -103,27 +92,23 @@ export function FareZonesRow() {
       <Chip
         data-opens="fare-zones"
         on={chosen.length > 0}
-        dashed={isUnknown}
-        disabled={isUnknown && isFinding}
-        aria-label={isUnknown ? "Find tickets and fare zones" : `${TITLE}: ${text}`}
-        onClick={() => (isUnknown ? void findStations() : openPanel({ id: "fare-zones" }))}
+        aria-label={`${TITLE}: ${text}`}
+        onClick={() => openPanel({ id: "fare-zones" })}
         className="ml-auto min-w-0"
       >
-        {isUnknown && isFinding && (
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
-        )}
-        {isUnknown && !isFinding && <Plus aria-hidden />}
         <span className="truncate">{text}</span>
-        {!isUnknown && <ChevronRight aria-hidden />}
+        <ChevronRight aria-hidden />
       </Chip>
     </div>
   );
 }
 
-/** Stations by the id of each fare zone they are in, but those outside the play area. */
+/** Stations by the id of each fare zone they are in and each ticket, but those outside the play area. */
 function stationsByZone(stations: readonly Station[]): Map<string, Station[]> {
   const inZones = stations.flatMap((s) =>
-    s.off === "area" ? [] : (s.fareZones ?? []).map((zone) => ({ zone, station: s })),
+    s.off === "area"
+      ? []
+      : [...(s.fareZones ?? []), ...(s.tickets ?? [])].map((zone) => ({ zone, station: s })),
   );
   const byZone = groupedBy(inZones, ({ zone }) => zone);
   return new Map([...byZone].map(([zone, own]) => [zone, own.map(({ station }) => station)]));
@@ -140,6 +125,38 @@ const pointAt = (stations: readonly Station[] | null) =>
     stations && { uids: stations.map((s) => s.uid), isNameless: true as const },
   );
 
+/**
+ * Looks for the fare zones once when they are unknown: in a map from before there were any, or
+ * when they didn't load. Returns whether that goes on.
+ */
+function useFindZones(isUnknown: boolean): boolean {
+  const job = useStore($jobs).stations;
+  const isFinding = job !== undefined && isOpen(job);
+  useEffect(() => {
+    if (isUnknown && !isFinding) void findStations();
+  }, []);
+  return isFinding;
+}
+
+/** What is missing in the list, and how to get it. */
+function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  return (
+    <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
+      <span
+        role="status"
+        className={cn("min-w-0", onRetry ? "text-amber-400" : "text-muted-foreground")}
+      >
+        {text}
+      </span>
+      {onRetry && (
+        <Chip className="ml-auto shrink-0" onClick={onRetry}>
+          <RotateCw aria-hidden /> Try again
+        </Chip>
+      )}
+    </div>
+  );
+}
+
 /** Long enough for an answer that is there or quick to come; zones don't wait longer for tickets. */
 const TICKETS_MS = 1500;
 
@@ -151,6 +168,8 @@ function useTicketsHere() {
   const stations = useDoc((doc) => doc.stations);
   const playArea = useDoc((doc) => doc.playArea);
   const [tickets, setTickets] = useState<readonly TicketHere[] | null>(null);
+  /** The stations and play area they were looked up for: with others, they are to come. */
+  const [known, setKnown] = useState<{ key: string; playArea: typeof playArea }>();
   const [isSlow, setSlow] = useState(false);
   /** Some, or all of them, didn't load. */
   const [hasFailed, setFailed] = useState(false);
@@ -173,6 +192,7 @@ function useTicketsHere() {
       (found) => {
         if (signal.aborted) return;
         setTickets(found.sort((a, b) => share(b) - share(a)));
+        setKnown({ key, playArea });
         setFailed(found.some(({ uids }) => !uids));
       },
       () => {
@@ -187,7 +207,8 @@ function useTicketsHere() {
       clearTimeout(timer);
     };
   }, [key, playArea, attempt]);
-  return { tickets, isSlow, hasFailed, retry: () => setAttempt((n) => n + 1) };
+  const isCurrent = known?.key === key && known.playArea === playArea;
+  return { tickets, isCurrent, isSlow, hasFailed, retry: () => setAttempt((n) => n + 1) };
 }
 
 /** Picks the tickets and fare zones whose stations are in the game. */
@@ -196,7 +217,8 @@ export function FareZonesPanel() {
   const fareZones = useDoc((doc) => doc.fareZones);
   const inGame = useDoc(zoneCount);
   const chosen = useChosen();
-  const { tickets, isSlow, hasFailed, retry } = useTicketsHere();
+  const { tickets, isCurrent, isSlow, hasFailed, retry } = useTicketsHere();
+  const isFinding = useFindZones(!fareZones);
   const [query, setQuery] = useState("");
   useEffect(() => () => pointAt(null), []);
 
@@ -207,10 +229,7 @@ export function FareZonesPanel() {
   const sizeOf = ({ id }: FareZone) => byZone.get(id)?.length ?? 0;
   // A chosen one stays, to be taken back, also when its kind of transport was switched off.
   const zones = useMemo(
-    () =>
-      (fareZones ?? []).filter(
-        (zone) => !isTicketId(zone.id) && (sizeOf(zone) > 0 || chosen.includes(zone)),
-      ),
+    () => (fareZones ?? []).filter((zone) => sizeOf(zone) > 0 || chosen.includes(zone)),
     [fareZones, byZone, chosen],
   );
   const typed = query.trim().toLowerCase();
@@ -290,6 +309,7 @@ export function FareZonesPanel() {
               key={typed}
               options={foundTickets}
               chosen={ids}
+              isCurrent={isCurrent}
               onToggle={({ zone, ticket, uids }) =>
                 ticket && uids && !ids.includes(zone.id)
                   ? chooseTicket(ticket, uids)
@@ -298,14 +318,10 @@ export function FareZonesPanel() {
             />
           )}
           {hasFailed && (
-            <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
-              <span role="status" className="min-w-0 text-amber-400">
-                {options.length > 0 ? "Some tickets" : "Tickets"} didn&apos;t load
-              </span>
-              <Chip className="ml-auto shrink-0" onClick={retry}>
-                <RotateCw aria-hidden /> Try again
-              </Chip>
-            </div>
+            <Notice
+              text={`${options.length > 0 ? "Some tickets" : "Tickets"} didn't load`}
+              onRetry={retry}
+            />
           )}
           {/* The one with the most stations first: the others only reach into the play area. */}
           {[...zonesByNetwork(foundZones)]
@@ -336,13 +352,20 @@ export function FareZonesPanel() {
                 </div>
               </Section>
             ))}
-          {foundZones.length + foundTickets.length === 0 && (query || !hasFailed) && (
-            <p className="px-3.5 py-6 text-center text-[13px] text-muted-foreground">
-              {query
-                ? `No ticket or zone called “${query.trim()}”`
-                : "No tickets or fare zones in this play area"}
-            </p>
+          {!fareZones && (
+            <Notice
+              text={isFinding ? "Looking for fare zones…" : "Fare zones didn't load"}
+              onRetry={isFinding ? undefined : () => void findStations()}
+            />
           )}
+          {foundZones.length + foundTickets.length === 0 &&
+            (query || (fareZones && !hasFailed)) && (
+              <p className="px-3.5 py-6 text-center text-[13px] text-muted-foreground">
+                {query
+                  ? `No ticket or zone called “${query.trim()}”`
+                  : "No tickets or fare zones in this play area"}
+              </p>
+            )}
         </>
       )}
     </SubPanel>
@@ -362,10 +385,13 @@ interface TicketOption {
 function Tickets({
   options,
   chosen,
+  isCurrent,
   onToggle,
 }: {
   options: readonly TicketOption[];
   chosen: readonly string[];
+  /** Whether they were looked up for the stations there are now. */
+  isCurrent: boolean;
   onToggle: (option: TicketOption) => void;
 }) {
   const [isAll, setAll] = useState(options.length <= MOST_TICKETS + 1);
@@ -385,6 +411,8 @@ function Tickets({
                 zone={zone}
                 stations={own}
                 aria-pressed={isOn}
+                // One that isn't known here can only be taken back.
+                disabled={!isOn && !(isCurrent && option.uids)}
                 onClick={() => onToggle(option)}
               />
               {isOn && ticket && (
@@ -449,7 +477,7 @@ function ZoneButton({
   return (
     <button
       type="button"
-      className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-foreground [@media(pointer:coarse)]:min-h-11"
+      className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 aria-pressed:text-foreground [@media(pointer:coarse)]:min-h-11"
       {...props}
     >
       <span

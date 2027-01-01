@@ -46,8 +46,8 @@ export const zonesByNetwork = (zones: readonly FareZone[]): Map<string, FareZone
 
 /** The fare zones and tickets stations are chosen from; none means all. */
 export function fareZonesOf(
-  doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones">,
+  doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "tickets">,
 ): FareZone[] {
   const chosen = new Set(chosenFareZones(doc));
-  return doc.fareZones?.filter((zone) => chosen.has(zone.id)) ?? [];
+  return [...(doc.tickets ?? []), ...(doc.fareZones ?? [])].filter((zone) => chosen.has(zone.id));
 }

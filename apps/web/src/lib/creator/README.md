@@ -95,12 +95,12 @@ maps with buses. The zones are chosen as a station rule (`stationRules.fareZones
 kinds of transport and the spacing.
 
 **Tickets**, such as a rover or a travelcard, come from the same service and nothing here knows a
-certain one. Each names the networks it is valid in, and a chosen one is among the fare zones as
-`ticket:<id>`: stations get that id, and all rules are those for zones. There can be many near a map,
-so only the chosen ones are looked up with the stations; the page for choosing looks up the others.
-When a chosen one can't be looked up, the stations don't load either: those it doesn't cover would get
-into the game.
-On the start screen they are found next to places (`tickets.ts`) and start a map of all they cover.
+certain one. Each names the networks it is valid in. A chosen one is among the chosen fare zones as
+`ticket:<id>`, but stations keep the tickets they are covered by (`tickets`) apart from their zones:
+unknown zones are no reason to leave a station out, while a ticket only lets in what it covers. There
+can be many near a map, so only the chosen ones are looked up with the stations; the page for choosing
+looks up the others. When a chosen one can't be looked up, the stations don't load either. On the start
+screen tickets are found next to places (`tickets.ts`) and start a map of all they cover.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first

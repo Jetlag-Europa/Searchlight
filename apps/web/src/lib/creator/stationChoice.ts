@@ -19,7 +19,7 @@ export const isRuled = ({ stations }: Pick<CreatorDoc, "stations">): boolean =>
 
 /** How the stations were chosen, and how many of those there are. */
 export function stationChoice(
-  doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "unit">,
+  doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "tickets" | "unit">,
 ): {
   how: string;
   /** Whether the spacing can leave any out. */

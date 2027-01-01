@@ -105,9 +105,10 @@ export function PlaceSearch({
     (results.state === "found" || results.state === "failed") && results.query === text.trim();
   const isSearching = text.trim().length >= MIN_LETTERS && !isCurrent && results.state !== "failed";
   const isSlow = useDebounce(isSearching, SLOW_MS) && isSearching;
-  const canSearchMore =
-    !places.length &&
-    (results.state === "failed" || (isCurrent && results.state === "found" && !results.thorough));
+  const isOnlyTickets = places.length > 0 && places.every((place) => place.ticket);
+  /** For places, when there are none so far. */
+  const hasMore = isCurrent && results.state === "found" && !results.thorough;
+  const canSearchMore = !places.length && (results.state === "failed" || hasMore);
   const searchMore = () => setAsked({ query: text.trim() });
 
   useEffect(() => {
@@ -204,6 +205,11 @@ export function PlaceSearch({
         {results.state === "failed" && !isWaiting && (
           <Notice text={navigator.onLine ? "Search isn't responding." : "You're offline."}>
             <Chip onClick={searchMore}>Try again</Chip>
+          </Notice>
+        )}
+        {isOnlyTickets && hasMore && !places[0].isClear && (
+          <Notice text={`No places called “${results.query}”.`}>
+            <Chip onClick={searchMore}>Search more</Chip>
           </Notice>
         )}
         {results.state === "found" && places.length === 0 && !isWaiting && (

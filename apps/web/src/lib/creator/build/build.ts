@@ -28,7 +28,7 @@ import { $exchanged, $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
-import { type FoundTickets, lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
+import { isValidIn, lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
 import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers, SourceError } from "@/lib/creator/sources/net";
@@ -60,7 +60,7 @@ import {
 import { $doc, $ui, dispatch, openDoc, openPanel, stepsWith } from "@/lib/creator/state/store";
 import { groupedBy } from "@/lib/newerBrowsers";
 
-export { loadOutline, type PlaceSuggestion, suggestPlaces };
+export { isValidIn, loadOutline, type PlaceSuggestion, suggestPlaces };
 
 export interface Town {
   id: string;
@@ -387,13 +387,16 @@ const isFirstChoice = (doc: CreatorDoc) =>
 
 /** Keep a selected zone visible when its only stations are disabled bus stops. */
 function needsBusesForZones(doc: CreatorDoc): boolean {
-  const zones = new Set(chosenFareZones(doc));
-  if (!zones.size) return false;
-  for (const station of doc.stations) {
-    if (station.off === "area" || station.modes?.[0] === "bus") continue;
-    for (const zone of station.fareZones ?? []) zones.delete(zone);
+  const chosen = chosenFareZones(doc);
+  if (chosen.length === 0) return false;
+  const withBuses = new Set<string>();
+  const withOthers = new Set<string>();
+  for (const { off, modes, fareZones = [], tickets = [] } of doc.stations) {
+    if (off === "area") continue;
+    const zones = modes?.[0] === "bus" ? withBuses : withOthers;
+    for (const id of [...fareZones, ...tickets]) zones.add(id);
   }
-  return zones.size > 0;
+  return chosen.some((id) => withBuses.has(id) && !withOthers.has(id));
 }
 
 /** Whether a step that waits for the stations has buses, or gets them back in a smaller area. */
@@ -428,12 +431,11 @@ function runStations(downloads: Downloads): Promise<void> {
     const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { stations, fareZones, tickets } = await withFareZones(loading, buses);
+      const { failedTickets, ...zoned } = await withFareZones(loading, buses);
+      const { stations, fareZones } = zoned;
       const now = doc();
-      checkTickets(tickets, now);
-      const fetched: CreatorAction = {
-        ...{ type: "stations/fetched", stations, fareZones, tickets, isPartial },
-      };
+      checkTickets(failedTickets, now);
+      const fetched: CreatorAction = { type: "stations/fetched", ...zoned, isPartial };
       const after = reduce(now, fetched).stations;
       const choiceFor = (step: CreatorDoc) => {
         const { stationRules: rules, size } = step;
@@ -474,7 +476,7 @@ function runStations(downloads: Downloads): Promise<void> {
 }
 
 /** Stations that the chosen ticket doesn't cover would get into the game without anybody noticing. */
-function checkTickets({ failed }: FoundTickets, { stationRules }: CreatorDoc): void {
+function checkTickets(failed: readonly string[], { stationRules }: CreatorDoc): void {
   if (stationRules.fareZones?.some((id) => failed.includes(id))) {
     throw new SourceError("Couldn't find out where the ticket is valid");
   }
@@ -559,7 +561,10 @@ export function startMap(
 ): void {
   // A copy, as picking the same place again is another map.
   const doc = newDoc(name, { ...playArea }, "meters");
-  if (ticket) doc.stationRules.fareZones = [asFareZone(ticket).id];
+  if (ticket) {
+    doc.tickets = [asFareZone(ticket)];
+    doc.stationRules.fareZones = doc.tickets.map(({ id }) => id);
+  }
   const drafted = CATALOGUE.filter(
     (c) => c.draftIn.includes(doc.size) && !layers.some((l) => l.name === c.name),
   ).map(({ id, name }): Download => ({ key: id, name, draft: true }));
@@ -663,20 +668,7 @@ async function areaOfFareZones(
 
 /** Everything a ticket covers, to start a map with. */
 export const loadTicketArea = (ticket: Ticket, signal: AbortSignal) =>
-  areaOfFareZones([asFareZone(ticket).id], Boolean(ticket.buses), ticket.name, signal);
-
-/** Whether a ticket is valid anywhere in an area. */
-export async function isValidIn(
-  ticket: Ticket,
-  area: PlayAreaFeatureCollection,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const hasStops = async (withBuses: boolean) => {
-    const stops = await stopsInZones([asFareZone(ticket).id], withBuses, signal);
-    return stops.some((s) => pointInPlayAreaMask(s.lng, s.lat, area));
-  };
-  return (await hasStops(false)) || (Boolean(ticket.buses) && hasStops(true));
-}
+  areaOfFareZones([asFareZone(ticket).id], false, ticket.name, signal);
 
 /**
  * Makes the chosen fare zones and tickets the play area, also where they go on outside of it. It keeps its
@@ -726,8 +718,12 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
         onMap: asOnMap(doc.stations),
       });
       const chosen = () => $doc.get().stationRules.fareZones ?? [];
-      const found = await lookUpFareZones(ctx, withBuses, chosen)(loadStations(ctx, withBuses));
-      checkTickets(found.tickets, $doc.get());
+      const { failedTickets, ...found } = await lookUpFareZones(
+        ctx,
+        withBuses,
+        chosen,
+      )(loadStations(ctx, withBuses));
+      checkTickets(failedTickets, $doc.get());
       return { type: "stations/fetched", ...found, isPartial };
     })();
     const ctx = downloads.context({

@@ -17,7 +17,7 @@ import { playAreaBounds } from "@/lib/creator/playArea";
 import { lookUpFareZones, stopsInZones, ticketsAt } from "@/lib/creator/sources/fareZones";
 import { asFareZone } from "@/lib/creator/sources/fareZones/service";
 import type { PlaceSuggestion } from "@/lib/creator/sources/geocode";
-import { reduce } from "@/lib/creator/state/doc";
+import { type CreatorAction, reduce } from "@/lib/creator/state/doc";
 import { $doc, openDoc, redo, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 import { findTickets, isWithin, withTickets } from "@/lib/creator/tickets";
@@ -122,15 +122,9 @@ describe("where tickets are valid", () => {
     const chosen = lookUpFareZones(fetchContext(), false, () => ["ticket:ga", "zvv:110"]);
     const found = await chosen(loading());
     expect(found.fareZones).toEqual([{ id: "zvv:110", network: "ZVV", code: "110" }]);
-    expect(found.tickets).toEqual({
-      zones: [{ id: "ticket:ga", network: "Ticket", name: "GA travelcard" }],
-      ...{ checked: ["ticket:ga"], failed: [] },
-    });
-    expect(found.stations.map((s) => s.fareZones)).toEqual([
-      ["zvv:110", "ticket:ga"],
-      ["ticket:ga"],
-      [],
-    ]);
+    expect(found.tickets).toEqual([{ id: "ticket:ga", network: "Ticket", name: "GA travelcard" }]);
+    expect(found.stations.map((s) => s.fareZones)).toEqual([["zvv:110"], [], []]);
+    expect(found.stations.map((s) => s.tickets)).toEqual([["ticket:ga"], ["ticket:ga"], undefined]);
   });
 
   it("is looked up again when a ticket was chosen during the download", async () => {
@@ -148,15 +142,12 @@ describe("where tickets are valid", () => {
     await new Promise((resolve) => setTimeout(resolve));
     chosen = ["ticket:ga"];
     answer();
-    expect((await finding).stations[1].fareZones).toEqual(["ticket:ga"]);
+    expect((await finding).stations[1].tickets).toEqual(["ticket:ga"]);
   });
 
   describe("when something doesn't load", () => {
-    const withGa = async (chosen = ["ticket:ga"]) => {
-      const withZones = lookUpFareZones(fetchContext(), false, () => chosen);
-      const { stations: zoned, fareZones, tickets } = await withZones(Promise.resolve(stations));
-      return { zones: zoned.map((s) => s.fareZones), fareZones, tickets };
-    };
+    const withGa = () =>
+      lookUpFareZones(fetchContext(), false, () => ["ticket:ga"])(Promise.resolve(stations));
 
     it("is known without the fare zones of others", async () => {
       // A network that is listed, but has no files.
@@ -170,19 +161,18 @@ describe("where tickets are valid", () => {
       );
       const found = await withGa();
       expect(found.fareZones).toBeUndefined();
-      expect(found.zones).toEqual([["ticket:ga"], ["ticket:ga"], []]);
-      // Those it doesn't cover may be in the zone that was chosen as well.
-      expect((await withGa(["ticket:ga", "ostwind:1"])).zones[2]).toBeUndefined();
+      expect(found.stations.map((s) => s.fareZones)).toEqual([undefined, undefined, undefined]);
+      expect(found.stations.map((s) => Boolean(s.tickets))).toEqual([true, true, false]);
     });
 
     it("leaves the fare zones as they are, and says so", async () => {
       stubServices({ fareZones: [zvv], tickets: [gaTicket] });
-      const { zones, tickets } = await withGa();
-      expect(zones).toEqual([["zvv:110"], [], []]);
-      expect(tickets).toEqual({ zones: [], checked: [], failed: ["ticket:ga"] });
+      const found = await withGa();
+      expect(found.stations.map((s) => s.fareZones)).toEqual([["zvv:110"], [], []]);
+      expect(found).toMatchObject({ tickets: [], failedTickets: ["ticket:ga"] });
       // One that isn't listed any more didn't fail.
       stubServices({ fareZones: [zvv], tickets: [] });
-      expect((await withGa()).tickets).toEqual({ zones: [], checked: [], failed: [] });
+      expect(await withGa()).toMatchObject({ tickets: [], failedTickets: [] });
     });
   });
 
@@ -190,12 +180,12 @@ describe("where tickets are valid", () => {
     stubServices(services);
     const namesOf = async (...ids: string[]) =>
       (await stopsInZones(ids, false, signal)).map((s) => s.name);
-    expect(await namesOf("ticket:ga")).toEqual(["Town", "Lake", "Far"]);
+    // Also those of buses, whatever is on now.
+    expect(await namesOf("ticket:ga")).toEqual(["Town", "Lake", "Far", "Village"]);
     expect(await namesOf("zvv:110")).toEqual(["Town"]);
-    expect(await namesOf("zvv:110", "ticket:ga")).toEqual(["Town", "Town", "Lake", "Far"]);
-    expect((await stopsInZones(["ticket:ga"], true, signal)).map((s) => s.name)).toContain(
-      "Village",
-    );
+    expect(await namesOf("zvv:110", "ticket:ga")).toEqual([
+      ...["Town", "Town", "Lake", "Far", "Village"],
+    ]);
     await expect(namesOf("ticket:gone")).rejects.toThrow("gone");
   });
 });
@@ -215,7 +205,7 @@ describe("in a map", () => {
     const zoned = stations.map((s) => ({ ...s, fareZones: s.uid === "peak" ? ["zvv:110"] : [] }));
     openDoc({
       ...doc,
-      stations: zoned,
+      stations: zoned.map((s) => ({ ...s, osmId: s.uid })),
       fareZones: [{ id: "zvv:110", network: "ZVV", code: "110" }],
     });
   });
@@ -298,22 +288,72 @@ describe("in a map", () => {
     expect(names()).toEqual(["Lake", "Town"]);
   });
 
+  /** The map with what a download of the same stations finds out. */
+  const refreshed = (found: Partial<Extract<CreatorAction, { type: "stations/fetched" }>>) => {
+    const doc = $doc.get();
+    const same = doc.stations.map(({ fareZones: _, tickets: __, ...s }) => s);
+    const fetched = { type: "stations/fetched" as const, stations: same, ...found };
+    return reduce(doc, fetched)
+      .stations.filter((s) => s.enabled)
+      .map((s) => s.uid);
+  };
+
   it("changes only what a download found out about tickets", () => {
-    openDoc({ ...$doc.get(), stations: $doc.get().stations.map((s) => ({ ...s, osmId: s.name })) });
     choose("other", "lake");
-    const fetched = {
-      type: "stations/fetched" as const,
-      stations: $doc.get().stations.map((s) => ({ ...s, fareZones: [] })),
-      fareZones: [],
-    };
-    const onAfter = (checked: string[]) =>
-      reduce($doc.get(), { ...fetched, tickets: { zones: [], checked } })
-        .stations.filter((s) => s.enabled)
-        .map((s) => s.uid);
     // It was chosen after the download looked up the others.
-    expect(onAfter([])).toEqual(["lake"]);
-    // It is valid nowhere here any more, so like a zone of another area it chooses nothing.
-    expect(onAfter(["ticket:other"])).toHaveLength(3);
+    expect(refreshed({ fareZones: [] })).toEqual(["lake"]);
+    // It is valid nowhere here any more: that is no reason to let in everything.
+    expect(refreshed({ fareZones: [], tickets: [asFareZone(ticketStub("other"))] })).toEqual([]);
+  });
+
+  it("is as before when the fare zones can't be found out again", () => {
+    chooseFareZones(["zvv:110"]);
+    expect(refreshed({})).toEqual(["peak"]);
+    // Nor do zones matter that were only chosen in a step before.
+    choose("ga", "town");
+    chooseFareZones(["ticket:ga"]);
+    expect(refreshed({ tickets: [] })).toEqual(["town"]);
+    undo();
+    expect(refreshed({ tickets: [] })).toEqual(["town", "peak"]);
+  });
+
+  it("only adds stations when it is chosen next to a zone", () => {
+    const unknown = station("new", "New", 8.55, 47.4, rail);
+    openDoc({ ...$doc.get(), stations: [...$doc.get().stations, unknown] });
+    chooseFareZones(["zvv:110"]);
+    expect(on()).toEqual(["peak", "new"]);
+    choose("ga", "town");
+    expect(on()).toEqual(["town", "peak", "new"]);
+    chooseFareZones(["ticket:ga"]);
+    expect(on()).toEqual(["town"]);
+  });
+
+  it("starts without stations where none of them is known to be covered", async () => {
+    stubServices({
+      ...services,
+      overpass: () => ({ elements: [] }),
+      qlever: () => new Response("?s"),
+      other: (url) =>
+        !url.includes("transitous")
+          ? undefined
+          : url.includes("BUS")
+            ? []
+            : [
+                {
+                  name: "Peak",
+                  stopId: "p",
+                  lat: 47.405,
+                  lon: 8.545,
+                  importance: 1,
+                  modes: ["REGIONAL_RAIL"],
+                },
+              ],
+    });
+    startMap("Zurich", zurich(), { ticket: gaTicket });
+    await vi.waitFor(() => expect($jobs.get().stations?.state).toBe("done"));
+    expect($doc.get().stations).toHaveLength(1);
+    expect(on()).toEqual([]);
+    expect(fareZonesText(fareZonesOf($doc.get()))).toBe("GA travelcard");
   });
 
   it("doesn't let in stations when the chosen ticket can't be looked up", async () => {
@@ -416,6 +456,9 @@ describe("the search", () => {
     expect(clear("kent", place("Kent", "x", { isClear: true }))).toEqual([true, false]);
     // Any of the British ones.
     expect(clear("great")[0]).toBe(false);
+    // There is no place called so, but it is only another name.
+    expect(clear("london")[0]).toBe(false);
+    expect(clear("oyster")[0]).toBe(true);
     // The places didn't load, and London is one.
     expect(withTickets("london", [], tickets, true)[0]).toMatchObject({
       ...{ name: "Oyster", isClear: false },

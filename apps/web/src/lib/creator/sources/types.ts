@@ -33,8 +33,10 @@ export interface CreatorPointItem extends Curated {
   modes?: StationTypeId[];
   /** Lines that stop here, such as "S3" or "Tram 4". */
   lines?: string[];
-  /** Ids of the fare zones it is in, such as "london:2", and of chosen tickets: "ticket:ga". Undefined when that isn't known. */
+  /** Ids of the fare zones it is in, such as "london:2". Undefined when that isn't known. */
   fareZones?: string[];
+  /** Ids of the tickets that were chosen and are valid there, such as "ticket:ga". */
+  tickets?: string[];
   /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
   unserved?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */
