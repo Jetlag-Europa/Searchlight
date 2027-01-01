@@ -591,11 +591,11 @@ test.describe("desktop", () => {
     const all = await names();
     const map = page.getByRole("region", { name: "Your map" });
     await map.getByRole("button", { name: "Departures: Any" }).click();
-    const limit = map.getByRole("slider", { name: "Something leaves at least" });
+    const limit = map.getByRole("slider", { name: "Something leaves at least", exact: true });
     await limit.press("ArrowRight");
-    await expect(map.getByText("Every 2 h")).toBeVisible();
+    await expect(limit).toHaveAttribute("aria-valuetext", "every 2 h");
     await limit.press("ArrowRight");
-    await expect(map.getByText("Every 60 min")).toBeVisible();
+    await expect(limit).toHaveAttribute("aria-valuetext", "every 60 min");
     await expect(map.getByRole("button", { name: /^Too few departures/ })).toContainText("1");
     await page.getByRole("button", { name: "Back" }).click();
     await expect(
@@ -957,8 +957,10 @@ test.describe("phone", () => {
       return [box.x, box.y + box.height / 2, box.width];
     };
 
-    // With the fare zones above it, it is just below the edge of the screen.
-    await slider.evaluate((el) => el.closest("[data-scroll]")!.scrollBy(0, 60));
+    // With the rows above it, it is below the edge of the screen.
+    await slider.evaluate((el) =>
+      el.parentElement!.parentElement!.scrollIntoView({ block: "end" }),
+    );
     const [x, y, width] = await track();
     await swipe(page, [
       [x + width * 0.8, y],
