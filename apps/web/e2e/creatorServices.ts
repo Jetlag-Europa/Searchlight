@@ -111,9 +111,43 @@ const FARE_ZONES: Record<string, string | undefined> = {
   Zugerberg: "613",
 };
 
-/** What our own service for fare zones has: one network. */
-const fareZoneAnswer = (path: string) =>
-  path === "/v1/networks.json"
+const SWISS = { region: "Switzerland", url: "https://example.org/" };
+const TICKETS = [
+  {
+    ...{ id: "ga", name: "GA travelcard", also: ["GA"], in: ["ga"], nationwide: true },
+    ...{ bounds: [5.9, 45.8, 10.5, 47.8], stations: 7, ...SWISS },
+  },
+  {
+    ...{ id: "lake", name: "Lake ticket", in: ["lake"], note: "Not on boats" },
+    ...{ bounds: [8.48, 47.05, 8.55, 47.19], stations: 4, ...SWISS },
+  },
+  {
+    ...{ id: "zug", name: "Zugerpass, all zones", in: ["zug"] },
+    ...{ bounds: [8.4, 47.1, 8.6, 47.2], stations: 8, ...SWISS },
+  },
+];
+/** Where tickets with a network of their own are valid. */
+const COVERED: Record<string, (name: string) => boolean> = {
+  ga: (name) => name !== "Zugerberg",
+  lake: (name) => /Casino|Fridbach|Oberwil/.test(name),
+};
+
+/** A network of one ticket, with a station outside of Zug. */
+const ticketNetwork = (id: string, isStations: boolean) => ({
+  ...{ id, name: id, modes: ["rail", "suburban", "cable"], zones: [{ id: "1", name: id }] },
+  stops: isStations
+    ? [...STATIONS, ["Walchwil", 47.1016, 8.5168] as const].flatMap(([name, lat, lng]) =>
+        COVERED[id](name) || name === "Walchwil" ? [[name, lng, lat, ["1"]]] : [],
+      )
+    : [],
+});
+
+/** What our own service for fare zones has: one network, and three tickets. */
+function fareZoneAnswer(path: string) {
+  const [, id = "", kind] = /networks\/(.+)\/(.+)\.json/.exec(path) ?? [];
+  if (path === "/v1/tickets.json") return { tickets: TICKETS };
+  if (COVERED[id]) return ticketNetwork(id, kind === "stations");
+  return path === "/v1/networks.json"
     ? { networks: [{ id: "zug", bounds: [8.4, 47.1, 8.6, 47.2] }] }
     : {
         ...{ id: "zug", name: "Zugerpass", modes: ["rail", "suburban", "cable", "bus"] },
@@ -129,6 +163,7 @@ const fareZoneAnswer = (path: string) =>
             )
           : [],
       };
+}
 
 const photonAnswer = {
   features: [

@@ -1,4 +1,4 @@
-import { ChevronLeft, FolderOpen, Pencil, Pentagon } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderOpen, Pencil, Pentagon, Ticket } from "lucide-react";
 import { type ComponentProps, useEffect } from "react";
 
 import { onceSheetRests } from "@/components/creator/area/finishArea";
@@ -9,6 +9,7 @@ import { showSpot } from "@/components/creator/map/mapState";
 import { GamePicker } from "@/components/creator/panel/GamePicker";
 import { PlaceSearch } from "@/components/creator/panel/PlaceSearch";
 import { RecentMaps } from "@/components/creator/panel/RecentMaps";
+import { TicketPart, TicketPicker, useTickets } from "@/components/creator/panel/TicketPicker";
 import { FLOATING } from "@/components/creator/ui";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -29,11 +30,12 @@ const startUnlessImporting: typeof startMap = (...map) => {
   if (!$import.get()) startMap(...map);
 };
 
-const leaveGames = () => openPanel({ id: "home" });
+const leavePage = () => openPanel({ id: "home" });
 
 /** The first screen: pick a place and the map gets made. Everything else is a way around that. */
 export function StartCard() {
-  const isPicking = usePanel().id === "games";
+  const panel = usePanel();
+  const tickets = useTickets();
   const isMobile = useIsMobile();
   useEffect(() => () => $ui.setKey("preview", null), []);
   return (
@@ -64,8 +66,12 @@ export function StartCard() {
             isMobile ? "px-4 pb-2 pt-6" : [FLOATING, "rounded-[20px] p-7 pb-5"],
           )}
         >
-          {isPicking ? (
-            <GamePicker onBack={leaveGames} />
+          {panel.id === "games" ? (
+            <GamePicker onBack={leavePage} />
+          ) : panel.id === "tickets" && panel.ticket ? (
+            <TicketPart ticket={panel.ticket} onStart={startUnlessImporting} onBack={leavePage} />
+          ) : panel.id === "tickets" ? (
+            <TicketPicker tickets={tickets} onStart={startUnlessImporting} onBack={leavePage} />
           ) : (
             <>
               {isMobile && (
@@ -79,7 +85,20 @@ export function StartCard() {
               <h1 className="mb-[18px] font-poppins text-[28px] font-semibold leading-tight tracking-[-0.02em] max-md:mb-3.5 max-md:text-[22px]">
                 Where are you playing?
               </h1>
-              <PlaceSearch onChoose={startUnlessImporting} onDraw={draw} />
+              <PlaceSearch tickets={tickets} onChoose={startUnlessImporting} onDraw={draw} />
+              {tickets.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openPanel({ id: "tickets" })}
+                  className={cn(
+                    "mt-2 flex h-11 w-full items-center gap-2.5 rounded-lg px-3.5 text-left text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                    UNLESS_SEARCHING,
+                  )}
+                >
+                  <Ticket className="size-4" aria-hidden /> Tickets by country
+                  <ChevronRight className="ml-auto size-4" aria-hidden />
+                </button>
+              )}
               <div className={cn("mt-3.5 grid grid-cols-3 gap-2 border-t pt-4", UNLESS_SEARCHING)}>
                 <Way onClick={() => draw()}>
                   <Pentagon aria-hidden /> Draw area

@@ -94,6 +94,12 @@ there, but trains never those of a bus stop. Bus stops are in a file of their ow
 maps with buses. The zones are chosen as a station rule (`stationRules.fareZones`), next to the
 kinds of transport and the spacing.
 
+**Tickets**, such as a rover or a travelcard, come from the same service and nothing here knows a
+certain one. Each names the networks it is valid in, and a chosen one is among the fare zones as
+`ticket:<id>`: stations get that id, and all rules are those for zones. There can be many near a map,
+so only the chosen ones are looked up with the stations; the page for choosing looks up the others.
+On the start screen they are found next to places (`tickets.ts`) and start a map of all they cover.
+
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
 source of a category has to answer; when another one fails, a tip says so.

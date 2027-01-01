@@ -28,7 +28,8 @@ import { $exchanged, $jobs, $rechosen, $replaced } from "@/lib/creator/jobs";
 import { type GameScale, type StationTypeId } from "@/lib/creator/presets";
 import { withoutSea } from "@/lib/creator/sources/coast";
 import { COUNTRIES, OTHER_SCRIPTS } from "@/lib/creator/sources/countries";
-import { lookUpFareZones, stopsInZones } from "@/lib/creator/sources/fareZones";
+import { lookUpFareZones, stopsInZones, type TicketHere } from "@/lib/creator/sources/fareZones";
+import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import { type PlaceSuggestion, suggestPlaces } from "@/lib/creator/sources/geocode";
 import { forgetAnswers } from "@/lib/creator/sources/net";
 import type { Region } from "@/lib/creator/sources/osmRegions";
@@ -44,7 +45,7 @@ import {
 import { loadStations } from "@/lib/creator/sources/stations";
 import type { FetchContext } from "@/lib/creator/sources/types";
 import { forgetWikipedias } from "@/lib/creator/sources/wikipedias";
-import { chosenFareZones } from "@/lib/creator/state/curate";
+import { chosenFareZones, type StationRules } from "@/lib/creator/state/curate";
 import {
   type CreatorAction,
   type CreatorDoc,
@@ -422,7 +423,9 @@ function runStations(downloads: Downloads): Promise<void> {
       ctx.lacks(source);
     };
     let buses = needsBuses(downloads);
-    const withFareZones = lookUpFareZones(ctx, buses);
+    // Also those of steps to undo, where the stations come as well.
+    const chosenZones = () => stepsWith(area).flatMap((step) => step.stationRules.fareZones ?? []);
+    const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
       const { stations, fareZones } = await withFareZones(loading, buses);
@@ -532,15 +535,21 @@ export function keepDownloading(): () => void {
 
 /**
  * Starts a new map from an outline: picks the size, then downloads a complete draft. What
- * it starts with, such as from a list, takes the place of what would be downloaded.
+ * it starts with, such as from a list, takes the place of what would be downloaded. With a
+ * `ticket`, its stations are only those this is valid at.
  */
 export function startMap(
   name: string,
   playArea: PlayAreaFeatureCollection,
-  { stations = [], layers = [] }: Partial<Pick<CreatorDoc, "stations" | "layers">> = {},
+  {
+    stations = [],
+    layers = [],
+    ticket,
+  }: Partial<Pick<CreatorDoc, "stations" | "layers">> & { ticket?: Ticket } = {},
 ): void {
   // A copy, as picking the same place again is another map.
   const doc = newDoc(name, { ...playArea }, "meters");
+  if (ticket) doc.stationRules.fareZones = [asFareZone(ticket).id];
   const drafted = CATALOGUE.filter(
     (c) => c.draftIn.includes(doc.size) && !layers.some((l) => l.name === c.name),
   ).map(({ id, name }): Download => ({ key: id, name, draft: true }));
@@ -599,38 +608,64 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
   if (on && playArea && !isKnown) void findStations({ ifMode: modes });
 }
 
+/** Chooses a ticket, next to the fare zones and tickets that are chosen already. */
+export function chooseTicket({ ticket, uids }: TicketHere): void {
+  const zone = asFareZone(ticket);
+  const others = chosenFareZones($doc.get()).filter((id) => id !== zone.id);
+  chooseFareZones([...others, zone.id], { type: "stations/ticket", ticket: zone, uids });
+}
+
 /**
- * Reconsider automatic transport choices for the selected fare zones.
+ * Reconsider automatic transport choices for the selected fare zones. `known` tells first where
+ * one of them is.
  */
-export function chooseFareZones(fareZones: readonly string[]): void {
-  const { playArea, stations, stationRules, size } = $doc.get();
-  if (!stationRules.auto || !playArea) {
-    return dispatch({ type: "stations/rules", patch: { fareZones } });
-  }
+export function chooseFareZones(fareZones: readonly string[], known?: CreatorAction): void {
+  const doc = $doc.get();
+  const choose = (patch: Partial<StationRules>) => {
+    const rules: CreatorAction = { type: "stations/rules", patch: { ...patch, fareZones } };
+    dispatch(known ? { type: "all", actions: [known, rules] } : rules);
+  };
+  const { playArea, stations, stationRules, size } = known ? reduce(doc, known) : doc;
+  if (!stationRules.auto || !playArea) return choose({});
   const { rules } = chooseStations(stations, size, playArea, true, fareZones);
   // Buses that aren't downloaded are the user's to add: there may be thousands around the zones.
   const hasBuses = stations.some((s) => s.modes?.includes("bus"));
   const modes = rules.modes.filter((mode) => mode !== "bus" || hasBuses);
-  dispatch({ type: "stations/rules", patch: { ...rules, modes, fareZones } });
+  choose({ ...rules, modes });
 }
 
 /** Room around the outermost stations of the fare zones, in kilometers: for the largest zones. */
 const AROUND_ZONES_KM = 1;
 
+/** The play area for all that fare zones and tickets cover. */
+async function areaOfFareZones(
+  ids: readonly string[],
+  withBuses: boolean,
+  name: string,
+  signal: AbortSignal,
+): Promise<PlayAreaFeatureCollection> {
+  const stops = await stopsInZones(ids, withBuses, signal);
+  const spots = stops.map((s): [number, number] => [s.lng, s.lat]);
+  const area = buildSurroundingPlayArea(spots, AROUND_ZONES_KM, name);
+  if (!area) throw new Error("No stops in these fare zones");
+  return area;
+}
+
+/** Everything a ticket covers, to start a map with. */
+export const loadTicketArea = (ticket: Ticket, signal: AbortSignal) =>
+  areaOfFareZones([asFareZone(ticket).id], false, ticket.name, signal);
+
 /**
- * Makes the chosen fare zones the play area, also where they go on outside of it. It keeps its
+ * Makes the chosen fare zones and tickets the play area, also where they go on outside of it. It keeps its
  * name: stations go by theirs without that of the town.
  */
 export async function fitAreaToFareZones(): Promise<void> {
   const doc = $doc.get();
   const { signal } = new AbortController();
   const withBuses = doc.stationRules.modes.includes("bus");
-  const stops = await stopsInZones(chosenFareZones(doc), withBuses, signal);
-  const spots = stops.map((s): [number, number] => [s.lng, s.lat]);
   const old = doc.playArea?.features.find((f) => f.properties?.name)?.properties?.name;
   const name = typeof old === "string" ? old : doc.name;
-  const area = buildSurroundingPlayArea(spots, AROUND_ZONES_KM, name);
-  if (!area) throw new Error("No stops in these fare zones");
+  const area = await areaOfFareZones(chosenFareZones(doc), withBuses, name, signal);
   const { playArea, stationRules } = $doc.get();
   // Not when either was changed meanwhile.
   if (playArea === doc.playArea && stationRules.fareZones === doc.stationRules.fareZones) {
@@ -667,7 +702,8 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
         lacks: () => (isPartial = true),
         onMap: asOnMap(doc.stations),
       });
-      const found = await lookUpFareZones(ctx, withBuses)(loadStations(ctx, withBuses));
+      const chosen = () => $doc.get().stationRules.fareZones ?? [];
+      const found = await lookUpFareZones(ctx, withBuses, chosen)(loadStations(ctx, withBuses));
       return { type: "stations/fetched", ...found, isPartial };
     })();
     const ctx = downloads.context({

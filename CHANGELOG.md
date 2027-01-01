@@ -4,6 +4,12 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Tickets in the Map Creator (2027-01-01)
+
+- **Start with a ticket:** type its name on `/create`, such as Kent Rover, or open **Tickets by country**. The map covers everywhere it is valid, with only its stations. For a ticket for a whole country, such as the GA travelcard, the Creator asks which part you play in.
+- **Ticket or zones:** under **Hiding zones**, pick a ticket for a map you already have. Tickets and fare zones add up, such as Kent Rover or London zones 1–2. **Fit play area to ticket** covers everywhere it is valid.
+- There are the GA travelcard, the Swiss Travel Pass, all of ZVV and Oyster, also beyond zone 9 to Gatwick, Hertford and Shenfield, and British rovers and rangers. Only stations are known, not which trains or times a ticket is valid for, so each has a link to its rules.
+
 ## Fare zones in the Map Creator (2026-12-30)
 
 - **Choose fare zones:** under **Hiding zones**, pick the zones of a ticket, such as London zones 1–2 or ZVV zone 110, and only their stations are in the game. Stations on the border of two zones count for both, and those you added or removed by hand stay as they are. There are zones for about 120 networks so far, among them London, all of Switzerland, Berlin, Munich, Vienna, Paris, Madrid, Prague, Copenhagen, Oslo and New York's trains.

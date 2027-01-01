@@ -1,4 +1,4 @@
-import type { FareZone } from "@/lib/creator/sources/fareZones/service";
+import { type FareZone, isTicketId } from "@/lib/creator/sources/fareZones/service";
 import { chosenFareZones } from "@/lib/creator/state/curate";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { groupedBy } from "@/lib/newerBrowsers";
@@ -16,8 +16,17 @@ function labelsText(labels: readonly string[]): string | null {
   return labels.length <= MOST_NAMED ? labels.join(", ") : null;
 }
 
-/** "London zones 1–2", "ZVV zones 110, 121 and Ostwind zone 210", "12 Libero zones" */
-export function fareZonesText(zones: readonly FareZone[]): string {
+const LISTS = {
+  and: new Intl.ListFormat("en-GB"),
+  or: new Intl.ListFormat("en-GB", { type: "disjunction" }),
+};
+
+/**
+ * "Kent Rover or London zones 1–2", "ZVV zones 110, 121 or Ostwind zone 210", "12 Libero zones".
+ * With "and" for those a station is in.
+ */
+export function fareZonesText(zones: readonly FareZone[], list: keyof typeof LISTS = "or"): string {
+  const tickets = zones.filter((zone) => isTicketId(zone.id)).map((ticket) => ticket.network);
   const texts = [...zonesByNetwork(zones).values()].map((own) => {
     const [{ network }] = own;
     const labels = labelsText(own.map(labelOf));
@@ -25,14 +34,17 @@ export function fareZonesText(zones: readonly FareZone[]): string {
       ? `${network} zone${own.length > 1 ? "s" : ""} ${labels}`
       : `${own.length} ${network} zones`;
   });
-  return new Intl.ListFormat("en-GB").format(texts);
+  return LISTS[list].format([...tickets, ...texts]);
 }
 
-/** By the id of their network, as two could have the same name. */
+/** By the id of their network, as two could have the same name. Without whole tickets. */
 export const zonesByNetwork = (zones: readonly FareZone[]): Map<string, FareZone[]> =>
-  groupedBy(zones, (zone) => zone.id.split(":")[0]);
+  groupedBy(
+    zones.filter((zone) => !isTicketId(zone.id)),
+    (zone) => zone.id.split(":")[0],
+  );
 
-/** The fare zones stations are chosen from; none means all. */
+/** The fare zones and tickets stations are chosen from; none means all. */
 export function fareZonesOf(
   doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones">,
 ): FareZone[] {

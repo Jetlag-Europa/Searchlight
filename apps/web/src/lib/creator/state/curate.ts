@@ -11,7 +11,7 @@ export type OffReason =
   | "user" // switched off by hand
   | "area" // outside the play area
   | "mode" // its kind of transport isn't chosen
-  | "fare" // in none of the chosen fare zones
+  | "fare" // in none of the chosen fare zones and not covered by a chosen ticket
   | "unserved" // no line stops there
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
@@ -37,7 +37,7 @@ export interface Curated {
 
 export interface StationRules {
   modes: StationTypeId[];
-  /** Ids of the only fare zones to have stations from; all when there are none. */
+  /** Ids of the only fare zones and tickets to have stations from; all when there are none. */
   fareZones?: readonly string[];
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;

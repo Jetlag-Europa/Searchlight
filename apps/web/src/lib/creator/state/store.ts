@@ -3,6 +3,7 @@ import type { Bounds, PlayAreaFeatureCollection } from "@searchlight/shared";
 import { atom, computed, map } from "nanostores";
 import { useSyncExternalStore } from "react";
 
+import type { Ticket } from "@/lib/creator/sources/fareZones/service";
 import { emptyDoc } from "@/lib/creator/state/defaults";
 import type { CreatorAction, CreatorDoc } from "@/lib/creator/state/doc";
 import * as history from "@/lib/creator/state/history";
@@ -68,6 +69,8 @@ export type Panel =
   | { id: "home" }
   /** On the start screen: the games to change. */
   | { id: "games" }
+  /** On the start screen: tickets by country, or the part of this nationwide one to play in. */
+  | { id: "tickets"; ticket?: Ticket }
   | { id: "area" }
   /** `choice`: shows right away how they were chosen. */
   | { id: "stations"; choice?: boolean }

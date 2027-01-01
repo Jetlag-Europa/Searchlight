@@ -195,7 +195,7 @@ function Stops({ modes = [], lines = [], fareZones = [] }: Station) {
             {more > 0 && ` +${more}`}
           </p>
         )}
-        {zones.length > 0 && <p className="text-xs">{fareZonesText(zones)}</p>}
+        {zones.length > 0 && <p className="text-xs">{fareZonesText(zones, "and")}</p>}
       </div>
     </div>
   );

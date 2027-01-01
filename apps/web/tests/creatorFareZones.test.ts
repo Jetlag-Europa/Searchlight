@@ -292,9 +292,9 @@ describe("choosing zones", () => {
     expect(fareZonesText(["1", "2", "3"].map((c) => zone("London", c)))).toBe("London zones 1–3");
     const named = { id: "vienna:core", network: "Vienna", name: "Core zone" };
     expect(fareZonesText([named])).toBe("Vienna zone Core zone");
-    expect(fareZonesText([...zonesOf("110", "121"), zone("Ostwind", "210")])).toBe(
-      "ZVV zones 110, 121 and Ostwind zone 210",
-    );
+    const several = [...zonesOf("110", "121"), zone("Ostwind", "210")];
+    expect(fareZonesText(several)).toBe("ZVV zones 110, 121 or Ostwind zone 210");
+    expect(fareZonesText(several, "and")).toBe("ZVV zones 110, 121 and Ostwind zone 210");
     expect(fareZonesText(zonesOf("110", "120", "130", "140", "150"))).toBe("5 ZVV zones");
     const choice = stationChoice({
       stations: curateStations(stations.slice(0, 3), { ...rules, fareZones: ["zvv:1"] }, null),

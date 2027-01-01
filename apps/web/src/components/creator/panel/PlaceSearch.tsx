@@ -1,6 +1,12 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
-import { CornerDownLeft, LoaderCircle, Map as MapIcon, MapPin } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  CornerDownLeft,
+  LoaderCircle,
+  Map as MapIcon,
+  MapPin,
+  Ticket as TicketIcon,
+} from "lucide-react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { $map } from "@/components/creator/map/mapState";
 import { OutlineThumb } from "@/components/creator/panel/OutlineThumb";
@@ -9,14 +15,18 @@ import { SearchField } from "@/components/creator/panel/SearchField";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
   loadOutline,
+  loadTicketArea,
   type PlaceSuggestion,
   startMap,
   suggestPlaces,
 } from "@/lib/creator/build/build";
+import { count } from "@/lib/creator/checks/tip";
 import { areaKm2 } from "@/lib/creator/derive";
 import { showArea } from "@/lib/creator/distance";
 import { outlinePath } from "@/lib/creator/outlinePath";
-import { $ui } from "@/lib/creator/state/store";
+import type { Ticket } from "@/lib/creator/sources/fareZones/service";
+import { $ui, openPanel } from "@/lib/creator/state/store";
+import { isWithin, type Suggestion, withTickets } from "@/lib/creator/tickets";
 import { cn } from "@/lib/utils";
 
 const TYPING_MS = 250;
@@ -28,14 +38,28 @@ const SLOW_MS = 500;
 type Results =
   | { state: "idle" | "searching" }
   | { state: "found"; query: string; places: PlaceSuggestion[]; thorough: boolean }
-  | { state: "failed" };
+  | { state: "failed"; query: string };
 
-/** Finds a place while typing and shows its outline on the map; Enter chooses it: a map starts there. */
+const NO_TICKETS: readonly Ticket[] = [];
+
+const loadAreaOf = ({ ticket, ...place }: Suggestion, signal: AbortSignal) =>
+  ticket ? loadTicketArea(ticket, signal) : loadOutline(place, signal);
+
+/**
+ * Finds a place or a ticket while typing and shows its outline on the map; Enter chooses it: a map
+ * starts there.
+ */
 export function PlaceSearch({
   onChoose = startMap,
   onDraw,
+  tickets = NO_TICKETS,
+  within,
 }: {
   onChoose?: typeof startMap;
+  /** Found as well. */
+  tickets?: readonly Ticket[];
+  /** Only finds places where this one is valid. */
+  within?: Ticket;
   /** Offered for a place whose outline can't be had. */
   onDraw?: (place: PlaceSuggestion) => void;
 }) {
@@ -58,18 +82,28 @@ export function PlaceSearch({
   };
   useEffect(() => stopStarting, []);
   /** The place whose outline couldn't be had. */
-  const [failed, setFailed] = useState<PlaceSuggestion | null>(null);
-  const results = useSuggestions(text.trim(), asked);
-  const places = results.state === "found" ? results.places : [];
+  const [failed, setFailed] = useState<Suggestion | null>(null);
+  const results = useSuggestions(text.trim(), asked, within);
+  const places = useMemo((): Suggestion[] => {
+    if (results.state !== "found" && results.state !== "failed") return [];
+    const found = results.state === "found" ? results.places : [];
+    return withTickets(
+      results.query,
+      within ? found.filter((place) => isWithin(place, within)) : found,
+      tickets,
+    );
+  }, [results, tickets, within]);
   const chosen = active === null ? undefined : places[active];
   const outlines = useOutlinePreview(chosen);
 
   // Places found for the letters before the last ones aren't what Enter means.
-  const isCurrent = results.state === "found" && results.query === text.trim();
+  const isCurrent =
+    (results.state === "found" || results.state === "failed") && results.query === text.trim();
   const isSearching = text.trim().length >= MIN_LETTERS && !isCurrent && results.state !== "failed";
   const isSlow = useDebounce(isSearching, SLOW_MS) && isSearching;
   const canSearchMore =
-    results.state === "failed" || (isCurrent && !places.length && !results.thorough);
+    !places.length &&
+    (results.state === "failed" || (isCurrent && results.state === "found" && !results.thorough));
   const searchMore = () => setAsked({ query: text.trim() });
 
   useEffect(() => {
@@ -82,7 +116,9 @@ export function PlaceSearch({
     else setUnclear(places.length > 0);
   }, [results]);
 
-  const start = async (place: PlaceSuggestion) => {
+  const start = async (place: Suggestion) => {
+    const { ticket } = place;
+    if (ticket?.nationwide) return openPanel({ id: "tickets", ticket });
     if (opening.current?.id === place.id) return;
     stopStarting();
     const own = { id: place.id, stop: new AbortController() };
@@ -90,9 +126,9 @@ export function PlaceSearch({
     setStarting(place.id);
     setFailed(null);
     try {
-      const outline = outlines[place.id] ?? (await loadOutline(place, own.stop.signal));
+      const outline = outlines[place.id] ?? (await loadAreaOf(place, own.stop.signal));
       if (opening.current !== own) return;
-      onChoose(place.name, outline);
+      onChoose(place.name, outline, { ticket });
     } catch {
       if (opening.current !== own) return;
       setFailed(place);
@@ -124,7 +160,7 @@ export function PlaceSearch({
   return (
     <div>
       <SearchField
-        label="City, region or country"
+        label={within ? "City or region" : "City, region or ticket"}
         value={text}
         onChange={(next) => {
           setText(next);
@@ -145,7 +181,7 @@ export function PlaceSearch({
         {failed && (
           <Notice text={`Couldn't get the outline of ${failed.name}.`}>
             <Chip onClick={() => void start(failed)}>Try again</Chip>
-            {onDraw && <Chip onClick={() => onDraw(failed)}>Draw area</Chip>}
+            {onDraw && !failed.ticket && <Chip onClick={() => onDraw(failed)}>Draw area</Chip>}
           </Notice>
         )}
         {(isWaiting || (isSlow && !places.length)) && <Notice text="Searching…" />}
@@ -156,7 +192,9 @@ export function PlaceSearch({
           </Notice>
         )}
         {results.state === "found" && places.length === 0 && !isWaiting && (
-          <Notice text={`No results for “${results.query}”.`}>
+          <Notice
+            text={`No results for “${results.query}”${within ? ` in ${within.region}` : ""}.`}
+          >
             {canSearchMore && <Chip onClick={searchMore}>Search more</Chip>}
           </Notice>
         )}
@@ -189,13 +227,22 @@ function Notice({ text, children }: { text: string; children?: React.ReactNode }
   );
 }
 
+const middleOf = ([west, south, east, north]: Ticket["bounds"]): [number, number] => [
+  (west + east) / 2,
+  (south + north) / 2,
+];
+
 /** Tells places with the same name apart when nothing else does. */
 function mapCenter(): [number, number] | undefined {
   const center = $map.get()?.getCenter();
   return center && [center.lng, center.lat];
 }
 
-function useSuggestions(text: string, asked: { query: string } | null): Results {
+function useSuggestions(
+  text: string,
+  asked: { query: string } | null,
+  within: Ticket | undefined,
+): Results {
   const settled = useDebounce(text, TYPING_MS);
   const [results, setResults] = useState<Results>({ state: "idle" });
   useEffect(() => {
@@ -208,18 +255,19 @@ function useSuggestions(text: string, asked: { query: string } | null): Results 
     const thorough = asked?.query === settled;
     // The places found so far stay until there are new ones.
     setResults((r) => (r.state === "found" ? r : { state: "searching" }));
-    suggestPlaces(settled, { near: mapCenter(), thorough, signal }).then(
+    const near = within ? middleOf(within.bounds) : mapCenter();
+    suggestPlaces(settled, { near, thorough, signal }).then(
       (places) =>
         !signal.aborted && setResults({ state: "found", query: settled, places, thorough }),
-      () => !signal.aborted && setResults({ state: "failed" }),
+      () => !signal.aborted && setResults({ state: "failed", query: settled }),
     );
     return () => controller.abort();
-  }, [settled, asked]);
+  }, [settled, asked, within]);
   return results;
 }
 
 /** Shows the outline of the place pointed at on the map. Returns the ones known by place id. */
-function useOutlinePreview(place: PlaceSuggestion | undefined) {
+function useOutlinePreview(place: Suggestion | undefined) {
   const [outlines, setOutlines] = useState<Record<string, PlayAreaFeatureCollection>>({});
   const known = place && outlines[place.id];
 
@@ -231,7 +279,7 @@ function useOutlinePreview(place: PlaceSuggestion | undefined) {
     if (!place || known) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      loadOutline(place, controller.signal).then(
+      loadAreaOf(place, controller.signal).then(
         (outline) => setOutlines((all) => ({ ...all, [place.id]: outline })),
         () => {}, // Choosing the place asks again, and says so when that fails.
       );
@@ -253,7 +301,7 @@ function PlaceOption({
   onPoint,
   onChoose,
 }: {
-  place: PlaceSuggestion;
+  place: Suggestion;
   outline: PlayAreaFeatureCollection | undefined;
   active: boolean;
   starting: boolean;
@@ -265,7 +313,11 @@ function PlaceOption({
     if (active) ref.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
   const [, region, country] = /^(?:(.*), )?(.*)$/.exec(place.where) ?? [];
-  const FallbackIcon = /country|region|state/i.test(place.kind) ? MapIcon : MapPin;
+  const FallbackIcon = place.ticket
+    ? TicketIcon
+    : /country|region|state/i.test(place.kind)
+      ? MapIcon
+      : MapPin;
   return (
     <li
       ref={ref}
@@ -295,7 +347,11 @@ function PlaceOption({
       </span>
       <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
         <span className="block">{place.kind}</span>
-        {outline && <span className="block">{showArea(areaKm2(outline))}</span>}
+        {place.ticket ? (
+          <span className="block">{count(place.ticket.stations, "station", "stations")}</span>
+        ) : (
+          outline && <span className="block">{showArea(areaKm2(outline))}</span>
+        )}
       </span>
       {active && (
         <CornerDownLeft

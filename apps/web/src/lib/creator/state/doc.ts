@@ -16,7 +16,7 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
-import type { FareZone } from "@/lib/creator/sources/fareZones/service";
+import { type FareZone, isTicketId } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import {
@@ -51,7 +51,10 @@ export interface CreatorDoc {
   playArea: PlayAreaFeatureCollection | null;
   stations: Station[];
   stationRules: StationRules;
-  /** Every fare zone the stations are in, to choose from. Undefined when that isn't known. */
+  /**
+   * Every fare zone the stations are in, to choose from, and the tickets that were chosen.
+   * Undefined when that isn't known.
+   */
   fareZones?: FareZone[];
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
@@ -167,6 +170,8 @@ export type CreatorAction =
       fareZones?: FareZone[];
       isPartial?: boolean;
     }
+  /** Where a ticket is valid, to choose it. */
+  | { type: "stations/ticket"; ticket: FareZone; uids: readonly string[] }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
@@ -284,13 +289,17 @@ function knownAsBefore(
   before: readonly Station[],
 ): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
+  const isKnown = new Set(fareZones?.map((zone) => zone.id));
   return stations.map((s) => {
     const old = known.get(s.osmId);
     if (!old) return s;
     const { modes, modePriority, importance, lines, unserved } = old;
+    // A ticket can have been chosen after this download looked up where others are valid.
+    const tickets = old.fareZones?.filter((id) => isTicketId(id) && !isKnown.has(id)) ?? [];
     return {
       ...s,
       wikipedias: s.wikipedias ?? old.wikipedias,
+      ...(tickets.length > 0 && { fareZones: [...(s.fareZones ?? []), ...tickets] }),
       ...(!fareZones && old.fareZones && { fareZones: old.fareZones }),
       ...(isPartial && { modes, modePriority, importance, lines, unserved }),
     };
@@ -458,6 +467,17 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
         }
       }
       return curatedStations({ ...doc, fareZones }, stations, { respace: true });
+    }
+    case "stations/ticket": {
+      const { ticket, uids } = action;
+      const covered = new Set(uids);
+      const stations = doc.stations.map((s) => {
+        const others = s.fareZones?.filter((id) => id !== ticket.id) ?? [];
+        if (covered.has(s.uid)) return { ...s, fareZones: [...others, ticket.id] };
+        return s.fareZones?.includes(ticket.id) ? { ...s, fareZones: others } : s;
+      });
+      const others = doc.fareZones?.filter((zone) => zone.id !== ticket.id) ?? [];
+      return curatedStations({ ...doc, fareZones: [...others, ticket] }, stations);
     }
     case "stations/add":
       return curatedStations(

@@ -85,9 +85,9 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     ...(doc.fareZones?.length
       ? [
           {
-            name: "Choose fare zones",
+            name: "Choose ticket or fare zones",
             icon: Ticket,
-            words: "tickets tariff travelcard only stations in",
+            words: "tariff travelcard rover pass only stations in",
             run: () => openPanel({ id: "fare-zones" }),
           },
         ]

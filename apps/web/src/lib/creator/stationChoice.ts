@@ -2,6 +2,7 @@ import { showDistance } from "@/lib/creator/distance";
 import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
 import { type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
 import { convertDistanceUnit } from "@/lib/creator/presets";
+import { isTicketId } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 
 const RAIL = ["Train", "Metro"];
@@ -35,11 +36,14 @@ export function stationChoice(
   const spaced = kinds.filter((g) => !isKept(g));
   const apart = showDistance(convertDistanceUnit(spacing, "meters", doc.unit), doc.unit);
   const zones = fareZonesOf(doc);
+  const hasTicket = zones.some((zone) => isTicketId(zone.id));
   const how = [
     kept.length > 0 && `all ${listStops(kept)}`,
     spaced.length > 0 && `${listStops(spaced)} at least ${apart} apart`,
     spaced.some((g) => g.name !== "Bus") && "the busiest can be closer",
-    kinds.length > 0 && zones.length > 0 && `only in ${fareZonesText(zones)}`,
+    kinds.length > 0 &&
+      zones.length > 0 &&
+      `only ${hasTicket ? "those covered by" : "in"} ${fareZonesText(zones)}`,
     doc.stations.some((s) => s.removed) && "less those left out by hand",
   ]
     .filter(Boolean)

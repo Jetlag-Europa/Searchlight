@@ -3,6 +3,7 @@ import type { Bounds, PlayAreaFeatureCollection, Position } from "@searchlight/s
 import { expect, vi } from "vitest";
 
 import type { CreatorDraftInput, CreatorGeometryLayer } from "@/lib/creator/assemble";
+import type { Ticket } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorPointItem, FetchContext } from "@/lib/creator/sources/types";
 
 import { pts } from "./geoFixtures";
@@ -78,12 +79,25 @@ export interface FareNetworkStub {
   modes?: string[];
   zones: { id: string; code?: string; name?: string }[];
   stops: [name: string, lng: number, lat: number, zones: string[], modes?: string[]][];
+  isTicket?: true;
 }
+
+/** A ticket of the fare zone service, valid in the network with its id unless it says so. */
+export const ticketStub = (id: string, more: Partial<Ticket> = {}): Ticket => ({
+  ...{ id, name: id.toUpperCase(), region: "Switzerland", bounds: [8, 47, 9, 48], in: [id] },
+  ...{ stations: 1, url: "https://example.org/" },
+  ...more,
+});
 
 const ALL_MODES = ["rail", "suburban", "metro", "tram", "ferry", "cable", "bus"];
 
 /** What the fare zone service answers: stops of only buses are in a file of their own. */
-export function fareZoneAnswer(url: string, networks: readonly FareNetworkStub[]): unknown {
+export function fareZoneAnswer(
+  url: string,
+  networks: readonly FareNetworkStub[],
+  tickets: readonly Ticket[] = [],
+): unknown {
+  if (url.endsWith("/tickets.json")) return { tickets };
   const [, id, kind] = /networks\/(.+)\/(stations|buses)\.json$/.exec(url) ?? [];
   if (id) {
     const network = networks.find((n) => n.id === id);
@@ -96,8 +110,10 @@ export function fareZoneAnswer(url: string, networks: readonly FareNetworkStub[]
       }
     );
   }
+  // Those only tickets are valid in aren't listed.
+  const listed = networks.filter((n) => !n.isTicket);
   return {
-    networks: networks.map(({ id, bounds = [8, 47, 9, 48], stops }) => ({
+    networks: listed.map(({ id, bounds = [8, 47, 9, 48], stops }) => ({
       ...{ id, bounds, buses: stops.some((stop) => stop[4]?.join() === "bus") },
     })),
   };
@@ -111,6 +127,7 @@ export const stubServices = (answers: {
   overpass?: (query: string) => unknown;
   qlever?: (query: string) => unknown;
   fareZones?: readonly FareNetworkStub[];
+  tickets?: readonly Ticket[];
   other?: (url: string) => unknown;
 }) =>
   stubFetch((url: string, body: string) => {
@@ -120,7 +137,7 @@ export const stubServices = (answers: {
       : url.includes("qlever")
         ? answers.qlever?.(form.get("query") ?? "")
         : url.includes("fare-zones")
-          ? fareZoneAnswer(url, answers.fareZones ?? [])
+          ? fareZoneAnswer(url, answers.fareZones ?? [], answers.tickets)
           : answers.other?.(url);
     return answer ?? new Response("busy", { status: 503 });
   });
