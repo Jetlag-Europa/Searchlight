@@ -584,6 +584,39 @@ test.describe("desktop", () => {
     expect(await names()).toEqual(all);
   });
 
+  test("leaves out stations where too little leaves on the day of the game", async ({ page }) => {
+    await buildZug(page);
+    const names = async () =>
+      (await savedGame(page)).hidingZones.features.features.map((f) => f.id).sort();
+    const all = await names();
+    const map = page.getByRole("region", { name: "Your map" });
+    await map.getByRole("button", { name: "Departures: Any" }).click();
+    const limit = map.getByRole("slider", { name: "Something leaves at least" });
+    await limit.press("ArrowRight");
+    await expect(map.getByText("Every 2 h")).toBeVisible();
+    await limit.press("ArrowRight");
+    await expect(map.getByText("Every 60 min")).toBeVisible();
+    await expect(map.getByRole("button", { name: /^Too few departures/ })).toContainText("1");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(
+      map.getByRole("button", { name: /^Departures: Every 60 min · Sat/ }),
+    ).toBeFocused();
+    expect(await names()).toEqual(all.filter((id) => id !== "fridbach"));
+
+    // A Saturday for which the trains have no timetable yet.
+    await map.getByRole("button", { name: /^Departures/ }).click();
+    const late = new Date(Date.now() + 50 * 86_400_000);
+    late.setUTCDate(late.getUTCDate() + 6 - late.getUTCDay());
+    const day = map.getByLabel("Day of the game");
+    await day.fill(late.toISOString().slice(0, 10));
+    await expect(map.getByText("Not every timetable for this day is out yet")).toBeVisible();
+    await expect(map.getByText(/^SBB: going by Sat/)).toBeVisible();
+
+    await map.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    expect(await names()).toEqual(all);
+  });
+
   test("starts a map with a ticket, found by name", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");
