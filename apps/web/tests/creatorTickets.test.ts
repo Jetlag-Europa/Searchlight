@@ -15,7 +15,7 @@ import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
 import { $jobs } from "@/lib/creator/jobs";
 import { playAreaBounds } from "@/lib/creator/playArea";
 import { lookUpFareZones, stopsInZones, ticketsAt } from "@/lib/creator/sources/fareZones";
-import { asFareZone } from "@/lib/creator/sources/fareZones/service";
+import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import type { PlaceSuggestion } from "@/lib/creator/sources/geocode";
 import { type CreatorAction, reduce } from "@/lib/creator/state/doc";
 import { $doc, openDoc, redo, undo } from "@/lib/creator/state/store";
@@ -111,6 +111,31 @@ describe("where tickets are valid", () => {
       fetchContext(),
     );
     expect(here.uids).toEqual(["train"]);
+  });
+
+  it("is not at a cable car called like a train station, or the other way round", async () => {
+    const stops: FareNetworkStub["stops"] = [
+      ["Riddes", 8.51, 47.36, ["1"], ["rail"]],
+      ["Blatten", 8.54, 47.36, ["1"], ["cable"]],
+    ];
+    stubServices({ tickets: [gaTicket], fareZones: [{ ...ga, stops }] });
+    const near = [
+      station("cable", "Riddes (téléphérique)", 8.513, 47.36, { modes: ["cable"] }),
+      station("train", "Blatten", 8.541, 47.36, rail),
+    ];
+    expect(await ticketsAt(near, fetchContext())).toEqual([]);
+    // One that is chosen is listed all the same, to be taken back or to go where it is valid.
+    const [here] = await ticketsAt(near, fetchContext(), ["ticket:ga"]);
+    expect(here.uids).toEqual([]);
+  });
+
+  it("is nowhere here once it is listed for elsewhere", async () => {
+    const elsewhere = { ...gaTicket, bounds: [0, 50, 1, 51] as Ticket["bounds"] };
+    stubServices({ tickets: [elsewhere], fareZones: [ga] });
+    const withZones = lookUpFareZones(fetchContext(), false, () => ["ticket:ga"]);
+    const found = await withZones(Promise.resolve(stations));
+    expect(found.stations.some((s) => s.tickets)).toBe(false);
+    expect(found.tickets.map((t) => t.id)).toEqual(["ticket:ga"]);
   });
 
   it("comes with the fare zones of a download only for the chosen ones", async () => {

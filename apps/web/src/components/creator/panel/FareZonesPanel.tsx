@@ -32,7 +32,7 @@ import {
   type Ticket,
 } from "@/lib/creator/sources/fareZones/service";
 import type { Station } from "@/lib/creator/state/doc";
-import { $ui, openPanel, useDoc } from "@/lib/creator/state/store";
+import { $doc, $ui, openPanel, useDoc } from "@/lib/creator/state/store";
 import { isRuled } from "@/lib/creator/stationChoice";
 import { groupedBy } from "@/lib/newerBrowsers";
 import { cn } from "@/lib/utils";
@@ -174,9 +174,13 @@ function useTicketsHere() {
   /** Some, or all of them, didn't load. */
   const [hasFailed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // What stations are on or off doesn't matter, nor which ticket is chosen.
+  // All that tells where tickets are valid, but not which stations are on or what is chosen.
   const key = useMemo(
-    () => stations.flatMap((s) => (s.off === "area" ? [] : s.uid)).join("\n"),
+    () =>
+      stations
+        .filter((s) => s.off !== "area")
+        .map(({ uid, name, lng, lat, modes }) => [uid, name, lng, lat, modes].join())
+        .join("\n"),
     [stations],
   );
   useEffect(() => {
@@ -188,6 +192,7 @@ function useTicketsHere() {
     ticketsAt(
       stations.filter((s) => s.off !== "area"),
       { playArea, signal },
+      $doc.get().stationRules.fareZones,
     ).then(
       (found) => {
         if (signal.aborted) return;

@@ -83,7 +83,10 @@ function likenessTo(mode?: StationTypeId): (stop: FareStop) => 0 | 1 | 2 {
 
 interface Finder {
   zones: readonly FareZone[];
-  /** `isExact`: a stop with another name only counts for the same kind of transport. */
+  /**
+   * `isExact`: a stop with another name only counts for the same kind of transport, and that of a
+   * cable car only for cable cars.
+   */
   zonesOf: (station: Station, isExact?: boolean) => readonly string[];
 }
 
@@ -112,7 +115,9 @@ async function finderFor(
       const meters = metersBetween(station, stop);
       const isNamesake = names.has(core) && meters <= SAME_NAME_METERS;
       const like = likeness(stop);
-      if (!isNamesake && (meters > OTHER_NAME_METERS || (isExact && like < 2))) continue;
+      if (!isNamesake && meters > OTHER_NAME_METERS) continue;
+      const isCable = mode === "cable" || stop.modes.every((other) => other === "cable");
+      if (isExact && like < 2 && (!isNamesake || isCable)) continue;
       // The kind of transport counts most, then the name, then how close it is.
       const score = like && like * 4 + (isNamesake ? 2 : 0) + 1 - meters / (SAME_NAME_METERS + 1);
       if (score > bestScore) [best, bestScore] = [stop, score];
@@ -150,14 +155,18 @@ export interface TicketHere {
   uids: readonly string[] | null;
 }
 
-/** The tickets that are valid at any of these stations, and those that may be. */
+/** The tickets that are valid at any of these stations, those that may be, and the `chosen` ones. */
 export async function ticketsAt(
   stations: readonly Station[],
   ctx: Pick<FetchContext, "playArea" | "signal">,
+  chosen: readonly string[] = [],
 ): Promise<TicketHere[]> {
   const withBuses = stations.some((s) => s.modes?.includes("bus"));
   const { finderOfTicket } = finders(withBuses, ctx);
-  const all = (await ticketsIn(ctx.playArea, ctx.signal)).map(async (ticket) => {
+  const listed = await loadTickets(ctx.signal);
+  const isChosen = (ticket: Ticket) => chosen.includes(asFareZone(ticket).id);
+  const near = new Set([...reachingInto(ctx.playArea, listed), ...listed.filter(isChosen)]);
+  const all = [...near].map(async (ticket) => {
     const finder = await finderOfTicket(ticket).catch(() => null);
     ctx.signal.throwIfAborted();
     if (!finder) return { ticket, uids: null };
@@ -165,7 +174,7 @@ export async function ticketsAt(
     const uids = await mapInSlices(stations, ctx.signal, (s) => (isIn(s) ? s.uid : []));
     return { ticket, uids: uids.flat() };
   });
-  return (await Promise.all(all)).filter(({ uids }) => uids?.length !== 0);
+  return (await Promise.all(all)).filter((t) => t.uids?.length !== 0 || isChosen(t.ticket));
 }
 
 export interface ZonedStations {
@@ -201,8 +210,11 @@ export function lookUpFareZones(
     let listed: Promise<Ticket[]> | undefined;
     const known = new Map<string, Promise<Finder | "none" | "failed">>();
     const find = async (id: string) => {
-      const [ticket] = ticketsOf([id], await (listed ??= ticketsIn(playArea, signal)));
-      return ticket ? finderOfTicket(ticket) : "none";
+      const [ticket] = ticketsOf([id], await (listed ??= loadTickets(signal)));
+      // What is known from before stays for one that isn't listed any more.
+      if (!ticket) return "none";
+      const isNear = reachingInto(playArea, [ticket]).length > 0;
+      return isNear ? finderOfTicket(ticket) : { zones: [asFareZone(ticket)], zonesOf: () => [] };
     };
     const ticketBy = (id: string) => {
       const finder = known.get(id) ?? find(id).catch(() => "failed" as const);
