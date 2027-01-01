@@ -9,7 +9,7 @@ import {
 import { type CreatorAction, serviceOf, type Station } from "@/lib/creator/state/doc";
 import { stepsWith } from "@/lib/creator/state/store";
 
-/** One source station per id, preferring the current step over older service data. */
+/** Stations by their source id, as the step closest to the current one has them. */
 function knownStations(area: PlayAreaFeatureCollection): Map<string, Station> {
   const known = new Map<string, Station>();
   // Most steps share their stations.
@@ -26,15 +26,15 @@ interface Fetched extends Omit<ZonedStations, "stations" | "fareZones" | "ticket
 }
 
 /**
- * Looks up the fare zones and tickets of stations the way the map will have them: with the
- * transport it knows when the download is partial, and also of those that didn't come again, as
- * steps keep them after a partial download or an edit.
+ * Looks up the fare zones and tickets of stations as the map will have them: after a partial
+ * download with the transport known from before, and also for stations that didn't come again, as
+ * steps can keep those.
  */
 export async function fetchedStations(
   area: PlayAreaFeatureCollection,
   loading: Promise<Station[]>,
   lookUp: ReturnType<typeof lookUpFareZones>,
-  /** `isPartial` is asked once the stations are there. */
+  /** `isPartial` is only known once the stations are there. */
   { withBuses, isPartial }: { withBuses: boolean; isPartial: () => boolean },
 ): Promise<Fetched> {
   const all = loading.then((stations) => {
@@ -45,13 +45,12 @@ export async function fetchedStations(
       known.delete(s.osmId);
       return old && isPartial() ? { ...s, ...serviceOf(old) } : s;
     });
-    // Only the stops around the area are looked at, which says nothing about places outside of it.
     for (const s of known.values()) {
-      // Older drafts only saved the moved pin. Leave its coverage alone until it returns.
+      // Older drafts don't know where it was before it was moved: it keeps its coverage.
       if (s.moved && !s.originalAt) continue;
       const source = fareStation(s);
+      // Stops outside of the area aren't looked up.
       if (!pointInPlayAreaMask(source.lng, source.lat, area)) continue;
-      // Missing coverage in the result must mean this lookup found no match.
       came.push({ ...source, fareZones: undefined, tickets: undefined });
     }
     return came;

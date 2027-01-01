@@ -127,7 +127,7 @@ describe("where tickets are valid", () => {
       station("train", "Blatten", 8.541, 47.36, rail),
     ];
     expect(await ticketsAt(near, fetchContext())).toEqual([]);
-    // One that is chosen is listed all the same, to be taken back or to go where it is valid.
+    // A chosen one is listed all the same, to be taken back.
     const [here] = await ticketsAt(near, fetchContext(), ["ticket:ga"]);
     expect(here.uids).toEqual([]);
   });
@@ -178,7 +178,6 @@ describe("where tickets are valid", () => {
       lookUpFareZones(fetchContext(), false, () => ["ticket:ga"])(Promise.resolve(stations));
 
     it("is known without the fare zones of others", async () => {
-      // A network that is listed, but has no files.
       const listed = { ...zvv, id: "ostwind" };
       stubServices({ fareZones: [ga, listed], tickets: [gaTicket] });
       const working = vi.mocked(fetch).getMockImplementation()!;
@@ -208,7 +207,7 @@ describe("where tickets are valid", () => {
     stubServices(services);
     const namesOf = async (...ids: string[]) =>
       (await stopsInZones(ids, false, signal)).map((s) => s.name);
-    // Also those of buses, whatever is on now.
+    // Also its bus stops, though buses are off.
     expect(await namesOf("ticket:ga")).toEqual(["Town", "Lake", "Far", "Village"]);
     expect(await namesOf("zvv:110")).toEqual(["Town"]);
     expect(await namesOf("zvv:110", "ticket:ga")).toEqual([
@@ -285,7 +284,6 @@ describe("in a map", () => {
     expect(on()).toEqual(["lake"]);
   });
 
-  /** Answers with these trains, next to the fare zones and tickets. */
   const stubTrains = () =>
     stubServices({
       ...services,
@@ -556,7 +554,7 @@ describe("in a map", () => {
       await findStations();
       expect(names()).toEqual(["Town"]);
       expect(byUid(LAKE)).toMatchObject({ name: "Seaside", off: "fare" });
-      // Nor does the edit bring it back where it wasn't made.
+      // The step before the edit doesn't keep the station.
       undo();
       expect(byUid(LAKE)).toBeUndefined();
     });
@@ -756,7 +754,7 @@ describe("the search", () => {
     expect(clear("kent", place("Kent", "x", { isClear: true }))).toEqual([true, false]);
     // Any of the British ones.
     expect(clear("great")[0]).toBe(false);
-    // There is no place called so, but it is only another name.
+    // Only another name of Oyster.
     expect(clear("london")[0]).toBe(false);
     expect(clear("oyster")[0]).toBe(true);
     // The places didn't load, and London is one.

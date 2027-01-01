@@ -3,7 +3,7 @@ import { type ReactNode, useEffect } from "react";
 
 import { IconButton } from "@/components/creator/panel/parts";
 
-/** A page of the start screen with a way back, also with Escape. */
+/** A page of the start screen. Escape goes back, too. */
 export function StartPage({
   title,
   onBack,

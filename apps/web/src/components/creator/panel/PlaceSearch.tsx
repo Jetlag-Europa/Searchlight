@@ -46,10 +46,7 @@ const NO_TICKETS: readonly Ticket[] = [];
 const loadAreaOf = ({ ticket, ...place }: Suggestion, signal: AbortSignal) =>
   ticket ? loadTicketArea(ticket, signal) : loadOutline(place, signal);
 
-/**
- * Finds a place or a ticket while typing and shows its outline on the map; Enter chooses it: a map
- * starts there.
- */
+/** Finds a place or ticket while typing and shows its outline on the map. Enter chooses it. */
 export function PlaceSearch({
   onChoose = startMap,
   onDraw,
@@ -57,7 +54,6 @@ export function PlaceSearch({
   within,
 }: {
   onChoose?: typeof startMap;
-  /** Found as well. */
   tickets?: readonly Ticket[];
   /** Only finds places where this one is valid. */
   within?: Ticket;
@@ -84,7 +80,7 @@ export function PlaceSearch({
   useEffect(() => stopStarting, []);
   /** The place whose outline couldn't be had. */
   const [failed, setFailed] = useState<Suggestion | null>(null);
-  /** The place that has no stop of the ticket to play with. */
+  /** The place where the ticket `within` has no stop. */
   const [invalid, setInvalid] = useState<Suggestion | null>(null);
   const results = useSuggestions(text.trim(), asked, within);
   const places = useMemo((): Suggestion[] => {
@@ -106,7 +102,7 @@ export function PlaceSearch({
   const isSearching = text.trim().length >= MIN_LETTERS && !isCurrent && results.state !== "failed";
   const isSlow = useDebounce(isSearching, SLOW_MS) && isSearching;
   const isOnlyTickets = places.length > 0 && places.every((place) => place.ticket);
-  /** For places, when there are none so far. */
+  /** A thorough search may find places when this one found none. */
   const hasMore = isCurrent && results.state === "found" && !results.thorough;
   const canSearchMore = !places.length && (results.state === "failed" || hasMore);
   const searchMore = () => setAsked({ query: text.trim() });
@@ -297,7 +293,7 @@ function useOutlinePreview(place: Suggestion | undefined) {
   }, [known]);
 
   useEffect(() => {
-    // That of a whole country is large, and only looked at when it is chosen.
+    // The outline of a whole country is a large download.
     if (!place || known || place.ticket?.nationwide) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {

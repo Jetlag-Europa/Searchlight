@@ -386,7 +386,7 @@ const isFirstChoice = (doc: CreatorDoc) =>
   // Maps that were saved before downloads said so have no stations yet.
   (!hasStations(doc) || Boolean(doc.downloads?.some((d) => d.key === STATIONS.key && isDraft(d))));
 
-/** Keep a selected zone visible when its only stations are disabled bus stops. */
+/** Whether a chosen fare zone or ticket has only bus stops here. */
 function needsBusesForZones(doc: CreatorDoc): boolean {
   const chosen = chosenFareZones(doc);
   if (chosen.length === 0) return false;
@@ -427,7 +427,7 @@ function runStations(downloads: Downloads): Promise<void> {
       ctx.lacks(source);
     };
     let buses = needsBuses(downloads);
-    // Also those of steps to undo, where the stations come as well.
+    // The stations also go into the steps to undo.
     const chosenZones = () => stepsWith(area).flatMap((step) => step.stationRules.fareZones ?? []);
     const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
@@ -484,7 +484,7 @@ function runStations(downloads: Downloads): Promise<void> {
   return ready;
 }
 
-/** Stations that the chosen ticket doesn't cover would get into the game without anybody noticing. */
+/** Fails the download: stations the ticket doesn't cover would get into the game unnoticed. */
 function checkTickets(failed: readonly string[], { stationRules }: CreatorDoc): void {
   if (stationRules.fareZones?.some((id) => failed.includes(id))) {
     throw new SourceError("Couldn't find out where the ticket is valid");
@@ -556,8 +556,7 @@ export function keepDownloading(): () => void {
 
 /**
  * Starts a new map from an outline: picks the size, then downloads a complete draft. What
- * it starts with, such as from a list, takes the place of what would be downloaded. With a
- * `ticket`, its stations are only those this is valid at.
+ * it starts with, such as from a list, takes the place of what would be downloaded.
  */
 export function startMap(
   name: string,
@@ -632,7 +631,7 @@ export function setStationModes(modes: readonly StationTypeId[], on: boolean): v
   if (on && playArea && !isKnown) void findStations({ ifMode: modes });
 }
 
-/** Chooses a ticket, next to the fare zones and tickets that are chosen already. */
+/** Adds a ticket, valid at the stations with these `uids`, to what is chosen already. */
 export function chooseTicket(ticket: Ticket, uids: readonly string[]): void {
   const zone = asFareZone(ticket);
   const others = chosenFareZones($doc.get()).filter((id) => id !== zone.id);
@@ -640,8 +639,8 @@ export function chooseTicket(ticket: Ticket, uids: readonly string[]): void {
 }
 
 /**
- * Reconsider automatic transport choices for the selected fare zones. `known` tells first where
- * one of them is.
+ * Chooses fare zones and tickets, and with automatic rules the kinds of transport that suit them.
+ * `known` is applied in the same step, before they are chosen.
  */
 export function chooseFareZones(fareZones: readonly string[], known?: CreatorAction): void {
   const doc = $doc.get();
@@ -661,7 +660,6 @@ export function chooseFareZones(fareZones: readonly string[], known?: CreatorAct
 /** Room around the outermost stations of the fare zones, in kilometers: for the largest zones. */
 const AROUND_ZONES_KM = 1;
 
-/** The play area for all that fare zones and tickets cover. */
 async function areaOfFareZones(
   ids: readonly string[],
   withBuses: boolean,
@@ -675,13 +673,12 @@ async function areaOfFareZones(
   return area;
 }
 
-/** Everything a ticket covers, to start a map with. */
 export const loadTicketArea = (ticket: Ticket, signal: AbortSignal) =>
   areaOfFareZones([asFareZone(ticket).id], false, ticket.name, signal);
 
 /**
- * Makes the chosen fare zones and tickets the play area, also where they go on outside of it. It keeps its
- * name: stations go by theirs without that of the town.
+ * Makes the chosen fare zones and tickets the play area, also where they go on outside of it. It
+ * keeps its name: stations go by theirs without that of the town.
  */
 export async function fitAreaToFareZones(): Promise<void> {
   const doc = $doc.get();

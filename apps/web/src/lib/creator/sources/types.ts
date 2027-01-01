@@ -11,7 +11,7 @@ import type { Curated } from "@/lib/creator/state/curate";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
 export interface CreatorPointItem extends Curated {
-  /** Source position used for fare matching after a station pin is moved. */
+  /** Where the source has it, once it was moved: fare zones and tickets go by that. */
   originalAt?: [lng: number, lat: number];
   uid: string;
   name: string;
@@ -37,7 +37,7 @@ export interface CreatorPointItem extends Curated {
   lines?: string[];
   /** Ids of the fare zones it is in, such as "london:2". Undefined when that isn't known. */
   fareZones?: string[];
-  /** Ids of the tickets that were chosen and are valid there, such as "ticket:ga". */
+  /** Ids of the tickets valid there, such as "ticket:ga". Only known for those chosen so far. */
   tickets?: string[];
   /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
   unserved?: boolean;

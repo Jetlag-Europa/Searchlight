@@ -91,7 +91,7 @@ it("adds buses only when there are too few zones, and keeps dense rail networks 
   const few = row("rail", 3, 47.36);
   expect(zones(few, false).needsBuses).toBe(true);
   expect(zones([...few, ...row("bus", 200, 47.37)]).rules.modes).toContain("bus");
-  // None of them in the chosen fare zones.
+  // Nor when none of the bus stops is in the chosen fare zones.
   const buses = row("bus", 200, 47.37).map((s) => ({ ...s, fareZones: [] }));
   const zoned = few.map((s) => ({ ...s, fareZones: ["a"] }));
   const inZone = chooseStations([...zoned, ...buses], "medium", zurich(), true, ["a"]);

@@ -12,7 +12,7 @@ import { openPanel } from "@/lib/creator/state/store";
 import { findTickets } from "@/lib/creator/tickets";
 import { groupedBy } from "@/lib/newerBrowsers";
 
-/** Every ticket there is. None until they are there: the start screen works without them, too. */
+/** Empty until they load, or when they don't: the start screen works without them. */
 export function useTickets(): readonly Ticket[] {
   const [tickets, setTickets] = useState<readonly Ticket[]>([]);
   useEffect(() => {
@@ -26,7 +26,6 @@ export function useTickets(): readonly Ticket[] {
   return tickets;
 }
 
-/** Starts a map of everything a ticket covers. */
 function useTicketStart(onStart: typeof startMap) {
   const [starting, setStarting] = useState<string | null>(null);
   const [failed, setFailed] = useState<Ticket | null>(null);
@@ -58,7 +57,6 @@ function useTicketStart(onStart: typeof startMap) {
   return { start, starting, notice };
 }
 
-/** Tickets by country, to start a map with one. */
 export function TicketPicker({
   tickets,
   onStart,
@@ -115,7 +113,7 @@ export function TicketPicker({
   );
 }
 
-/** Asks where in the country the game is, for a ticket that is valid in all of it. */
+/** Asks where in the country to play with a nationwide ticket. */
 export function TicketPart({
   ticket,
   onStart,

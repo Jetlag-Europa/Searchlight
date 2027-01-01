@@ -23,7 +23,7 @@ const LISTS = {
 
 /**
  * "Kent Rover or London zones 1–2", "ZVV zones 110, 121 or Ostwind zone 210", "12 Libero zones".
- * With "and" for those a station is in.
+ * Use "and" for what a single station is in.
  */
 export function fareZonesText(zones: readonly FareZone[], list: keyof typeof LISTS = "or"): string {
   const tickets = zones.filter((zone) => isTicketId(zone.id)).map(labelOf);
@@ -37,14 +37,14 @@ export function fareZonesText(zones: readonly FareZone[], list: keyof typeof LIS
   return LISTS[list].format([...tickets, ...texts]);
 }
 
-/** By the id of their network, as two could have the same name. Without whole tickets. */
+/** By network id, as two networks could have the same name. Leaves out tickets. */
 export const zonesByNetwork = (zones: readonly FareZone[]): Map<string, FareZone[]> =>
   groupedBy(
     zones.filter((zone) => !isTicketId(zone.id)),
     (zone) => zone.id.split(":")[0],
   );
 
-/** The fare zones and tickets stations are chosen from; none means all. */
+/** The chosen fare zones and tickets; none means all stations. */
 export function fareZonesOf(
   doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "tickets">,
 ): FareZone[] {

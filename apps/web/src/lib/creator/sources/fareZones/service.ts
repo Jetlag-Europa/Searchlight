@@ -5,8 +5,8 @@ import type { LngLat } from "@/lib/creator/sources/grid";
 import { ask } from "@/lib/creator/sources/net";
 
 /**
- * Collects the zones of fare networks from wherever they are published, and serves them all in
- * the same way: https://github.com/Jetlag-Europa/fare-zones. New ones are added there.
+ * Collects fare zones and tickets from wherever they are published, and serves them all in the
+ * same way: https://github.com/Jetlag-Europa/fare-zones. New ones are added there.
  */
 export const FARE_ZONES_URL = "https://fare-zones.jl-e.org";
 const TIMEOUT_MS = 10_000;
@@ -21,7 +21,7 @@ export interface FareNetwork {
   buses?: boolean;
 }
 
-/** A zone that tickets are sold for, with a code, a name or both; or a whole ticket, by its name. */
+/** A zone that tickets are sold for, with a code, a name or both; or a ticket (`asFareZone`). */
 export interface FareZone {
   /** Its network and its id there, such as "zvv:110": two networks can have a zone 10. */
   id: string;
@@ -33,41 +33,37 @@ export interface FareZone {
   name?: string;
 }
 
-/** What people buy to travel around with, such as a travelcard. */
+/** Such as a rover or a travelcard. */
 export interface Ticket {
-  /** "kent-rover" */
   id: string;
   name: string;
-  /** What else it is called. */
+  /** Other names to find it by. */
   also?: readonly string[];
-  /** Where it is listed: "Great Britain". */
+  /** The country it is listed under: "Great Britain". */
   region: string;
   /** The box all its stops are in. */
   bounds: Bounds;
-  /** The networks it is valid in, in all of their zones. */
+  /** Ids of the networks it is valid in, in all of their zones. */
   in: readonly string[];
-  /** How many stops it is valid at, without those of only buses. */
+  /** How many stops it has, without those of only buses. */
   stations: number;
-  /** Whether it has stops of only buses, too. */
+  /** Whether it also has stops of only buses. */
   buses?: boolean;
-  /** It covers the whole country: games are in a part of it. */
+  /** Covers the whole country, so games are in a part of it. */
   nationwide?: boolean;
-  /** What stations don't tell: "Southeastern trains only". */
+  /** A limit that stations can't show: "Southeastern trains only". */
   note?: string;
-  /** Its conditions. */
+  /** The page with its rules. */
   url: string;
 }
 
 const TICKET = "ticket:";
 
-/**
- * A ticket among the fare zones, as if it were one of a network: "ticket:kent-rover". Maps are saved
- * with it.
- */
+/** A ticket as one more fare zone. Maps are saved with its id, "ticket:kent-rover". */
 export const asFareZone = ({ id, name }: Pick<Ticket, "id" | "name">): FareZone => ({
   ...{ id: TICKET + id, network: "Ticket", name },
 });
-/** Whether the fare zone with this id is a whole ticket. */
+
 export const isTicketId = (id: string): boolean => id.startsWith(TICKET);
 
 /** A stop as a fare network has it. */
@@ -113,11 +109,10 @@ const load = <T>(path: string, signal: AbortSignal, read: (data: never) => T): P
     read: (text) => read(JSON.parse(text) as never),
   });
 
-/** Every network there is. */
+/** Networks with zones to choose from. Those that only tickets are valid in aren't listed. */
 export const loadFareNetworks = (signal: AbortSignal): Promise<FareNetwork[]> =>
   load("networks", signal, (data: { networks: FareNetwork[] }) => data.networks);
 
-/** Every ticket there is. */
 export const loadTickets = (signal: AbortSignal): Promise<Ticket[]> =>
   load("tickets", signal, (data: { tickets: Ticket[] }) => data.tickets);
 

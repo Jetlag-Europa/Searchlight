@@ -155,7 +155,7 @@ export function chooseStations(
     if (count(rules) >= target.least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };
     const next = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
-    // None of them may be in the chosen fare zones, and there can be thousands.
+    // Thousands of bus stops are no use when none is in the chosen fare zones.
     if (more.includes("bus") && count(next) <= count(rules)) break;
     rules = next;
   }

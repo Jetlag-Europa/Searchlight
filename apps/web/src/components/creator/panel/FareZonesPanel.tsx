@@ -53,7 +53,7 @@ function useChosen(): FareZone[] {
   );
 }
 
-/** Whether there may be fare zones or tickets in the play area; only looked up when it is `asked`. */
+/** Whether there may be fare zones or tickets in the play area. Only looked up when `asked`. */
 function useMayHave(asked: boolean): boolean {
   const playArea = useDoc((doc) => doc.playArea);
   const [mayHave, setMayHave] = useState(false);
@@ -75,7 +75,7 @@ function useMayHave(asked: boolean): boolean {
   return mayHave;
 }
 
-/** Which ticket or fare zones the stations are from; nothing where there are none to choose from. */
+/** Shows what is chosen and opens the page for it. Hidden where there is nothing to choose. */
 export function FareZonesRow() {
   const fareZones = useDoc((doc) => doc.fareZones);
   const isRuledMap = useDoc(isRuled);
@@ -103,7 +103,7 @@ export function FareZonesRow() {
   );
 }
 
-/** Stations by the id of each fare zone they are in and each ticket, but those outside the play area. */
+/** Stations in the play area by the ids of their fare zones and tickets. */
 function stationsByZone(stations: readonly Station[]): Map<string, Station[]> {
   const inZones = stations.flatMap((s) =>
     s.off === "area"
@@ -114,7 +114,7 @@ function stationsByZone(stations: readonly Station[]): Map<string, Station[]> {
   return new Map([...byZone].map(([zone, own]) => [zone, own.map(({ station }) => station)]));
 }
 
-/** How many of the stations are, or would be, in the game: not those of buses that aren't. */
+/** Those that are in the game, or would be with other zones or spacing. */
 const usable = (stations: readonly Station[]) =>
   stations.filter((s) => s.enabled || s.off === "fare" || s.off === "spacing");
 
@@ -126,8 +126,8 @@ const pointAt = (stations: readonly Station[] | null) =>
   );
 
 /**
- * Looks for the fare zones once when they are unknown: in a map from before there were any, or
- * when they didn't load. Returns whether that goes on.
+ * Looks for unknown fare zones once: in a map from before there were any, or when they didn't load.
+ * Returns whether stations are being downloaded.
  */
 function useFindZones(isUnknown: boolean): boolean {
   const job = useStore($jobs).stations;
@@ -138,7 +138,6 @@ function useFindZones(isUnknown: boolean): boolean {
   return isFinding;
 }
 
-/** What is missing in the list, and how to get it. */
 function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
     <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
@@ -157,24 +156,23 @@ function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   );
 }
 
-/** Long enough for an answer that is there or quick to come; zones don't wait longer for tickets. */
+/** The zones don't wait longer than this for the tickets. */
 const TICKETS_MS = 1500;
 
 /**
- * The tickets valid at the map's stations, the one this map is most about first: a ZVV pass
- * before the one for all of Switzerland. `null` while they load.
+ * The tickets valid at the map's stations, the one that fits the map best first: a ZVV pass before
+ * the one for all of Switzerland. `tickets` is null until they first load.
  */
 function useTicketsHere() {
   const stations = useDoc((doc) => doc.stations);
   const playArea = useDoc((doc) => doc.playArea);
   const [tickets, setTickets] = useState<readonly TicketHere[] | null>(null);
-  /** The stations and play area they were looked up for: with others, they are to come. */
+  /** What the tickets were looked up for. */
   const [known, setKnown] = useState<{ key: string; playArea: typeof playArea }>();
   const [isSlow, setSlow] = useState(false);
-  /** Some, or all of them, didn't load. */
   const [hasFailed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // All that tells where tickets are valid, but not which stations are on or what is chosen.
+  // Only what tells where tickets are valid: choosing one doesn't look them up again.
   const key = useMemo(
     () =>
       stations
@@ -204,7 +202,6 @@ function useTicketsHere() {
       },
       () => {
         if (signal.aborted) return;
-        // The zones can still be chosen.
         setTickets((before) => before ?? []);
         setFailed(true);
       },
@@ -218,7 +215,6 @@ function useTicketsHere() {
   return { tickets, isCurrent, isSlow, hasFailed, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** Picks the tickets and fare zones whose stations are in the game. */
 export function FareZonesPanel() {
   const stations = useDoc((doc) => doc.stations);
   const fareZones = useDoc((doc) => doc.fareZones);
@@ -259,11 +255,11 @@ export function FareZonesPanel() {
   const all: TicketOption[] = [
     ...(tickets ?? []).map(({ ticket, uids }) => {
       const zone = asFareZone(ticket);
-      // Where a chosen one is valid is known from before.
+      // For a chosen one that didn't load, what the stations say.
       const own = uids ? usable(uids.flatMap((uid) => byUid.get(uid) ?? [])) : byZone.get(zone.id);
       return { zone, ticket, uids, own: own ?? [] };
     }),
-    // Chosen before, but nothing else is known of it now.
+    // Chosen ones that didn't load or aren't listed any more.
     ...chosen
       .filter(({ id }) => isTicketId(id) && !tickets?.some((t) => asFareZone(t.ticket).id === id))
       .map((zone) => ({ zone, uids: null, own: byZone.get(zone.id) ?? [] })),
@@ -272,11 +268,11 @@ export function FareZonesPanel() {
   const foundTickets = options.filter(({ zone, ticket }) =>
     isFound([zone.name, ...(ticket?.also ?? [])].join(" ")),
   );
-  // Not to all of a country, which is hardly ever wanted.
+  // A whole country is hardly ever wanted.
   const canFit = options.every(
     ({ zone, ticket }) => !ids.includes(zone.id) || (ticket && !ticket.nationwide),
   );
-  // Zones that move down once the tickets are there would be hard to hit.
+  // Tickets that come later would push the zones down while someone taps them.
   const isWaiting = !tickets && !isSlow;
 
   return (
@@ -312,7 +308,7 @@ export function FareZonesPanel() {
           )}
           {foundTickets.length > 0 && (
             <Tickets
-              // What was folded out goes with the search that found it.
+              // Another search starts folded again.
               key={typed}
               options={foundTickets}
               chosen={ids}
@@ -382,13 +378,12 @@ export function FareZonesPanel() {
 interface TicketOption {
   zone: FareZone;
   ticket?: Ticket;
-  /** Where it is valid, when that is known. */
+  /** The stations it is valid at; null when that isn't known. */
   uids: readonly string[] | null;
-  /** Its stations that are, or would be, in the game. */
+  /** Its `usable` stations. */
   own: readonly Station[];
 }
 
-/** Whole tickets, the first few unless there is hardly any other. */
 function Tickets({
   options,
   chosen,
@@ -397,7 +392,7 @@ function Tickets({
 }: {
   options: readonly TicketOption[];
   chosen: readonly string[];
-  /** Whether they were looked up for the stations there are now. */
+  /** Whether the options are for the stations there are now. */
   isCurrent: boolean;
   onToggle: (option: TicketOption) => void;
 }) {
@@ -418,7 +413,7 @@ function Tickets({
                 zone={zone}
                 stations={own}
                 aria-pressed={isOn}
-                // One that isn't known here can only be taken back.
+                // Until it is known where it is valid, it can only be taken back.
                 disabled={!isOn && !(isCurrent && option.uids)}
                 onClick={() => onToggle(option)}
               />

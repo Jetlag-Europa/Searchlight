@@ -69,7 +69,7 @@ export type Panel =
   | { id: "home" }
   /** On the start screen: the games to change. */
   | { id: "games" }
-  /** On the start screen: tickets by country, or the part of this nationwide one to play in. */
+  /** On the start screen: tickets by country, or where to play with this nationwide `ticket`. */
   | { id: "tickets"; ticket?: Ticket }
   | { id: "area" }
   /** `choice`: shows right away how they were chosen. */

@@ -53,7 +53,7 @@ export interface CreatorDoc {
   stationRules: StationRules;
   /** Every fare zone the stations are in, to choose from. Undefined when that isn't known. */
   fareZones?: FareZone[];
-  /** What the tickets are called that are or were chosen. */
+  /** The tickets chosen so far, also those that aren't any more. */
   tickets?: FareZone[];
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
@@ -167,15 +167,15 @@ export type CreatorAction =
       type: "stations/fetched";
       stations: Station[];
       fareZones?: FareZone[];
-      /** Those it looked up. What is known of others from before stays. */
+      /** The ones looked up. What is known of others from before stays. */
       tickets?: FareZone[];
-      /** Known ones that didn't come again, looked up as well. Only for steps that keep them. */
+      /** Looked up as well, but didn't come again: only steps that have them use this. */
       others?: Station[];
-      /** Nothing was looked up for bus stops, so they keep their fare zones and tickets. */
+      /** Bus stops weren't looked up: they keep their fare zones and tickets. */
       withoutBuses?: boolean;
       isPartial?: boolean;
     }
-  /** Where a ticket is valid, to choose it. */
+  /** Tells at which stations a ticket is valid, without choosing it. */
   | { type: "stations/ticket"; ticket: FareZone; uids: readonly string[] }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
@@ -289,20 +289,19 @@ export function freeLayerName(layers: readonly Layer[], name: string, exceptId?:
   return free;
 }
 
-/** Adds the names of these tickets. */
 const withTickets = (doc: CreatorDoc, tickets: readonly FareZone[] = []): CreatorDoc => {
   const others = doc.tickets?.filter(({ id }) => !tickets.some((ticket) => ticket.id === id)) ?? [];
   return tickets.length > 0 ? { ...doc, tickets: [...others, ...tickets] } : doc;
 };
 
-/** What stops at a station, which a download without all sources can get wrong. */
+/** What stops at a station. A partial download can get that wrong. */
 export const serviceOf = ({ modes, modePriority, importance, lines, unserved }: Station) => ({
   ...{ modes, modePriority, importance, lines, unserved },
 });
 
 type StationsFetched = Extract<CreatorAction, { type: "stations/fetched" }>;
 
-/** The fare zones and tickets of a station: as before where they weren't looked up this time. */
+/** The fare zones and tickets of a station, as before where they weren't looked up this time. */
 function coverageOf(
   now: Station,
   old: Station,
@@ -311,7 +310,7 @@ function coverageOf(
   if (withoutBuses && now.modes?.[0] === "bus") {
     return { fareZones: old.fareZones, tickets: old.tickets };
   }
-  // One can have been chosen after this download looked up the others.
+  // Such as one chosen after the lookup.
   const unasked = old.tickets?.filter((id) => !lookedUp.some((ticket) => ticket.id === id)) ?? [];
   const tickets = [...(now.tickets ?? []), ...unasked];
   return {
@@ -320,7 +319,7 @@ function coverageOf(
   };
 }
 
-/** The stations that came, with what couldn't be found out about them this time as it was. */
+/** The stations that came; what couldn't be found out about them is as before. */
 function knownAsBefore(action: StationsFetched, before: readonly Station[]): Station[] {
   const known = new Map(before.map((s) => [s.osmId, s]));
   return action.stations.map((s) => {
@@ -336,7 +335,7 @@ function othersLookedUp(action: StationsFetched, before: Station[]): Station[] {
   const others = new Map(action.others.map((s) => [s.osmId, s]));
   return before.map((old) => {
     const now = old.custom ? undefined : others.get(old.osmId);
-    // With the transport it was looked up for, which can be another one in steps to undo.
+    // The lookup went by this transport, which can be another one in steps to undo.
     return now ? { ...old, ...serviceOf(now), ...coverageOf(now, old, action) } : old;
   });
 }
@@ -495,7 +494,7 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       });
       let { fareZones } = doc;
       if (action.fareZones) {
-        // Some may only be those of stations that other steps keep, or that only this one does.
+        // Other steps can have other stations, and not all of those here were looked up.
         const used = new Set(stations.flatMap((s) => s.fareZones ?? []));
         const found = new Set(action.fareZones.map(({ id }) => id));
         const old = doc.fareZones?.filter(({ id }) => !found.has(id)) ?? [];

@@ -1,18 +1,15 @@
-// Finds tickets by name on the start screen, next to places: games are often planned around one.
-
 import type { Bounds } from "@searchlight/shared";
 
 import { normalizeMatchName } from "@/lib/creator/names";
 import { asFareZone, type Ticket } from "@/lib/creator/sources/fareZones/service";
 import { AROUND, type PlaceSuggestion } from "@/lib/creator/sources/geocode";
 
-/** What was found: a place, or a ticket listed like one. */
 export type Suggestion = PlaceSuggestion & { ticket?: Ticket };
 
-/** More would push the places out of sight; all are in the list by country. */
+/** More would push the places out of sight. */
 const MOST_SUGGESTED = 3;
 
-/** How well a name fits what was typed: 2 when it is just that, 1 when it starts like it. */
+/** 2 when the name is what was typed, 1 when it starts with it. */
 const matchOf = (typed: string, name: string): number => {
   const plain = normalizeMatchName(name);
   return plain === typed ? 2 : plain.startsWith(typed) ? 1 : 0;
@@ -23,7 +20,7 @@ interface Match {
   match: number;
 }
 
-/** Those with every word typed in one of their names or their region, the closest first. */
+/** Tickets with every typed word in their names or region, the best match first. */
 function matching(query: string, tickets: readonly Ticket[]): Match[] {
   const typed = normalizeMatchName(query);
   if (!typed) return [];
@@ -50,10 +47,11 @@ const asSuggestion = (ticket: Ticket): Suggestion => {
 };
 
 /**
- * The places found with the tickets that fit, too: behind the likeliest place, or before it when
- * they fit better. "kent" is the county first, "ga" the travelcard. Without all places
- * (`isPartial`), none is clearly meant, nor by another name alone when there are none: "London" is
- * more than Oyster.
+ * Puts matching tickets behind the likeliest place, or before it when they match better: "kent" is
+ * the county first, "ga" the travelcard.
+ *
+ * No ticket is clearly meant when the places didn't load (`isPartial`), or when there are none and
+ * only another name of the ticket matches: "london" is more than Oyster.
  */
 export function withTickets(
   query: string,
@@ -79,7 +77,6 @@ export function withTickets(
   ];
 }
 
-/** Whether a place may have stops of the ticket. */
 export const isWithin = ({ bounds, at }: PlaceSuggestion, ticket: Ticket): boolean => {
   const [west, south, east, north] = ticket.bounds;
   const [w, s, e, n]: Bounds = bounds ?? [...at, ...at];

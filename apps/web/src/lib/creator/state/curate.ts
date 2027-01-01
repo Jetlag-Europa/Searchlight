@@ -12,7 +12,7 @@ export type OffReason =
   | "user" // switched off by hand
   | "area" // outside the play area
   | "mode" // its kind of transport isn't chosen
-  | "fare" // in none of the chosen fare zones and not covered by a chosen ticket
+  | "fare" // not covered by the chosen fare zones and tickets
   | "unserved" // no line stops there
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
@@ -38,7 +38,7 @@ export interface Curated {
 
 export interface StationRules {
   modes: StationTypeId[];
-  /** Ids of the only fare zones and tickets to have stations from; all when there are none. */
+  /** Ids of the chosen fare zones and tickets; none means all stations. */
   fareZones?: readonly string[];
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
@@ -67,8 +67,8 @@ const sameItems = <T>(before: readonly T[], after: T[]): T[] =>
     : after;
 
 /**
- * Without the zones of another area, which would leave no station here. Tickets stay, as someone
- * who has one can't go elsewhere with it.
+ * Without the zones of another area, which would leave no station here. A ticket always counts:
+ * where it covers nothing, there is nowhere to go with it.
  */
 function fareZonesAmong(
   stations: readonly CreatorPointItem[],
@@ -79,7 +79,7 @@ function fareZonesAmong(
   return fareZones.filter((zone) => here.has(zone) || isTicketId(zone));
 }
 
-/** The fare zones and tickets that stations are chosen from; none means all. */
+/** Ids of the chosen fare zones and tickets that count here; none means all stations. */
 export const chosenFareZones = ({
   stations,
   stationRules,
@@ -114,7 +114,7 @@ export function curateStations(
     ),
   );
   const hasZones = [...zones].some((id) => !isTicketId(id));
-  /** One whose zones aren't known may be in those chosen: that is no reason to leave it out. */
+  /** Unknown zones are no reason to leave a station out. */
   const isCovered = ({ fareZones, tickets = [] }: CreatorPointItem) =>
     tickets.some((id) => zones.has(id)) ||
     (fareZones ? fareZones.some((id) => zones.has(id)) : hasZones);
@@ -123,7 +123,7 @@ export function curateStations(
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
-    // Before its fare zone, which counts only stations that could be in the game.
+    // Before "fare", which is only for stations that could be in the game.
     if (s.unserved) return "unserved";
     if (zones.size > 0 && !isCovered(s)) return "fare";
     return !respace && s.off === "spacing" ? "spacing" : undefined;
