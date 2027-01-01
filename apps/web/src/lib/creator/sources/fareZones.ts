@@ -185,6 +185,8 @@ export interface ZonedStations {
   tickets: FareZone[];
   /** Ids of those that didn't load. */
   failedTickets: string[];
+  /** Ids of those that no bus stop is known for. */
+  ticketsWithoutBuses: string[];
 }
 
 /** Stations don't wait longer than this for their fare zones: without them, there is still a map. */
@@ -209,10 +211,12 @@ export function lookUpFareZones(
       .catch(() => null);
     let listed: Promise<Ticket[]> | undefined;
     const known = new Map<string, Promise<Finder | "none" | "failed">>();
+    const withoutBuses = new Set<string>();
     const find = async (id: string) => {
       const [ticket] = ticketsOf([id], await (listed ??= loadTickets(signal)));
       // What is known from before stays for one that isn't listed any more.
       if (!ticket) return "none";
+      if (!ticket.buses) withoutBuses.add(id);
       const isNear = reachingInto(playArea, [ticket]).length > 0;
       return isNear ? finderOfTicket(ticket) : { zones: [asFareZone(ticket)], zonesOf: () => [] };
     };
@@ -222,7 +226,7 @@ export function lookUpFareZones(
       return finder;
     };
     chosenTickets().forEach(ticketBy);
-    return { networks, ticketBy };
+    return { networks, ticketBy, withoutBuses };
   };
   let lookingUp = lookUp(withBuses);
   return async (loading, buses = withBuses) => {
@@ -231,7 +235,7 @@ export function lookUpFareZones(
       lookingUp = lookUp(true);
     }
     const stations = await loading;
-    const { networks, ticketBy } = lookingUp;
+    const { networks, ticketBy, withoutBuses } = lookingUp;
     const own = await Promise.race([networks, sleep(GRACE_MS, signal).then(() => null)]);
     const found = new Set<string>();
     const zoned = await mapInSlices(stations, signal, (station): Station => {
@@ -259,6 +263,7 @@ export function lookUpFareZones(
         ...(fareZones && { fareZones }),
         tickets: tickets.flatMap(({ zones }) => zones),
         failedTickets: asked.flatMap(({ id, finder }) => (finder === "failed" ? id : [])),
+        ticketsWithoutBuses: [...withoutBuses],
       };
     }
   };

@@ -431,7 +431,7 @@ function runStations(downloads: Downloads): Promise<void> {
     const withFareZones = lookUpFareZones(ctx, buses, chosenZones);
     for (;;) {
       const loading = loadStations({ ...ctx, lacks, onMap: asOnMap(old) }, buses);
-      const { failedTickets, ...zoned } = await withFareZones(loading, buses);
+      const { failedTickets, ticketsWithoutBuses, ...zoned } = await withFareZones(loading, buses);
       const { stations, fareZones } = zoned;
       const now = doc();
       checkTickets(failedTickets, now);
@@ -439,7 +439,12 @@ function runStations(downloads: Downloads): Promise<void> {
       const after = reduce(now, fetched).stations;
       const choiceFor = (step: CreatorDoc) => {
         const { stationRules: rules, size } = step;
-        if (isFirst) return chooseStations(stations, size, area, buses, rules.fareZones);
+        if (isFirst) {
+          const { fareZones } = rules;
+          const isWithoutBuses =
+            !!fareZones?.length && fareZones.every((id) => ticketsWithoutBuses.includes(id));
+          return chooseStations(stations, size, area, buses || isWithoutBuses, fareZones);
+        }
         const known = step === now ? after : reduce(step, fetched).stations;
         return { rules: rulesForMore(rules, known, size, area), needsBuses: false };
       };
@@ -718,13 +723,13 @@ export async function setEnglishNames(on: boolean): Promise<string[] | null> {
         onMap: asOnMap(doc.stations),
       });
       const chosen = () => $doc.get().stationRules.fareZones ?? [];
-      const { failedTickets, ...found } = await lookUpFareZones(
+      const { stations, fareZones, tickets, failedTickets } = await lookUpFareZones(
         ctx,
         withBuses,
         chosen,
       )(loadStations(ctx, withBuses));
       checkTickets(failedTickets, $doc.get());
-      return { type: "stations/fetched", ...found, isPartial };
+      return { type: "stations/fetched", stations, fareZones, tickets, isPartial };
     })();
     const ctx = downloads.context({
       englishNames: on,

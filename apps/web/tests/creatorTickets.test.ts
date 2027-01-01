@@ -422,6 +422,31 @@ describe("in a map", () => {
     expect(await isValidIn(gaTicket, around(8.7, 47.6), signal)).toBe(false);
   });
 
+  it("looks for buses only when the ticket has any", async () => {
+    const busCalls = async (ticket: Ticket) => {
+      const calls = stubServices({
+        ...services,
+        overpass: () => ({ elements: [] }),
+        qlever: () => new Response("?s"),
+        other: (url) => {
+          if (!url.includes("transitous")) return undefined;
+          const isBus = url.includes("BUS");
+          const [name, lon] = isBus ? ["Village", 8.53] : ["Town", 8.51];
+          const modes = [isBus ? "BUS" : "REGIONAL_RAIL"];
+          return [{ name, stopId: name, lat: 47.36, lon, importance: 1, modes }];
+        },
+      });
+      startMap("Zurich", zurich(), { ticket });
+      await vi.waitFor(() => expect($jobs.get().stations?.state).toBe("done"));
+      return calls.filter((c) => c.url.includes("modes=BUS")).length;
+    };
+    expect(await busCalls(zvvTicket)).toBe(0);
+    expect(names()).toEqual(["Town"]);
+    expect($doc.get().stationRules.modes).not.toContain("bus");
+    expect(await busCalls(gaTicket)).toBe(1);
+    expect(names()).toEqual(["Town", "Village"]);
+  });
+
   it("starts with a ticket: its area, and only its stations", async () => {
     stubTrains();
     const area = await loadTicketArea(gaTicket, signal);
