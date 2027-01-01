@@ -186,7 +186,13 @@ export type CreatorAction =
   /** Another rule for departures, with what was counted for it if its time changed. */
   | { type: "stations/departures"; rule: DepartureRule; counted?: CountedDepartures }
   /** What was counted for a rule arrived: only where the rule has the same time, or there is none. */
-  | { type: "stations/counted"; rule: DepartureRule; counted: CountedDepartures }
+  | {
+      type: "stations/counted";
+      rule: DepartureRule;
+      counted: CountedDepartures;
+      /** Only adds what wasn't known yet, and leaves the other stations as they are. */
+      onlyMissing?: true;
+    }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
@@ -266,7 +272,7 @@ const areSameRules = (a: StationRules, b: StationRules) =>
 const curatedStations = (
   doc: CreatorDoc,
   stations = doc.stations,
-  { respace = false } = {},
+  { respace = false }: { respace?: boolean | "gaps" } = {},
 ): CreatorDoc => {
   const next = curateStations(stations, doc.stationRules, doc.playArea, respace);
   return next === doc.stations ? doc : { ...doc, stations: next };
@@ -432,10 +438,21 @@ function inUnit(doc: CreatorDoc, unit: DistanceUnit): CreatorDoc {
   return { ...doc, ...to, unit, converted: { from: { ...now, unit: doc.unit }, to } };
 }
 
+/** What is known of the days, with what came for the stations that lacked it. */
+const joinedDays = (old: DepartureDays | undefined, more: DepartureDays): DepartureDays => {
+  const { substitutes = [], unusual = [] } = old ?? {};
+  const known = new Set(substitutes.map(({ operator }) => operator));
+  return {
+    substitutes: [...substitutes, ...more.substitutes.filter((s) => !known.has(s.operator))],
+    unusual: [...new Set([...unusual, ...more.unusual])],
+  };
+};
+
 function withDepartures(
   doc: CreatorDoc,
   departures: DepartureRule,
   counted?: CountedDepartures,
+  respace: true | "gaps" = true,
 ): CreatorDoc {
   const next = { ...doc, stationRules: { ...doc.stationRules, departures } };
   let { stations } = doc;
@@ -454,7 +471,7 @@ function withDepartures(
   // Only when a station comes or goes: others may be next to one that was added by hand.
   const settled = curatedStations(next, stations);
   const isSettled = settled.stations.every((s, i) => s.enabled === doc.stations[i].enabled);
-  return isSettled ? settled : curatedStations(next, stations, { respace: true });
+  return isSettled ? settled : curatedStations(next, stations, { respace });
 }
 
 export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
@@ -557,15 +574,18 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
       const { departures: own } = doc.stationRules;
       // A step from before there was a limit gets none.
       if (own ? !isSameWindow(own, action.rule) : isLimiting(action.rule)) return doc;
-      const { counted } = action;
+      const { counted, onlyMissing } = action;
       // This step may have buses, which others did without.
       const before = own ? doc.stations : [];
       const counts = new Map(counted.counts);
       for (const { uid, departures } of before) {
         const now = counts.get(uid);
-        if (now) counts.set(uid, { ...departures, ...now });
+        if (now)
+          counts.set(uid, onlyMissing ? { ...now, ...departures } : { ...departures, ...now });
       }
-      return withDepartures(doc, own ?? action.rule, { ...counted, counts });
+      const days = onlyMissing && own ? joinedDays(doc.departureDays, counted) : counted;
+      const rule = own ?? action.rule;
+      return withDepartures(doc, rule, { ...days, counts }, onlyMissing && "gaps");
     }
     case "stations/add":
       return curatedStations(

@@ -111,7 +111,9 @@ the time of the game, and the longest wait. Both are kept with the stations, and
 (`stationRules.departures`), so moving it needs no download. `null` means that no timetable has the
 station, and a missing count that it wasn't looked up; neither is the same as 0. Every operator's timetable
 ends on another day: for one that isn't out yet, `dayFor` takes another day. `keepDepartures`
-(`build/departures.ts`) counts for stations that come later, and once more for a map that is opened again.
+(`build/departures.ts`) counts for stations that come later, and once more for a map that is opened again. By
+itself it only adds counts that are missing: newer ones that would change a station, in any undo step, wait for
+the user to accept the tip.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first

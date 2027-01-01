@@ -17,15 +17,15 @@ import {
   lackOfDepartures,
 } from "@/lib/creator/state/curate";
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
-import { $doc, dispatch } from "@/lib/creator/state/store";
+import { $doc, dispatch, stepsWith } from "@/lib/creator/state/store";
 
 /** What is going on with the departures of the open map. "none": there are no timetables for its area. */
 export const $departuresState = atom<"idle" | "loading" | "failed" | "none">("idle");
 
 /** What was chosen for the time of the game while it is still being counted. */
-export const $chosenTime = atom<Partial<DepartureWindow>>({});
+export const $chosenTime = atom<Partial<DepartureWindow> | null>(null);
 
-/** What came out, or changed, since a map was last open, if that would change its stations. */
+/** What came out, or changed, since departures were counted, if that would change a step's stations. */
 export const $newerDepartures = atom<{ mapId: string; action: CreatorAction } | null>(null);
 
 const inArea = ({ stations }: CreatorDoc) => stations.filter((s) => s.off !== "area");
@@ -73,7 +73,7 @@ async function run(work: Work, isChoice = false): Promise<void> {
   const end = (state: "idle" | "failed") => {
     if (running !== own) return;
     running = undefined;
-    $chosenTime.set({});
+    $chosenTime.set(null);
     if ($departuresState.get() === "loading") $departuresState.set(state);
     if (isChoice) lookUpRest();
   };
@@ -89,22 +89,26 @@ async function run(work: Work, isChoice = false): Promise<void> {
 function stop(): void {
   running?.request.abort();
   running = failed = undefined;
-  $chosenTime.set({});
+  $chosenTime.set(null);
   $departuresState.set("idle");
 }
 
-/** Looks up what the map lacks, and delivers it to all steps with the same time. */
+/**
+ * Looks up what the map lacks, and delivers it to all steps with the same time. What was known before
+ * only changes by itself when that changes no station in any step; else the user is told.
+ */
 const lookUp =
   (doc: CreatorDoc, rule: DepartureRule): Work =>
   async (signal) => {
     const counted = await count(doc, rule, signal);
     signal.throwIfAborted();
-    const action: CreatorAction = { type: "stations/counted", rule, counted };
-    const isNews = !hasUnknown(doc) && !upToDate.has(doc.mapId);
-    upToDate.add(doc.mapId);
-    if (isNews && changedBy(doc, action).length > 0) {
-      $newerDepartures.set({ mapId: doc.mapId, action });
-    } else dispatch(action, { silent: true, area: doc.playArea });
+    const action = { type: "stations/counted", rule, counted } as const;
+    const { mapId, playArea } = doc;
+    upToDate.add(mapId);
+    dispatch({ ...action, onlyMissing: true }, { silent: true, area: playArea });
+    const isNews = stepsWith(playArea!).some((step) => changedBy(step, action).length > 0);
+    $newerDepartures.set(isNews ? { mapId, action } : null);
+    if (!isNews) dispatch(action, { silent: true, area: playArea });
   };
 
 /** Stations of which it is another answer whether enough leaves there. */
@@ -130,8 +134,11 @@ export function keepDepartures(): () => void {
   const check = (doc: CreatorDoc) => {
     const rule = doc.stationRules.departures;
     const isOther = last && (last.mapId !== doc.mapId || last.playArea !== doc.playArea);
+    // Undone, for example: what was chosen for the time before doesn't apply any more.
+    const before = last?.stationRules.departures;
+    const isOtherTime = before && !(rule && isSameWindow(before, rule));
     last = doc;
-    if (isOther) stop();
+    if (isOther || (isOtherTime && ($chosenTime.get() || failed?.isChoice))) stop();
     if (!doc.playArea || !rule || doc.stations.length === 0 || running?.isChoice) return;
     const isOld = isLimiting(rule) && isAhead(rule) && !upToDate.has(doc.mapId);
     if (!isOld && !hasUnknown(doc)) return;
@@ -198,6 +205,7 @@ export function timeDepartures(patch: Partial<DepartureWindow>): Promise<void> {
     // The limit may have been changed meanwhile.
     const { every, strict, everyBy, onlyListed } = $doc.get().stationRules.departures ?? old;
     const rule = { ...window, every, strict, everyBy, onlyListed };
+    $chosenTime.set(null);
     dispatch({ type: "stations/departures", rule, counted });
   }, true);
 }

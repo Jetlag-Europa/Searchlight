@@ -31,7 +31,7 @@ import {
   lackOfDepartures,
 } from "@/lib/creator/state/curate";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
+import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { docFromGame } from "@/lib/creator/state/fromGame";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
@@ -453,7 +453,27 @@ describe("the map", () => {
     expect($chosenTime.get(), "shown while it counts").toEqual({ date: DAY, from: 660 });
     await Promise.all(both);
     expect($doc.get().stationRules.departures).toMatchObject({ date: DAY, from: 660 });
-    expect($chosenTime.get()).toEqual({});
+    expect($chosenTime.get()).toBeNull();
+  });
+
+  it("doesn't bring back a day that was undone while another time is counted", async () => {
+    stubDepartures(often);
+    await open();
+    await timeDepartures({ date: DAY });
+    const choosing = timeDepartures({ from: 660 });
+    undo();
+    expect($chosenTime.get(), "shows what is applied").toBeNull();
+    await choosing;
+    const undone = { date: SATURDAYS[0], from: 600 };
+    expect($doc.get().stationRules.departures).toMatchObject(undone);
+    await timeDepartures({ until: 1020 });
+    expect($doc.get().stationRules.departures).toMatchObject({ ...undone, until: 1020 });
+    // Undoing something else is no reason to drop it.
+    limitDepartures({ every: 60 });
+    const other = timeDepartures({ from: 660 });
+    undo();
+    await other;
+    expect($doc.get().stationRules.departures).toMatchObject({ from: 660, every: 0 });
   });
 
   it("goes back to the old day and time when neither loads, and tries both again", async () => {
@@ -463,7 +483,7 @@ describe("the map", () => {
     stubServices({});
     await Promise.all([timeDepartures({ date: "2027-03-21" }), timeDepartures({ from: 660 })]);
     expect($departuresState.get()).toBe("failed");
-    expect($chosenTime.get()).toEqual({});
+    expect($chosenTime.get()).toBeNull();
     expect($doc.get().stationRules.departures).toMatchObject({ date: SATURDAYS[0], from: 600 });
     vi.restoreAllMocks();
     stubDepartures({ ...often, dates: ["2027-03-14", "2027-03-21", "2027-03-28", "2027-04-04"] });
@@ -544,6 +564,83 @@ describe("the map", () => {
     openDoc(reduce($doc.get(), tip.fix!.action as Parameters<typeof reduce>[1]));
     expect(offs()).toEqual({ busy: undefined, quiet: "rare", lost: undefined });
     expect(departureTips($doc.get(), $newerDepartures.get())).toEqual([]);
+  });
+
+  /** A map from when something left every 24 min everywhere. */
+  const savedMap = (mapId: string, more: Station[] = []): CreatorDoc => {
+    const map = withStations({ mapId });
+    return {
+      ...map,
+      stationRules: { ...map.stationRules, departures: rule() },
+      stations: [...map.stations.map((s) => ({ ...s, departures: { rail: evenly(20) } })), ...more],
+    };
+  };
+  const counted = (uid: string) =>
+    vi.waitFor(() =>
+      expect($doc.get().stations.find((s) => s.uid === uid)?.departures).toBeDefined(),
+    );
+  const update = () => {
+    const [{ text, fix }] = departureTips($doc.get(), $newerDepartures.get());
+    expect(text).toBe("Timetables changed for Sat 20 Mar: 1 station changes");
+    dispatch(fix!.action as CreatorAction);
+  };
+
+  it("counts an added station without taking the newer timetable for the others", async () => {
+    stubDepartures(often);
+    openDoc(savedMap("pending"));
+    await vi.waitFor(() => expect($newerDepartures.get()?.mapId).toBe("pending"));
+    const added = station("new", "New", 8.54, 47.38, { custom: true });
+    dispatch({ type: "stations/add", stations: [added] });
+    await counted("new");
+    expect(on()).toEqual(["busy", "quiet", "lost", "new"]);
+    undo();
+    expect(on()).toEqual(["busy", "quiet", "lost"]);
+    update();
+    expect(on()).toEqual(["busy", "lost"]);
+    undo();
+    expect(on()).toEqual(["busy", "quiet", "lost"]);
+  });
+
+  it("counts what a reopened map lacks, and asks before it changes the rest", async () => {
+    stubDepartures(often);
+    openDoc(savedMap("partial", [train("new", "New", 8.54, 47.38)]));
+    await counted("new");
+    expect(on()).toEqual(["busy", "quiet", "lost", "new"]);
+    update();
+    expect(offs()).toEqual({ busy: undefined, quiet: "rare", lost: undefined, new: undefined });
+  });
+
+  it("asks before a newer timetable changes a step to go back to", async () => {
+    stubDepartures(often);
+    const strict = savedMap("steps");
+    const departures = rule({ every: 120 });
+    const doc = { ...strict, stationRules: { ...strict.stationRules, departures } };
+    openDoc(doc, { doc, past: [{ doc: strict }], future: [] });
+    await vi.waitFor(() => expect($departuresState.get()).toBe("idle"));
+    expect(departureTips($doc.get(), $newerDepartures.get()), "nothing changes here").toEqual([]);
+    undo();
+    expect(on()).toEqual(["busy", "quiet", "lost"]);
+    update();
+    expect(on()).toEqual(["busy", "lost"]);
+  });
+
+  it("fills gaps in the spacing when counts come, without moving others", () => {
+    const at = (uid: string, lng: number, more: Partial<Station>) =>
+      train(uid, uid, lng, 47.37, { departures: { rail: evenly(32) }, ...more });
+    const doc = withStations({
+      stations: [
+        at("new", 8.53, { importance: 9, departures: undefined }),
+        at("next", 8.532, { enabled: false, off: "spacing" }),
+        at("chosen", 8.56, { pinned: true }),
+        at("beside", 8.562, {}),
+      ],
+      stationRules: { modes: ["rail"], spacing: 1000, keepRail: false, departures: rule() },
+    });
+    const counts = new Map([["new", { rail: evenly(2) }]]);
+    const more = { counts, substitutes: [], unusual: [] };
+    const action = { type: "stations/counted", rule: rule(), counted: more } as const;
+    const { stations } = reduce(doc, { ...action, onlyMissing: true });
+    expect(stations.map((s) => s.off)).toEqual(["rare", undefined, undefined, undefined]);
   });
 
   it("keeps the rule in the game, to check its stations again later", async () => {

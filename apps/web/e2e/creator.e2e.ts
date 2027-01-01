@@ -646,6 +646,26 @@ test.describe("desktop", () => {
     const { departures } = (await savedGame(page)).hidingZones;
     expect(departures).toMatchObject({ date: sunday, from: "11:00" });
 
+    // Undone while the next day is still being counted: neither comes back.
+    let arriveLate = () => {};
+    const arrivedLate = new Promise<void>((resolve) => (arriveLate = resolve));
+    await page.route(/-week\.json$/, async (route) => {
+      await arrivedLate;
+      await route.fallback();
+    });
+    late.setUTCDate(late.getUTCDate() + 1);
+    await day.fill(late.toISOString().slice(0, 10));
+    await day.press("Enter");
+    await expect(map.getByLabel("Loading")).toBeVisible();
+    await day.blur();
+    await page.keyboard.press("Control+z");
+    await expect(from).toHaveValue("10:00");
+    arriveLate();
+    await expect(map.getByLabel("Loading")).toBeHidden();
+    await expect(from).toHaveValue("10:00");
+    const undone = (await savedGame(page)).hidingZones.departures;
+    expect(undone).toMatchObject({ date: await day.inputValue(), from: "10:00" });
+
     await map.getByRole("button", { name: "Clear" }).click();
     await page.getByRole("button", { name: "Back" }).click();
     expect(await names()).toEqual(all);

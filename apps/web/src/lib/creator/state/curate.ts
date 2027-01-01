@@ -172,13 +172,14 @@ export const chosenFareZones = ({
 /**
  * Applies the play area and the station rules to every station not decided by
  * hand. Without `respace`, those left out for the spacing stay so and no others
- * join them: changing one station by hand must not swap its neighbours.
+ * join them: changing one station by hand must not swap its neighbours. With
+ * "gaps", others only join where there is room beside those in the game.
  */
 export function curateStations(
   stations: CreatorPointItem[],
   rules: StationRules,
   area: PlayAreaFeatureCollection | null,
-  respace = true,
+  respace: boolean | "gaps" = true,
 ): CreatorPointItem[] {
   const modes = new Set(rules.modes);
   const isOutside = (s: CreatorPointItem) =>
@@ -222,7 +223,8 @@ export function curateStations(
     const thinned = thinStationsBySpacing(
       index.map((i) => {
         const s = stations[i];
-        const keep = s.custom || s.pinned || hubs.has(s) || isKept(s);
+        const isIn = respace === "gaps" && s.enabled;
+        const keep = isIn || s.custom || s.pinned || hubs.has(s) || isKept(s);
         return { ...s, enabled: true, custom: keep };
       }),
       rules.spacing,
