@@ -285,7 +285,18 @@ const sameWeekday = (files: readonly DepartureFile[], date: string): string[] =>
     .filter((other) => weekdayOf(other) === weekdayOf(date))
     .sort();
 
-/** The first day from `date` on, and on its weekday, that is an ordinary one for most; else `date`. */
+/** How near a day has to come to the one that is ordinary for the most stops. */
+const NEARLY = 0.9;
+/** How many weeks the first choice can be put off for a more ordinary day. */
+const WEEKS_AHEAD = 8;
+
+const nearlyBest = (files: readonly DepartureFile[], dates: readonly string[]): string[] => {
+  const shares = new Map(dates.map((date) => [date, ordinaryShare(files, date)]));
+  const most = Math.max(0, ...shares.values());
+  return dates.filter((date) => most > 0 && shares.get(date)! >= most * NEARLY);
+};
+
+/** The first day from `date` on, and on its weekday, without a holiday or works; else `date`. */
 export async function ordinaryDay(
   area: PlayAreaFeatureCollection,
   date: string,
@@ -293,16 +304,15 @@ export async function ordinaryDay(
 ): Promise<string> {
   const files = await loadDepartures(boxOf(area), date, "stations", signal);
   const later = sameWeekday(files, date).filter((other) => other >= date);
-  return later.find((other) => ordinaryShare(files, other) > 0.5) ?? date;
+  return nearlyBest(files, later.slice(0, WEEKS_AHEAD))[0] ?? date;
 }
 
-/** Days to go by instead of `date`, the latest first, as long as most timetables go. */
+/** Days to go by instead of `date`, the latest first: those most timetables are out for. */
 export async function daysInstead(
   area: PlayAreaFeatureCollection,
   date: string,
   signal: AbortSignal,
 ): Promise<string[]> {
   const files = await loadDepartures(boxOf(area), date, "stations", signal);
-  const days = sameWeekday(files, date).filter((other) => ordinaryShare(files, other) > 0);
-  return days.reverse();
+  return nearlyBest(files, sameWeekday(files, date)).reverse();
 }

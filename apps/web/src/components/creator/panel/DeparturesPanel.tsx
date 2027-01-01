@@ -384,7 +384,7 @@ const EverySlider = ({
       value={value}
       onChange={onChange}
     />
-    <span className="w-[4.75rem] shrink-0 text-right font-semibold tabular-nums">
+    <span className="w-[5.5rem] shrink-0 whitespace-nowrap text-right font-semibold tabular-nums">
       {capital(showEvery(value))}
     </span>
   </>
