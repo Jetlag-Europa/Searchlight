@@ -9,6 +9,7 @@ import { Chip, Count, Notice, Section, Segments, SubPanel } from "@/components/c
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
+  $chosenTime,
   $departuresState,
   canCountDepartures,
   lastDay,
@@ -33,7 +34,12 @@ import { zoneCount } from "@/lib/creator/derive";
 import { MODE_GROUPS, type ModeGroup } from "@/lib/creator/modes";
 import { daysInstead } from "@/lib/creator/sources/departures";
 import { serviceKindOf } from "@/lib/creator/sources/departures/service";
-import { type DepartureRule, isLimiting, lackOfDepartures } from "@/lib/creator/state/curate";
+import {
+  type DepartureRule,
+  type DepartureWindow,
+  isLimiting,
+  lackOfDepartures,
+} from "@/lib/creator/state/curate";
 import type { Station } from "@/lib/creator/state/doc";
 import { $ui, openPanel, useDoc } from "@/lib/creator/state/store";
 import { isRuled } from "@/lib/creator/stationChoice";
@@ -265,8 +271,11 @@ const Row = ({ name, children }: { name: string; children: ReactNode }) => (
 
 const MIDNIGHT = 1440;
 
+/** The time of the rule, or the one that is being counted to take its place. */
+const useTime = (rule: DepartureRule): DepartureWindow => ({ ...rule, ...useStore($chosenTime) });
+
 function Time({ rule }: { rule: DepartureRule }) {
-  const { date, from, until } = rule;
+  const { date, from, until } = useTime(rule);
   const first = today();
   return (
     <Section className="text-[13px]">
@@ -354,7 +363,7 @@ function AboutDay({ rule }: { rule: DepartureRule }) {
 function BasedOn({ rule }: { rule: DepartureRule }) {
   const playArea = useDoc((doc) => doc.playArea);
   const [days, setDays] = useState<string[]>([]);
-  const { date, basedOn = "" } = rule;
+  const { date, basedOn = "" } = useTime(rule);
   useEffect(() => {
     if (!playArea) return;
     const request = new AbortController();

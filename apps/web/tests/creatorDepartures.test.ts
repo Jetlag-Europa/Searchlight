@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startMap } from "@/lib/creator/build/build";
 import {
+  $chosenTime,
   $departuresState,
   $newerDepartures,
   keepDepartures,
@@ -35,7 +36,7 @@ import { docFromGame } from "@/lib/creator/state/fromGame";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 
-import { station, stubServices, zurich } from "./helpers/creatorFixtures";
+import { rectanglePlayArea, station, stubServices, zurich } from "./helpers/creatorFixtures";
 
 const SATURDAYS = ["2027-03-13", "2027-03-20", "2027-03-27", "2027-04-03"];
 const DAY = SATURDAYS[1];
@@ -325,6 +326,40 @@ describe("the map", () => {
     expect(on()).toHaveLength(3);
   });
 
+  it("doesn't touch the map when it is opened, or when no station comes or goes", async () => {
+    stubDepartures(
+      file([
+        ["Busy", 8.53, 47.37, [["rail", 0, every(15)]]],
+        ["Quiet", 8.532, 47.37, [["rail", 0, every(120)]]],
+      ]),
+    );
+    const stations = [
+      train("busy", "Busy", 8.53, 47.37, { importance: 1, enabled: false, off: "spacing" }),
+      train("quiet", "Quiet", 8.532, 47.37, { importance: 9 }),
+    ];
+    const stationRules = { modes: ["rail" as const], spacing: 1000, keepRail: false };
+    const thinned = withStations({ stations, stationRules });
+    openDoc(reduce(thinned, { type: "stations/on", uids: ["busy"], on: true }));
+    await open();
+    expect(on(), "side by side, as chosen").toEqual(["busy", "quiet"]);
+    limitDepartures({ every: 120 });
+    await timeDepartures({ from: 660 });
+    expect(on()).toEqual(["busy", "quiet"]);
+    limitDepartures({ every: 60 });
+    expect(on()).toEqual(["busy"]);
+  });
+
+  it("counts again for stations that come back into the area", async () => {
+    stubDepartures({ ...often, days: ["1010", "0100"] });
+    await open();
+    limitDepartures({ every: 60 });
+    dispatch({ type: "area", playArea: rectanglePlayArea([8.54, 47.38, 8.59, 47.41]) });
+    expect(offs().busy).toBe("area");
+    await timeDepartures({ date: DAY });
+    dispatch({ type: "area", playArea: zurich() });
+    await vi.waitFor(() => expect(offs().busy, "nothing on that day").toBe("rare"));
+  });
+
   it("keeps what was added by hand", async () => {
     stubDepartures(often);
     await open();
@@ -411,6 +446,33 @@ describe("the map", () => {
     expect(calls.length).toBeGreaterThan(0);
   });
 
+  it("takes a day and a time that are chosen right after one another", async () => {
+    stubDepartures(often);
+    await open();
+    const both = [timeDepartures({ date: DAY }), timeDepartures({ from: 660 })];
+    expect($chosenTime.get(), "shown while it counts").toEqual({ date: DAY, from: 660 });
+    await Promise.all(both);
+    expect($doc.get().stationRules.departures).toMatchObject({ date: DAY, from: 660 });
+    expect($chosenTime.get()).toEqual({});
+  });
+
+  it("goes back to the old day and time when neither loads, and tries both again", async () => {
+    stubDepartures(often);
+    await open();
+    vi.restoreAllMocks();
+    stubServices({});
+    await Promise.all([timeDepartures({ date: "2027-03-21" }), timeDepartures({ from: 660 })]);
+    expect($departuresState.get()).toBe("failed");
+    expect($chosenTime.get()).toEqual({});
+    expect($doc.get().stationRules.departures).toMatchObject({ date: SATURDAYS[0], from: 600 });
+    vi.restoreAllMocks();
+    stubDepartures({ ...often, dates: ["2027-03-14", "2027-03-21", "2027-03-28", "2027-04-04"] });
+    retryDepartures();
+    await vi.waitFor(() =>
+      expect($doc.get().stationRules.departures).toMatchObject({ date: "2027-03-21", from: 660 }),
+    );
+  });
+
   it("isn't kept from a chosen day by stations that come meanwhile", async () => {
     stubDepartures(often);
     openDoc(withStations({ stations: [train("busy", "Busy", 8.53, 47.37)] }));
@@ -467,7 +529,7 @@ describe("the map", () => {
     const before = withStations();
     const stations = before.stations.map((s) => ({ ...s, departures: { rail: evenly(20) } }));
     const old = reduce(
-      { ...before, stations },
+      { ...before, stations, stationRules: { ...before.stationRules, departures: rule() } },
       {
         type: "stations/departures",
         rule: rule(),

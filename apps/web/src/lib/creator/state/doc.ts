@@ -438,14 +438,23 @@ function withDepartures(
   counted?: CountedDepartures,
 ): CreatorDoc {
   const next = { ...doc, stationRules: { ...doc.stationRules, departures } };
-  if (!counted) return curatedStations(next, next.stations, { respace: true });
-  const { counts, substitutes, unusual } = counted;
-  const stations = doc.stations.map((s) => {
-    const own = counts.get(s.uid);
-    return own ? { ...s, departures: own } : s;
-  });
-  const withDays = { ...next, departureDays: { substitutes, unusual } };
-  return curatedStations(withDays, stations, { respace: true });
+  let { stations } = doc;
+  if (counted) {
+    const { counts, substitutes, unusual } = counted;
+    next.departureDays = { substitutes, unusual };
+    const before = doc.stationRules.departures;
+    const isSameTime = before && isSameWindow(before, departures);
+    stations = stations.map((s) => {
+      // Those outside the area weren't counted, and are once they are back in it.
+      const old = isSameTime && s.off !== "area" ? s.departures : undefined;
+      const own = counts.get(s.uid) ?? old;
+      return own === s.departures ? s : { ...s, departures: own };
+    });
+  }
+  // Only when a station comes or goes: others may be next to one that was added by hand.
+  const settled = curatedStations(next, stations);
+  const isSettled = settled.stations.every((s, i) => s.enabled === doc.stations[i].enabled);
+  return isSettled ? settled : curatedStations(next, stations, { respace: true });
 }
 
 export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {

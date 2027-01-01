@@ -22,6 +22,9 @@ import { $doc, dispatch } from "@/lib/creator/state/store";
 /** What is going on with the departures of the open map. "none": there are no timetables for its area. */
 export const $departuresState = atom<"idle" | "loading" | "failed" | "none">("idle");
 
+/** What was chosen for the time of the game while it is still being counted. */
+export const $chosenTime = atom<Partial<DepartureWindow>>({});
+
 /** What came out, or changed, since a map was last open, if that would change its stations. */
 export const $newerDepartures = atom<{ mapId: string; action: CreatorAction } | null>(null);
 
@@ -70,6 +73,7 @@ async function run(work: Work, isChoice = false): Promise<void> {
   const end = (state: "idle" | "failed") => {
     if (running !== own) return;
     running = undefined;
+    $chosenTime.set({});
     if ($departuresState.get() === "loading") $departuresState.set(state);
     if (isChoice) lookUpRest();
   };
@@ -85,6 +89,7 @@ async function run(work: Work, isChoice = false): Promise<void> {
 function stop(): void {
   running?.request.abort();
   running = failed = undefined;
+  $chosenTime.set({});
   $departuresState.set("idle");
 }
 
@@ -176,15 +181,17 @@ export function limitDepartures(
 }
 
 /**
- * Changes the time that departures are counted for. The map changes once they are counted, in one
- * step; it stays as it is when they can't be.
+ * Changes the time that departures are counted for, with what was chosen just before. The map changes
+ * once they are counted, in one step; it stays as it is when they can't be.
  */
-export const timeDepartures = (patch: Partial<DepartureWindow>): Promise<void> =>
-  run(async (signal) => {
+export function timeDepartures(patch: Partial<DepartureWindow>): Promise<void> {
+  const chosen = { ...$chosenTime.get(), ...patch };
+  return run(async (signal) => {
     const before = $doc.get();
     const old = before.stationRules.departures;
     if (!old || !before.playArea) return;
-    const window = { ...old, ...patch };
+    $chosenTime.set(chosen);
+    const window = { ...old, ...chosen };
     const counted = await count(before, window, signal);
     signal.throwIfAborted();
     upToDate.add(before.mapId);
@@ -193,6 +200,7 @@ export const timeDepartures = (patch: Partial<DepartureWindow>): Promise<void> =
     const rule = { ...window, every, strict, everyBy, onlyListed };
     dispatch({ type: "stations/departures", rule, counted });
   }, true);
+}
 
 /** Whether there are timetables for an area. */
 export const canCountDepartures = (area: PlayAreaFeatureCollection, signal: AbortSignal) =>

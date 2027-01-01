@@ -26,7 +26,10 @@ async function buildZug(page: Page) {
 }
 
 interface SavedGame {
-  hidingZones: { features: { features: { id: string; geometry: { coordinates: Point } }[] } };
+  hidingZones: {
+    departures?: object;
+    features: { features: { id: string; geometry: { coordinates: Point } }[] };
+  };
   features: { name: string; data: { features: { properties: { name: string } }[] } }[];
 }
 
@@ -620,6 +623,28 @@ test.describe("desktop", () => {
     await day.fill(late.toISOString().slice(0, 10));
     await expect(map.getByText("Not every timetable for this day is out yet")).toBeVisible();
     await expect(map.getByText(/^SBB: going by Sat/)).toBeVisible();
+
+    // A Sunday and a time, one right after the other, while timetables take long to load.
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route(/-sun\.json$/, async (route) => {
+      await arrived;
+      await route.fallback();
+    });
+    late.setUTCDate(late.getUTCDate() + 1);
+    const sunday = late.toISOString().slice(0, 10);
+    const from = map.getByLabel("From", { exact: true });
+    await day.fill(sunday);
+    await from.fill("11:00");
+    await from.press("Enter");
+    await expect(map.getByLabel("Loading")).toBeVisible();
+    await expect(day).toHaveValue(sunday);
+    arrive();
+    await expect(map.getByLabel("Loading")).toBeHidden();
+    await expect(day).toHaveValue(sunday);
+    await expect(from).toHaveValue("11:00");
+    const { departures } = (await savedGame(page)).hidingZones;
+    expect(departures).toMatchObject({ date: sunday, from: "11:00" });
 
     await map.getByRole("button", { name: "Clear" }).click();
     await page.getByRole("button", { name: "Back" }).click();
