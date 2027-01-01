@@ -225,6 +225,12 @@ describe("departures at the map's stations", () => {
       ["Oerlikon", 4],
     ]);
     expect(showMinutes(found[0].minutes, WINDOW)).toBe(":00 :30");
+    expect(
+      showMinutes(
+        Array.from({ length: 96 }, (_, i) => 600 + i * 5),
+        WINDOW,
+      ),
+    ).toBe("Every 5 min");
     expect(showMinutes(found[1].minutes, WINDOW)).toBe("10:00 12:00 14:00 16:00");
   });
 

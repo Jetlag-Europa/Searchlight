@@ -57,7 +57,10 @@ export function showLimit(rule: DepartureRule): string {
 }
 
 /** How often that is on average: "Every 30 min". */
-export function showCount(count: number, { from, until }: DepartureWindow): string {
+export function showCount(
+  count: number,
+  { from, until }: Pick<DepartureWindow, "from" | "until">,
+): string {
   if (count === 0) return "No departures";
   const minutes = (until - from) / count;
   if (minutes > 90) return `${count} ${count === 1 ? "departure" : "departures"}`;
@@ -67,8 +70,16 @@ export function showCount(count: number, { from, until }: DepartureWindow): stri
 /** Whether departures tell about a day still to come, so that they can change. */
 export const isAhead = ({ date }: DepartureWindow): boolean => date >= today();
 
+const OFTEN_PER_HOUR = 6;
+
 /** Times in a row of text: ":02 :32" when they are the same every hour, else the first ones. */
-export function showMinutes(minutes: readonly number[], { from, until }: DepartureWindow): string {
+export function showMinutes(
+  minutes: readonly number[],
+  { from, until }: Pick<DepartureWindow, "from" | "until">,
+): string {
+  // Nobody looks up when the next of those leaves.
+  if ((minutes.length / (until - from)) * 60 > OFTEN_PER_HOUR)
+    return showCount(minutes.length, { from, until });
   const byHour = new Map<number, number[]>();
   for (const minute of minutes) {
     const hour = Math.floor(minute / 60);
