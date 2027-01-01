@@ -1,9 +1,9 @@
-import { ChevronLeft, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { openImport } from "@/components/creator/import/flow";
-import { IconButton } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
+import { StartPage } from "@/components/creator/panel/StartPage";
 import { Button } from "@/components/ui/button";
 import { openHosted } from "@/lib/creator/state/openFromAddress";
 import { type EditableGame, listEditableGames, timeAgo } from "@/lib/manageGames";
@@ -37,23 +37,8 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      // Radix has taken the key when it closed a dialog on top.
-      if (e.key === "Escape" && !e.defaultPrevented) onBack();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onBack]);
-
   return (
-    <>
-      <div className="-ml-2 mb-3 flex items-center gap-1">
-        <IconButton label="Back" onClick={onBack}>
-          <ChevronLeft />
-        </IconButton>
-        <h1 className="font-poppins text-xl font-semibold">Edit a game</h1>
-      </div>
+    <StartPage title="Edit a game" onBack={onBack}>
       {games === "loading" && (
         <LoaderCircle
           aria-label="Loading"
@@ -112,7 +97,7 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
             </ul>
           </>
         ))}
-    </>
+    </StartPage>
   );
 }
 

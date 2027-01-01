@@ -2,6 +2,7 @@ import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
+import { isTicketId } from "@/lib/creator/sources/fareZones/service";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 import { hubsOf, isHeavy, thinStationsBySpacing } from "@/lib/creator/spacing";
@@ -11,7 +12,7 @@ export type OffReason =
   | "user" // switched off by hand
   | "area" // outside the play area
   | "mode" // its kind of transport isn't chosen
-  | "fare" // in none of the chosen fare zones
+  | "fare" // not covered by the chosen fare zones and tickets
   | "unserved" // no line stops there
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
@@ -37,7 +38,7 @@ export interface Curated {
 
 export interface StationRules {
   modes: StationTypeId[];
-  /** Ids of the only fare zones to have stations from; all when there are none. */
+  /** Ids of the chosen fare zones and tickets; none means all stations. */
   fareZones?: readonly string[];
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
@@ -65,17 +66,20 @@ const sameItems = <T>(before: readonly T[], after: T[]): T[] =>
     ? (before as T[])
     : after;
 
-/** Without the zones of another area, which would leave no station here. */
+/**
+ * Without the zones of another area, which would leave no station here. A ticket always counts:
+ * where it covers nothing, there is nowhere to go with it.
+ */
 function fareZonesAmong(
   stations: readonly CreatorPointItem[],
   { fareZones = [] }: StationRules,
 ): string[] {
   if (fareZones.length === 0) return [];
   const here = new Set(stations.flatMap((s) => s.fareZones ?? []));
-  return fareZones.filter((zone) => here.has(zone));
+  return fareZones.filter((zone) => here.has(zone) || isTicketId(zone));
 }
 
-/** The fare zones that stations are chosen from; none means all. */
+/** Ids of the chosen fare zones and tickets that count here; none means all stations. */
 export const chosenFareZones = ({
   stations,
   stationRules,
@@ -109,14 +113,19 @@ export function curateStations(
       rules,
     ),
   );
+  const hasZones = [...zones].some((id) => !isTicketId(id));
+  /** Unknown zones are no reason to leave a station out. */
+  const isCovered = ({ fareZones, tickets = [] }: CreatorPointItem) =>
+    tickets.some((id) => zones.has(id)) ||
+    (fareZones ? fareZones.some((id) => zones.has(id)) : hasZones);
   const reasonOf = (s: CreatorPointItem, i: number): OffReason | undefined => {
     if (outside[i]) return "area";
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
-    // One whose zones aren't known stays: that is no reason to leave it out.
-    if (zones.size > 0 && s.fareZones && !s.fareZones.some((z) => zones.has(z))) return "fare";
+    // Before "fare", which is only for stations that could be in the game.
     if (s.unserved) return "unserved";
+    if (zones.size > 0 && !isCovered(s)) return "fare";
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);
@@ -212,7 +221,7 @@ export function mergeDownload<T extends Curated & { name: string }>(
       return {
         ...item,
         ...(old.nameEdited && { name: old.name, nameEdited: true, originalName: item.name }),
-        ...(old.moved && { ...position(old), moved: true, outside: old.outside }),
+        ...(old.moved && { ...position(old, item), moved: true, outside: old.outside }),
         ...("tier" in old && { tier: old.tier }),
         ...(old.pinned && { pinned: true }),
         ...(old.removed && { removed: true, enabled: false, off: "user" as const }),
@@ -226,7 +235,7 @@ interface MergeRules<T> {
   /** Whether the item was made by hand or loaded from a file. */
   isOwn: (item: T) => boolean;
   isTwin: (own: T, fetched: T) => boolean;
-  position: (item: T) => Partial<T>;
+  position: (old: T, fetched: T) => Partial<T>;
   /** Also those stay that didn't come again, as something was missing in the download. */
   keepsAll?: boolean;
 }

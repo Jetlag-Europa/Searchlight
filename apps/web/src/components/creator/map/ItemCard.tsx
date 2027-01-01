@@ -173,9 +173,13 @@ function NameField({ itemRef, item, at }: OpenItem & { at: [lng: number, lat: nu
 /** About two rows of text. */
 const MOST_LETTERS = 64;
 
-function Stops({ modes = [], lines = [], fareZones = [] }: Station) {
-  const known = useDoc((doc) => doc.fareZones);
-  const zones = known?.filter((zone) => fareZones.includes(zone.id)) ?? [];
+function Stops({ modes = [], lines = [], fareZones = [], tickets = [] }: Station) {
+  const knownZones = useDoc((doc) => doc.fareZones);
+  const knownTickets = useDoc((doc) => doc.tickets);
+  const zones = [
+    ...(knownTickets?.filter((ticket) => tickets.includes(ticket.id)) ?? []),
+    ...(knownZones?.filter((zone) => fareZones.includes(zone.id)) ?? []),
+  ];
   if (!modes.length) return null;
   const Icon = MODE_ICONS[modes[0]];
   const kinds = MODE_GROUPS.filter((g) => g.modes.some((m) => modes.includes(m)));
@@ -195,7 +199,7 @@ function Stops({ modes = [], lines = [], fareZones = [] }: Station) {
             {more > 0 && ` +${more}`}
           </p>
         )}
-        {zones.length > 0 && <p className="text-xs">{fareZonesText(zones)}</p>}
+        {zones.length > 0 && <p className="text-xs">{fareZonesText(zones, "and")}</p>}
       </div>
     </div>
   );

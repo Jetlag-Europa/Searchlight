@@ -48,7 +48,7 @@ that only the added part is asked for; the answers for the rest are kept by the 
 Overpass is asked first in cities, QLever in countries, and the other one when the first is slow
 or fails (`firstAnswer`). Both ask for the same tags, from one list (`sources/osmTags.ts`).
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
-well known. Our own `fare-zones.jl-e.org` has the fare zones. Nominatim is only asked when the user
+well known. Our own `fare-zones.jl-e.org` has the fare zones and tickets. Nominatim is only asked when the user
 presses a button, as its rules want it.
 
 **What a service didn't say is unknown, not "no".** Where a rule needs to know how well known a
@@ -93,6 +93,15 @@ area it is in. Its README has the format; maps are saved with its ids. `lookUpFa
 there, but trains never those of a bus stop. Bus stops are in a file of their own, loaded only for
 maps with buses. The zones are chosen as a station rule (`stationRules.fareZones`), next to the
 kinds of transport and the spacing.
+
+**Tickets**, such as a rover or a travelcard, come from the same service; none is hardcoded here.
+Each names the networks it is valid in. A chosen ticket is one of the chosen fare zones, as
+`ticket:<id>`, but stations keep their `tickets` apart from their `fareZones`: unknown zones are no
+reason to leave a station out, while a ticket only lets in what it covers. Only the chosen tickets
+are looked up with the stations (`build/fetchedStations.ts`), and when one can't be, the stations
+don't load either. The page for choosing looks up the others. On the start screen tickets are found
+next to places (`tickets.ts`) and start a map of all they cover; a nationwide one asks for a part of
+the country.
 
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first

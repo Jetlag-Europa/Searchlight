@@ -19,7 +19,7 @@ const CASINO: Point = [8.5152, 47.1623];
 async function buildZug(page: Page) {
   await mockServices(page);
   await page.goto("/create");
-  await page.getByPlaceholder("City, region or country").fill("Zug");
+  await page.getByPlaceholder("City, region or ticket").fill("Zug");
   await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
   await expect(page.getByRole("button", { name: /^Museum/ }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
@@ -503,7 +503,7 @@ test.describe("desktop", () => {
       await route.fallback();
     });
     await page.goto("/create");
-    const search = page.getByPlaceholder("City, region or country");
+    const search = page.getByPlaceholder("City, region or ticket");
     await search.fill("Zug");
     const zug = page.getByRole("option", { name: /^Zug Switzerland/ });
     const around = page.getByRole("option", { name: /^Zug and around/ });
@@ -536,7 +536,7 @@ test.describe("desktop", () => {
       isOut ? route.abort() : route.fallback(),
     );
     await page.goto("/create");
-    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByPlaceholder("City, region or ticket").fill("Zug");
     await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
     const problem = page
       .getByRole("status")
@@ -557,17 +557,19 @@ test.describe("desktop", () => {
       (await savedGame(page)).hidingZones.features.features.map((f) => f.id).sort();
     const all = await names();
     const map = page.getByRole("region", { name: "Your map" });
-    await map.getByRole("button", { name: "Fare zones: All" }).click();
+    await map.getByRole("button", { name: "Ticket or zones: All" }).click();
     const zones = page.getByRole("group", { name: "Zugerpass zones" });
     await zones.getByRole("button", { name: /^610 Stadt Zug/ }).click();
     await expect(map.getByRole("status")).toHaveText("5 stations");
     await page.getByRole("button", { name: "Back" }).click();
-    await expect(map.getByRole("button", { name: "Fare zones: Zugerpass zone 610" })).toBeFocused();
+    await expect(
+      map.getByRole("button", { name: "Ticket or zones: Zugerpass zone 610" }),
+    ).toBeFocused();
     // Two of them are on the border to another zone.
     const inZone = ["casino", "chollermuli", "fridbach", "schutzengel", "zug"];
     expect(await names()).toEqual(inZone);
 
-    await map.getByRole("button", { name: "Fare zones: Zugerpass zone 610" }).click();
+    await map.getByRole("button", { name: "Ticket or zones: Zugerpass zone 610" }).click();
     await page.getByRole("button", { name: "Fit play area to zones" }).click();
     await page.getByRole("button", { name: "Back" }).click();
     const area = map.getByRole("button", { name: /^Play area/ });
@@ -580,6 +582,74 @@ test.describe("desktop", () => {
     await expect(area).toContainText("38 km²");
     await page.keyboard.press("Control+z");
     expect(await names()).toEqual(all);
+  });
+
+  test("starts a map with a ticket, found by name", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    const search = page.getByPlaceholder("City, region or ticket");
+    await search.fill("lake");
+    const ticket = page.getByRole("option", { name: /^Lake ticket Switzerland/ });
+    await expect(ticket).toContainText("4 stations");
+    await expect(ticket).toHaveAttribute("aria-selected", "true");
+    await search.press("Enter");
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Lake ticket");
+    const map = page.getByRole("region", { name: "Your map" });
+    await expect(map.getByRole("button", { name: "Ticket or zones: Lake ticket" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    const names = (await savedGame(page)).hidingZones.features.features.map((f) => f.id).sort();
+    expect(names).toEqual(["zug-casino", "zug-fridbach", "zug-oberwil"]);
+  });
+
+  test("asks where to play with a ticket for the whole country", async ({ page }) => {
+    await mockServices(page);
+    await page.goto("/create");
+    await page.getByRole("button", { name: "Tickets by country" }).click();
+    const swiss = page.getByRole("region", { name: "Switzerland" });
+    await expect(swiss.getByRole("button")).toHaveCount(3);
+    await page.getByPlaceholder("Search tickets").fill("ga");
+    await swiss.getByRole("button", { name: /^GA travelcard/ }).click();
+    await expect(page.getByRole("heading", { name: "Where in Switzerland?" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "All of Switzerland" })).toBeVisible();
+    await page.goBack();
+    await page.getByPlaceholder("City, region or ticket").fill("ga");
+    await page.getByRole("option", { name: /^GA travelcard/ }).click();
+    await page.getByPlaceholder("City or region").fill("Zug");
+    await expect(page.getByRole("option", { name: /travelcard/ })).toHaveCount(0);
+    await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug");
+    const row = page.getByRole("button", { name: "Ticket or zones: GA travelcard" });
+    await row.click();
+    // It reaches over the whole country.
+    await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Fit play area to/ })).toBeHidden();
+  });
+
+  test("combines a ticket with zones, and fits the area to it", async ({ page }) => {
+    await buildZug(page);
+    const map = page.getByRole("region", { name: "Your map" });
+    await map.getByRole("button", { name: "Ticket or zones: All" }).click();
+    const tickets = page.getByRole("group", { name: "Tickets" });
+    // Those that fit the map best first.
+    await expect(tickets.getByRole("button")).toHaveText([/^Zugerpass/, /^GA/, /^Lake/]);
+    await tickets.getByRole("button", { name: /^Lake ticket/ }).click();
+    await expect(map.getByRole("status")).toHaveText("3 stations");
+    await expect(tickets).toContainText("Not on boats. Some trains or times may not be included.");
+    await expect(tickets.getByRole("link", { name: "Rules of Lake ticket" })).toBeVisible();
+    await page.getByRole("button", { name: /^613 Zugerberg/ }).click();
+    await expect(map.getByRole("status")).toHaveText("5 stations");
+    await page.getByRole("button", { name: /^613 Zugerberg/ }).click();
+    await page.getByRole("button", { name: "Fit play area to ticket" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(map.getByRole("button", { name: /^Play area/ })).not.toContainText("38 km²");
+    await expect(map.getByRole("button", { name: "Ticket or zones: Lake ticket" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Finish" })).toBeEnabled();
+    const row = (text: string) => map.getByRole("button", { name: `Ticket or zones: ${text}` });
+    await page.keyboard.press("Control+z");
+    await expect(map.getByRole("button", { name: /^Play area/ })).toContainText("38 km²");
+    await page.keyboard.press("Control+z");
+    await expect(row("Lake ticket or Zugerpass zone 613")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Hiding zones 5/ })).toBeVisible();
   });
 
   test("makes no step of neighbours that aren't there", async ({ page }) => {
@@ -766,7 +836,7 @@ test.describe("adding it to Searchlight", () => {
     // Another map, open when the first one arrives.
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: "New map" }).click();
-    await page.getByPlaceholder("City, region or country").fill("Zug");
+    await page.getByPlaceholder("City, region or ticket").fill("Zug");
     await page.getByRole("option", { name: /^Zug Switzerland/ }).click();
     await expect(finish).toBeEnabled();
     await page.getByLabel("Name of the map").fill("Other");
@@ -807,7 +877,7 @@ test.describe("phone", () => {
   test("chooses fare zones", async ({ page }) => {
     await buildZug(page);
     await page.getByRole("button", { name: /^Zones/ }).click();
-    await page.getByRole("button", { name: "Fare zones: All" }).click();
+    await page.getByRole("button", { name: "Ticket or zones: All" }).click();
     await page.getByRole("button", { name: /^613 Zugerberg/ }).click();
     await expect(page.getByRole("button", { name: /^613 Zugerberg/ })).toHaveAttribute(
       "aria-pressed",
@@ -816,7 +886,7 @@ test.describe("phone", () => {
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByRole("button", { name: "Fit play area to zones" })).toBeHidden();
     await page.getByRole("button", { name: "Back" }).click();
-    await expect(page.getByRole("button", { name: "Fare zones: All" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Ticket or zones: All" })).toBeVisible();
   });
 
   test("keeps the map where it was when placing is cancelled", async ({ page }) => {

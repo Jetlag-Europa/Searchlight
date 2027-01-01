@@ -30,10 +30,11 @@ function useStationChoice() {
   const stations = useDoc((doc) => doc.stations);
   const stationRules = useDoc((doc) => doc.stationRules);
   const fareZones = useDoc((doc) => doc.fareZones);
+  const tickets = useDoc((doc) => doc.tickets);
   const unit = useDoc((doc) => doc.unit);
   return useMemo(
-    () => stationChoice({ stations, stationRules, fareZones, unit }),
-    [stations, stationRules, fareZones, unit],
+    () => stationChoice({ stations, stationRules, fareZones, tickets, unit }),
+    [stations, stationRules, fareZones, tickets, unit],
   );
 }
 

@@ -150,10 +150,14 @@ export function chooseStations(
     ...SIZE_DEFAULTS[size].stationRules,
     ...{ auto: true, ...(fareZones && { fareZones }) },
   };
+  const count = (some: StationRules) => zonesWith(stations, some, area);
   for (const more of FILLERS) {
-    if (zonesWith(stations, rules, area) >= target.least) break;
+    if (count(rules) >= target.least) break;
     if (more.includes("bus") && !hasBuses) return { rules, needsBuses: true };
-    rules = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
+    const next = { ...rules, modes: [...new Set([...rules.modes, ...more])] };
+    // Thousands of bus stops are no use when none is in the chosen fare zones.
+    if (more.includes("bus") && count(next) <= count(rules)) break;
+    rules = next;
   }
   rules = limitModes(rules, stations, area, target);
   return { rules, needsBuses: false };
