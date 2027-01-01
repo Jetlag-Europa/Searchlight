@@ -8,7 +8,8 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 - **Start with a ticket:** type its name on `/create`, such as Kent Rover, or open **Tickets by country**. The map covers everywhere it is valid, with only its stations. For a ticket for a whole country, such as the GA travelcard, the Creator asks which part you play in.
 - **Ticket or zones:** under **Hiding zones**, pick a ticket for a map you already have. Tickets and fare zones add up, such as Kent Rover or London zones 1–2. **Fit play area to ticket** covers everywhere it is valid.
-- There are the GA travelcard, the Swiss Travel Pass, all of ZVV and Oyster, also beyond zone 9 to Gatwick, Hertford and Shenfield, and British rovers and rangers. Only stations are known, not which trains or times a ticket is valid for, so each has a link to its rules.
+- There are the GA travelcard, the Swiss Travel Pass, all of ZVV, 32 British rovers and rangers, and Oyster, also beyond zone 9 to Gatwick, Hertford and Shenfield. Only stations are known, not which trains or times a ticket is valid for, so each has a link to its rules.
+- Maps from before there were fare zones look for them when you open **Ticket or zones**, instead of with a **Find** button.
 
 ## Fare zones in the Map Creator (2026-12-30)
 
