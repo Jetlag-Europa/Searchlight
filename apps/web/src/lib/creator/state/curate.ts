@@ -52,19 +52,25 @@ export interface DepartureWindow {
 
 /** How often something has to leave a station. */
 export interface DepartureRule extends DepartureWindow {
-  /** Minutes between two departures at most, on average; 0 for any. */
+  /** Minutes between two departures at most, on average unless it is `strict`; 0 for any. */
   every: number;
+  /** No single wait may be longer either. */
+  strict?: true;
   /** The same for kinds of transport that differ. */
   everyBy?: Partial<Record<ServiceKind, number>>;
   /** Stations in no timetable are left out, too. */
   onlyListed?: true;
 }
 
-/**
- * Departures in the best direction by kind of transport, at the time of the rule. Null where no
- * timetable has it, and missing when it wasn't looked up.
- */
-export type DepartureCounts = Partial<Record<ServiceKind, number | null>>;
+/** What leaves at the time of the rule, each in the direction that is best for it. */
+export interface DepartureCount {
+  count: number;
+  /** The longest time without a departure, also before the first and after the last one. */
+  longestWait: number;
+}
+
+/** By kind of transport. Null where no timetable has it, and missing when it wasn't looked up. */
+export type DepartureCounts = Partial<Record<ServiceKind, DepartureCount | null>>;
 
 export const isSameWindow = (a: DepartureWindow, b: DepartureWindow): boolean =>
   a.date === b.date && a.from === b.from && a.until === b.until && a.basedOn === b.basedOn;
@@ -91,10 +97,12 @@ export function lackOfDepartures(
     ? modes.filter((mode) => chosen.has(mode)).map(serviceKindOf)
     : (Object.keys(departures) as ServiceKind[]);
   const isEnough = (kind: ServiceKind) => {
-    const count = departures[kind];
-    if (count === undefined) return true;
-    if (count === null) return false;
+    const own = departures[kind];
+    if (own === undefined) return true;
+    if (own === null) return false;
+    const { count, longestWait } = own;
     const every = limitFor(rule, kind);
+    if (every > 0 && rule.strict) return count > 0 && longestWait <= every;
     // An hourly train has 7 departures in 7.5 hours.
     return every === 0 || count >= Math.max(1, Math.floor((rule.until - rule.from) / every));
   };

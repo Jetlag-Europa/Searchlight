@@ -107,7 +107,7 @@ the country.
 [frequencies](https://github.com/Jetlag-Europa/frequencies) repo cuts timetables into files for squares
 of the map, with every departure to the minute; its README has the format. `countDepartures`
 (`sources/departures.ts`) finds the stop for each station and counts what leaves in the best direction at
-the time of the game. The counts are kept with the stations, and the limit is a station rule
+the time of the game, and the longest wait. Both are kept with the stations, and the limit is a station rule
 (`stationRules.departures`), so moving it needs no download. `null` means that no timetable has the
 station, and a missing count that it wasn't looked up; neither is the same as 0. Every operator's timetable
 ends on another day: for one that isn't out yet, `dayFor` takes another day. `keepDepartures`

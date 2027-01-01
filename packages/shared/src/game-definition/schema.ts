@@ -158,8 +158,10 @@ export const DepartureRuleSchema = Type.Object({
   date: Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
   from: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
   to: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
-  /** Minutes between two departures at most; 0 for any. */
+  /** Minutes between two departures at most, on average unless it is `strict`; 0 for any. */
   everyMinutes: Type.Number({ minimum: 0 }),
+  /** Whether no single wait may be longer either. */
+  strict: Type.Optional(Type.Boolean()),
   /** For kinds of transport that differ: "bus". */
   everyMinutesBy: Type.Optional(Type.Record(Type.String(), Type.Number({ minimum: 0 }))),
   /** Whether stations in no timetable were left out, too. */

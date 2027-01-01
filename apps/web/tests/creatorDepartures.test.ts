@@ -53,6 +53,9 @@ const every = (minutes: number, to = 0, days = 0): Service[2] => [
   [days, 600, ...Array.from({ length: 480 / minutes - 1 }, () => minutes)],
 ];
 
+/** So many departures at the same distance in those eight hours. */
+const evenly = (count: number) => ({ count, longestWait: 480 / Math.max(1, count) });
+
 const file = (stops: DepartureFile["stops"], states = "2222"): Omit<DepartureFile, "region"> => ({
   dates: SATURDAYS,
   operators: [["SBB", states]],
@@ -109,37 +112,52 @@ describe("whether enough leaves", () => {
   ) => lackOfDepartures({ modes, departures }, r, ALL);
 
   it("counts departures on average, without asking for more than fit", () => {
-    expect(lack({ rail: 8 })).toBeUndefined();
-    expect(lack({ rail: 7 })).toBe("rare");
-    expect(lack({ rail: 7 }, rule({ until: 1050 }))).toBeUndefined();
-    expect(lack({ rail: 1 }, rule({ from: 600, until: 630 }))).toBeUndefined();
-    expect(lack({ rail: 0 }, rule({ from: 600, until: 630 }))).toBe("rare");
+    expect(lack({ rail: evenly(8) })).toBeUndefined();
+    expect(lack({ rail: evenly(7) })).toBe("rare");
+    expect(lack({ rail: evenly(7) }, rule({ until: 1050 }))).toBeUndefined();
+    expect(lack({ rail: evenly(1) }, rule({ from: 600, until: 630 }))).toBeUndefined();
+    expect(lack({ rail: evenly(0) }, rule({ from: 600, until: 630 }))).toBe("rare");
+  });
+
+  it("counts the longest wait when no wait may be longer", () => {
+    const strict = (every: number) => rule({ every, strict: true });
+    const uneven = { rail: { count: 12, longestWait: 61 } };
+    expect(lack(uneven)).toBeUndefined();
+    expect(lack(uneven, strict(60))).toBe("rare");
+    expect(lack(uneven, strict(61))).toBeUndefined();
+    expect(lack({ rail: evenly(0) }, strict(480)), "nothing at all").toBe("rare");
+    expect(lack({ rail: evenly(0) }, strict(0))).toBeUndefined();
   });
 
   it("is enough with any kind of transport that is chosen", () => {
-    expect(lack({ rail: 2, bus: 32 }, rule(), ["rail", "bus"])).toBeUndefined();
+    expect(lack({ rail: evenly(2), bus: evenly(32) }, rule(), ["rail", "bus"])).toBeUndefined();
     expect(
       lackOfDepartures(
-        { modes: ["rail", "bus"], departures: { rail: 2, bus: 32 } },
+        { modes: ["rail", "bus"], departures: { rail: evenly(2), bus: evenly(32) } },
         rule(),
         new Set(["rail"] as const),
       ),
     ).toBe("rare");
-    expect(lack({ rail: 2, bus: 9 }, rule({ everyBy: { bus: 30 } }), ["rail", "bus"])).toBe("rare");
-    expect(lack({ rail: 2 }, rule({ everyBy: { rail: 0 } }))).toBeUndefined();
-    expect(lack({ rail: 0 }, rule({ every: 0, onlyListed: true }))).toBeUndefined();
+    expect(
+      lack({ rail: evenly(2), bus: evenly(9) }, rule({ everyBy: { bus: 30 } }), ["rail", "bus"]),
+    ).toBe("rare");
+    expect(lack({ rail: evenly(2) }, rule({ everyBy: { rail: 0 } }))).toBeUndefined();
+    expect(lack({ rail: evenly(0) }, rule({ every: 0, onlyListed: true }))).toBeUndefined();
     expect(lack({ rail: null }, rule({ every: 0, onlyListed: true }))).toBe("unlisted");
   });
 
   it("tells what is in no timetable from what wasn't looked up", () => {
     expect(lack(undefined)).toBeUndefined();
     expect(lack({ rail: null })).toBe("unlisted");
-    expect(lack({ rail: null, bus: 2 }, rule(), ["rail", "bus"])).toBe("unlisted");
-    expect(lack({ rail: 2 }, rule(), ["rail", "bus"]), "buses still to come").toBeUndefined();
+    expect(lack({ rail: null, bus: evenly(2) }, rule(), ["rail", "bus"])).toBe("unlisted");
+    expect(
+      lack({ rail: evenly(2) }, rule(), ["rail", "bus"]),
+      "buses still to come",
+    ).toBeUndefined();
     const unknownKinds = (departures: DepartureCounts) =>
       lackOfDepartures({ departures }, rule(), ALL);
     expect(unknownKinds({})).toBe("unlisted");
-    expect(unknownKinds({ bus: 3 })).toBe("rare");
+    expect(unknownKinds({ bus: evenly(3) })).toBe("rare");
   });
 });
 
@@ -150,9 +168,23 @@ describe("departures at the map's stations", () => {
   it("are those in the best direction, at the time of the game", async () => {
     stubDepartures(file([["Zürich HB", 8.54, 47.378, [["rail", 0, every(30), every(60, 1)]]]]));
     const hb = train("hb", "Zürich HB");
-    expect((await count([hb])).counts.get("hb")).toEqual({ rail: 16 });
+    expect((await count([hb])).counts.get("hb")).toEqual({ rail: evenly(16) });
     const short = await count([hb], { ...WINDOW, from: 660, until: 720 });
-    expect(short.counts.get("hb")).toEqual({ rail: 2 });
+    expect(short.counts.get("hb")).toEqual({ rail: { count: 2, longestWait: 30 } });
+  });
+
+  it("have the longest wait, also before the first and after the last one", async () => {
+    const at = (...minutes: number[]): Service[2] => [
+      0,
+      [0, ...minutes.map((minute, i) => minute - (minutes[i - 1] ?? 0))],
+    ];
+    stubDepartures(file([["Hub", 8.54, 47.38, [["rail", 0, at(590, 640, 700, 1100)]]]]));
+    const wait = async (from: number, until: number) =>
+      (await count([train("hub", "Hub")], { ...WINDOW, from, until })).counts.get("hub")?.rail;
+    expect(await wait(600, 710)).toEqual({ count: 2, longestWait: 60 });
+    expect(await wait(500, 650)).toEqual({ count: 2, longestWait: 90 });
+    expect(await wait(600, 1080)).toEqual({ count: 2, longestWait: 380 });
+    expect(await wait(710, 800)).toEqual({ count: 0, longestWait: 90 });
   });
 
   it("go by the name first, then by what is right there, and by the kind of transport", async () => {
@@ -172,12 +204,12 @@ describe("departures at the map's stations", () => {
       train("moved", "Mine", 8.59, 47.41, { originalName: "Enge", originalAt: [8.53, 47.364] }),
     ]);
     expect(Object.fromEntries(counts)).toEqual({
-      enge: { rail: 32 },
-      tram: { tram: 48 },
-      near: { rail: 4 },
+      enge: { rail: evenly(32) },
+      tram: { tram: evenly(48) },
+      near: { rail: evenly(4) },
       far: { rail: null },
-      light: { metro: 32 },
-      moved: { rail: 32 },
+      light: { metro: evenly(32) },
+      moved: { rail: evenly(32) },
     });
   });
 
@@ -190,16 +222,19 @@ describe("departures at the map's stations", () => {
       ]),
     );
     const hub = train("hub", "Hub", 8.54, 47.38, { modes: ["rail", "bus"] });
-    expect((await count([hub])).counts.get("hub")).toEqual({ rail: 8 });
+    expect((await count([hub])).counts.get("hub")).toEqual({ rail: evenly(8) });
     expect(calls.some(({ url }) => url.includes("/buses/"))).toBe(false);
     const stop = train("dorf", "Dorf", 8.55, 47.38, { modes: ["bus"] });
     const all = await count([hub, stop], WINDOW, true);
-    expect(all.counts.get("hub")).toEqual({ rail: 8, bus: 48 });
-    expect(all.counts.get("dorf"), "listed, but not on that day").toEqual({ bus: 0 });
+    expect(all.counts.get("hub")).toEqual({ rail: evenly(8), bus: evenly(48) });
+    expect(all.counts.get("dorf"), "listed, but not on that day").toEqual({ bus: evenly(0) });
     // Nobody knows what stops at the stations of a loaded game.
     const loaded = [hub, stop].map((s) => ({ ...s, modes: undefined, custom: true }));
     const { counts } = await count(loaded);
-    expect([counts.get("hub"), counts.get("dorf")]).toEqual([{ rail: 8, bus: 48 }, { bus: 0 }]);
+    expect([counts.get("hub"), counts.get("dorf")]).toEqual([
+      { rail: evenly(8), bus: evenly(48) },
+      { bus: evenly(0) },
+    ]);
   });
 
   it("go by the latest ordinary day where the timetable isn't out yet", async () => {
@@ -208,10 +243,10 @@ describe("departures at the map's stations", () => {
     const hub = train("hub", "Hub");
     const counted = await count([hub], late);
     expect(counted.substitutes).toEqual([{ operator: "SBB", date: "2027-03-20" }]);
-    expect(counted.counts.get("hub")).toEqual({ rail: 8 });
+    expect(counted.counts.get("hub")).toEqual({ rail: evenly(8) });
     const chosen = await count([hub], { ...late, basedOn: "2027-03-27" });
     expect(chosen.substitutes).toEqual([{ operator: "SBB", date: "2027-03-27" }]);
-    expect(chosen.counts.get("hub")).toEqual({ rail: 0 });
+    expect(chosen.counts.get("hub")).toEqual({ rail: evenly(0) });
     expect((await count([hub], { ...WINDOW, date: "2027-03-27" })).unusual).toEqual(["SBB"]);
   });
 
@@ -311,8 +346,8 @@ describe("the map", () => {
       }),
     );
     const counts = new Map([
-      ["busy", { rail: 32 }],
-      ["quiet", { rail: 4 }],
+      ["busy", { rail: evenly(32) }],
+      ["quiet", { rail: evenly(4) }],
     ]);
     const counted = { counts, substitutes: [], unusual: [] };
     const next = reduce($doc.get(), { type: "stations/departures", rule: rule(), counted });
@@ -339,7 +374,9 @@ describe("the map", () => {
     const { stations } = withStations();
     openDoc(reduce($doc.get(), { type: "stations/fetched", stations }));
     await vi.waitFor(() => expect(offs().quiet).toBe("rare"));
-    expect($doc.get().stations.find((s) => s.uid === "busy")?.departures).toEqual({ rail: 32 });
+    expect($doc.get().stations.find((s) => s.uid === "busy")?.departures).toEqual({
+      rail: evenly(32),
+    });
   });
 
   it("stays as it is when timetables don't load, and tries again when asked", async () => {
@@ -393,14 +430,21 @@ describe("the map", () => {
       stations: [
         train("hub", "Hub", 8.54, 47.38, {
           modes: ["rail", "bus"],
-          departures: { rail: 2, bus: 4 },
+          departures: { rail: evenly(2), bus: evenly(4) },
         }),
       ],
       stationRules: { ...modes, departures: rule() },
     });
-    const counted = { counts: new Map([["hub", { rail: 3 }]]), substitutes: [], unusual: [] };
+    const counted = {
+      counts: new Map([["hub", { rail: evenly(3) }]]),
+      substitutes: [],
+      unusual: [],
+    };
     const next = reduce(doc, { type: "stations/counted", rule: rule({ every: 30 }), counted });
-    expect(next.stations[0]).toMatchObject({ departures: { rail: 3, bus: 4 }, off: "rare" });
+    expect(next.stations[0]).toMatchObject({
+      departures: { rail: evenly(3), bus: evenly(4) },
+      off: "rare",
+    });
     expect(next.stationRules.departures).toEqual(rule());
     const before = { ...doc, stationRules: modes };
     expect(reduce(before, { type: "stations/counted", rule: rule(), counted })).toBe(before);
@@ -421,7 +465,7 @@ describe("the map", () => {
     stubDepartures(often);
     const counted = { counts: new Map(), substitutes: [], unusual: [] };
     const before = withStations();
-    const stations = before.stations.map((s) => ({ ...s, departures: { rail: 20 } }));
+    const stations = before.stations.map((s) => ({ ...s, departures: { rail: evenly(20) } }));
     const old = reduce(
       { ...before, stations },
       {
@@ -455,7 +499,9 @@ describe("the map", () => {
     vi.restoreAllMocks();
     stubDepartures(file([["Busy", 8.53, 47.37, [["rail", 0, every(240)]]]]));
     openDoc(docFromGame(game.definition));
-    await vi.waitFor(() => expect($doc.get().stations[0].departures).toEqual({ rail: 2 }));
+    await vi.waitFor(() =>
+      expect($doc.get().stations[0].departures).toMatchObject({ rail: { count: 2 } }),
+    );
     expect(on(), "its maker chose them").toHaveLength(2);
     const [tip] = departureTips($doc.get(), null);
     expect(tip.text).toBe("1 station has too few departures on Sat 20 Mar");
@@ -493,8 +539,9 @@ describe("words", () => {
 
   it("leave out a rule that asks for nothing, or makes no sense", () => {
     expect(savedRule(rule({ every: 0 }))).toBeUndefined();
-    const saved = savedRule(rule({ onlyListed: true }))!;
-    expect(readRule(saved)).toEqual(rule({ onlyListed: true }));
+    const full = rule({ strict: true, onlyListed: true });
+    const saved = savedRule(full)!;
+    expect(readRule(saved)).toEqual(full);
     expect(readRule({ ...saved, from: "19:00" })).toBeUndefined();
     expect(readRule({ ...saved, date: "2027-19-99" })).toBeUndefined();
     expect(readRule({ ...saved, date: "2027-02-30" })).toBeUndefined();

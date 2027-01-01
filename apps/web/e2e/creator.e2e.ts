@@ -596,7 +596,16 @@ test.describe("desktop", () => {
     await expect(limit).toHaveAttribute("aria-valuetext", "every 2 h");
     await limit.press("ArrowRight");
     await expect(limit).toHaveAttribute("aria-valuetext", "every 60 min");
-    await expect(map.getByRole("button", { name: /^Too few departures/ })).toContainText("1");
+    const tooFew = map.getByRole("button", { name: /^Too few departures/ });
+    await expect(tooFew).toContainText("1");
+    // The others leave every 30 min.
+    const minutes = map.getByLabel("Something leaves at least, in minutes", { exact: true });
+    await minutes.fill("29");
+    await expect(tooFew).toContainText("1");
+    await map.getByRole("button", { name: "Never longer" }).click();
+    await expect(tooFew).not.toContainText("1");
+    await minutes.fill("60");
+    await expect(tooFew).toContainText("1");
     await page.getByRole("button", { name: "Back" }).click();
     await expect(
       map.getByRole("button", { name: /^Departures: Every 60 min · Sat/ }),

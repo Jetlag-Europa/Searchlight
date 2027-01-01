@@ -6,7 +6,7 @@ Lines marked **Upgrading** are for whoever runs a Searchlight server.
 
 ## Stations by how often something leaves, in the Map Creator (2027-01-01)
 
-- **Departures:** under **Hiding zones**, choose the day and time of your game and how often something has to leave, such as every 60 min on Saturday 10:00 to 18:00. Stations with less are left out. What counts is the average towards one next station, with all lines together.
+- **Departures:** under **Hiding zones**, choose the day and time of your game and how often something has to leave, such as every 60 min on Saturday 10:00 to 18:00. Stations with less are left out. What counts is the average towards one next station, with all lines together, or the longest wait if you choose **Never longer**.
 - There are timetables for Switzerland, Great Britain, Northern Ireland's buses, the Netherlands, Belgium and Germany: trains, metros, trams, boats, cable cars and buses.
 - **Each kind of transport** can have its own limit, such as 60 min for trains and 15 min for buses. Stations in no timetable stay unless you choose to leave them out.
 - **Days far ahead:** where the timetable isn't out yet, the Creator says so and goes by the latest ordinary day of the same weekday, or by one you pick. Open the map again later, and it tells you how many stations the new timetable changes.

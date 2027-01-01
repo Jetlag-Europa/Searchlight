@@ -113,44 +113,22 @@ export async function loadDepartures(
 /** 0 is Sunday. */
 export const weekdayOf = (date: string): number => new Date(date).getUTCDay();
 
-/** Calls `found` with each minute of a day of the file that something leaves in a direction, out of order. */
-function eachMinute(
+/** When something leaves in a direction on a day of the file, from and until a minute. */
+export function minutesIn(
   { days }: DepartureFile,
   [, ...groups]: Direction,
-  day: number,
-  found: (minute: number) => void,
-): void {
-  for (const [set, ...steps] of groups) {
-    if (days[set][day] !== "1") continue;
-    let minute = 0;
-    for (const step of steps) found((minute += step));
-  }
-}
-
-/** How often something leaves in a direction from and until a minute. */
-export function countIn(
-  file: DepartureFile,
-  direction: Direction,
-  day: number,
-  { from, until }: { from: number; until: number },
-): number {
-  let count = 0;
-  eachMinute(file, direction, day, (minute) => {
-    if (minute >= from && minute < until) count++;
-  });
-  return count;
-}
-
-export function minutesIn(
-  file: DepartureFile,
-  direction: Direction,
   day: number,
   { from, until }: { from: number; until: number },
 ): number[] {
   const minutes: number[] = [];
-  eachMinute(file, direction, day, (minute) => {
-    if (minute >= from && minute < until) minutes.push(minute);
-  });
+  for (const [set, ...steps] of groups) {
+    if (days[set][day] !== "1") continue;
+    let minute = 0;
+    for (const step of steps) {
+      minute += step;
+      if (minute >= from && minute < until) minutes.push(minute);
+    }
+  }
   return minutes.sort((a, b) => a - b);
 }
 

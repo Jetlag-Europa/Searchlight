@@ -4,7 +4,6 @@ import { coreName, coreNamesOf } from "@/lib/creator/names";
 import type { StationTypeId } from "@/lib/creator/presets";
 import { areaBox } from "@/lib/creator/sources/areaShape";
 import {
-  countIn,
   type DepartureFile,
   type DepartureGroup,
   hasDepartures,
@@ -19,7 +18,7 @@ import {
 import { fareStation, SAME_NAME_METERS } from "@/lib/creator/sources/fareZones";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import { mapInSlices } from "@/lib/creator/sources/slices";
-import type { DepartureCounts, DepartureWindow } from "@/lib/creator/state/curate";
+import type { DepartureCount, DepartureCounts, DepartureWindow } from "@/lib/creator/state/curate";
 import type { Station } from "@/lib/creator/state/doc";
 
 /** With another name, a stop has to be right there; those of buses are close to one another. */
@@ -134,6 +133,25 @@ function daysFor(window: DepartureWindow): (found: Found) => number | undefined 
   };
 }
 
+// ── What leaves then ───────────────────────────────────────────────────────
+
+const bestOf = (a: DepartureCount, b: DepartureCount): DepartureCount => ({
+  count: Math.max(a.count, b.count),
+  longestWait: Math.min(a.longestWait, b.longestWait),
+});
+
+function countAt({ file, service }: Found, day: number, window: DepartureWindow): DepartureCount {
+  const [, , ...directions] = service;
+  const { from, until } = window;
+  return directions
+    .map((to) => {
+      const minutes = minutesIn(file, to, day, window);
+      const waits = [...minutes, until].map((minute, i) => minute - (minutes[i - 1] ?? from));
+      return { count: minutes.length, longestWait: Math.max(...waits) };
+    })
+    .reduce(bestOf, { count: 0, longestWait: until - from });
+}
+
 // ── What the Creator asks for ──────────────────────────────────────────────
 
 async function findersFor(
@@ -204,17 +222,15 @@ export async function countDepartures(
     for (const kind of kindsOf(station) ?? []) if (kind !== "bus" || withBuses) own[kind] = null;
     const asked = Object.keys(own) as ServiceKind[];
     for (const at of found) {
-      const [kind, operator, ...directions] = at.service;
+      const [kind, operator] = at.service;
       const day = dayOf(at);
       // Null when no timetable says.
-      const count =
-        day === undefined
-          ? null
-          : Math.max(0, ...directions.map((to) => countIn(at.file, to, day, window)));
+      const count = day === undefined ? null : countAt(at, day, window);
       // One for another kind of transport on rails tells about the one it was found for.
       const isAsked = !station.modes || asked.includes(kind);
       for (const to of isAsked ? [kind] : asked.filter((k) => ON_RAILS.includes(k))) {
-        own[to] = count === null ? (own[to] ?? null) : Math.max(own[to] ?? 0, count);
+        const known = own[to] ?? null;
+        own[to] = count && known ? bestOf(count, known) : (count ?? known);
       }
       if (day === undefined) continue;
       listed++;

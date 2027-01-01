@@ -357,6 +357,9 @@
               "minimum": 0,
               "type": "number"
             },
+            "strict": {
+              "type": "boolean"
+            },
             "everyMinutesBy": {
               "type": "object",
               "patternProperties": {

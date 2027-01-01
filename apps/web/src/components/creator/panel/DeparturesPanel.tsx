@@ -117,7 +117,8 @@ export function DeparturesPanel() {
     [],
   );
 
-  const clear = () => limitDepartures({ every: 0, everyBy: undefined, onlyListed: undefined });
+  const clear = () =>
+    limitDepartures({ every: 0, strict: undefined, everyBy: undefined, onlyListed: undefined });
   return (
     <SubPanel
       title={
@@ -209,7 +210,7 @@ const FIELD =
 /** Typing a day or time passes through others. */
 const TYPING_MS = 700;
 
-/** A native field for a day or time. `onPick` returns whether it can use the value. */
+/** A native field for a day, a time or minutes. `onPick` returns whether it can use the value. */
 function PickField({
   value,
   onPick,
@@ -389,7 +390,7 @@ const EverySlider = ({
 }: {
   name: string;
   value: number;
-  onChange: (every: number, group: string) => void;
+  onChange: (every: number, group?: string) => void;
 }) => (
   <>
     <StepSlider
@@ -399,9 +400,25 @@ const EverySlider = ({
       value={value}
       onChange={onChange}
     />
-    <span className="w-[5.5rem] shrink-0 whitespace-nowrap text-right font-semibold tabular-nums">
-      {capital(showEvery(value))}
-    </span>
+    <label className="flex shrink-0 items-center gap-1.5">
+      Every
+      <PickField
+        type="number"
+        inputMode="numeric"
+        aria-label={`${name}, in minutes`}
+        placeholder="any"
+        min={1}
+        value={value === 0 ? "" : String(value)}
+        onPick={(text) => {
+          const every = Number(text);
+          if (!Number.isInteger(every) || every < 1) return false;
+          onChange(every);
+          return true;
+        }}
+        className="w-14 text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+      />
+      min
+    </label>
   </>
 );
 
@@ -417,10 +434,19 @@ function Limit({ rule }: { rule: DepartureRule }) {
           onChange={(every, group) => limitDepartures({ every, everyBy: undefined }, group)}
         />
       </div>
-      <p className="text-xs text-muted-foreground">
+      <Segments
+        label="What counts"
+        value={rule.strict ? "strict" : "average"}
+        onChange={(choice) => limitDepartures({ strict: choice === "strict" ? true : undefined })}
+        options={[
+          { value: "average", name: "On average" },
+          { value: "strict", name: "Never longer" },
+        ]}
+      />
+      <p className="mt-1.5 text-xs text-muted-foreground">
         {limit === "mixed"
           ? "Different for each kind of transport"
-          : "On average towards one next station, all lines together"}
+          : "Towards one next station, all lines together"}
       </p>
     </Section>
   );

@@ -130,16 +130,17 @@ export function departuresText(rule: DepartureRule | undefined): string | false 
       ? "only those in a timetable"
       : limit === "mixed"
         ? "with enough departures"
-        : `with a departure ${limit}`;
+        : `with a departure ${rule.strict ? "at least " : ""}${limit}`;
   return `${often} on ${showWindow(rule)}`;
 }
 
 /** The rule as it is saved in a game; nothing when it leaves out nothing. */
 export function savedRule(rule: DepartureRule | undefined): SavedDepartureRule | undefined {
   if (!isLimiting(rule)) return undefined;
-  const { date, from, until, every, everyBy, onlyListed } = rule;
+  const { date, from, until, every, strict, everyBy, onlyListed } = rule;
   return {
     ...{ date, from: showTime(from), to: showTime(until), everyMinutes: every },
+    ...(strict && { strict }),
     ...(everyBy && { everyMinutesBy: everyBy }),
     ...(onlyListed && { onlyListed }),
   };
@@ -159,6 +160,7 @@ export function readRule(saved: SavedDepartureRule | undefined): DepartureRule |
   }
   return {
     ...{ date: saved.date, from, until, every: saved.everyMinutes },
+    ...(saved.strict && { strict: true }),
     ...(limits.length > 0 && { everyBy: Object.fromEntries(limits) }),
     ...(saved.onlyListed && { onlyListed: true }),
   };

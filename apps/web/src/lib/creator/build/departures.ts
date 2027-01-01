@@ -166,7 +166,7 @@ export async function prepareDepartures(): Promise<void> {
 
 /** Changes how often something has to leave. */
 export function limitDepartures(
-  patch: Partial<Pick<DepartureRule, "every" | "everyBy" | "onlyListed">>,
+  patch: Partial<Pick<DepartureRule, "every" | "strict" | "everyBy" | "onlyListed">>,
   group?: string,
 ): void {
   const { departures } = $doc.get().stationRules;
@@ -189,8 +189,8 @@ export const timeDepartures = (patch: Partial<DepartureWindow>): Promise<void> =
     signal.throwIfAborted();
     upToDate.add(before.mapId);
     // The limit may have been changed meanwhile.
-    const { every, everyBy, onlyListed } = $doc.get().stationRules.departures ?? old;
-    const rule = { ...window, every, everyBy, onlyListed };
+    const { every, strict, everyBy, onlyListed } = $doc.get().stationRules.departures ?? old;
+    const rule = { ...window, every, strict, everyBy, onlyListed };
     dispatch({ type: "stations/departures", rule, counted });
   }, true);
 

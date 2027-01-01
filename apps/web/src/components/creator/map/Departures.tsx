@@ -38,16 +38,18 @@ export function Departures({ station }: { station: Station }) {
     return <p className="px-0.5 text-xs text-muted-foreground">In no timetable</p>;
   }
   const best = directions?.[0];
-  const text = showCount(Math.max(...known), rule);
+  const most = Math.max(...known.map(({ count }) => count));
+  const longestWait = Math.min(...known.map((own) => own.longestWait));
   const others = [...new Set(directions?.map(({ date }) => date))].filter((d) => d !== rule.date);
   const about = (
     <span className="min-w-0">
-      <span className="font-medium text-foreground">{text}</span>
+      <span className="font-medium text-foreground">{showCount(most, rule)}</span>
       {best && ` to ${best.to}`}
       <span className="block">
         {showWindow(rule)}
         {others.length > 0 && ` (going by ${others.map(showDay).join(" and ")})`}
       </span>
+      {most > 0 && <span className="block">Longest wait {longestWait} min</span>}
     </span>
   );
   if (!directions?.length) {
