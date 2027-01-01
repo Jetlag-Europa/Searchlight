@@ -123,8 +123,9 @@ export function curateStations(
     if (s.removed) return "user";
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
-    if (zones.size > 0 && !isCovered(s)) return "fare";
+    // Before its fare zone, which counts only stations that could be in the game.
     if (s.unserved) return "unserved";
+    if (zones.size > 0 && !isCovered(s)) return "fare";
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);

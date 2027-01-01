@@ -245,6 +245,13 @@ describe("choosing zones", () => {
     expect(left.find((s) => s.uid === "two")?.off).toBe("fare");
   });
 
+  it("doesn't count one that no train stops at as left out by them", () => {
+    const closed = station("closed", "Closed", 8.53, 47.37, { ...modes, fareZones: ["zvv:2"] });
+    const all = [...stations, { ...closed, unserved: true }];
+    const left = curateStations(all, { ...rules, fareZones: ["zvv:1"] }, zurich());
+    expect(left.at(-1)?.off).toBe("unserved");
+  });
+
   it("chooses nothing by the zones of another area", () => {
     expect(inGame(["london:1"])).toHaveLength(stations.length);
     // Only "Two" and what comes behind it are in this area, none of them in zone 1.
