@@ -2,7 +2,7 @@ import type { SavedDepartureRule } from "@searchlight/shared";
 
 import { MODE_GROUPS } from "@/lib/creator/modes";
 import type { DepartureDays } from "@/lib/creator/sources/departures";
-import { serviceKindOf } from "@/lib/creator/sources/departures/service";
+import { serviceKindOf, weekdayOf } from "@/lib/creator/sources/departures/service";
 import { type DepartureRule, type DepartureWindow, isLimiting } from "@/lib/creator/state/curate";
 
 const DAY_MS = 86_400_000;
@@ -137,29 +137,35 @@ export function departuresText(rule: DepartureRule | undefined): string | false 
 /** The rule as it is saved in a game; nothing when it leaves out nothing. */
 export function savedRule(rule: DepartureRule | undefined): SavedDepartureRule | undefined {
   if (!isLimiting(rule)) return undefined;
-  const { date, from, until, every, strict, everyBy, onlyListed } = rule;
+  const { date, from, until, basedOn, every, strict, everyBy, onlyListed } = rule;
   return {
     ...{ date, from: showTime(from), to: showTime(until), everyMinutes: every },
+    ...(basedOn && { basedOn }),
     ...(strict && { strict }),
     ...(everyBy && { everyMinutesBy: everyBy }),
     ...(onlyListed && { onlyListed }),
   };
 }
 
+const isDay = (date: string) => daysAfter(date, 0) === date;
+
 const isKind = (kind: string) =>
   MODE_GROUPS.some(({ modes }) => modes.some((mode) => serviceKindOf(mode) === kind));
 
 /** The rule of a saved game; nothing when it makes no sense, as somebody can have edited it. */
 export function readRule(saved: SavedDepartureRule | undefined): DepartureRule | undefined {
-  if (!saved || daysAfter(saved.date, 0) !== saved.date) return undefined;
+  if (!saved || !isDay(saved.date)) return undefined;
   const [from, until] = [readTime(saved.from), readTime(saved.to)];
   if (from === null || until === null || from >= until) return undefined;
   const limits = Object.entries(saved.everyMinutesBy ?? {}).filter(([kind]) => isKind(kind));
   if ([saved.everyMinutes, ...limits.map(([, every]) => every)].some((n) => !(n >= 0))) {
     return undefined;
   }
+  const { basedOn } = saved;
+  const canGoBy = basedOn && isDay(basedOn) && weekdayOf(basedOn) === weekdayOf(saved.date);
   return {
     ...{ date: saved.date, from, until, every: saved.everyMinutes },
+    ...(canGoBy && { basedOn }),
     ...(saved.strict && { strict: true }),
     ...(limits.length > 0 && { everyBy: Object.fromEntries(limits) }),
     ...(saved.onlyListed && { onlyListed: true }),

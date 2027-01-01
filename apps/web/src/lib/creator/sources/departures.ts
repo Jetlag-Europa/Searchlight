@@ -140,16 +140,18 @@ const bestOf = (a: DepartureCount, b: DepartureCount): DepartureCount => ({
   longestWait: Math.min(a.longestWait, b.longestWait),
 });
 
+/** The longest time without a departure, also before the first and after the last one. */
+const longestWaitIn = (minutes: readonly number[], { from, until }: DepartureWindow): number =>
+  Math.max(...[...minutes, until].map((minute, i) => minute - (minutes[i - 1] ?? from)));
+
 function countAt({ file, service }: Found, day: number, window: DepartureWindow): DepartureCount {
   const [, , ...directions] = service;
-  const { from, until } = window;
   return directions
     .map((to) => {
       const minutes = minutesIn(file, to, day, window);
-      const waits = [...minutes, until].map((minute, i) => minute - (minutes[i - 1] ?? from));
-      return { count: minutes.length, longestWait: Math.max(...waits) };
+      return { count: minutes.length, longestWait: longestWaitIn(minutes, window) };
     })
-    .reduce(bestOf, { count: 0, longestWait: until - from });
+    .reduce(bestOf, { count: 0, longestWait: longestWaitIn([], window) });
 }
 
 // ── What the Creator asks for ──────────────────────────────────────────────
@@ -263,6 +265,7 @@ export interface DirectionAt {
   kind: ServiceKind;
   to: string;
   minutes: number[];
+  longestWait: number;
   /** The day the times are from. */
   date: string;
 }
@@ -280,8 +283,7 @@ export async function departuresAt(
   const isBus = !kinds || kinds.includes("bus");
   const groups = isBus ? (["stations", "buses"] as const) : (["stations"] as const);
   const { find } = await findersFor(area, window.date, groups, signal);
-  // At a border, two countries can have the same trains.
-  const best = new Map<string, DirectionAt>();
+  const all: DirectionAt[] = [];
   for (const found of find(fareStation(station), kinds)) {
     const { file, service } = found;
     const [kind, operator, ...directions] = service;
@@ -290,13 +292,22 @@ export async function departuresAt(
     for (const direction of directions) {
       const to = file.names[direction[0]];
       const minutes = minutesIn(file, direction, day, window);
-      const known = best.get(`${kind} ${to}`)?.minutes.length ?? 0;
-      if (minutes.length > known) {
-        best.set(`${kind} ${to}`, { kind, to, minutes, date: file.dates[day] });
-      }
+      const longestWait = longestWaitIn(minutes, window);
+      if (minutes.length > 0) all.push({ kind, to, minutes, longestWait, date: file.dates[day] });
     }
   }
-  return [...best.values()].sort((a, b) => b.minutes.length - a.minutes.length);
+  const directions: DirectionAt[] = [];
+  const byCount = (a: DirectionAt, b: DirectionAt) =>
+    b.minutes.length - a.minutes.length || a.longestWait - b.longestWait;
+  for (const own of all.sort(byCount)) {
+    // At a border, two countries can have the same trains.
+    const isKnown = directions.some(
+      ({ kind, to, longestWait }) =>
+        kind === own.kind && to === own.to && longestWait <= own.longestWait,
+    );
+    if (!isKnown) directions.push(own);
+  }
+  return directions;
 }
 
 /** Files that tell which days are ordinary: those of buses only where there is nothing else. */

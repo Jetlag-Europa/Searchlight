@@ -1,5 +1,7 @@
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Departures } from "@/components/creator/map/Departures";
 import { startMap } from "@/lib/creator/build/build";
 import {
   $chosenTime,
@@ -36,6 +38,7 @@ import { docFromGame } from "@/lib/creator/state/fromGame";
 import { $doc, dispatch, openDoc, undo } from "@/lib/creator/state/store";
 import { stationChoice } from "@/lib/creator/stationChoice";
 
+import { pageText, render, unmountAll } from "./helpers/fakeDom";
 import { rectanglePlayArea, station, stubServices, zurich } from "./helpers/creatorFixtures";
 
 const SATURDAYS = ["2027-03-13", "2027-03-20", "2027-03-27", "2027-04-03"];
@@ -666,11 +669,95 @@ describe("the map", () => {
     expect(tip.text).toBe("1 station has too few departures on Sat 20 Mar");
   });
 
+  it("keeps the day to go by that was chosen for a timetable that isn't out yet", async () => {
+    stubDepartures(file([["Busy", 8.53, 47.37, [["rail", 0, every(30, 0, 1)]]]], "2220"));
+    await open();
+    await timeDepartures({ date: SATURDAYS[3], basedOn: DAY });
+    limitDepartures({ every: 60 });
+    expect($doc.get().stations[0].departures).toEqual({ rail: evenly(16) });
+    const game = assembleGame({ ...$doc.get(), name: "Zurich" });
+    if (!game.ok) throw new Error(game.errors.join());
+    expect(game.definition.hidingZones.departures).toMatchObject({ basedOn: DAY });
+    openDoc(docFromGame(JSON.parse(JSON.stringify(game.definition))));
+    await vi.waitFor(() => expect($doc.get().stations[0].departures).toEqual({ rail: evenly(16) }));
+    expect(departureTips($doc.get(), null).map(({ fix }) => fix?.label)).not.toContain("Remove");
+  });
+
   it("isn't asked about departures by maps without a rule", async () => {
     const calls = stubDepartures(often);
     startMap("Zurich", zurich(), { stations: withStations().stations });
     await Promise.resolve();
     expect(calls.some(({ url }) => url.includes("frequencies"))).toBe(false);
+  });
+});
+
+describe("a station's card", () => {
+  afterEach(unmountAll);
+
+  /** What it says: closed, and then each direction. */
+  const show = async (shown: Station, more: Partial<DepartureRule> = {}) => {
+    const map = { ...emptyDoc("medium", "meters"), playArea: zurich() };
+    openDoc({ ...map, stationRules: { ...map.stationRules, departures: rule(more) } });
+    await render(createElement(Departures, { station: shown }));
+    return pageText();
+  };
+  const showLoaded = async (...shown: Parameters<typeof show>) => {
+    await show(...shown);
+    await vi.waitFor(() => expect(pageText()).toMatch(/longest wait|not used yet/));
+    return pageText();
+  };
+  /** As in Neuhausen: more trains to Oerlikon, at less even times. */
+  const uneven = () =>
+    stubDepartures(
+      file([
+        [
+          "Hub",
+          8.54,
+          47.38,
+          [["rail", 0, every(30), [1, [0, 600, ...Array(8).fill([13, 43]).flat()]]]],
+        ],
+      ]),
+    );
+  const hub = (count: number, longestWait: number) =>
+    train("hub", "Hub", 8.54, 47.38, { departures: { rail: { count, longestWait } } });
+
+  it("says how often and how long for the same direction, the one the limit goes by", async () => {
+    uneven();
+    const often = await showLoaded(hub(17, 30));
+    expect(often).toContain("Every 30 min to OerlikonSat 20 Mar, 10:00–18:00Longest wait 43 min");
+    expect(often).toContain("Oerlikon 17, longest wait 43 min");
+    expect(often).toContain("Thalwil 16, longest wait 30 min");
+    await unmountAll();
+    const strict = await showLoaded(hub(17, 30), { strict: true });
+    expect(strict).toContain("Every 30 min to ThalwilSat 20 Mar, 10:00–18:00Longest wait 30 min");
+    expect(strict).not.toContain("Newer");
+  });
+
+  it("tells a newer timetable from what the map goes by", async () => {
+    uneven();
+    const text = await showLoaded(hub(20, 24));
+    expect(text).toMatch(/^Every 25 minSat 20 Mar, 10:00–18:00Newer timetable, not used yet: /);
+    expect(text).toContain("not used yet: Every 30 min to Oerlikon. Longest wait 43 min");
+    await unmountAll();
+    expect(await showLoaded(hub(20, 24), { strict: true })).toMatch(
+      /^Longest wait 24 minSat .* to Thalwil/,
+    );
+    await unmountAll();
+    const unlisted = train("hub", "Hub", 8.54, 47.38, { departures: { rail: null } });
+    expect(await showLoaded(unlisted)).toMatch(
+      /^In no timetableSat .*not used yet: Every 30 min to Oer/,
+    );
+    await unmountAll();
+    const gone = train("gone", "Gone", 8.58, 47.4, { departures: { rail: evenly(8) } });
+    expect(await showLoaded(gone)).toMatch(/^Every 60 minSat .*not used yet: In no timetable$/);
+  });
+
+  it("only says what the limit goes by when the times don't load", async () => {
+    stubServices({});
+    expect(await show(hub(17, 30))).toBe("Every 30 minSat 20 Mar, 10:00–18:00");
+    await unmountAll();
+    const strict = await show(hub(17, 30), { strict: true });
+    expect(strict).toBe("Longest wait 30 minSat 20 Mar, 10:00–18:00");
   });
 });
 
@@ -698,13 +785,18 @@ describe("words", () => {
 
   it("leave out a rule that asks for nothing, or makes no sense", () => {
     expect(savedRule(rule({ every: 0 }))).toBeUndefined();
-    const full = rule({ strict: true, onlyListed: true });
+    const full = rule({ basedOn: SATURDAYS[0], strict: true, onlyListed: true });
     const saved = savedRule(full)!;
     expect(readRule(saved)).toEqual(full);
     expect(readRule({ ...saved, from: "19:00" })).toBeUndefined();
     expect(readRule({ ...saved, date: "2027-19-99" })).toBeUndefined();
     expect(readRule({ ...saved, date: "2027-02-30" })).toBeUndefined();
     expect(readRule({ ...saved, everyMinutes: -1 })).toBeUndefined();
+    const older = { ...saved, basedOn: undefined };
+    expect(readRule(older)).toEqual(rule({ strict: true, onlyListed: true }));
+    for (const day of ["2027-02-30", "2027-03-14", "soon"]) {
+      expect(readRule({ ...saved, basedOn: day }), day).toEqual(readRule(older));
+    }
     expect(readRule({ ...saved, everyMinutesBy: { helicopter: 5 } })?.everyBy).toBeUndefined();
   });
 });
