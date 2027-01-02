@@ -9,6 +9,7 @@ import { sessionReadOnly } from "@/lib/activeSession";
 import { askedVariants, firstUnasked, radarVariant } from "@/lib/askedQuestions";
 import { isLocalBoard } from "@/lib/boardMode";
 import type { LatLng } from "@/lib/questionPosition";
+import { metricSchema } from "@/lib/weather";
 import type { StationCircle } from "@/maps/api";
 import { extractStationLabel, type ZoneDisplayStyle } from "@/maps/geo-utils";
 import {
@@ -93,6 +94,12 @@ export const addQuestion = (question: DeepPartial<Question>): number => {
       candidate.data.unit = radius.unit;
     }
   }
+  if (candidate.id === "weather" && candidate.data.metric === undefined)
+    candidate.data.metric = firstUnasked(
+      [...metricSchema.options],
+      askedVariants(questions.get(), "weather"),
+      (m) => m,
+    );
   const parsed = questionSchema.parse(candidate);
   // A new question, though pasted from a restored one, restores nothing.
   delete parsed.data.restoredFrom;

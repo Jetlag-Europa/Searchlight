@@ -336,6 +336,8 @@ export function checkGame(def, { fileSize } = {}) {
     "hidingZones",
     "radars",
     "thermometer",
+    "weather",
+    "weatherSettings",
     "stationNameLength",
     "features",
   ];
@@ -387,6 +389,25 @@ export function checkGame(def, { fileSize } = {}) {
   }
   if (def.thermometer !== undefined && typeof def.thermometer !== "boolean")
     err("/thermometer", "must be boolean");
+  if (def.weather !== undefined && typeof def.weather !== "boolean")
+    err("/weather", "must be boolean");
+  if (def.weatherSettings !== undefined) {
+    const options = {
+      temperatureUnit: ["C", "F"],
+      temperature: [1, 0.5, 0.25, 0.1],
+      wind: [10, 5, 2, 1, 0.5, 0.25, 0.1],
+      air: [10, 5, 2, 1, 0.5],
+      rain: [10, 5, 2, 1, 0.5],
+      humidity: [10, 5, 2, 1, 0.5],
+    };
+    if (!isObj(def.weatherSettings)) err("/weatherSettings", "must be an object");
+    else
+      for (const [key, value] of Object.entries(def.weatherSettings)) {
+        if (!Object.hasOwn(options, key)) err("/weatherSettings/" + key, "unknown setting");
+        else if (!options[key].includes(value))
+          err("/weatherSettings/" + key, "expected one of " + options[key].join(", "));
+      }
+  }
   if (def.stationNameLength !== undefined && typeof def.stationNameLength !== "boolean")
     err("/stationNameLength", "must be boolean");
   if (
@@ -1079,6 +1100,16 @@ export function checkGame(def, { fileSize } = {}) {
             ? `any radius (presets ${presets})`
             : `any radius (starts at ${presets})`,
       });
+    }
+    if (def.weather === true) {
+      for (const label of [
+        "Temperature",
+        "Wind speed",
+        "Air quality",
+        "Chance of rain",
+        "Relative humidity",
+      ])
+        questions.push({ kind: "weather", label });
     }
     if (def.thermometer === true) questions.push({ kind: "thermometer", label: "" });
     for (const { name, kinds, family } of layerInfo) {

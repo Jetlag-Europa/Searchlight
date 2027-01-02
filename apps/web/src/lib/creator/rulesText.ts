@@ -9,6 +9,7 @@ import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { isRuled, stationChoice } from "@/lib/creator/stationChoice";
 import { kindOfTier } from "@/lib/creator/zoneSizes";
 import { groupedBy } from "@/lib/newerBrowsers";
+import { metrics, metricSchema, weatherUnit } from "@/lib/weather";
 
 /** What fits into one message on Discord. */
 const MOST_CHARACTERS = 2000;
@@ -121,6 +122,19 @@ function textWith(doc: CreatorDoc, most: number): string {
     doc.thermometer ? "• Thermometer" : null,
     line("Matching (same region)", subjects("matching", true)),
     line("Matching (nearest)", subjects("matching")),
+    doc.weather ? "• Weather (5 questions, 5 min, draw 2 and keep 1)" : null,
+    doc.weather
+      ? "  Round to the nearest step. Ties allow either answer. " +
+        metricSchema.options
+          .map(
+            (m) =>
+              metrics[m].label +
+              " " +
+              (doc.weatherSettings?.[m] ?? 1) +
+              weatherUnit(m, doc.weatherSettings?.temperatureUnit),
+          )
+          .join(", ")
+      : null,
     doc.stationNameLength ? "• Matching: station name length" : null,
     line("Measuring", [...subjects("measuring"), ...subjects("measuring", true)]),
     line("Tentacles", subjects("tentacle")),

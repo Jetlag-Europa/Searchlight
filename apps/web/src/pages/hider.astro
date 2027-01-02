@@ -1,0 +1,10 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import { HiderRoom } from "@/components/HiderRoom";
+---
+
+<Layout title="Hider room · Searchlight" toasts={false}>
+    <main class="fullscreen min-h-svh bg-background text-foreground">
+        <HiderRoom client:only="react" />
+    </main>
+</Layout>

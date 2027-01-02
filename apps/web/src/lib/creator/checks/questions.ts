@@ -331,7 +331,7 @@ export function questionTips(doc: CreatorDoc, levels: RegionLevel[]): Tip[] {
       },
     });
   }
-  if (!layers.length && doc.radars === false && !doc.thermometer) {
+  if (!layers.length && doc.radars === false && !doc.thermometer && !doc.weather) {
     tips.push({
       id: "no-questions",
       level: "problem",

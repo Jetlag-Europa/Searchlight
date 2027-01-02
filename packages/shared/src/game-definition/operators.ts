@@ -11,6 +11,7 @@ export const OPERATOR_IDS = [
 
 export type OperatorId = (typeof OPERATOR_IDS)[number];
 export const QUESTION_FAMILIES = [
+  "weather",
   "radius",
   "thermometer",
   "matching",

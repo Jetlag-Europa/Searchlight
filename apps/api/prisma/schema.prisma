@@ -227,6 +227,7 @@ model GameSession {
   questions    SessionQuestion[]
   events       Event[]
   links        SessionLink[]
+  hiderRoom    HiderRoom?
 
   @@index([serverId])
   @@index([creatorId])
@@ -355,4 +356,11 @@ model AuditLog {
 
   @@index([serverId, createdAt])
   @@index([createdAt])
+}
+
+model HiderRoom {
+  sessionId String @id
+  token     String @unique
+  pending   String?
+  session   GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }

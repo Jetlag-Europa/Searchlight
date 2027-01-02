@@ -193,6 +193,15 @@ export function compileGameDefinition(definition: GameDefinition): CompiledGame 
     });
   }
 
+  if (definition.weather === true) {
+    questions.push({
+      id: "weather",
+      family: "weather",
+      label: "Weather",
+      evaluator: { operator: "weather" },
+    });
+  }
+
   // Thermometer
   if (definition.thermometer === true) {
     questions.push({

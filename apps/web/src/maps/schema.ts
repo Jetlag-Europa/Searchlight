@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { defaultUnit } from "@/lib/context";
 import { normalizeQuestionName } from "@/lib/questionNames";
+import { metricSchema, snapshotSchema } from "@/lib/weather";
 
 import { ICON_COLORS } from "./api/constants";
 
@@ -221,7 +222,21 @@ export function newQuestionKey(): number {
   return Math.floor(Math.random() * 1e15) / 1e15;
 }
 
+const weatherQuestionSchema = baseQuestionSchema
+  .extend({
+    metric: metricSchema,
+    snapshot: snapshotSchema.optional(),
+    higher: z.boolean().optional(),
+  })
+  .refine((d) => (d.snapshot ? d.metric === d.snapshot.metric : d.higher === undefined));
+export type WeatherQuestion = z.infer<typeof weatherQuestionSchema>;
+
 export const questionSchema = z.union([
+  z.object({
+    id: z.literal("weather"),
+    key: z.number().default(newQuestionKey),
+    data: weatherQuestionSchema,
+  }),
   z.object({
     id: z.literal("radius"),
     key: z.number().default(newQuestionKey),
@@ -258,6 +273,7 @@ export const questionsSchema = z.array(questionSchema);
 
 /** The field holding each question type's answer, absent until someone answers. */
 export const ANSWER_FIELDS: Partial<Record<string, string>> = {
+  weather: "higher",
   radius: "within",
   thermometer: "warmer",
   tentacles: "location",

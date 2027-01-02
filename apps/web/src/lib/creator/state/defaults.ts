@@ -75,6 +75,7 @@ export function emptyDoc(size: GameScale = "medium", unit: DistanceUnit = "meter
     tiers: {},
     radars: [...radars],
     thermometer: true,
+    weather: false,
     stationNameLength: true,
     playArea: null,
     stations: [],

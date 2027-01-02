@@ -232,6 +232,48 @@ export type GameFeature = Static<typeof GameFeatureSchema>;
 
 // ── Clean Game Definition Root ───────────────────────────────────────────────
 
+export const WEATHER_STEPS = {
+  temperature: [1, 0.5, 0.25, 0.1],
+  wind: [10, 5, 2, 1, 0.5, 0.25, 0.1],
+  air: [10, 5, 2, 1, 0.5],
+  rain: [10, 5, 2, 1, 0.5],
+  humidity: [10, 5, 2, 1, 0.5],
+} as const;
+
+// A saved reading keeps its scale even if a session upgrades to another revision.
+export function validWeatherScale(s: {
+  version?: unknown;
+  metric?: unknown;
+  step?: unknown;
+  temperatureUnit?: unknown;
+}) {
+  if (s.version !== 1 || typeof s.metric !== "string" || !Object.hasOwn(WEATHER_STEPS, s.metric))
+    return false;
+  const steps: readonly number[] = WEATHER_STEPS[s.metric as keyof typeof WEATHER_STEPS];
+  return (
+    typeof s.step === "number" &&
+    steps.includes(s.step) &&
+    (s.metric === "temperature"
+      ? s.temperatureUnit === "C" || s.temperatureUnit === "F"
+      : s.temperatureUnit === undefined)
+  );
+}
+
+const roundingStep = <T extends number>(steps: readonly T[]) =>
+  Type.Optional(Type.Union(steps.map((step) => Type.Literal(step))));
+const WeatherSettingsSchema = Type.Object(
+  {
+    temperatureUnit: Type.Optional(Type.Union([Type.Literal("C"), Type.Literal("F")])),
+    temperature: roundingStep(WEATHER_STEPS.temperature),
+    wind: roundingStep(WEATHER_STEPS.wind),
+    air: roundingStep(WEATHER_STEPS.air),
+    rain: roundingStep(WEATHER_STEPS.rain),
+    humidity: roundingStep(WEATHER_STEPS.humidity),
+  },
+  { additionalProperties: false },
+);
+export type WeatherSettings = Static<typeof WeatherSettingsSchema>;
+
 export const GameDefinitionSchema = Type.Object(
   {
     $schema: Type.Optional(Type.String()),
@@ -255,6 +297,8 @@ export const GameDefinitionSchema = Type.Object(
         Type.Array(Type.Number({ exclusiveMinimum: 0 }), { minItems: 1 }),
       ]),
     ),
+    weather: Type.Optional(Type.Boolean()),
+    weatherSettings: Type.Optional(WeatherSettingsSchema),
     thermometer: Type.Optional(Type.Boolean()),
     stationNameLength: Type.Optional(Type.Boolean()),
     features: Type.Optional(Type.Array(GameFeatureSchema)),

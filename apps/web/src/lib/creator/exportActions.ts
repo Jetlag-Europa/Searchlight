@@ -131,9 +131,12 @@ export function changesOf(doc: CreatorDoc): string[] {
     else if (!isSame(was, layer)) changes.push(`${layer.name} changed`);
   }
   for (const layer of oldLayers.values()) changes.push(`${layer.name} removed`);
+  if (!isSame(doc.weatherSettings, before.weatherSettings))
+    changes.push("Weather settings changed");
   if (String(doc.radars) !== String(before.radars)) changes.push("Radars changed");
   for (const [key, name] of [
     ["thermometer", "Thermometer"],
+    ["weather", "Weather"],
     ["stationNameLength", "Station name length"],
   ] as const) {
     if (doc[key] !== before[key]) changes.push(`${name} ${doc[key] ? "added" : "removed"}`);

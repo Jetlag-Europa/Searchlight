@@ -9,6 +9,7 @@ import { MeasuringQuestionComponent } from "./cards/measuring";
 import { RadiusQuestionComponent } from "./cards/radius";
 import { TentacleQuestionComponent } from "./cards/tentacles";
 import { ThermometerQuestionComponent } from "./cards/thermometer";
+import { WeatherCard } from "./cards/weather";
 import { ZoneSizeComponent } from "./cards/zoneSize";
 
 interface CardProps {
@@ -41,6 +42,8 @@ const Card = memo(({ question, sub }: CardProps & { content: string }) => {
       return (
         <MeasuringQuestionComponent data={question.data} questionKey={questionKey} sub={sub} />
       );
+    case "weather":
+      return <WeatherCard data={question.data} questionKey={questionKey} />;
     case "zone-size":
       return <ZoneSizeComponent data={question.data} questionKey={questionKey} />;
     default:

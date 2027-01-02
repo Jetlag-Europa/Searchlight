@@ -225,7 +225,7 @@ function questionStatus(question: any): "ready" | "pending" | "unsupported" {
 
 export const hiderifyQuestion = async (question: Question) => {
   if (question.data.enabled === false) return null;
-  if (isZoneSizeChange(question)) return question;
+  if (question.id === "weather" || isZoneSizeChange(question)) return question;
   // Locked questions keep what they have, also "waiting": the hider may not
   // have set their position yet, and a lock would keep a wrong answer.
   if (question.data.drag) {
@@ -278,6 +278,7 @@ export async function hiderifyQuestions(questions: Question[]): Promise<void> {
 
 const outlined = (question: Question, planningModeEnabled: boolean) =>
   question.data.enabled !== false &&
+  question.id !== "weather" &&
   !isZoneSizeChange(question) &&
   ((planningModeEnabled && !!question.data.drag) || isUnanswered(question)) &&
   questionStatus(question) === "ready";
@@ -552,7 +553,7 @@ export async function computePerQuestionRegions(
     if ((question.data as { enabled?: boolean }).enabled === false) continue;
     // A zone size change eliminates nothing itself: it sizes the hiding
     // zones the questions below it are tested against.
-    if (isZoneSizeChange(question)) continue;
+    if (question.id === "weather" || isZoneSizeChange(question)) continue;
     if (planningModeEnabled && question.data.drag) continue;
     // A question waiting for its answer rules nothing out yet; a station
     // name length answer rules zones out by name, not area.

@@ -41,6 +41,7 @@ import { zoneLabelMinZoom } from "@/lib/games";
 import { createLatestTask } from "@/lib/latestTask";
 import { ruledOutZones, zonesRuledOutByName } from "@/lib/stationNameLength";
 import { cn } from "@/lib/utils";
+import { weatherExclusions } from "@/lib/weatherZones";
 import { formatMultiplier } from "@/lib/zoneSize";
 import { hidingZonesCalculated, zonesLeft } from "@/lib/zonesLeft";
 import type { StationCircle } from "@/maps/api";
@@ -138,6 +139,7 @@ const ZoneSidebarContent = () => {
   const $isLoading = useStore(isLoading);
   const map = useStore(leafletMapContext);
   const stations = useStore(trainStations);
+  const weatherOut = useStore(weatherExclusions);
   const $disabledStations = useStore(disabledStations);
   // Disabled by hand, or by a station name length answer.
   const $ruledOut = useStore(ruledOutZones);
@@ -323,13 +325,16 @@ const ZoneSidebarContent = () => {
       // that can each be dodged from a different edge of the same zone used to
       // wipe the zone off the map entirely. See DissapearingAct. Each
       // question tests the zones at the size they had when it was asked.
-      return survivingHidingZones(
+      const surviving = await survivingHidingZones(
         $compiledGame,
         $perQuestionMapData,
         $hidingZoneScale,
         filterZoneIndexes,
         isCurrent,
       );
+      return weatherOut.size
+        ? surviving?.filter((zone) => !weatherOut.has(zone.properties.properties.id))
+        : surviving;
     };
 
     if ($displayHidingZones && $questionFinishedMapData) {
@@ -367,6 +372,7 @@ const ZoneSidebarContent = () => {
     $compiledGame,
     $gameDefinitionReady,
     $hidingZoneScale,
+    weatherOut,
   ]);
 
   useEffect(() => {

@@ -15,6 +15,7 @@ import {
 } from "@/lib/context";
 import { createLatestTask } from "@/lib/latestTask";
 import { ruledOutZones } from "@/lib/stationNameLength";
+import { weatherExclusions } from "@/lib/weatherZones";
 import { zoneScaleAfter } from "@/lib/zoneSize";
 import { type AnswerSplit, answerSplit, splitInputs } from "@/maps/answerSplit";
 import { filterZoneIndexes, SupersededError } from "@/maps/geo-utils/geometryClient";
@@ -54,7 +55,12 @@ const AnswerSplitCount = ({
   const $questions = useStore(questions);
   const $resultsPending = useStore(resultsPending);
   const $perQuestionMapData = useStore(perQuestionMapData);
-  const $ruledOut = useStore(ruledOutZones);
+  const otherExclusions = useStore(ruledOutZones);
+  const weatherOut = useStore(weatherExclusions);
+  const $ruledOut = useMemo(
+    () => [...otherExclusions, ...weatherOut],
+    [otherExclusions, weatherOut],
+  );
   const $polyGeoJSON = useStore(polyGeoJSON);
   const $mapGeoJSON = useStore(mapGeoJSON);
   const boundary = $polyGeoJSON ?? $mapGeoJSON;

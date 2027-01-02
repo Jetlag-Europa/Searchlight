@@ -36,6 +36,8 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     tierOverrides: doc.tiers,
     radars: doc.radars,
     thermometer: doc.thermometer,
+    weather: doc.weather,
+    weatherSettings: doc.weatherSettings,
     stationNameLength: doc.stationNameLength,
     playArea: doc.playArea,
     stations: stations.map((s) => ({ ...s, tier: tierOf(doc, s) })),
@@ -84,6 +86,7 @@ export const enabledStations = (doc: Pick<CreatorDoc, "stations">) =>
 /** Every question players can ask, each kind of a subject counted. */
 export const questionCount = (doc: CreatorDoc): number =>
   doc.layers.reduce((n, l) => n + playedKinds(l).length, 0) +
+  (doc.weather ? 5 : 0) +
   [doc.radars, doc.thermometer, doc.stationNameLength].filter(Boolean).length;
 
 const areas = new WeakMap<PlayAreaFeatureCollection, number>();

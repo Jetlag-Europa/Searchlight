@@ -75,6 +75,7 @@ import { DraggableMarkers } from "./DraggableMarkers";
 import { GoogleBasemap } from "./GoogleBasemap";
 import { LeafletFullScreenButton } from "./LeafletFullScreenButton";
 import { PolygonDraw } from "./PolygonDraw";
+import { WeatherLayer } from "./WeatherLayer";
 
 // Before a game has loaded, the map shows the world, or the game it showed
 // last (see lastGameView).
@@ -253,6 +254,11 @@ const ADD_QUESTION_MENU_ITEMS = [
         },
       });
     },
+  },
+  {
+    text: "Add Weather",
+    callback: (e: L.LeafletMouseEvent) =>
+      addQuestionFromMenu({ id: "weather", data: { lat: e.latlng.lat, lng: e.latlng.lng } }),
   },
 ];
 
@@ -546,6 +552,7 @@ export const Map = ({ className }: { className?: string }) => {
           )}
         </Fragment>
         <DraggableMarkers />
+        <WeatherLayer />
         <div className="leaflet-top leaflet-right">
           <div className="leaflet-control flex-col flex gap-2">
             <LeafletFullScreenButton />
@@ -568,7 +575,11 @@ export const Map = ({ className }: { className?: string }) => {
       // setDisabled only greys the item out; say why.
       const el: HTMLElement | undefined = contextmenu._items[item]?.el;
       if (!el) return;
-      el.style.display = $readOnly ? "none" : "";
+      el.style.display =
+        $readOnly ||
+        (ADD_QUESTION_MENU_ITEMS[item].text === "Add Weather" && !$compiledGame?.definition.weather)
+          ? "none"
+          : "";
       if ($compiledGame) {
         el.removeAttribute("title");
         el.removeAttribute("aria-disabled");

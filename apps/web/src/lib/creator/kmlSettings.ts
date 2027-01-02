@@ -6,7 +6,15 @@ import type { CreatorDoc } from "@/lib/creator/state/doc";
 export interface KmlSettings {
   rules: Pick<
     CreatorDoc,
-    "size" | "unit" | "radius" | "tiers" | "radars" | "thermometer" | "stationNameLength"
+    | "size"
+    | "unit"
+    | "radius"
+    | "tiers"
+    | "radars"
+    | "weather"
+    | "weatherSettings"
+    | "thermometer"
+    | "stationNameLength"
   >;
   /** What is asked about each subject, and how it looks. */
   questions: Pick<
@@ -26,6 +34,8 @@ export const settingsOf = (game: GameDefinition): KmlSettings => ({
     tiers: { ...game.hidingZones.tierOverrides },
     radars: game.radars ?? false,
     thermometer: Boolean(game.thermometer),
+    weather: Boolean(game.weather),
+    weatherSettings: game.weatherSettings,
     stationNameLength: Boolean(game.stationNameLength),
   },
   questions: (game.features ?? []).map(

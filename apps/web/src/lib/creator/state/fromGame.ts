@@ -112,6 +112,8 @@ export function docFromGame(
     ...sizes,
     radars: game.radars ?? false,
     thermometer: Boolean(game.thermometer),
+    weather: Boolean(game.weather),
+    weatherSettings: game.weatherSettings,
     stationNameLength: Boolean(game.stationNameLength),
     playArea: game.map.playArea,
     stations,
@@ -145,6 +147,8 @@ export function docFromLegacyDraft(d: LegacyDraft): CreatorDoc {
     tiers: d.tierOverrides,
     radars: d.radarMode === "off" ? false : radars.length > 0 ? radars : true,
     thermometer: d.thermometer,
+    weather: d.weather ?? false,
+    weatherSettings: d.weatherSettings,
     stationNameLength: d.stationNameLength ?? false,
     playArea: d.playArea,
     // They were picked under other rules, so keep each as it was.

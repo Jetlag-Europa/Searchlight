@@ -53,6 +53,8 @@ export interface LegacyDraft {
   radarMode: "default" | "custom" | "off";
   radarsText: string;
   thermometer: boolean;
+  weather?: boolean;
+  weatherSettings?: GameDefinition["weatherSettings"];
   stationNameLength?: boolean;
   playArea: PlayAreaFeatureCollection | null;
   preservedMetadata: PreservedGameMetadata | null;

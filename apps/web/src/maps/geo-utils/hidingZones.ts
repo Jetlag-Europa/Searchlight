@@ -66,7 +66,7 @@ const circlesByGame = new WeakMap<object, { scale: number; circles: StationCircl
  * each multiplier typed into a zone size change is another full set of
  * zones. Callers must not mutate the result.
  */
-function cachedHidingZoneCircles(
+export function cachedHidingZoneCircles(
   compiled: Pick<CompiledGame, "hidingZones">,
   scale: number,
 ): StationCircle[] {

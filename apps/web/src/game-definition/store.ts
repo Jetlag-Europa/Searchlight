@@ -53,6 +53,11 @@ export function isQuestionSupported(
   if (!family) return false;
   // A hiding zone size change belongs to no game: it fits every one.
   if (family === "zone-size") return questionSchema.safeParse(question).success;
+  if (family === "weather")
+    return (
+      (!compiled || compiled.questionMap.get("weather")?.family === family) &&
+      questionSchema.safeParse(question).success
+    );
   if (family === "radius" || family === "thermometer") {
     if (!compiled) return true;
     return compiled.questionMap.get(family)?.family === family;

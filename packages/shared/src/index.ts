@@ -433,3 +433,4 @@ export interface EventRecord {
   clientCreatedAt: string;
   serverReceivedAt: string;
 }
+export * from "./hider-room.js";
