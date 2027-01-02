@@ -8,6 +8,7 @@ import { computed } from "nanostores";
 
 import { type CompiledGame, compileGameDefinition } from "@/game-definition/compile";
 import { assembleGameDefinition, playedKinds, validateCreatorLayers } from "@/lib/creator/assemble";
+import { savedRule } from "@/lib/creator/departures";
 import { kindOf, kindTierOf } from "@/lib/creator/modes";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { withPublishedIds } from "@/lib/creator/state/publishedIds";
@@ -41,6 +42,7 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     extraHidingZones: doc.extraZones,
     preservedMetadata: doc.preserved,
     layers,
+    departures: savedRule(doc.stationRules.departures),
     takenIds,
   });
   const validation = validateGameDefinition(definition);

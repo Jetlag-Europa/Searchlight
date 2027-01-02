@@ -96,6 +96,15 @@ interface StationChoice {
 /** From here on it is a lot of zones; those of played maps have up to 480. */
 export const MOST_ZONES = 500;
 
+/** What the app never chooses by itself. */
+export const chosenByUser = ({
+  fareZones,
+  departures,
+}: StationRules): Pick<StationRules, "fareZones" | "departures"> => ({
+  ...(fareZones && { fareZones }),
+  ...(departures && { departures }),
+});
+
 /** Temporarily drop buses when a larger area would have too many zones. */
 export function rulesForMore(
   rules: StationRules,
@@ -105,8 +114,13 @@ export function rulesForMore(
 ): StationRules {
   const { unthinned = rules } = rules;
   const { modes, spacing, keepRail } = unthinned;
-  const { auto, fareZones } = rules;
-  const usual: StationRules = { modes, spacing, keepRail, auto, ...(fareZones && { fareZones }) };
+  const usual: StationRules = {
+    modes,
+    spacing,
+    keepRail,
+    auto: rules.auto,
+    ...chosenByUser(rules),
+  };
   const { least } = ZONE_TARGETS[size];
   const next = limitModes(usual, stations, area, { least, most: MOST_ZONES }, ["bus"]);
   if (next === usual) return usual;
@@ -143,12 +157,12 @@ export function chooseStations(
   size: GameScale,
   area: PlayAreaFeatureCollection,
   hasBuses: boolean,
-  fareZones?: readonly string[],
+  kept: ReturnType<typeof chosenByUser> = {},
 ): StationChoice {
   const target = ZONE_TARGETS[size];
   let rules: StationRules = {
     ...SIZE_DEFAULTS[size].stationRules,
-    ...{ auto: true, ...(fareZones && { fareZones }) },
+    ...{ auto: true, ...kept },
   };
   const count = (some: StationRules) => zonesWith(stations, some, area);
   for (const more of FILLERS) {

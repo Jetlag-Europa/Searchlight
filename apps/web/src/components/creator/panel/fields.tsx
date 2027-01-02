@@ -142,13 +142,8 @@ export function StepSlider({
   "aria-valuetext": string;
 }) {
   const burst = useRef({ id: 0, isDrag: false, lastAt: 0 });
-  const above = steps.findIndex((s) => s >= value);
-  const nearest =
-    above < 0
-      ? steps.length - 1
-      : above > 0 && value - steps[above - 1] < steps[above] - value
-        ? above - 1
-        : above;
+  const off = (i: number) => Math.abs(steps[i] - value);
+  const nearest = steps.reduce((best, _, i) => (off(i) <= off(best) ? i : best), 0);
   return (
     <Slider
       className="min-w-0 flex-1"

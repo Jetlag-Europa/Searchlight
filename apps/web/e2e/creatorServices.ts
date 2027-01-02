@@ -165,6 +165,41 @@ function fareZoneAnswer(path: string) {
       };
 }
 
+/** Minutes between two departures; the others have one every 30. */
+const SELDOM: Record<string, number> = { "Zug Fridbach": 120, Schönegg: 20 };
+
+/**
+ * What our own service for departures has: the next ten days of each kind, from 10:00 to 18:00. The
+ * timetable of the trains only goes to the fourth, and no timetable has the Zugerberg.
+ */
+function departuresAnswer(path: string) {
+  if (path === "/v1/regions.json") {
+    const bounds = [5.9, 45.8, 10.5, 47.8];
+    return { regions: [{ id: "ch", name: "Switzerland", bounds, stations: ["8_47"], buses: [] }] };
+  }
+  const [, part] = /-(sat|sun|week)\.json$/.exec(path)!;
+  const partOf = (day: Date) =>
+    ["sun", "week", "week", "week", "week", "week", "sat"][day.getUTCDay()];
+  const dates = Array.from({ length: 70 }, (_, i) => new Date(Date.now() + i * 86_400_000))
+    .filter((day) => partOf(day) === part)
+    .map((day) => day.toISOString().slice(0, 10))
+    .slice(0, 10);
+  return {
+    dates,
+    operators: [
+      ["SBB", "2222000000"],
+      ["ZBB", "2222222222"],
+    ],
+    days: ["1111111111"],
+    names: ["Next"],
+    stops: STATIONS.filter(([name]) => name !== "Zugerberg").map(([name, lat, lng, mode]) => {
+      const every = SELDOM[name] ?? 30;
+      const steps = Array.from({ length: 480 / every }, (_, i) => (i === 0 ? 600 : every));
+      return [name, lng, lat, [[mode ? "cable" : "rail", mode ? 1 : 0, [0, [0, ...steps]]]]];
+    }),
+  };
+}
+
 const photonAnswer = {
   features: [
     {
@@ -215,6 +250,8 @@ function answer(route: Route) {
         body: qleverAnswer(query),
       });
     }
+    case "frequencies.dev.jl-e.org":
+      return route.fulfill({ headers, json: departuresAnswer(url.pathname) });
     case "fare-zones.jl-e.org":
       return route.fulfill({ headers, json: fareZoneAnswer(url.pathname) });
     default:

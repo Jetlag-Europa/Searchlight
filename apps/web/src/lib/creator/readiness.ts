@@ -8,7 +8,9 @@ import {
   retryJob,
   retryMissing,
 } from "@/lib/creator/build/build";
+import { $newerDepartures } from "@/lib/creator/build/departures";
 import { type Missing, missingQuestions } from "@/lib/creator/build/missing";
+import { departureTips } from "@/lib/creator/checks/departures";
 import { islandsTip } from "@/lib/creator/checks/islands";
 import { issueTips } from "@/lib/creator/checks/issues";
 import { nowhereTip } from "@/lib/creator/checks/place";
@@ -138,6 +140,7 @@ export function findTips(
     ...namingTips(doc),
     ...failedTips(doc, jobs),
     ...lackingTips(doc, jobs),
+    ...departureTips(doc, $newerDepartures.get()),
     ...questionTips(doc, levels),
   ];
   if (game.ok) tips.push(...issueTips(doc, game.definition, issues));
@@ -263,7 +266,7 @@ onMount($allTips, () => {
     timer = setTimeout(() => void check(), CHECK_DELAY_MS + 4 * took);
   };
   later();
-  const stops = [$doc.listen(later), $jobs.listen(later)];
+  const stops = [$doc.listen(later), $jobs.listen(later), $newerDepartures.listen(later)];
   return () => {
     clearTimeout(timer);
     for (const stop of stops) stop();

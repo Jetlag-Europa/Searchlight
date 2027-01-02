@@ -26,7 +26,10 @@ async function buildZug(page: Page) {
 }
 
 interface SavedGame {
-  hidingZones: { features: { features: { id: string; geometry: { coordinates: Point } }[] } };
+  hidingZones: {
+    departures?: object;
+    features: { features: { id: string; geometry: { coordinates: Point } }[] };
+  };
   features: { name: string; data: { features: { properties: { name: string } }[] } }[];
 }
 
@@ -584,6 +587,90 @@ test.describe("desktop", () => {
     expect(await names()).toEqual(all);
   });
 
+  test("leaves out stations where too little leaves on the day of the game", async ({ page }) => {
+    await buildZug(page);
+    const names = async () =>
+      (await savedGame(page)).hidingZones.features.features.map((f) => f.id).sort();
+    const all = await names();
+    const map = page.getByRole("region", { name: "Your map" });
+    await map.getByRole("button", { name: "Departures: Any" }).click();
+    const limit = map.getByRole("slider", { name: "Something leaves at least", exact: true });
+    await limit.press("ArrowRight");
+    await expect(limit).toHaveAttribute("aria-valuetext", "every 2 h");
+    await limit.press("ArrowRight");
+    await expect(limit).toHaveAttribute("aria-valuetext", "every 60 min");
+    const tooFew = map.getByRole("button", { name: /^Too few departures/ });
+    await expect(tooFew).toContainText("1");
+    // The others leave every 30 min.
+    const minutes = map.getByLabel("Something leaves at least, in minutes", { exact: true });
+    await minutes.fill("29");
+    await expect(tooFew).toContainText("1");
+    await map.getByRole("button", { name: "Never longer" }).click();
+    await expect(tooFew).not.toContainText("1");
+    await minutes.fill("60");
+    await expect(tooFew).toContainText("1");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(
+      map.getByRole("button", { name: /^Departures: Every 60 min · Sat/ }),
+    ).toBeFocused();
+    expect(await names()).toEqual(all.filter((id) => id !== "fridbach"));
+
+    // A Saturday for which the trains have no timetable yet.
+    await map.getByRole("button", { name: /^Departures/ }).click();
+    const late = new Date(Date.now() + 50 * 86_400_000);
+    late.setUTCDate(late.getUTCDate() + 6 - late.getUTCDay());
+    const day = map.getByLabel("Day of the game");
+    await day.fill(late.toISOString().slice(0, 10));
+    await expect(map.getByText("Not every timetable for this day is out yet")).toBeVisible();
+    await expect(map.getByText(/^SBB: going by Sat/)).toBeVisible();
+
+    // A Sunday and a time, one right after the other, while timetables take long to load.
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    await page.route(/-sun\.json$/, async (route) => {
+      await arrived;
+      await route.fallback();
+    });
+    late.setUTCDate(late.getUTCDate() + 1);
+    const sunday = late.toISOString().slice(0, 10);
+    const from = map.getByLabel("From", { exact: true });
+    await day.fill(sunday);
+    await from.fill("11:00");
+    await from.press("Enter");
+    await expect(map.getByLabel("Loading")).toBeVisible();
+    await expect(day).toHaveValue(sunday);
+    arrive();
+    await expect(map.getByLabel("Loading")).toBeHidden();
+    await expect(day).toHaveValue(sunday);
+    await expect(from).toHaveValue("11:00");
+    const { departures } = (await savedGame(page)).hidingZones;
+    expect(departures).toMatchObject({ date: sunday, from: "11:00" });
+
+    // Undone while the next day is still being counted: neither comes back.
+    let arriveLate = () => {};
+    const arrivedLate = new Promise<void>((resolve) => (arriveLate = resolve));
+    await page.route(/-week\.json$/, async (route) => {
+      await arrivedLate;
+      await route.fallback();
+    });
+    late.setUTCDate(late.getUTCDate() + 1);
+    await day.fill(late.toISOString().slice(0, 10));
+    await day.press("Enter");
+    await expect(map.getByLabel("Loading")).toBeVisible();
+    await day.blur();
+    await page.keyboard.press("Control+z");
+    await expect(from).toHaveValue("10:00");
+    arriveLate();
+    await expect(map.getByLabel("Loading")).toBeHidden();
+    await expect(from).toHaveValue("10:00");
+    const undone = (await savedGame(page)).hidingZones.departures;
+    expect(undone).toMatchObject({ date: await day.inputValue(), from: "10:00" });
+
+    await map.getByRole("button", { name: "Clear" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    expect(await names()).toEqual(all);
+  });
+
   test("starts a map with a ticket, found by name", async ({ page }) => {
     await mockServices(page);
     await page.goto("/create");
@@ -924,8 +1011,10 @@ test.describe("phone", () => {
       return [box.x, box.y + box.height / 2, box.width];
     };
 
-    // With the fare zones above it, it is just below the edge of the screen.
-    await slider.evaluate((el) => el.closest("[data-scroll]")!.scrollBy(0, 60));
+    // With the rows above it, it is below the edge of the screen.
+    await slider.evaluate((el) =>
+      el.parentElement!.parentElement!.scrollIntoView({ block: "end" }),
+    );
     const [x, y, width] = await track();
     await swipe(page, [
       [x + width * 0.8, y],

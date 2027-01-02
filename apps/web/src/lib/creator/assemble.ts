@@ -10,6 +10,7 @@ import {
   type GameFeature,
   type HidingZoneFeature,
   type PlayAreaFeatureCollection,
+  type SavedDepartureRule,
 } from "@searchlight/shared";
 
 import { round6 } from "@/lib/creator/geometry/positions";
@@ -81,6 +82,8 @@ export interface CreatorDraftInput {
   /** Server/visibility/map metadata preserved when editing an existing .game.json. */
   preservedMetadata?: PreservedGameMetadata | null;
   layers: readonly CreatorGeometryLayer[];
+  /** How often something has to leave a station, to check it again later. */
+  departures?: SavedDepartureRule;
   /** Ids that no zone, or place of a layer (by its id), without one of its own may get. */
   takenIds?: { zones: readonly (string | number)[]; places: Map<string, (string | number)[]> };
 }
@@ -366,6 +369,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
       ...(Object.keys(usedTierOverrides).length > 0 && {
         tierOverrides: usedTierOverrides,
       }),
+      ...(draft.departures && { departures: draft.departures }),
       features: {
         type: "FeatureCollection",
         features: zoneFeatures,

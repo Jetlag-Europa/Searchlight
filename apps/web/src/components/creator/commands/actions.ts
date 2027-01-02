@@ -1,6 +1,7 @@
 import {
   CircleDashed,
   CirclePlus,
+  Clock,
   Download,
   FileJson,
   FilePlus2,
@@ -89,6 +90,16 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
             icon: Ticket,
             words: "tariff travelcard rover pass only stations in",
             run: () => openPanel({ id: "fare-zones" }),
+          },
+        ]
+      : []),
+    ...(doc.stations.length > 0
+      ? [
+          {
+            name: "Choose how often something leaves",
+            icon: Clock,
+            words: "departures frequency timetable schedule hourly rare day time only stations",
+            run: () => openPanel({ id: "departures" }),
           },
         ]
       : []),

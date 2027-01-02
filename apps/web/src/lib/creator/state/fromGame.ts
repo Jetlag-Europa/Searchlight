@@ -1,5 +1,6 @@
 import type { DistanceUnit, GameDefinition, HidingZoneFeature } from "@searchlight/shared";
 
+import { readRule } from "@/lib/creator/departures";
 import { showDistance } from "@/lib/creator/distance";
 import { type GeometryFamily, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { LegacyDraft } from "@/lib/creator/handoff";
@@ -102,6 +103,7 @@ export function docFromGame(
       vertexCount: sumFeatureVertices(items),
     };
   });
+  const departures = readRule(game.hidingZones.departures);
   const doc: CreatorDoc = {
     ...base,
     mapId,
@@ -114,7 +116,7 @@ export function docFromGame(
     playArea: game.map.playArea,
     stations,
     // The kinds of transport of its stations aren't known; adding one downloads just that.
-    stationRules: { ...base.stationRules, modes: [] },
+    stationRules: { ...base.stationRules, modes: [], ...(departures && { departures }) },
     extraZones,
     layers,
     preserved: {

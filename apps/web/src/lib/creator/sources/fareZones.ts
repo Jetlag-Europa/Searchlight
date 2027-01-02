@@ -24,7 +24,7 @@ import type { FetchContext } from "@/lib/creator/sources/types";
 import type { Station } from "@/lib/creator/state/doc";
 
 /** From the platforms of a large station to where the network has it. */
-const SAME_NAME_METERS = 600;
+export const SAME_NAME_METERS = 600;
 /** With another name, it has to be right there. */
 const OTHER_NAME_METERS = 150;
 

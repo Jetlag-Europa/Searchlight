@@ -148,12 +148,36 @@ export const HidingZoneFeatureCollectionSchema = Type.Object({
 });
 export type HidingZoneFeatureCollection = Static<typeof HidingZoneFeatureCollectionSchema>;
 
+/**
+ * How the Map Creator left out stations where too little leaves, to check them again once newer
+ * timetables are out. Nothing in a game depends on it. It is in here as older versions reject unknown keys
+ * of the game itself.
+ */
+export const DepartureRuleSchema = Type.Object({
+  /** The day of the game. */
+  date: Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
+  from: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
+  to: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
+  /** The day somebody chose to go by where the timetable wasn't out yet. */
+  basedOn: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
+  /** Minutes between two departures at most, on average unless it is `strict`; 0 for any. */
+  everyMinutes: Type.Number({ minimum: 0 }),
+  /** Whether no single wait may be longer either. */
+  strict: Type.Optional(Type.Boolean()),
+  /** For kinds of transport that differ: "bus". */
+  everyMinutesBy: Type.Optional(Type.Record(Type.String(), Type.Number({ minimum: 0 }))),
+  /** Whether stations in no timetable were left out, too. */
+  onlyListed: Type.Optional(Type.Boolean()),
+});
+export type SavedDepartureRule = Static<typeof DepartureRuleSchema>;
+
 export const CleanHidingZonesSchema = Type.Object({
   radius: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
   unit: Type.Optional(Type.Union(DISTANCE_UNITS.map((u) => Type.Literal(u)))),
   tierOverrides: Type.Optional(
     Type.Record(Type.String({ minLength: 1 }), Type.Number({ exclusiveMinimum: 0 })),
   ),
+  departures: Type.Optional(DepartureRuleSchema),
   features: HidingZoneFeatureCollectionSchema,
 });
 export type CleanHidingZones = Static<typeof CleanHidingZonesSchema>;

@@ -23,6 +23,8 @@ const REASONS: Record<ListedReason, string> = {
   user: "Removed",
   extra: "Less certain",
   fare: "Not known to be covered by the chosen ticket or zones",
+  rare: "Too few departures",
+  unlisted: "In no timetable",
   unserved: "No transit line found",
   spacing: "Too close to another",
   limit: "Over the place limit",

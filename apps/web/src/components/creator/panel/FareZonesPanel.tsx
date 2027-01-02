@@ -1,10 +1,10 @@
 import { useStore } from "@nanostores/react";
-import { Check, ChevronRight, ExternalLink, LoaderCircle, Maximize, RotateCw } from "lucide-react";
+import { Check, ChevronRight, ExternalLink, LoaderCircle, Maximize } from "lucide-react";
 import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { toast } from "react-toastify";
 
 import { fitArea } from "@/components/creator/map/MapControls";
-import { Chip, Count, Section, SubPanel } from "@/components/creator/panel/parts";
+import { Chip, Count, Notice, Section, SubPanel } from "@/components/creator/panel/parts";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -136,24 +136,6 @@ function useFindZones(isUnknown: boolean): boolean {
     if (isUnknown && !isFinding) void findStations();
   }, []);
   return isFinding;
-}
-
-function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
-  return (
-    <div className="flex min-h-9 items-center gap-2.5 px-3.5 py-2 text-[13px] max-md:px-4">
-      <span
-        role="status"
-        className={cn("min-w-0", onRetry ? "text-amber-400" : "text-muted-foreground")}
-      >
-        {text}
-      </span>
-      {onRetry && (
-        <Chip className="ml-auto shrink-0" onClick={onRetry}>
-          <RotateCw aria-hidden /> Try again
-        </Chip>
-      )}
-    </div>
-  );
 }
 
 /** The zones don't wait longer than this for the tickets. */
