@@ -60,6 +60,9 @@ test.describe("Online", () => {
     await expect(overlay).not.toHaveAttribute("src", both!);
     await expect(guest.getByText("Either answer")).toBeVisible();
     await guest.locator(".leaflet-container").click();
+    const coordinates = guest.getByRole("button", { name: "Coordinates" });
+    await expect(coordinates).toHaveAttribute("aria-expanded", "false");
+    await coordinates.click();
     await expect(guest.getByLabel("Latitude")).not.toHaveValue("");
     await expect(guest.getByRole("button", { name: "Send answer" })).toHaveCount(0);
     expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -86,6 +89,8 @@ test.describe("Online", () => {
     await preview.getByRole("button", { name: "Higher" }).click();
     await expect(overlay).not.toHaveAttribute("src", both!);
     await expect(guest.getByRole("button", { name: "Send answer" })).toBeDisabled();
+    await expect(guest.getByRole("button", { name: "Send answer" })).toBeInViewport({ ratio: 1 });
+    await coordinates.click();
     await guest.getByLabel("Latitude").fill("50.85");
     await guest.getByLabel("Longitude").fill("5.61");
     await expect(answer.getByRole("button", { name: "Lower" })).toHaveAttribute(

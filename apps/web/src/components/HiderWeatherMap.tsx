@@ -9,7 +9,7 @@ import {
   type LatLngTuple,
   layerGroup,
 } from "leaflet";
-import { ArrowDown, ArrowUp, Eye, EyeOff, Layers, MapPin, Maximize } from "lucide-react";
+import { Eye, EyeOff, Maximize } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   CircleMarker,
@@ -22,6 +22,7 @@ import {
   useMapEvents,
 } from "react-leaflet";
 
+import { Button } from "@/components/ui/button";
 import { CARTO_API_KEY } from "@/lib/basemap";
 import { type Snapshot, weatherDeltas } from "@/lib/weather";
 import type { PreviewMode } from "@/lib/weatherPreview";
@@ -51,7 +52,12 @@ function overlay(deltas: Float64Array, mode: PreviewMode) {
   return canvas.toDataURL();
 }
 
-const fitOptions = { padding: [8, 8] as [number, number], maxZoom: 16 };
+// Leave room for the legend and attribution below the southernmost zone.
+const fitOptions = {
+  paddingTopLeft: [8, 8] as [number, number],
+  paddingBottomRight: [8, 52] as [number, number],
+  maxZoom: 16,
+};
 function Controls({
   initialBounds,
   bounds,
@@ -71,16 +77,18 @@ function Controls({
     return () => observer.disconnect();
   }, [initialBounds, map]);
   return (
-    <button
+    <Button
+      size="icon"
+      variant="outline"
       ref={(el) => {
         if (el) DomEvent.disableClickPropagation(el);
       }}
       aria-label="Fit weather map"
-      className="absolute right-3 top-3 z-[800] rounded-lg bg-white p-2.5 text-slate-800 shadow-md hover:bg-slate-100"
+      className="absolute right-2 top-2 z-[800] shadow"
       onClick={() => map.fitBounds(bounds, fitOptions)}
     >
       <Maximize size={18} />
-    </button>
+    </Button>
   );
 }
 
@@ -143,73 +151,15 @@ export function HiderWeatherMap({
   const initialBounds = useMemo(
     () =>
       zones && zones.Both.length > 1
-        ? latLngBounds(zones.Both.map(({ lat, lng }) => [lat, lng] as LatLngTuple)).pad(0.14)
+        ? latLngBounds(zones.Both.map(({ lat, lng }) => [lat, lng] as LatLngTuple)).pad(0.08)
         : bounds,
     [zones, bounds],
   );
   const deltas = useMemo(() => weatherDeltas(snapshot, size), [snapshot]);
   const url = useMemo(() => overlay(deltas, mode), [deltas, mode]);
   return (
-    <section
-      aria-label="Weather map"
-      className="min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-xl"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3 sm:px-5">
-        <h2 className="px-1 text-sm font-semibold sm:px-0 sm:text-base">
-          {zones ? "Zones left" : "Answer preview"}
-        </h2>
-        {zones && (
-          <button
-            aria-label="Show hiding zones"
-            aria-pressed={showZones}
-            onClick={() => setShowZones(!showZones)}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-slate-300 hover:bg-white/10 sm:order-last"
-          >
-            {showZones ? <Eye size={16} /> : <EyeOff size={16} />}
-            {showZones ? "Hide dots" : "Show dots"}
-          </button>
-        )}
-        <div
-          role="group"
-          aria-label="Preview answer"
-          className="grid w-full grid-cols-3 gap-1 rounded-xl bg-slate-950/70 p-1 sm:w-auto"
-        >
-          {(["Both", "Lower", "Higher"] as const).map((label) => {
-            const title = zones && label === "Both" ? "All" : label;
-            const Icon = label === "Both" ? Layers : label === "Lower" ? ArrowDown : ArrowUp;
-            return (
-              <button
-                key={label}
-                aria-label={title}
-                aria-description={zones ? zones[label].length + " zones left" : undefined}
-                aria-pressed={label === mode}
-                onClick={() => setMode(label)}
-                className="flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 aria-pressed:bg-slate-700 aria-pressed:text-white sm:px-3"
-              >
-                <span className="flex items-center gap-1">
-                  <Icon
-                    size={16}
-                    className={
-                      label === "Lower"
-                        ? "text-sky-300"
-                        : label === "Higher"
-                          ? "text-amber-300"
-                          : ""
-                    }
-                  />
-                  {title}
-                </span>
-                {zones && (
-                  <span className="text-lg font-semibold leading-tight tabular-nums text-white">
-                    {zones[label].length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="relative isolate h-[clamp(15rem,34svh,24rem)] lg:h-[clamp(24rem,52svh,36rem)]">
+    <section aria-label="Weather map">
+      <div className="relative isolate h-[clamp(14rem,34svh,24rem)] md:fixed md:inset-y-0 md:left-[var(--panel-width)] md:right-0 md:h-auto">
         <MapContainer
           bounds={initialBounds}
           boundsOptions={fitOptions}
@@ -224,7 +174,12 @@ export function HiderWeatherMap({
             subdomains="abcd"
             noWrap
           />
-          <ImageOverlay bounds={bounds} url={url} className="weather-preview" interactive={false} />
+          <ImageOverlay
+            bounds={bounds}
+            url={url}
+            className="weather-preview md:blur-[1px]"
+            interactive={false}
+          />
           <Pane name="weather-labels" style={{ zIndex: 425, pointerEvents: "none" }}>
             <TileLayer
               url={`https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png?key=${CARTO_API_KEY}`}
@@ -253,15 +208,17 @@ export function HiderWeatherMap({
           )}
           <Controls initialBounds={initialBounds} bounds={bounds} place={place} />
         </MapContainer>
-      </div>
-      <div className="space-y-2 px-4 py-3 text-xs text-slate-300 sm:px-5 sm:text-sm">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-live="polite">
+
+        <div
+          className="pointer-events-none absolute bottom-6 left-1/2 z-[800] flex -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-md bg-background/95 px-3 py-1 text-xs text-foreground shadow"
+          aria-live="polite"
+        >
           {(["Lower", "Tie", "Higher"] as const).map(
             (k) =>
               (mode === "Both" || mode === k || k === "Tie") && (
-                <span key={k} className="inline-flex items-center gap-1.5">
+                <span key={k} className="flex items-center gap-1">
                   <span
-                    className="size-2.5 rounded-full"
+                    className="size-2 rounded-full"
                     style={{ backgroundColor: "rgb(" + colors[k].slice(0, 3).join(",") + ")" }}
                   />
                   {k === "Tie" ? "Either answer" : k}
@@ -269,18 +226,50 @@ export function HiderWeatherMap({
               ),
           )}
           {mode !== "Both" && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-slate-400" />
+            <span className="flex items-center gap-1">
+              <span className="size-2 rounded-full bg-muted-foreground" />
               Incompatible
             </span>
           )}
         </div>
-        <p className="flex items-center gap-1.5 text-slate-400">
-          <MapPin size={14} className="shrink-0" />
-          {zones
-            ? "Based on answered questions. Tap for a private reading."
-            : "Tap the map to check a private reading."}
-        </p>
+      </div>
+      <div className="space-y-1 px-4 pb-3 pt-1 md:border-t md:border-sidebar-border">
+        <div className="flex min-h-9 items-center justify-between">
+          <h2 className="font-medium">{zones ? "Zones left" : "Answer preview"}</h2>
+          {zones && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Show hiding zones"
+              aria-pressed={showZones}
+              onClick={() => setShowZones(!showZones)}
+              className="-mr-2 px-2 text-xs text-muted-foreground"
+            >
+              {showZones ? <Eye /> : <EyeOff />}
+              {showZones ? "Hide zones" : "Show zones"}
+            </Button>
+          )}
+        </div>
+        <div role="group" aria-label="Preview answer" className="grid grid-cols-3 gap-1">
+          {(["Both", "Lower", "Higher"] as const).map((label) => {
+            const title = zones && label === "Both" ? "All" : label;
+            return (
+              <Button
+                key={label}
+                size="sm"
+                aria-label={title}
+                aria-description={zones ? zones[label].length + " zones left" : undefined}
+                aria-pressed={label === mode}
+                variant={mode === label ? "default" : "outline"}
+                className="h-auto min-h-10 flex-col gap-0 px-1 py-1.5 tabular-nums"
+                onClick={() => setMode(label)}
+              >
+                {title}
+                {zones && <span className="font-semibold">{zones[label].length}</span>}
+              </Button>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

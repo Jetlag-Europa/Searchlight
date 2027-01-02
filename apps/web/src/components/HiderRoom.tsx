@@ -1,23 +1,12 @@
 import type { HiderPrompt } from "@searchlight/shared";
-import {
-  Check,
-  CheckCircle2,
-  Clock3,
-  CloudSun,
-  LocateFixed,
-  LockKeyhole,
-  MessagesSquare,
-  Radar,
-  Radio,
-  Send,
-  ShieldCheck,
-  WifiOff,
-} from "lucide-react";
+import { Clock3, LocateFixed } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { HiderWeatherMap } from "@/components/HiderWeatherMap";
 import { Button } from "@/components/ui/button";
 import { RawInput } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 import { roomApi } from "@/lib/roomApi";
 import {
   advice,
@@ -29,9 +18,6 @@ import {
   weatherUnit,
 } from "@/lib/weather";
 
-const panel = "rounded-2xl border border-white/10 bg-slate-900 p-5 shadow-xl sm:p-6";
-const caption = "text-xs font-semibold uppercase tracking-[0.14em] text-slate-400";
-
 function Deadline({ askedAt }: { askedAt: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -40,14 +26,7 @@ function Deadline({ askedAt }: { askedAt: number }) {
   }, []);
   const left = Math.max(0, Math.ceil((askedAt + 300000 - now) / 1000));
   return (
-    <span
-      className={
-        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold tabular-nums " +
-        (left <= 60
-          ? "border-amber-400/25 bg-amber-400/10 text-amber-200"
-          : "border-sky-300/20 bg-sky-300/10 text-sky-200")
-      }
-    >
+    <span className="flex shrink-0 items-center gap-1.5 text-sm tabular-nums text-muted-foreground">
       <Clock3 size={14} />
       {left
         ? Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + " left"
@@ -71,6 +50,7 @@ function PrivateLookup({
 }) {
   const [lat, setLat] = useState(""),
     [lng, setLng] = useState("");
+  const [editing, setEditing] = useState(false);
   const [message, setMessage] = useState("");
   const request = useRef(0);
   useEffect(
@@ -109,128 +89,118 @@ function PrivateLookup({
     );
   }
   return (
-    <>
-      <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
-        <span className="flex items-center gap-2 text-sm font-semibold text-sky-200">
-          <CloudSun size={21} />
-          {metric}
-        </span>
-        <Deadline askedAt={snapshot.askedAt} />
-      </div>
-      <h1 className="mb-5 whitespace-pre-line break-words font-poppins text-2xl font-semibold leading-tight tracking-tight sm:mb-7 sm:text-3xl">
-        {question ?? "Is your " + metric.toLowerCase() + " higher or lower than ours?"}
-      </h1>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(21rem,1fr)] lg:gap-6">
-        <HiderWeatherMap
-          snapshot={snapshot}
-          weatherZones={weatherZones}
-          point={value === undefined ? undefined : [Number(lat), Number(lng)]}
-          place={([a, b]) => update(a.toFixed(6), b.toFixed(6))}
-        />
-        <div className="min-w-0 space-y-4">
-          <section className={panel + " space-y-4"}>
-            <div className="grid grid-cols-2 divide-x divide-slate-700">
-              <div className="pr-3">
-                <p className={caption}>Seekers</p>
-                <p className="mt-1 font-poppins text-3xl font-semibold tabular-nums">
-                  {snapshot.seeker}
-                  <span className="text-base font-medium text-slate-300">{unit}</span>
-                </p>
-              </div>
-              <div className="pl-5">
-                <p className={caption}>You</p>
-                <p className="mt-1 font-poppins text-3xl font-semibold tabular-nums text-teal-300">
-                  {value ?? "—"}
-                  {value !== undefined && <span className="text-base font-medium">{unit}</span>}
-                </p>
-              </div>
-            </div>
-            <Button
-              onClick={locate}
-              className="h-11 w-full rounded-xl border border-sky-300/25 bg-sky-400/10 text-sky-200 hover:bg-sky-400/20"
-            >
-              <LocateFixed />
-              Use my location
-            </Button>
-            {message && (
-              <p role="status" className="text-sm text-sky-200">
-                {message}
-              </p>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs font-medium text-slate-300">
-                Latitude
-                <RawInput
-                  className="mt-1.5 rounded-lg bg-slate-950/60 tabular-nums"
-                  autoComplete="off"
-                  type="number"
-                  step="any"
-                  placeholder="e.g. 52.37"
-                  value={lat}
-                  onChange={(e) => update(e.target.value, lng)}
-                />
-              </label>
-              <label className="text-xs font-medium text-slate-300">
-                Longitude
-                <RawInput
-                  className="mt-1.5 rounded-lg bg-slate-950/60 tabular-nums"
-                  autoComplete="off"
-                  type="number"
-                  step="any"
-                  placeholder="e.g. 4.90"
-                  value={lng}
-                  onChange={(e) => update(lat, e.target.value)}
-                />
-              </label>
-            </div>
-            {lat && lng && (
-              <p
-                role="status"
-                className={
-                  "rounded-xl px-3 py-2.5 text-sm font-semibold " +
-                  (value === undefined
-                    ? "bg-amber-300/10 text-amber-200"
-                    : "bg-teal-300/10 text-teal-200")
-                }
-              >
-                {advice(snapshot, Number(lat), Number(lng))}
-              </p>
-            )}
-            <p className="flex gap-2 text-xs leading-relaxed text-slate-400">
-              <LockKeyhole size={14} className="mt-0.5 shrink-0" />
-              Your coordinates and reading stay on this device. The map provider sees the area you
-              view.
-            </p>
-          </section>
-          {children ?? (
-            <div className={panel + " flex items-start gap-3"}>
-              <MessagesSquare className="shrink-0 text-sky-300" />
-              <div>
-                <h2 className="font-semibold">Tell the seekers directly</h2>
-                <p className="mt-1 text-sm text-slate-300">
-                  Share only Higher or Lower. On a tie, you choose.
-                </p>
-              </div>
-            </div>
-          )}
+    <div className="min-h-svh bg-sidebar text-sm text-sidebar-foreground md:w-[var(--panel-width)] md:border-r md:border-sidebar-border">
+      <header className="space-y-2 px-4 py-3 md:space-y-3 md:py-4">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="font-poppins text-xl sm:text-2xl">
+            {suggest ? "Hider room" : "Weather lookup"}
+          </h1>
+          <Deadline askedAt={snapshot.askedAt} />
         </div>
-      </div>
-      <div className="mt-5 space-y-1 text-xs leading-relaxed text-slate-400">
-        <p>
-          Frozen {new Date(snapshot.askedAt).toLocaleString()} · Rounded to {snapshot.step}
-          {unit} ·{" "}
-          <a className="underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-            Open-Meteo
-          </a>
-          {snapshot.metric === "air"
-            ? " / CAMS"
-            : snapshot.metric === "rain"
-              ? " / DWD ICON · full-day rain estimate"
-              : ""}
+        <p className="whitespace-pre-line break-words">
+          {question ?? "Is your " + metric.toLowerCase() + " higher or lower than ours?"}
         </p>
-        <p>Answer within 5 minutes. Draw 2 cards and keep 1 after answering.</p>
+      </header>
+      <HiderWeatherMap
+        snapshot={snapshot}
+        weatherZones={weatherZones}
+        point={value === undefined ? undefined : [Number(lat), Number(lng)]}
+        place={([a, b]) => update(a.toFixed(6), b.toFixed(6))}
+      />
+      <Separator />
+      <div className="space-y-2 px-4 py-3 md:space-y-3 md:py-4">
+        <dl className="space-y-1 tabular-nums">
+          <div className="flex justify-between gap-2">
+            <dt className="text-muted-foreground">Seekers</dt>
+            <dd className="font-medium">
+              {snapshot.seeker}
+              {unit}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-muted-foreground">You</dt>
+            <dd role="status" className="text-right font-medium">
+              {lat && lng ? advice(snapshot, Number(lat), Number(lng)) : "—"}
+            </dd>
+          </div>
+        </dl>
+        <div className="flex gap-2">
+          <Button variant="outline" className="flex-1 px-2" onClick={locate}>
+            <LocateFixed />
+            Use my location
+          </Button>
+          <Button
+            variant={editing ? "secondary" : "outline"}
+            className="px-3"
+            aria-expanded={editing}
+            aria-controls="coordinates"
+            onClick={() => setEditing(!editing)}
+          >
+            Coordinates
+          </Button>
+        </div>
+        {message && <p role="status">{message}</p>}
+        <div id="coordinates" className={editing ? "grid grid-cols-2 gap-2" : "hidden"}>
+          <Label>
+            Latitude
+            <RawInput
+              className="mt-2"
+              autoComplete="off"
+              type="number"
+              step="any"
+              value={lat}
+              onChange={(e) => update(e.target.value, lng)}
+            />
+          </Label>
+          <Label>
+            Longitude
+            <RawInput
+              className="mt-2"
+              autoComplete="off"
+              type="number"
+              step="any"
+              value={lng}
+              onChange={(e) => update(lat, e.target.value)}
+            />
+          </Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Tap the map for a reading. Your location stays private.
+        </p>
       </div>
-    </>
+      <Separator />
+      <div className="space-y-2 px-4 py-3 md:space-y-3 md:py-4">
+        {children ?? <p>Tell the seekers Higher or Lower. On a tie, you choose.</p>}
+        <p className="text-xs text-muted-foreground">Draw 2 cards and keep 1 after answering.</p>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer py-1 hover:text-foreground">Weather details</summary>
+          <p className="mt-1">
+            Frozen {new Date(snapshot.askedAt).toLocaleString()} · Rounded to {snapshot.step}
+            {unit} ·{" "}
+            <a
+              className="underline"
+              href="https://open-meteo.com/"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open-Meteo
+            </a>
+            {snapshot.metric === "air"
+              ? " / CAMS"
+              : snapshot.metric === "rain"
+                ? " / DWD ICON · full-day rain estimate"
+                : ""}
+          </p>
+          <p className="mt-2">Answer within 5 minutes. The map provider sees the area you view.</p>
+          {weatherZones !== undefined && (
+            <p className="mt-2">
+              Counts use answered game questions at sharing time. A zone stays if any part matches
+              or ties.
+            </p>
+          )}
+        </details>
+      </div>
+    </div>
   );
 }
 
@@ -243,29 +213,23 @@ function RoomStatus({
   sent?: boolean;
   connecting?: boolean;
 }) {
-  const Icon = error ? WifiOff : sent ? CheckCircle2 : Radio;
   return (
     <div
-      className={"mx-auto mt-[10svh] max-w-lg overflow-hidden text-center " + panel}
+      className="flex min-h-svh items-center justify-center px-4 text-center"
       role={error ? "alert" : "status"}
     >
-      <div className="relative mx-auto my-5 grid size-40 place-items-center rounded-full border border-sky-400/15 bg-[radial-gradient(circle,#0e749044,transparent_70%)]">
-        <div className="absolute size-28 rounded-full border border-sky-400/25" />
-        <div className="absolute right-6 top-8 size-2 rounded-full bg-sky-300 shadow-[0_0_12px_#38bdf8]" />
-        <div className="absolute bottom-12 left-8 size-1.5 rounded-full bg-teal-300" />
-        <div className="grid size-16 place-items-center rounded-full border border-sky-300/30 bg-sky-400/10 text-sky-200">
-          <Icon size={30} />
-        </div>
-      </div>
-      <h1 className="font-poppins text-xl font-semibold">
-        {error ||
-          (connecting ? "Connecting…" : sent ? "Answer sent" : "Waiting for the next question…")}
-      </h1>
-      {!error && !connecting && (
-        <p className="mb-5 mt-2 text-sm text-slate-400">
-          Keep this tab open. The next question will appear here.
+      <div className="max-w-md space-y-2">
+        <h1 className="text-3xl font-bold tracking-tight">Hider room</h1>
+        <p>
+          {error ||
+            (connecting ? "Connecting…" : sent ? "Answer sent" : "Waiting for the next question…")}
         </p>
-      )}
+        {!error && !connecting && (
+          <p className="text-sm text-muted-foreground">
+            The next question will appear here automatically.
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -298,27 +262,26 @@ function Reply({
     }
   }
   const controls = (
-    <section className={panel + " space-y-4"}>
-      <h2 className="font-semibold">Your answer</h2>
+    <section className="space-y-2">
+      <h2 className="text-sm font-medium">Your answer</h2>
       {prompt.choices.length === 2 && prompt.choices.every((label) => label.length <= 16) ? (
         <div role="group" aria-label="Your answer" className="grid grid-cols-2 gap-2">
           {prompt.choices.map((label, i) => (
-            <button
+            <Button
               key={i}
               disabled={busy}
               onClick={() => setChoice(String(i))}
               aria-pressed={choice === String(i)}
-              className="flex min-h-12 items-center justify-center gap-1 rounded-xl border border-slate-700 px-2 text-sm font-medium text-slate-200 hover:bg-white/5 aria-pressed:border-teal-300 aria-pressed:bg-teal-300/10 aria-pressed:text-teal-200"
+              variant={choice === String(i) ? "default" : "outline"}
             >
-              {choice === String(i) && <Check size={16} />}
               {label}
-            </button>
+            </Button>
           ))}
         </div>
       ) : (
         <select
           aria-label="Your answer"
-          className="w-full rounded-xl border bg-background p-3"
+          className="w-full rounded-md border bg-background p-2"
           value={choice}
           disabled={busy}
           onChange={(e) => setChoice(e.target.value)}
@@ -333,16 +296,11 @@ function Reply({
           ))}
         </select>
       )}
-      <Button
-        className="h-12 w-full rounded-xl bg-teal-300 font-semibold text-slate-950 hover:bg-teal-200"
-        disabled={busy || !choice}
-        onClick={submit}
-      >
-        <Send />
+      <Button className="w-full" disabled={busy || !choice} onClick={submit}>
         {busy ? "Sending…" : "Send answer"}
       </Button>
       {error && (
-        <p role="alert" className="text-sm text-amber-200">
+        <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       )}
@@ -358,11 +316,10 @@ function Reply({
       {controls}
     </PrivateLookup>
   ) : (
-    <div className="mx-auto mt-[8svh] max-w-lg space-y-6">
-      <p className={caption}>From the seekers</p>
-      <h1 className="whitespace-pre-line break-words font-poppins text-2xl font-semibold">
-        {prompt.text}
-      </h1>
+    <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-5 px-4 py-8">
+      <h1 className="font-poppins text-2xl">Hider room</h1>
+      <p className="whitespace-pre-line break-words text-lg">{prompt.text}</p>
+      <Separator />
       {controls}
     </div>
   );
@@ -410,7 +367,7 @@ function LiveRoom({ token }: { token: string }) {
   return (
     <>
       {error && (
-        <p role="alert" className="mb-4 text-amber-200">
+        <p role="alert" className="mb-4 text-destructive-text">
           {error}
         </p>
       )}
@@ -431,17 +388,7 @@ export function HiderRoom() {
   const room = token && /^[\w-]{43}$/.test(token);
   const snapshot = readWeatherLink(params.get("weather") ?? "");
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-10 sm:px-8">
-      <header className="mb-6 flex items-center justify-between gap-2 border-b border-white/10 py-5 sm:mb-9 sm:py-7">
-        <div className="flex items-center gap-2 font-poppins text-lg font-semibold tracking-tight">
-          <Radar className="text-teal-300" size={26} />
-          Searchlight
-        </div>
-        <div className="flex items-center gap-1.5 text-sm font-medium text-slate-300">
-          <ShieldCheck size={17} className="text-teal-300" />
-          {room ? "Hider room" : "Private lookup"}
-        </div>
-      </header>
+    <div className="[--panel-width:21rem]">
       {room ? (
         <LiveRoom key={token} token={token} />
       ) : snapshot ? (
