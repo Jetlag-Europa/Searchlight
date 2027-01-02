@@ -130,8 +130,8 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
               ))}
             </div>
             <p className="text-xs">
-              The latest visible answer adds a blue hint. Untinted areas can include ties. No zones
-              are removed.
+              A zone stays if any part matches the answer or ties. Blue shows the latest visible
+              answer.
             </p>
           </>
         ) : (

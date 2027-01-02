@@ -21,7 +21,7 @@ test.describe("Online", () => {
       return route.fulfill({
         json: Array.from({ length: 49 }, (_, i) => ({
           location_id: i,
-          current: { temperature_2m: 12 },
+          current: { temperature_2m: 9 + (i % 7) },
         })),
       });
     });
@@ -64,8 +64,10 @@ test.describe("Online", () => {
     await page.keyboard.press("Escape");
     await expect(button("Higher")).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".weather-hint")).toHaveCount(1);
+    await expect(page.getByText("34 of 51 zones left", { exact: true })).toBeVisible();
     await page.reload();
     await expect(button("Higher")).toHaveAttribute("aria-pressed", "true", { timeout: 15000 });
+    await expect(page.getByText("34 of 51 zones left", { exact: true })).toBeVisible();
     expect(calls).toBe(1);
     await add("Radius");
     await expect.poll(async () => (await saved()).length).toBe(2);
@@ -124,6 +126,7 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await button("Preview weather").click();
   await expect(page.getByText(/Range 20–25 km/)).toBeVisible();
   await expect(page.getByText(/Ties unshaded/)).toBeVisible();
+  const allZones = page.getByText("51 of 51 zones left", { exact: true });
   const layer = page.locator(".weather-hint");
   const both = await layer.getAttribute("src");
   await button("Higher").click();
@@ -132,6 +135,7 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await button("Lower").click();
   await expect(layer).not.toHaveAttribute("src", higher!);
   await expect(button("Copy lookup link")).toHaveCount(0);
+  await expect(allZones).toBeVisible();
   expect(calls).toBe(2);
   await button("Ask and freeze weather").click();
   await expect(page.getByText(/Wind speed · Seeker 15 km/)).toBeVisible();
@@ -139,7 +143,13 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await button("Copy lookup link").click();
   const link = await page.evaluate(() => navigator.clipboard.readText());
   expect(link.length).toBeLessThan(1500);
+  await expect(allZones).toBeVisible();
+  // The western zones read 10, the others tie at 15. Changing the answer
+  // restores the excluded zones without a second fetch.
+  await button("Higher").click();
+  await expect(page.getByText("34 of 51 zones left", { exact: true })).toBeVisible();
   await button("Lower").click();
+  await expect(allZones).toBeVisible();
   await expect(page.locator(".weather-hint")).toHaveCount(1);
   await page.goto(link);
   const sent: string[] = [];

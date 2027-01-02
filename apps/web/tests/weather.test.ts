@@ -1,6 +1,7 @@
+import { bboxPolygon, polygon } from "@turf/turf";
 import { afterEach, expect, test, vi } from "vitest";
 import { compileGameDefinition } from "@/game-definition/compile";
-import { isQuestionSupported } from "@/game-definition/store";
+import { activeGameDefinitionAtom, isQuestionSupported } from "@/game-definition/store";
 import {
   advice,
   captureWeather,
@@ -10,6 +11,8 @@ import {
   snapshotSchema,
   weatherLink,
 } from "@/lib/weather";
+import { questions } from "@/lib/context";
+import { weatherExclusions, zoneAllowsWeather } from "@/lib/weatherZones";
 import { computePerQuestionRegions } from "@/maps";
 import { questionSchema } from "@/maps/schema";
 import game from "./fixtures/games/south-limburg-2026.game.json";
@@ -38,7 +41,7 @@ test("both teams use the same rounded surface, including at the edges", () => {
   expect(readWeatherLink(weatherLink(snapshot).split("=")[1])).toEqual(snapshot);
   expect(readWeatherLink("invalid")).toBeNull();
 });
-test("Weather is opt-in and neither answer eliminates area", async () => {
+test("Weather is opt-in and filters zones separately from the area mask", async () => {
   for (const higher of [true, false]) {
     const q = questionSchema.parse({
       id: "weather",
@@ -119,4 +122,85 @@ test("Fahrenheit is converted before rounding and both teams share the frozen sc
   const linked = readWeatherLink(weatherLink(s).split("=")[1])!;
   expect(advice(linked, 5.4, 6.3)).toBe("50.25°F · Tie · choose Higher or Lower");
   expect(advice(snapshot, 4, 4)).toBe("24°C · Tie · choose Higher or Lower");
+});
+
+test("weather keeps ties on either side, including a narrow tie at the zone edge", () => {
+  const s = { ...snapshot, values: snapshot.values.map((i) => i % 7), seeker: 3 };
+  const zone = (left: number, right: number) => bboxPolygon([left, 2, right, 2.1]).geometry;
+  expect(zoneAllowsWeather(zone(3, 3.49), s, true)).toBe(false);
+  expect(zoneAllowsWeather(zone(3, 3.5), s, true)).toBe(true);
+  expect(zoneAllowsWeather(zone(3.51, 4.49), s, true)).toBe(true);
+  expect(zoneAllowsWeather(zone(3.51, 4.49), s, false)).toBe(true);
+  expect(zoneAllowsWeather(zone(4.5, 5), s, false)).toBe(false);
+  expect(zoneAllowsWeather(zone(3, 3.5), { ...s, step: 0.25 }, true)).toBe(false);
+  expect(zoneAllowsWeather(zone(0.9, 1.1), s, true)).toBe(true);
+});
+
+test("weather detects interior peaks, holes and an extremum between vertices", () => {
+  const s = { ...snapshot, values: snapshot.values.map((i) => (i === 8 ? 4 : 0)), seeker: 4 };
+  const outer = bboxPolygon([1, 1, 3, 3]).geometry;
+  expect(zoneAllowsWeather(outer, s, true)).toBe(true);
+  const hole = bboxPolygon([1.5, 1.5, 2.5, 2.5]).geometry;
+  expect(
+    zoneAllowsWeather(
+      { ...outer, coordinates: [...outer.coordinates, ...hole.coordinates] },
+      s,
+      true,
+    ),
+  ).toBe(false);
+  // 4xy on the unit triangle peaks at the midpoint of its diagonal.
+  const triangle = polygon([
+    [
+      [1, 1],
+      [2, 1],
+      [1, 2],
+      [1, 1],
+    ],
+  ]).geometry;
+  expect(zoneAllowsWeather(triangle, { ...s, seeker: 1 }, true)).toBe(true);
+  expect(zoneAllowsWeather(triangle, { ...s, seeker: 2 }, true)).toBe(false);
+});
+
+test("visible answers combine independently at their original zone sizes", () => {
+  const definition = { ...game, weather: true } as unknown as GameDefinition;
+  const frozen = {
+    ...snapshot,
+    bounds: game.map.bounds,
+    values: snapshot.values.map((i) => i % 7),
+    seeker: 3,
+  };
+  const card = (higher: boolean, enabled = true) =>
+    questionSchema.parse({
+      id: "weather",
+      data: {
+        lat: 50.85,
+        lng: 5.87,
+        metric: "temperature",
+        snapshot: frozen,
+        higher,
+        enabled,
+        drag: false,
+      },
+    });
+  const resize = questionSchema.parse({ id: "zone-size", data: { multiplier: 2 } });
+  activeGameDefinitionAtom.set(definition);
+  try {
+    questions.set([card(true)]);
+    const west = weatherExclusions.get();
+    expect(west.size).toBe(17);
+    questions.set([card(true), resize, card(false, false)]);
+    expect(weatherExclusions.get()).toEqual(west);
+    questions.set([resize, card(true)]);
+    expect(weatherExclusions.get().size).toBeLessThan(west.size);
+    questions.set([card(false)]);
+    const east = weatherExclusions.get();
+    expect(east.size).toBeGreaterThan(0);
+    questions.set([card(true), card(false)]);
+    expect(weatherExclusions.get()).toEqual(new Set([...west, ...east]));
+    questions.set([]);
+    expect(weatherExclusions.get().size).toBe(0);
+  } finally {
+    questions.set([]);
+    activeGameDefinitionAtom.set(null);
+  }
 });

@@ -83,7 +83,7 @@ export function WeatherLayer() {
           </>
         ) : (
           <>
-            <span className="text-sky-500">●</span> {higher ? "Higher" : "Lower"} · Hint only
+            <span className="text-sky-500">●</span> {higher ? "Higher" : "Lower"} · Ties also count
           </>
         )}
       </div>

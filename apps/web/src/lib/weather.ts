@@ -10,7 +10,8 @@ export const metrics = {
 };
 export const metricSchema = z.enum(["temperature", "wind", "air", "rain", "humidity"]);
 export type Metric = z.infer<typeof metricSchema>;
-const side = 7;
+export const WEATHER_SIDE = 7;
+const side = WEATHER_SIDE;
 const longitude = z.number().min(-180).max(180);
 const latitude = z.number().min(-85).max(85);
 export const snapshotSchema = z
@@ -43,7 +44,16 @@ export function roundWeather(value: number, step: number) {
 // A single surface for both teams. Round only after interpolating so adjacent
 // positions don't jump between readings at the edge of a grid cell.
 export function reading(
-  { bounds: [w, s, e, n], values, step }: Pick<Snapshot, "bounds" | "values" | "step">,
+  snapshot: Pick<Snapshot, "bounds" | "values" | "step">,
+  lat: number,
+  lng: number,
+) {
+  const value = rawReading(snapshot, lat, lng);
+  return value === undefined ? undefined : roundWeather(value, snapshot.step);
+}
+
+export function rawReading(
+  { bounds: [w, s, e, n], values }: Pick<Snapshot, "bounds" | "values">,
   lat: number,
   lng: number,
 ) {
@@ -54,7 +64,7 @@ export function reading(
   const j = Math.min(Math.floor(y), side - 2);
   const row = (k: number) =>
     values[k * side + i] * (1 - (x - i)) + values[k * side + i + 1] * (x - i);
-  return roundWeather(row(j) * (1 - (y - j)) + row(j + 1) * (y - j), step);
+  return row(j) * (1 - (y - j)) + row(j + 1) * (y - j);
 }
 
 const incomplete = "Weather data is incomplete. Try again in a moment.";
