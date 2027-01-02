@@ -1,15 +1,12 @@
 import type { Bounds } from "@searchlight/shared";
 
 import type { StationTypeId } from "@/lib/creator/presets";
+import { DATA_URL } from "@/lib/creator/sources/data";
 import type { LngLat } from "@/lib/creator/sources/grid";
 import { ask } from "@/lib/creator/sources/net";
 
-/**
- * Has what leaves at every stop in some countries, to the minute and for each day the timetables are
- * out: https://github.com/Jetlag-Europa/frequencies. Its README explains the files, and new regions
- * are added there.
- */
-export const DEPARTURES_URL = "https://frequencies.dev.jl-e.org";
+/** See https://github.com/Jetlag-Europa/data/tree/main/datasets/frequencies for the format. */
+export const DEPARTURES_URL = `${DATA_URL}/frequencies`;
 const TIMEOUT_MS = 30_000;
 
 /** Kinds of transport in timetables, which don't tell an S-Bahn from other trains. */

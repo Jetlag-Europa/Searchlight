@@ -250,10 +250,18 @@ function answer(route: Route) {
         body: qleverAnswer(query),
       });
     }
-    case "frequencies.dev.jl-e.org":
-      return route.fulfill({ headers, json: departuresAnswer(url.pathname) });
-    case "fare-zones.jl-e.org":
-      return route.fulfill({ headers, json: fareZoneAnswer(url.pathname) });
+    case "data.jetlageuropa.org":
+      if (url.pathname.startsWith("/frequencies/"))
+        return route.fulfill({
+          headers,
+          json: departuresAnswer(url.pathname.slice("/frequencies".length)),
+        });
+      if (url.pathname.startsWith("/fare-zones/"))
+        return route.fulfill({
+          headers,
+          json: fareZoneAnswer(url.pathname.slice("/fare-zones".length)),
+        });
+      return route.abort();
     default:
       return route.abort();
   }

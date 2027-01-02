@@ -14,16 +14,16 @@ import {
 import { rectanglePlayArea } from "./helpers/creatorFixtures";
 
 // Optional integration check against an actual producer release, without live requests.
-// FARE_ZONES_PUBLIC=/path/to/fare-zones/public pnpm exec vitest run tests/creatorFareRelease.test.ts
+// FARE_ZONES_PUBLIC=/path/to/data/public/fare-zones pnpm exec vitest run tests/creatorFareRelease.test.ts
 const root = process.env.FARE_ZONES_PUBLIC;
 it.skipIf(!root)(
   "reads a complete fare-zones release with the Creator's own decoder",
   async () => {
     const { signal } = new AbortController();
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = new URL(String(input));
-      if (url.origin !== FARE_ZONES_URL) throw new Error(String(input));
-      return new Response(await readFile(join(root!, url.pathname), "utf8"));
+      const url = String(input);
+      if (!url.startsWith(FARE_ZONES_URL + "/v1/")) throw new Error(url);
+      return new Response(await readFile(join(root!, url.slice(FARE_ZONES_URL.length)), "utf8"));
     });
     try {
       const networks = await loadFareNetworks(signal);
