@@ -59,14 +59,14 @@ For files on disk, `pnpm fix:region-overlaps <files>` makes the same fix and mar
 
 ## Expert Weather
 
-Set `"weather": true` at the top level of a game definition, or switch on **Weather (Expert)** in Map Creator. Omission and `false` leave it off. The [demo game](../apps/web/tests/fixtures/weather-demo.game.json) works in **Local**.
+Set `"weather": true` at the top level of a game definition, or switch on **Weather (Expert)** in Map Creator. Omission and `false` leave it off.
 
-1. Choose **Add Weather**, pick a metric, and position the seeker pin. **Ask and freeze weather** starts the five-minute window. A failed fetch leaves the draft available for retry.
+1. Choose **Add Weather**, pick a metric, and position the seeker pin. Use **Preview weather** to see the distribution on your device. Blue means lower, amber means higher, and ties have no shading. Choose **Lower** or **Higher** to simulate the hint for either answer. Moving the pin reuses the preview grid. **Ask and freeze weather** fetches fresh readings and starts the five-minute window. A failed fetch leaves the draft available for retry.
 2. Send the question through the hider room below, or use **Copy lookup link** for a standalone reading. The standalone link carries the frozen grid and seeker value in its URL fragment. The hider uses GPS or enters coordinates and tells the seekers Higher or Lower. Only the room can submit a reply to the board.
 3. Compare the displayed whole units. On a tie the hider chooses either answer. After answering, draw two cards and keep one. The deadline and reward are reminders.
 4. Blue shading suggests the direction of the last visible answered Weather card. Use the eye controls to switch between hints. Unshaded areas can include ties. Weather never removes zones or changes the elimination mask.
 
-Both teams use the same 7 × 7 grid of estimates interpolated over the game bounds. Cover all playable positions with those bounds. The grid can miss local conditions, especially in mountains and large games. External weather apps can disagree. At ask time the seeker's browser sends the game grid to [Open-Meteo](https://open-meteo.com/), which sees the requesting IP. The hider lookup computes locally. A snapshot requires internet access to create and is saved with the question.
+Both teams use the same 7 × 7 grid of estimates interpolated over the game bounds. Cover all playable positions with those bounds. The grid can miss local conditions, especially in mountains and large games. External weather apps can disagree. When previewing, refreshing or asking, the seeker's browser sends the game grid to [Open-Meteo](https://open-meteo.com/), which sees the requesting IP. The hider lookup computes locally. A snapshot requires internet access to create and is saved with the question.
 
 The readings are actual 2 m temperature (°C), 10 m wind speed (km/h), US AQI (CAMS), relative humidity (%) and chance of rain (%). Rain is an estimate for the full local calendar day, based on the fraction of DWD ICON ensemble forecasts with at least 0.1 mm of rain and showers. The central grid point determines the day across time zones. Check [Open-Meteo's terms and quotas](https://open-meteo.com/en/terms) before deployment. The free endpoints are for non-commercial use and each sampled location counts toward limits.
 

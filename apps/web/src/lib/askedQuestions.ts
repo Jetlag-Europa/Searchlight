@@ -25,7 +25,7 @@ export const storedRadarVariant = (radius: unknown, unit: Units) =>
 const askedVariant = (question: Question): string | undefined => {
   switch (question.id) {
     case "weather":
-      return question.data.metric;
+      return question.data.snapshot ? question.data.metric : undefined;
     case "matching":
     case "measuring":
     case "tentacles": {

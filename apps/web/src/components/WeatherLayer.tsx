@@ -1,12 +1,15 @@
+import { useStore } from "@nanostores/react";
 import { useMemo } from "react";
 import { ImageOverlay, Pane } from "react-leaflet";
 
 import { useBoard } from "@/hooks/useBoard";
 import { metrics, reading, type Snapshot } from "@/lib/weather";
+import { visiblePreview } from "@/lib/weatherPreview";
 
-// A blurred, positive-only wash, behind elimination and station layers.
+// Preview both directions in blue and amber. An actual or simulated answer
+// only highlights one direction, always in blue. Leave ties neutral.
 // Sample in Web Mercator so the image stays aligned on large boards.
-function tint(s: Snapshot, higher: boolean) {
+function tint(s: Snapshot, higher: boolean | undefined) {
   const [w, south, e, north] = s.bounds;
   const canvas = document.createElement("canvas");
   const size = 128;
@@ -19,10 +22,11 @@ function tint(s: Snapshot, higher: boolean) {
   for (let y = 0; y < size; y++) {
     const lat = (Math.atan(Math.sinh(top + ((bottom - top) * (y + 0.5)) / size)) * 180) / Math.PI;
     for (let x = 0; x < size; x++) {
-      const delta =
-        (reading(s, lat, w + ((e - w) * (x + 0.5)) / size)! - s.seeker) * (higher ? 1 : -1);
-      if (delta <= 0) continue;
-      ctx.fillStyle = "rgba(14,145,240," + (0.1 + (0.29 * delta) / spread) + ")";
+      const delta = reading(s, lat, w + ((e - w) * (x + 0.5)) / size)! - s.seeker;
+      const isHigher = delta > 0;
+      if (delta === 0 || (higher !== undefined && higher !== isHigher)) continue;
+      const rgb = higher === undefined && isHigher ? "245,145,15" : "14,145,240";
+      ctx.fillStyle = "rgba(" + rgb + "," + (0.1 + (0.29 * Math.abs(delta)) / spread) + ")";
       ctx.fillRect(x, y, 1, 1);
     }
   }
@@ -35,7 +39,8 @@ function tint(s: Snapshot, higher: boolean) {
 }
 
 export function WeatherLayer() {
-  const active = useBoard((list) => {
+  const preview = useStore(visiblePreview);
+  const answered = useBoard((list) => {
     for (let i = list.length - 1; i >= 0; i--) {
       const q = list[i];
       if (q.id === "weather" && q.data.enabled && q.data.snapshot && q.data.higher !== undefined)
@@ -43,9 +48,14 @@ export function WeatherLayer() {
     }
     return null;
   });
-  const image = useMemo(() => (active ? tint(active.snapshot, active.higher) : null), [active]);
-  if (!active || !image) return null;
-  const { snapshot, higher } = active;
+  const snapshot = preview?.snapshot ?? answered?.snapshot;
+  const higher = preview
+    ? preview.mode === "Both"
+      ? undefined
+      : preview.mode === "Higher"
+    : answered?.higher;
+  const image = useMemo(() => (snapshot ? tint(snapshot, higher) : null), [snapshot, higher]);
+  if (!snapshot || !image) return null;
   const [w, s, e, n] = snapshot.bounds;
   const flat = snapshot.values.every((v) => Math.round(v) === snapshot.seeker);
   return (
@@ -62,8 +72,20 @@ export function WeatherLayer() {
         />
       </Pane>
       <div className="pointer-events-none absolute bottom-8 left-1/2 z-[460] -translate-x-1/2 rounded-md bg-background/95 px-3 py-1 text-center text-xs text-foreground shadow">
-        <span className="text-sky-500">●</span> {metrics[snapshot.metric].label} ·{" "}
-        {higher ? "Higher" : "Lower"} · {flat ? "All readings tie" : "Hint only"}
+        {preview && "Preview · "}
+        {metrics[snapshot.metric].label} ·{" "}
+        {flat ? (
+          "All readings tie"
+        ) : higher === undefined ? (
+          <>
+            <span className="text-sky-500">●</span> Lower ·{" "}
+            <span className="text-amber-500">●</span> Higher · Ties unshaded
+          </>
+        ) : (
+          <>
+            <span className="text-sky-500">●</span> {higher ? "Higher" : "Lower"} · Hint only
+          </>
+        )}
       </div>
     </>
   );
