@@ -841,6 +841,23 @@ test.describe("desktop", () => {
     expect(order).toEqual(["cable", "rail"]);
     await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("2 kept");
 
+    // The keyboard moves it as well, and stays on it.
+    const handle = page.getByRole("button", { name: /^Drag to reorder Cable car/ });
+    await handle.press("ArrowDown");
+    await expect(page.locator("[data-spacing-mode]").last()).toContainText("Cable car");
+    await expect(handle).toBeFocused();
+    // Only one group of removed stations is highlighted at a time.
+    const removedCables = page.locator('[data-spacing-mode="cable"]').getByText("1 of 2");
+    const allRemoved = page.getByRole("button", { name: /^Removed by spacing/ });
+    await removedCables.click();
+    await allRemoved.click();
+    await expect(allRemoved).toHaveAttribute("aria-pressed", "true");
+    await expect(removedCables).toHaveAttribute("aria-pressed", "false");
+    // At the top its button is disabled, so the focus goes to the handle.
+    await page.getByRole("button", { name: "Move Cable car up" }).press("Enter");
+    await expect(page.locator("[data-spacing-mode]").first()).toContainText("Cable car");
+    await expect(handle).toBeFocused();
+
     // 5. Set custom distance per type (1.5 km > 1.19 km between Schönegg & Zugerberg).
     await page.getByText("Custom distance per type").click();
     const cableDistance = page.getByRole("textbox", { name: "Minimum spacing for Cable car" });

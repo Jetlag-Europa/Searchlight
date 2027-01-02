@@ -19,11 +19,11 @@ function listStops(kinds: readonly ModeGroup[]): string {
 export const isRuled = ({ stations }: Pick<CreatorDoc, "stations">): boolean =>
   stations.some((s) => !s.custom);
 
-/** Active transport groups that have at least one non-area-excluded candidate station in the chosen modes. */
+/** Chosen kinds of transport with stations that are in the game or left out for the spacing. */
 export function activeModeGroups(doc: Pick<CreatorDoc, "stations" | "stationRules">): ModeGroup[] {
   const { modes, modeOrder } = doc.stationRules;
   const chosen = new Set(modes);
-  const near = doc.stations.filter((s) => s.off !== "area");
+  const near = doc.stations.filter((s) => s.enabled || s.off === "spacing");
   const order = modeOrderOf(modeOrder);
   const byId = new Map(MODE_GROUPS.map((g) => [g.id, g]));
   return order.flatMap((id) => {
@@ -58,9 +58,10 @@ export function spacingSummary(doc: Pick<CreatorDoc, "stations" | "stationRules"
       active: false,
     };
   }
-  const distances = [...new Set(spaced.map((g) => spacingFor(rules, g.id)))].sort((a, b) => a - b);
-  const distText =
-    distances.length === 1 ? fmt(distances[0]) : `${fmt(distances[0])}–${fmt(distances.at(-1)!)}`;
+  const distances = spaced.map((g) => spacingFor(rules, g.id));
+  // Two that differ by little can look the same.
+  const range = new Set([fmt(Math.min(...distances)), fmt(Math.max(...distances))]);
+  const distText = [...range].join("–");
   if (kept.length === 0) {
     return {
       label: kinds.length > 1 ? `${distText} · all` : distText,

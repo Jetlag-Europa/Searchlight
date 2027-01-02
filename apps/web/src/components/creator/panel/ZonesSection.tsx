@@ -75,13 +75,12 @@ function ZoneSize() {
   const unit = useDoc((doc) => doc.unit);
   const hasStations = useDoc((doc) => doc.stations.length > 0);
   const hasOwnSize = (doc: CreatorDoc, s: Station) => Boolean(doc.tiers[tierOf(doc, s) ?? ""]);
-  const isMixed = useDoc((doc) => doc.stations.some((s) => s.enabled && hasOwnSize(doc, s)));
   // As in a game with a size for each kind of transport: this one would change nothing.
   const isUnused = useDoc(
     (doc) => zoneCount(doc) > 0 && doc.stations.every((s) => !s.enabled || hasOwnSize(doc, s)),
   );
   const sizes = 1 + Object.keys(tiers).length;
-  const isCustomized = isMixed || isUnused || sizes > 1;
+  const isCustomized = sizes > 1;
   const save = (value: number, group?: string) =>
     dispatch({ type: "set", patch: { radius: value } }, { group });
 

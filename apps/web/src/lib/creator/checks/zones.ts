@@ -6,7 +6,8 @@ import { areaKm2, radiusOf } from "@/lib/creator/derive";
 import { showDistance, ZONE_STEPS } from "@/lib/creator/distance";
 import { addableModes, knowsModes, stopsOf } from "@/lib/creator/modes";
 import { convertDistanceUnit, type GameScale } from "@/lib/creator/presets";
-import { thinStationsBySpacing } from "@/lib/creator/spacing";
+import type { ServiceKind } from "@/lib/creator/sources/departures/service";
+import { spacingFor, thinStationsBySpacing } from "@/lib/creator/spacing";
 import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { openPanel } from "@/lib/creator/state/store";
 
@@ -124,20 +125,20 @@ const isCrowded = (doc: CreatorDoc, crowded = crowdedIn(doc)) =>
 
 /** Lets stations be closer together, down to where their zones begin to touch their neighbors. */
 function closerTogether(doc: CreatorDoc): Fix {
-  const { spacing, spacingBy } = doc.stationRules;
+  const { spacing, keepRail, spacingBy } = doc.stationRules;
   const radius = convertDistanceUnit(doc.radius, doc.unit, "meters");
-  const nextSpacingBy = spacingBy
-    ? Object.fromEntries(
-        Object.entries(spacingBy).map(([k, m]) => [k, m !== undefined && m > radius ? radius : m]),
-      )
-    : undefined;
+  const next = { spacing: Math.min(spacing, radius), keepRail };
+  // Those that are the same as the others now go along with them again.
+  const own = (Object.entries(spacingBy ?? {}) as [ServiceKind, number][])
+    .filter(([kind, meters]) => meters <= radius || spacingFor(next, kind) !== radius)
+    .map(([kind, meters]) => [kind, Math.min(meters, radius)]);
   const hasWider =
     spacing > radius || Object.values(spacingBy ?? {}).some((m) => m !== undefined && m > radius);
   const action: CreatorAction = {
     type: "stations/rules",
     patch: {
-      spacing: Math.min(spacing, radius),
-      ...(spacingBy && { spacingBy: nextSpacingBy }),
+      spacing: next.spacing,
+      ...(spacingBy && { spacingBy: own.length > 0 ? Object.fromEntries(own) : undefined }),
     },
   };
   const more = hasWider ? onCount(reduce(doc, action)) - onCount(doc) : 0;

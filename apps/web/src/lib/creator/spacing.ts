@@ -241,9 +241,9 @@ export function thinStationsBySpacing(
   });
   // One grid per distance: with only the widest, short distances would look through far too many.
   const kept = new Map(
-    entries.flatMap(({ clearance }) =>
-      clearance > 0 ? [[clearance, new Grid<CreatorPointItem>(clearance)] as const] : [],
-    ),
+    [...new Set(entries.map((e) => e.clearance))]
+      .filter((clearance) => clearance > 0)
+      .map((clearance) => [clearance, new Grid<CreatorPointItem>(clearance)]),
   );
   if (kept.size === 0) {
     return stations.map((s) => (s.enabled ? s : { ...s, enabled: true }));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { rulesForMore } from "@/lib/creator/build/settings";
-import { spaceOut } from "@/lib/creator/checks/zones";
+import { spaceOut, zoneTips } from "@/lib/creator/checks/zones";
 import {
   DEFAULT_MODE_ORDER,
   hasCustomSpacingRules,
@@ -13,7 +13,7 @@ import {
 } from "@/lib/creator/spacing";
 import { curateStations, type StationRules } from "@/lib/creator/state/curate";
 import { emptyDoc } from "@/lib/creator/state/defaults";
-import { type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
+import { type CreatorAction, type CreatorDoc, reduce, type Station } from "@/lib/creator/state/doc";
 import { spacingSummary, stationChoice } from "@/lib/creator/stationChoice";
 
 import { rectanglePlayArea, station } from "./helpers/creatorFixtures";
@@ -313,6 +313,19 @@ describe("spacingSummary and stationChoice", () => {
     });
   });
 
+  it("leaves out kinds without a station the spacing could take out", () => {
+    const withoutBus = stations.map((s) =>
+      s.uid === "b1" ? { ...s, enabled: false, off: "fare" as const } : s,
+    );
+    const rules = { modes: ["rail", "bus"] as StationRules["modes"], spacing: 600 };
+    expect(spacingSummary(docWith(withoutBus, rules)).label).toBe("600 m · none");
+  });
+
+  it("gives one distance where two look the same", () => {
+    const rules = { spacing: 1001, keepRail: false, spacingBy: { bus: 1004 } };
+    expect(spacingSummary(docWith(stations, rules)).label).toBe("1 km · all");
+  });
+
   it("describes per-type spacing and disabled hubs in stationChoice", () => {
     const doc = docWith(stations, {
       spacing: 600,
@@ -340,6 +353,47 @@ describe("integration with rulesForMore and spaceOut", () => {
     expect(next.spacingBy).toEqual({ rail: 0, bus: 1000 });
     expect(next.modeOrder).toEqual(["metro", "rail", "tram", "ferry", "cable", "bus"]);
     expect(next.keepHubs).toBe(false);
+  });
+
+  it("allows closer stations, with only the custom distances that still differ", () => {
+    const line = (mode: "rail" | "tram", lat: number) =>
+      Array.from({ length: 8 }, (_, i) => mk(`${mode}-${i}`, 8.51 + i * 0.006, lat, [mode]));
+    const stations = [
+      ...line("rail", 47.36),
+      ...line("tram", 47.4),
+      mk("bus", 8.55, 47.38, ["bus"]),
+    ];
+    const closer = (rules: Partial<StationRules>) => {
+      const doc = docWith(stations, { modes: ["rail", "tram", "bus"], ...rules });
+      const spaced = reduce(
+        { ...doc, radius: 400, unit: "meters" },
+        { type: "stations/rules", patch: {} },
+      );
+      const fix = zoneTips(spaced).find(({ fix }) => fix?.label.startsWith("Allow closer"))!.fix!;
+      const { spacing, spacingBy } = reduce(spaced, fix.action as CreatorAction).stationRules;
+      return { spacing, spacingBy };
+    };
+    // Trains would all be kept without one of their own.
+    expect(closer({ spacing: 1000, spacingBy: { tram: 1500, rail: 2000 } })).toEqual({
+      spacing: 400,
+      spacingBy: { rail: 400 },
+    });
+    // "Keep all" stays, also while there is no distance for the others.
+    expect(closer({ spacing: 0, keepRail: false, spacingBy: { rail: 0, tram: 1500 } })).toEqual({
+      spacing: 0,
+      spacingBy: { rail: 0, tram: 400 },
+    });
+  });
+
+  it("keeps mixed distances, whichever is the widest", () => {
+    const at = (uid: string, meters: number, mode: "tram" | "bus") =>
+      mk(uid, 8.53 + meters / 75_390, 47.37, [mode]);
+    const stations = [
+      ...[0, 900, 1100].map((m) => at(`tram-${m}`, m, "tram")),
+      ...[90, 200, 250, 2000].map((m) => at(`bus-${m}`, m, "bus")),
+    ];
+    const kept = thinStationsBySpacing(stations, { spacing: 100, spacingBy: { tram: 1000 } });
+    expect(enabledUids(kept as Station[])).toEqual(["tram-0", "tram-1100", "bus-200", "bus-2000"]);
   });
 
   it("spaceOut prunes looser overrides, preserves stricter overrides, and respects modeOrder", () => {

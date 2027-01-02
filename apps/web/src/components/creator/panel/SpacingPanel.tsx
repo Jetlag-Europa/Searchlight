@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -110,30 +111,6 @@ function reorderKinds(
   return isDefaultModeOrder(merged) ? undefined : merged;
 }
 
-/** For a button that highlights stations on hover, or keeps them highlighted when pressed. */
-function useShowing(stations: readonly Station[]): ComponentProps<"button"> {
-  const [isOn, setOn] = useState(false);
-  useEffect(() => {
-    if (isOn) pointAt(stations);
-  }, [isOn, stations]);
-  useEffect(() => {
-    if (isOn && stations.length === 0) {
-      setOn(false);
-      pointAt(null);
-    }
-  }, [isOn, stations.length]);
-  return {
-    type: "button",
-    "aria-pressed": isOn,
-    onClick: () => {
-      setOn(!isOn);
-      if (isOn) pointAt(null);
-    },
-    onPointerEnter: (e) => e.pointerType === "mouse" && pointAt(stations),
-    onPointerLeave: () => !isOn && pointAt(null),
-  };
-}
-
 /** Station spacing rules: distance, priority order, per-type exemptions and custom distances. */
 export function SpacingPanel({ from }: { from?: "stations" }) {
   const isRuledMap = useDoc(isRuled);
@@ -199,6 +176,21 @@ function RuledSpacingPanel({ onBack }: { onBack: () => void }) {
       return { group, kept, total: kept + removed.length, removed };
     });
   }, [stations, rules.modes, rules.modeOrder, activeGroups]);
+
+  // One at a time stays highlighted, also while others are pointed at.
+  const [pinned, setPinned] = useState<ServiceKind | "all" | null>(null);
+  const pinnedStations =
+    pinned === "all" ? spacedOut : stats.find(({ group }) => group.id === pinned)?.removed;
+  const pointAtPinned = () => pointAt(pinnedStations?.length ? pinnedStations : null);
+  useEffect(pointAtPinned, [pinnedStations]);
+  /** For a button that highlights stations on hover, or keeps them highlighted when pressed. */
+  const showing = (id: ServiceKind | "all", own: readonly Station[]): ComponentProps<"button"> => ({
+    type: "button",
+    "aria-pressed": pinned === id,
+    onClick: () => setPinned(pinned === id ? null : id),
+    onPointerEnter: (e) => e.pointerType === "mouse" && pointAt(own),
+    onPointerLeave: pointAtPinned,
+  });
 
   const active = isSpacingActive(rules);
   const customRules = hasCustomSpacingRules(rules);
@@ -302,7 +294,11 @@ function RuledSpacingPanel({ onBack }: { onBack: () => void }) {
             unit={unit}
             limits={SPACINGS}
             zeroText="Off"
-            onSave={(value) => patchRules({ spacing: convertDistanceUnit(value, unit, "meters") })}
+            onSave={(value) => {
+              // "Off" in place of "Mixed" is for all of them.
+              if (value === 0 && baseDisplayValue === null) turnOff();
+              else patchRules({ spacing: convertDistanceUnit(value, unit, "meters") });
+            }}
             className="shrink-0"
           />
         </div>
@@ -339,6 +335,7 @@ function RuledSpacingPanel({ onBack }: { onBack: () => void }) {
           rules={rules}
           unit={unit}
           customRules={customRules}
+          showing={showing}
           onPatch={patchRules}
           onReset={resetDefaults}
         />
@@ -368,7 +365,15 @@ function RuledSpacingPanel({ onBack }: { onBack: () => void }) {
         </Section>
       )}
 
-      <RemovedRow stations={spacedOut} />
+      {spacedOut.length > 0 && (
+        <button
+          {...showing("all", spacedOut)}
+          className="flex min-h-10 w-full items-center gap-2 border-b px-3.5 text-left text-[13px] font-medium outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-accent/60 max-md:min-h-12 max-md:px-4"
+        >
+          <span className="flex-1">Removed by spacing</span>
+          <Count>{spacedOut.length}</Count>
+        </button>
+      )}
     </SubPanel>
   );
 }
@@ -387,6 +392,7 @@ function PrioritySection({
   rules,
   unit,
   customRules,
+  showing,
   onPatch,
   onReset,
 }: {
@@ -394,6 +400,7 @@ function PrioritySection({
   rules: StationRules;
   unit: DistanceUnit;
   customRules: boolean;
+  showing: (id: ServiceKind, own: readonly Station[]) => ComponentProps<"button">;
   onPatch: (patch: Partial<StationRules>) => void;
   onReset: () => void;
 }) {
@@ -403,8 +410,17 @@ function PrioritySection({
   const [announcement, setAnnouncement] = useState("");
   const visibleIds = useMemo(() => stats.map((s) => s.group.id), [stats]);
 
+  // A button that can't move its row any further loses the focus: the row's handle gets it.
+  const pressed = useRef<Element>(null);
+  useLayoutEffect(() => {
+    const row = pressed.current?.matches(":disabled") && pressed.current.closest("[role=listitem]");
+    pressed.current = null;
+    if (row) row.querySelector("button")?.focus({ preventScroll: true });
+  }, [visibleIds]);
+
   const move = (from: number, to: number) => {
     if (to < 0 || to >= stats.length || from === to) return;
+    pressed.current = document.activeElement;
     const modeOrder = reorderKinds(rules.modeOrder, visibleIds, from, to);
     onPatch({ modeOrder });
     setAnnouncement(`${stats[from].group.name} moved to ${to + 1} of ${stats.length}`);
@@ -509,7 +525,9 @@ function PrioritySection({
               rules={rules}
               unit={unit}
               canReorder={canReorder}
+              isDragging={drag !== null}
               isDragged={isDragged}
+              showing={showing(item.group.id, item.removed)}
               translateY={isDragged ? drag.offsetY : shiftY}
               onToggle={() => toggleExempt(item.group.id)}
               onMoveUp={() => move(i, i - 1)}
@@ -537,7 +555,9 @@ function PriorityRow({
   rules,
   unit,
   canReorder,
+  isDragging,
   isDragged,
+  showing,
   translateY,
   onToggle,
   onMoveUp,
@@ -554,7 +574,10 @@ function PriorityRow({
   rules: StationRules;
   unit: DistanceUnit;
   canReorder: boolean;
+  isDragging: boolean;
   isDragged: boolean;
+  /** What makes the count highlight the removed ones. */
+  showing: ComponentProps<"button">;
   translateY: number;
   onToggle: () => void;
   onMoveUp: () => void;
@@ -569,7 +592,6 @@ function PriorityRow({
   const exempt = isKindExempt(rules, group.id);
   const customMeters = rules.spacingBy?.[group.id];
   const hasCustomDistance = !exempt && customMeters !== undefined && customMeters > 0;
-  const showing = useShowing(removed);
 
   const pillLabel = exempt
     ? "Keep all"
@@ -593,7 +615,8 @@ function PriorityRow({
         "flex min-h-[52px] items-center gap-1.5 rounded-lg border border-border/70 bg-background/40 px-2 py-1.5",
         isDragged
           ? "relative z-10 border-ring bg-secondary/95 shadow-md"
-          : "transition-transform duration-150 motion-reduce:transition-none",
+          : // Not once it is dropped: the rows are in their new places then.
+            isDragging && "transition-transform duration-150 motion-reduce:transition-none",
       )}
     >
       {canReorder && (
@@ -748,20 +771,6 @@ function CustomDistancesSection({
   );
 }
 
-function RemovedRow({ stations }: { stations: readonly Station[] }) {
-  const showing = useShowing(stations);
-  if (stations.length === 0) return null;
-  return (
-    <button
-      {...showing}
-      className="flex min-h-10 w-full items-center gap-2 border-b px-3.5 text-left text-[13px] font-medium outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-accent/60 max-md:min-h-12 max-md:px-4"
-    >
-      <span className="flex-1">Removed by spacing</span>
-      <Count>{stations.length}</Count>
-    </button>
-  );
-}
-
 /** One-shot spacing for loaded or imported maps whose stations were chosen by hand. */
 function SpaceOutPanel({ onBack }: { onBack: () => void }) {
   const unit = useDoc((doc) => doc.unit);
@@ -777,16 +786,9 @@ function SpaceOutPanel({ onBack }: { onBack: () => void }) {
     return stations.filter((s, i) => s.enabled && !after[i]?.enabled);
   }, [stations, settled]);
 
-  useEffect(() => {
-    $ui.setKey("ghosts", uidsOf(previewRemoved));
-  }, [previewRemoved]);
-  useEffect(
-    () => () => {
-      $ui.setKey("ghosts", []);
-      pointAt(null);
-    },
-    [],
-  );
+  // They are still in the game: ghosts would be hidden under their dots.
+  useEffect(() => pointAt(previewRemoved.length > 0 ? previewRemoved : null), [previewRemoved]);
+  useEffect(() => () => pointAt(null), []);
 
   return (
     <SubPanel
@@ -832,7 +834,7 @@ function SpaceOutPanel({ onBack }: { onBack: () => void }) {
           onClick={() => {
             const removed = previewRemoved.length;
             dispatchWithUndo(
-              spaceOut($doc.get(), spacing),
+              spaceOut($doc.get(), settled),
               `${count(removed, "station", "stations")} removed`,
             );
             setSpacing(0);
@@ -843,7 +845,6 @@ function SpaceOutPanel({ onBack }: { onBack: () => void }) {
             : "No stations closer"}
         </Button>
       </Section>
-      <RemovedRow stations={previewRemoved} />
     </SubPanel>
   );
 }
