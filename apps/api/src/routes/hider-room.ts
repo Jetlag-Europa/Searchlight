@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "@sinclair/typebox";
 import type { Prisma } from "@prisma/client";
 import {
+  MAX_WEATHER_ZONE_CHARS,
   validWeatherScale,
   isRecord,
   roomAnswers,
@@ -151,6 +152,9 @@ export async function hiderRoomRoutes(app: FastifyInstance) {
       schema: {
         body: Type.Object({
           card: Type.Unknown(),
+          weatherZones: Type.Optional(
+            Type.String({ maxLength: MAX_WEATHER_ZONE_CHARS, pattern: "^[a-zA-Z0-9_-]*$" }),
+          ),
           text: Type.String({ minLength: 1, maxLength: 1500 }),
           sites: Type.Array(
             Type.Object({
@@ -165,7 +169,12 @@ export async function hiderRoomRoutes(app: FastifyInstance) {
     },
     async (req) => {
       const sessionId = await owner(req);
-      const { card, text, sites } = req.body as { card: Card; text: string; sites: Site[] };
+      const { card, text, sites, weatherZones } = req.body as {
+        weatherZones?: string;
+        card: Card;
+        text: string;
+        sites: Site[];
+      };
       if (
         !isRecord(card?.data) ||
         typeof card.id !== "string" ||
@@ -192,7 +201,7 @@ export async function hiderRoomRoutes(app: FastifyInstance) {
                 ),
               ]
             : choices,
-        ...(card.id === "weather" && { snapshot: publicSnapshot(card.data) }),
+        ...(card.id === "weather" && { snapshot: publicSnapshot(card.data), weatherZones }),
       };
       await prisma.$transaction(async (tx) => {
         const session = await lockSession(tx, sessionId);

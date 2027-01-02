@@ -11,8 +11,9 @@ import {
   snapshotSchema,
   weatherLink,
 } from "@/lib/weather";
-import { questions } from "@/lib/context";
-import { weatherExclusions, zoneAllowsWeather } from "@/lib/weatherZones";
+import { disabledStations, perQuestionMapData, questions } from "@/lib/context";
+import { decodeWeatherZones, encodeWeatherZones } from "@/lib/weatherZonePreview";
+import { shareWeatherZones, weatherExclusions, zoneAllowsWeather } from "@/lib/weatherZones";
 import { computePerQuestionRegions } from "@/maps";
 import { questionSchema } from "@/maps/schema";
 import game from "./fixtures/games/south-limburg-2026.game.json";
@@ -161,7 +162,7 @@ test("weather detects interior peaks, holes and an extremum between vertices", (
   expect(zoneAllowsWeather(triangle, { ...s, seeker: 2 }, true)).toBe(false);
 });
 
-test("visible answers combine independently at their original zone sizes", () => {
+test("visible answers combine independently at their original zone sizes", async () => {
   const definition = { ...game, weather: true } as unknown as GameDefinition;
   const frozen = {
     ...snapshot,
@@ -195,12 +196,52 @@ test("visible answers combine independently at their original zone sizes", () =>
     questions.set([card(false)]);
     const east = weatherExclusions.get();
     expect(east.size).toBeGreaterThan(0);
-    questions.set([card(true), card(false)]);
+    const current = card(false);
+    const shared = async () =>
+      decodeWeatherZones(await shareWeatherZones(current.key, snapshotSchema.parse(frozen)))!;
+    questions.set([current]);
+    const initial = await shared();
+    expect(initial).toHaveLength(51);
+    expect(initial.filter((z) => z.higher)).toHaveLength(34);
+    expect(initial.filter((z) => z.lower)).toHaveLength(51 - east.size);
+    expect(initial.some((z) => z.lower && z.higher)).toBe(true);
+    disabledStations.set([String(game.hidingZones.features.features[0].id)]);
+    // Manual exclusions and custom drawings must not reveal seeker deductions.
+    perQuestionMapData.set([
+      {
+        question: { id: "matching", data: { type: "custom-zone", same: true, name: "private" } },
+        region: null,
+      },
+    ]);
+    expect(await shared()).toEqual(initial);
+    perQuestionMapData.set([{ question: { id: "radius", data: { within: true } }, region: null }]);
+    expect(await shared()).toEqual([]);
+    perQuestionMapData.set([]);
+    disabledStations.set([]);
+    questions.set([card(true), current]);
+    expect(await shared()).toHaveLength(34);
+    expect(initial).toHaveLength(51);
     expect(weatherExclusions.get()).toEqual(new Set([...west, ...east]));
     questions.set([]);
     expect(weatherExclusions.get().size).toBe(0);
   } finally {
+    perQuestionMapData.set([]);
     questions.set([]);
+    disabledStations.set([]);
     activeGameDefinitionAtom.set(null);
   }
+});
+
+test("compact zone markers round-trip public positions and both eligibility flags", () => {
+  const examples = [
+    { lat: -90, lng: 180, lower: true, higher: false },
+    { lat: 90, lng: -180, lower: false, higher: true },
+    { lat: 0, lng: 0, lower: true, higher: true },
+  ];
+  const packed = encodeWeatherZones(examples)!;
+  expect(packed).toHaveLength(24);
+  expect(decodeWeatherZones(packed)).toEqual(examples);
+  expect(decodeWeatherZones("")).toEqual([]);
+  for (const invalid of ["__", "%%------", "AAAAAAAA", "________"])
+    expect(decodeWeatherZones(invalid)).toBeUndefined();
 });

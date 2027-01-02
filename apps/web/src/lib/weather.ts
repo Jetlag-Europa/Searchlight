@@ -194,12 +194,14 @@ export async function captureWeather(
   });
 }
 
-export function weatherLink(snapshot: Snapshot) {
+export function weatherLink(snapshot: Snapshot, zones?: string) {
   const value = btoa(JSON.stringify(snapshotSchema.parse(snapshot)))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
-  return location.origin + "/hider/#weather=" + value;
+  return (
+    location.origin + "/hider/#weather=" + value + (zones === undefined ? "" : "&zones=" + zones)
+  );
 }
 export function readWeatherLink(value: string) {
   if (value.length > 4096) return null;

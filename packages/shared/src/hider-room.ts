@@ -9,11 +9,14 @@ export const roomAnswers = {
   tentacles: ["location", "Not Within"],
 } as const;
 
+export const MAX_WEATHER_ZONE_CHARS = 80000;
+
 export interface HiderPrompt {
   id: string;
   text: string;
   choices: string[];
   snapshot?: unknown;
+  weatherZones?: string;
 }
 export interface HiderRoomState {
   token: string;

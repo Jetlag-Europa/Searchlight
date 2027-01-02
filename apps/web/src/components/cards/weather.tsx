@@ -21,6 +21,7 @@ import {
   weatherUnit,
 } from "@/lib/weather";
 import { visiblePreview, weatherPreview } from "@/lib/weatherPreview";
+import { shareWeatherZones } from "@/lib/weatherZones";
 import type { WeatherQuestion } from "@/maps/schema";
 
 import { QuestionCard } from "./base";
@@ -95,7 +96,16 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
               className="w-full"
               variant="outline"
               onClick={async () => {
-                const link = weatherLink(snapshot);
+                let link: string;
+                try {
+                  setFallback("");
+                  link = weatherLink(snapshot, await shareWeatherZones(questionKey, snapshot));
+                } catch (e) {
+                  toast.error(
+                    e instanceof Error ? e.message : "Could not prepare the zone preview.",
+                  );
+                  return;
+                }
                 try {
                   await navigator.clipboard.writeText(link);
                   toast.success("Private lookup link copied. Ask for a verbal reply.");
@@ -106,6 +116,9 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
             >
               Copy lookup link
             </Button>
+            <p className="text-xs text-muted-foreground">
+              Shares the frozen weather and remaining zone markers for both answers.
+            </p>
             {fallback && (
               <input
                 aria-label="Lookup link"

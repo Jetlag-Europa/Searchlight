@@ -2,8 +2,16 @@ import { bbox, booleanPointInPolygon } from "@turf/turf";
 import type { MultiPolygon, Polygon, Position } from "geojson";
 import { computed } from "nanostores";
 
+import type { CompiledGame } from "@/game-definition/compile";
 import { compiledGameAtom } from "@/game-definition/store";
-import { planningModeEnabled, questions, triggerLocalRefresh } from "@/lib/context";
+import { resultsPending } from "@/lib/calculating";
+import {
+  perQuestionMapData,
+  planningModeEnabled,
+  questions,
+  triggerLocalRefresh,
+} from "@/lib/context";
+import { zonesRuledOutByName } from "@/lib/stationNameLength";
 import {
   rawReading,
   roundWeather,
@@ -11,8 +19,11 @@ import {
   snapshotSchema,
   WEATHER_SIDE,
 } from "@/lib/weather";
+import { encodeWeatherZones } from "@/lib/weatherZonePreview";
 import { zoneScaleAfter } from "@/lib/zoneSize";
-import { cachedHidingZoneCircles } from "@/maps/geo-utils/hidingZones";
+import { resolveCompiledQuestion } from "@/maps";
+import { filterZoneIndexes } from "@/maps/geo-utils/geometryClient";
+import { cachedHidingZoneCircles, survivingZoneIndexes } from "@/maps/geo-utils/hidingZones";
 
 /**
  * Within each cell the surface is bilinear. Its extrema over a zone occur
@@ -80,7 +91,7 @@ const answers = computed(
   [questions, triggerLocalRefresh, planningModeEnabled],
   (list, _refresh, planning) =>
     JSON.stringify(
-      list.flatMap(({ id, data }, index) => {
+      list.flatMap(({ id, data, key }, index) => {
         if (
           id !== "weather" ||
           data.enabled === false ||
@@ -91,17 +102,19 @@ const answers = computed(
         )
           return [];
         return [
-          { snapshot: data.snapshot, higher: data.higher, scale: zoneScaleAfter(list, index) },
+          { key, snapshot: data.snapshot, higher: data.higher, scale: zoneScaleAfter(list, index) },
         ];
       }),
     ),
 );
 
-export const weatherExclusions = computed([compiledGameAtom, answers], (game, key) => {
+function excludedByWeather(game: CompiledGame | null, key: string, skip?: number) {
   const out = new Set<string>();
   if (!game?.definition.weather) return out;
-  const entries: { snapshot: Snapshot; higher: boolean; scale: number }[] = JSON.parse(key);
-  for (const { snapshot, higher, scale } of entries) {
+  const entries: { key: number; snapshot: Snapshot; higher: boolean; scale: number }[] =
+    JSON.parse(key);
+  for (const { snapshot, higher, scale, key } of entries) {
+    if (key === skip) continue;
     const parsed = snapshotSchema.safeParse(snapshot);
     if (!parsed.success) continue;
     for (const zone of cachedHidingZoneCircles(game, scale)) {
@@ -110,4 +123,59 @@ export const weatherExclusions = computed([compiledGameAtom, answers], (game, ke
     }
   }
   return out;
-});
+}
+
+export const weatherExclusions = computed([compiledGameAtom, answers], (game, key) =>
+  excludedByWeather(game, key),
+);
+
+// Freeze only the zones still possible on this board when shared. Use the
+// same per-answer overlap tests even if the seeker hid the zone layer.
+// Re-sharing an answered card must compare both choices from the same base.
+export async function shareWeatherZones(questionKey: number, snapshot: Snapshot) {
+  const game = compiledGameAtom.get();
+  const list = questions.get();
+  const index = list.findIndex((q) => q.key === questionKey);
+  const regions = perQuestionMapData.get();
+  const pending = "The map is updating. Try sharing again in a moment.";
+  if (!game || index < 0 || resultsPending.get()) throw new Error(pending);
+  if (!game.hidingZones.stations?.length) return;
+  const scale = zoneScaleAfter(list, index);
+  const circles = cachedHidingZoneCircles(game, scale);
+  // Private deductions (manually crossed-out stations and player drawings)
+  // must not affect the dots. The map already omits unanswered, hidden and
+  // planned cards. Only include regions backed by a game question.
+  const publicRegions = regions.filter(({ question }) => resolveCompiledQuestion(question, game));
+  const byName = zonesRuledOutByName.get();
+  const previous = answers.get();
+  const excluded = excludedByWeather(game, previous, questionKey);
+  for (const id of byName) excluded.add(id);
+  const survivors = await survivingZoneIndexes(game, publicRegions, filterZoneIndexes, undefined, {
+    scale,
+    circles,
+  });
+  if (
+    !survivors ||
+    compiledGameAtom.get() !== game ||
+    questions.get() !== list ||
+    perQuestionMapData.get() !== regions ||
+    byName !== zonesRuledOutByName.get() ||
+    previous !== answers.get()
+  )
+    throw new Error(pending);
+  return encodeWeatherZones(
+    survivors.flatMap((i) => {
+      const zone = circles[i];
+      if (excluded.has(zone.properties.properties.id)) return [];
+      const [lng, lat] = zone.properties.geometry.coordinates;
+      return [
+        {
+          lat,
+          lng,
+          lower: zoneAllowsWeather(zone.geometry, snapshot, false),
+          higher: zoneAllowsWeather(zone.geometry, snapshot, true),
+        },
+      ];
+    }),
+  );
+}

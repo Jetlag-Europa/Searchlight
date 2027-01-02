@@ -19,6 +19,7 @@ import { activeSessionData } from "@/lib/activeSession";
 import { defaultQuestionLabel } from "@/lib/questionNames";
 import { questionSummaryParts } from "@/lib/questionSummary";
 import { roomApi } from "@/lib/roomApi";
+import { shareWeatherZones } from "@/lib/weatherZones";
 import { getLocationsForTentacleQuestion } from "@/maps/questions/tentacles";
 import { isUnanswered, type Question } from "@/maps/schema";
 
@@ -146,6 +147,10 @@ function RoomManager({ sessionId }: { sessionId: string }) {
               card,
               text: [promptText(card), detail.trim()].filter(Boolean).join("\n"),
               sites: await sitesFor(card),
+              weatherZones:
+                card.id === "weather" && card.data.snapshot
+                  ? await shareWeatherZones(card.key, card.data.snapshot)
+                  : undefined,
             }
           : undefined;
       await roomApi(path + suffix, method, body);
@@ -212,7 +217,9 @@ function RoomManager({ sessionId }: { sessionId: string }) {
                 ))}
               </select>
               <p>{promptText(card)}</p>
-              {card.id === "weather" && <p>Includes the frozen readings and seeker value.</p>}
+              {card.id === "weather" && (
+                <p>Includes the frozen weather and remaining zone markers for both answers.</p>
+              )}
               {card.id === "tentacles" && <p>Includes site names and coordinates in the radius.</p>}
               <textarea
                 aria-label="Extra details for hiders"

@@ -58,11 +58,13 @@ function Deadline({ askedAt }: { askedAt: number }) {
 
 function PrivateLookup({
   snapshot,
+  weatherZones,
   suggest,
   question,
   children,
 }: {
   snapshot: Snapshot;
+  weatherZones?: string;
   suggest?: (choice: string) => void;
   question?: string;
   children?: ReactNode;
@@ -121,6 +123,7 @@ function PrivateLookup({
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(21rem,1fr)] lg:gap-6">
         <HiderWeatherMap
           snapshot={snapshot}
+          weatherZones={weatherZones}
           point={value === undefined ? undefined : [Number(lat), Number(lng)]}
           place={([a, b]) => update(a.toFixed(6), b.toFixed(6))}
         />
@@ -346,7 +349,12 @@ function Reply({
     </section>
   );
   return snapshot.success ? (
-    <PrivateLookup snapshot={snapshot.data} suggest={setChoice} question={prompt.text}>
+    <PrivateLookup
+      weatherZones={prompt.weatherZones}
+      snapshot={snapshot.data}
+      suggest={setChoice}
+      question={prompt.text}
+    >
       {controls}
     </PrivateLookup>
   ) : (
@@ -437,7 +445,11 @@ export function HiderRoom() {
       {room ? (
         <LiveRoom key={token} token={token} />
       ) : snapshot ? (
-        <PrivateLookup key={hash} snapshot={snapshot} />
+        <PrivateLookup
+          key={hash}
+          weatherZones={params.get("zones") ?? undefined}
+          snapshot={snapshot}
+        />
       ) : (
         <RoomStatus error="Invalid link. Ask the seekers for a fresh link." />
       )}
