@@ -4,13 +4,7 @@ import { fareZonesOf, fareZonesText } from "@/lib/creator/fareZones";
 import { MODE_GROUPS, type ModeGroup, stationsByGroup } from "@/lib/creator/modes";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import { isTicketId } from "@/lib/creator/sources/fareZones/service";
-import {
-  HUB_SERVICE_KINDS,
-  isKindExempt,
-  isSpacingActive,
-  modeOrderOf,
-  spacingFor,
-} from "@/lib/creator/spacing";
+import { HUB_SERVICE_KINDS, isSpacingActive, modeOrderOf, spacingFor } from "@/lib/creator/spacing";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 
 const RAIL = ["Train", "Metro"];
@@ -96,8 +90,6 @@ export function stationChoice(
   doc: Pick<CreatorDoc, "stations" | "stationRules" | "fareZones" | "tickets" | "unit">,
 ): {
   how: string;
-  /** Whether the spacing can leave any out. */
-  hasSpacing: boolean;
   used: number;
   found: number;
 } {
@@ -134,6 +126,5 @@ export function stationChoice(
     .filter(Boolean)
     .join(", ");
   const near = doc.stations.filter((s) => s.off !== "area" && s.off !== "mode");
-  const hasSpacing = !kinds.every((g) => isKindExempt(rules, g.id));
-  return { how, hasSpacing, used: near.filter((s) => s.enabled).length, found: near.length };
+  return { how, used: near.filter((s) => s.enabled).length, found: near.length };
 }

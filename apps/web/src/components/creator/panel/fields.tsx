@@ -3,7 +3,6 @@ import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { Tooltip } from "@/components/ui/tooltip";
 import { checkDistance, type Limits, showDistance } from "@/lib/creator/distance";
 import { cn } from "@/lib/utils";
 
@@ -171,24 +170,6 @@ export function StepSlider({
     />
   );
 }
-
-/** A slider with its name before it and what it is set to behind. */
-export const SliderRow = ({
-  name,
-  explanation,
-  children,
-}: {
-  name: string;
-  explanation: string;
-  children: React.ReactNode;
-}) => (
-  <div className="mt-2 flex flex-wrap items-center gap-x-3 text-[13px]">
-    <Tooltip label={explanation}>
-      <span className="w-[3.75rem] shrink-0 text-muted-foreground">{name}</span>
-    </Tooltip>
-    {children}
-  </div>
-);
 
 /** A switch with its text; the whole row can be clicked. */
 export function SwitchRow({

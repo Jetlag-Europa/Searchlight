@@ -20,8 +20,6 @@ export const MODE_GROUPS: readonly ModeGroup[] = [
   { id: "cable", name: "Cable car", modes: ["cable"] },
 ];
 
-export const modeGroupById = (id: ServiceKind): ModeGroup => MODE_GROUPS.find((g) => g.id === id)!;
-
 /** "train stations", "tram stops" */
 export const stopsOf = ({ name }: ModeGroup) =>
   `${name.toLowerCase()} ${name === "Train" ? "stations" : "stops"}`;

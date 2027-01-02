@@ -35,7 +35,7 @@ export function StationChoiceLine() {
     <button
       type="button"
       data-opens="choice"
-      onClick={() => openPanel({ id: "stations" })}
+      onClick={() => openPanel({ id: "stations", choice: true })}
       className="group mt-2.5 flex w-full items-center gap-2 rounded-lg border border-border/70 bg-background/40 px-2.5 py-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:border-muted-foreground/50 hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
     >
       <div className="min-w-0 flex-1">

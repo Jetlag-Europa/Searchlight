@@ -4,6 +4,14 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Station spacing by kind of transport, in the Map Creator (2027-01-02)
+
+- **Spacing** has a page of its own, under **Hiding zones** and in **Stations**. Set the least distance between stations, and the map faintly shows the ones it leaves out.
+- **Keep all or space out:** choose it for each kind of transport, such as keeping every train station but spacing out metros. Trains and metros are all kept unless you change it.
+- **Priority:** put the kinds of transport in order, and the higher one stays where two stations are too close. If you space out trains and metros too, trains now come before metros, where the busier station used to stay.
+- **Custom distance per type**, such as 300 m for trams and 1 km for buses. **Keep busiest hubs closer** can be switched off.
+- **Hiding radius by kind of transport** is one click away with **By type** next to **Radius**, and **Manage** opens the list of stations.
+
 ## Stations by how often something leaves, in the Map Creator (2027-01-01)
 
 - **Departures:** under **Hiding zones**, choose the day and time of your game and how often something has to leave, such as every 60 min on Saturday 10:00 to 18:00. Stations with less are left out. What counts is the average towards one next station, with all lines together, or the longest wait if you choose **Never longer**.

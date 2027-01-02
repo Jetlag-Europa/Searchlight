@@ -239,8 +239,13 @@ export function thinStationsBySpacing(
       rank: rankOfStation(s, ranks, opts.chosenModes),
     };
   });
-  const maxClearance = entries.reduce((max, e) => Math.max(max, e.clearance), 0);
-  if (maxClearance <= 0) {
+  // One grid per distance: with only the widest, short distances would look through far too many.
+  const kept = new Map(
+    entries.flatMap(({ clearance }) =>
+      clearance > 0 ? [[clearance, new Grid<CreatorPointItem>(clearance)] as const] : [],
+    ),
+  );
+  if (kept.size === 0) {
     return stations.map((s) => (s.enabled ? s : { ...s, enabled: true }));
   }
   const ordered = entries.toSorted(
@@ -255,14 +260,16 @@ export function thinStationsBySpacing(
       a.s.name.localeCompare(b.s.name) ||
       a.s.uid.localeCompare(b.s.uid),
   );
-  const kept = new Grid<CreatorPointItem>(maxClearance);
   const next = [...stations];
   for (const { s, index, isCustom, clearance, isExemptOrHub } of ordered) {
     const enabled =
       isCustom ||
       isExemptOrHub ||
-      !kept.near(s).some((other) => metersBetween(s, other) < clearance);
-    if (enabled) kept.add(s, s);
+      !kept
+        .get(clearance)!
+        .near(s)
+        .some((other) => metersBetween(s, other) < clearance);
+    if (enabled) for (const grid of kept.values()) grid.add(s, s);
     if (s.enabled !== enabled) next[index] = { ...s, enabled };
   }
   return next;

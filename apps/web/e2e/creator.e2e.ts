@@ -809,6 +809,7 @@ test.describe("desktop", () => {
     await page.locator('[data-opens="choice"]').click();
     await expect(page.getByRole("heading", { name: "Stations" })).toBeVisible();
     await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.locator('[data-opens="choice"]')).toBeFocused();
 
     // 2. Open Spacing directly from ZonesSection.
     const spacingOpener = page.locator('[data-opens="spacing"]');
