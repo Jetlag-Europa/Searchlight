@@ -1,15 +1,12 @@
 import type { Bounds } from "@searchlight/shared";
 
 import type { StationTypeId } from "@/lib/creator/presets";
+import { DATA_URL } from "@/lib/creator/sources/data";
 import type { LngLat } from "@/lib/creator/sources/grid";
 import { ask } from "@/lib/creator/sources/net";
 
-/**
- * Collects public-transport station step-free accessibility data from open sources and serves all
- * regions in the same way: https://github.com/Jetlag-Europa/accessibility. New regions are added
- * there without frontend changes.
- */
-export const ACCESSIBILITY_URL = "https://jetlag-europa.github.io/accessibility";
+/** See https://github.com/Jetlag-Europa/data/tree/main/datasets/accessibility for the format. */
+export const ACCESSIBILITY_URL = `${DATA_URL}/accessibility`;
 const TIMEOUT_MS = 20_000;
 
 export type AccessLevel = "full" | "partial" | "none" | "unknown";

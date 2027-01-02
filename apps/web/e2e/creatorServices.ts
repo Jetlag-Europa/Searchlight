@@ -330,6 +330,9 @@ function accessibilityAnswer(path: string) {
 function answer(route: Route) {
   const url = new URL(route.request().url());
   const headers = { "access-control-allow-origin": "*" };
+  if (url.host === "data.jetlageuropa.org" && url.pathname.startsWith("/accessibility/")) {
+    return route.fulfill({ headers, json: accessibilityAnswer(url.pathname) });
+  }
   switch (url.host) {
     case "photon.komoot.io":
       return route.fulfill({
@@ -350,8 +353,6 @@ function answer(route: Route) {
       return route.fulfill({ headers, json: departuresAnswer(url.pathname) });
     case "fare-zones.jl-e.org":
       return route.fulfill({ headers, json: fareZoneAnswer(url.pathname) });
-    case "jetlag-europa.github.io":
-      return route.fulfill({ headers, json: accessibilityAnswer(url.pathname) });
     default:
       return route.abort();
   }

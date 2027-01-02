@@ -119,7 +119,7 @@ itself it only adds counts that are missing: newer ones that would change a stat
 the user to accept the tip.
 
 **Accessibility of another region**: nothing here. The
-[accessibility](https://github.com/Jetlag-Europa/accessibility) repo collects step-free station data
+[accessibility](https://github.com/Jetlag-Europa/data/tree/main/datasets/accessibility) collector refreshes step-free station data
 once a week from open sources (starting with Great Britain via TfL, UK metro/tram operators, and
 OpenStreetMap fallback) and serves `v1/regions.json` + `v1/regions/<id>/stations.json`.
 `lookUpAccessibility` (`sources/accessibility.ts`) matches stations by OSM id or name + distance
