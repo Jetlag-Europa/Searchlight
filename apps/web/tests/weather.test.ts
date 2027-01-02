@@ -5,6 +5,7 @@ import {
   advice,
   captureWeather,
   reading,
+  roundWeather,
   readWeatherLink,
   snapshotSchema,
   weatherLink,
@@ -16,6 +17,8 @@ import type { GameDefinition } from "@searchlight/shared";
 
 const snapshot = snapshotSchema.parse({
   version: 1,
+  step: 1,
+  temperatureUnit: "C",
   metric: "temperature",
   askedAt: 1234,
   bounds: [1, 1, 7, 7],
@@ -82,4 +85,38 @@ test("rain uses the fraction of wet full-day forecasts and missing data fails sa
   );
   expect((await captureWeather("rain", snapshot.bounds, 3, 4)).seeker).toBe(25);
   await expect(captureWeather("humidity", snapshot.bounds, 3, 4)).rejects.toThrow("incomplete");
+});
+
+test("step precision changes which readings tie, including negative temperatures", () => {
+  expect(roundWeather(10.375, 0.25)).toBe(10.5);
+  expect(roundWeather(-2.26, 0.5)).toBe(-2.5);
+  expect(roundWeather(-2.25, 0.5)).toBe(-2);
+  expect(roundWeather(0.15, 0.1)).toBe(0.2);
+  expect(roundWeather(0.3, 0.1)).toBe(0.3);
+  const fine = snapshotSchema.parse({ ...snapshot, step: 0.25 });
+  expect(advice(snapshot, 4, 4.4)).toContain("Tie");
+  expect(advice(fine, 4, 4.4)).toBe("24.5°C · Higher");
+  expect(advice(fine, 4, 4.1)).toContain("Tie");
+  expect(snapshotSchema.safeParse({ ...fine, step: 0 }).success).toBe(false);
+  expect(snapshotSchema.safeParse({ ...fine, temperatureUnit: undefined }).success).toBe(false);
+});
+
+test("Fahrenheit is converted before rounding and both teams share the frozen scale", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json(
+      Array.from({ length: 49 }, (_, location_id) => ({
+        location_id,
+        current: { temperature_2m: 10.2 },
+      })),
+    ),
+  );
+  vi.stubGlobal("location", { origin: "https://example.org" });
+  const s = await captureWeather("temperature", snapshot.bounds, 2, 3, {
+    temperatureUnit: "F",
+    temperature: 0.25,
+  });
+  expect(s.seeker).toBe(50.25);
+  const linked = readWeatherLink(weatherLink(s).split("=")[1])!;
+  expect(advice(linked, 5.4, 6.3)).toBe("50.25°F · Tie · choose Higher or Lower");
+  expect(advice(snapshot, 4, 4)).toBe("24°C · Tie · choose Higher or Lower");
 });

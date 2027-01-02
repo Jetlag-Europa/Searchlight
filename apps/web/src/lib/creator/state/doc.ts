@@ -2,6 +2,7 @@ import type {
   DistanceUnit,
   HidingZoneFeature,
   PlayAreaFeatureCollection,
+  WeatherSettings,
 } from "@searchlight/shared";
 
 import type {
@@ -52,6 +53,7 @@ export interface CreatorDoc {
   radars: number[] | boolean;
   thermometer: boolean;
   weather: boolean;
+  weatherSettings?: WeatherSettings;
   stationNameLength: boolean;
   playArea: PlayAreaFeatureCollection | null;
   stations: Station[];
@@ -130,6 +132,7 @@ type Settings = Pick<
   | "radars"
   | "thermometer"
   | "weather"
+  | "weatherSettings"
   | "stationNameLength"
   | "englishNames"
   | "isAdapted"

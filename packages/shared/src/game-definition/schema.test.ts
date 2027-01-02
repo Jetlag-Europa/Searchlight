@@ -268,3 +268,29 @@ describe("Game Definition Validation", () => {
     );
   });
 });
+
+it("validates per-metric weather steps without requiring any settings", () => {
+  expect(validate({ weather: true }).valid).toBe(true);
+  expect(
+    validate({
+      weather: true,
+      weatherSettings: {
+        temperatureUnit: "F",
+        temperature: 0.25,
+        wind: 0.1,
+        rain: 10,
+        humidity: 5,
+        air: 2,
+      },
+    }).valid,
+  ).toBe(true);
+  for (const weatherSettings of [
+    { temperature: 5 },
+    { temperatureUnit: "K" },
+    { humidity: 0 },
+    { wind: "1" },
+    { unknown: 1 },
+  ]) {
+    expect(validate({ weather: true, weatherSettings }).valid).toBe(false);
+  }
+});

@@ -113,10 +113,12 @@ test.each([
     data: {
       name: "secret",
       ...(family === "weather" && {
-        metric: "wind",
+        metric: "temperature",
         snapshot: {
           version: 1,
-          metric: "wind",
+          step: 0.25,
+          temperatureUnit: "F",
+          metric: "temperature",
           askedAt: 100,
           bounds: [4, 50, 5, 51],
           values: Array(49).fill(1),
@@ -127,6 +129,12 @@ test.each([
   };
   await save(card);
   const id = await publish(card);
+  if (family === "weather")
+    expect((await poll(token)).json().prompt.snapshot).toMatchObject({
+      step: 0.25,
+      temperatureUnit: "F",
+      version: 1,
+    });
   expect(await answer(token, id, 1)).toBe(200);
   const saved = (await send(owner, "GET " + base + "/questions")).json().questions[0].payloadJson;
   expect(saved.data).toMatchObject({

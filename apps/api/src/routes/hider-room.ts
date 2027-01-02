@@ -2,7 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Type } from "@sinclair/typebox";
 import type { Prisma } from "@prisma/client";
-import { isRecord, roomAnswers, sameJsonValue, type HiderPrompt } from "@searchlight/shared";
+import {
+  validWeatherScale,
+  isRecord,
+  roomAnswers,
+  sameJsonValue,
+  type HiderPrompt,
+} from "@searchlight/shared";
 import prisma from "../lib/prisma.js";
 import { broadcast, toEventRecord } from "../lib/broadcaster.js";
 import { badRequest, forbidden, notFound } from "../lib/http-errors.js";
@@ -78,8 +84,7 @@ function publicSnapshot(data: Card["data"]) {
   const s = data.snapshot;
   if (
     !isRecord(s) ||
-    s.version !== 1 ||
-    !["temperature", "air", "wind", "humidity", "rain"].includes(String(s.metric)) ||
+    !validWeatherScale(s) ||
     s.metric !== data.metric ||
     typeof s.metric !== "string" ||
     !Number.isFinite(s.askedAt) ||
@@ -93,7 +98,16 @@ function publicSnapshot(data: Card["data"]) {
   )
     throw badRequest("Invalid weather snapshot");
   const { version, metric, askedAt, seeker, bounds, values } = s;
-  return { version, metric, askedAt, seeker, bounds, values };
+  return {
+    version,
+    metric,
+    askedAt,
+    seeker,
+    bounds,
+    values,
+    step: s.step,
+    temperatureUnit: s.temperatureUnit,
+  };
 }
 
 const token = Type.String({ minLength: 43, maxLength: 43 });

@@ -1,5 +1,5 @@
 import { useStore } from "@nanostores/react";
-import type { DistanceUnit } from "@searchlight/shared";
+import { type DistanceUnit, WEATHER_STEPS, type WeatherSettings } from "@searchlight/shared";
 import { CaseSensitive, CloudSun, Plus, Radar, Thermometer } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -16,6 +16,7 @@ import { $jobs, isOpen } from "@/lib/creator/jobs";
 import { convertDistanceUnit } from "@/lib/creator/presets";
 import type { CreatorDoc } from "@/lib/creator/state/doc";
 import { dispatch, openPanel, useDoc } from "@/lib/creator/state/store";
+import { metrics, metricSchema, weatherUnit } from "@/lib/weather";
 
 const ORDER = new Map(CATALOGUE.map((c, i) => [c.id, i + 1]));
 
@@ -76,6 +77,7 @@ export function QuestionsSection() {
         name="Weather (Expert)"
         question="Is your weather reading higher or lower than mine?"
       />
+      <WeatherOptions />
       <ToggleRow
         icon={<CaseSensitive />}
         setting="stationNameLength"
@@ -137,6 +139,52 @@ function RadarRow() {
         {radarText(radars, unit)}
       </span>
     </button>
+  );
+}
+
+function WeatherOptions() {
+  const enabled = useDoc((doc) => doc.weather);
+  const settings = useDoc((doc) => doc.weatherSettings);
+  if (!enabled) return null;
+  const update = (patch: WeatherSettings) =>
+    dispatch({ type: "set", patch: { weatherSettings: { ...settings, ...patch } } });
+  const selectClass = "rounded-md border bg-background px-2 py-1.5 tabular-nums";
+  return (
+    <fieldset className="mx-3 mb-2 space-y-2 rounded-lg border px-3 pb-3 text-xs">
+      <legend className="px-1 font-medium">Weather rounding</legend>
+      <p className="text-muted-foreground">
+        Larger steps make ties more likely. On a tie the hider can choose either answer.
+      </p>
+      <label className="flex items-center justify-between gap-2">
+        Temperature unit
+        <select
+          className={selectClass}
+          value={settings?.temperatureUnit ?? "C"}
+          onChange={(e) => update({ temperatureUnit: e.target.value === "F" ? "F" : "C" })}
+        >
+          <option value="C">°C</option>
+          <option value="F">°F</option>
+        </select>
+      </label>
+      {metricSchema.options.map((m) => (
+        <label key={m} className="flex items-center justify-between gap-2">
+          {metrics[m].label}
+          <select
+            className={selectClass}
+            aria-label={metrics[m].label + " rounding"}
+            value={settings?.[m] ?? 1}
+            onChange={(e) => update({ [m]: Number(e.target.value) })}
+          >
+            {WEATHER_STEPS[m].map((step) => (
+              <option key={step} value={step}>
+                {step}
+                {weatherUnit(m, settings?.temperatureUnit)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </fieldset>
   );
 }
 

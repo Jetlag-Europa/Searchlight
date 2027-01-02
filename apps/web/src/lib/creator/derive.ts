@@ -37,6 +37,7 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     radars: doc.radars,
     thermometer: doc.thermometer,
     weather: doc.weather,
+    weatherSettings: doc.weatherSettings,
     stationNameLength: doc.stationNameLength,
     playArea: doc.playArea,
     stations: stations.map((s) => ({ ...s, tier: tierOf(doc, s) })),

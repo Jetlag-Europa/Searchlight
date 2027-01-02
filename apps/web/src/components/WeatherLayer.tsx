@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { ImageOverlay, Pane } from "react-leaflet";
 
 import { useBoard } from "@/hooks/useBoard";
-import { metrics, reading, type Snapshot } from "@/lib/weather";
+import { metrics, reading, roundWeather, type Snapshot } from "@/lib/weather";
 import { visiblePreview } from "@/lib/weatherPreview";
 
 // Preview both directions in blue and amber. An actual or simulated answer
@@ -57,7 +57,7 @@ export function WeatherLayer() {
   const image = useMemo(() => (snapshot ? tint(snapshot, higher) : null), [snapshot, higher]);
   if (!snapshot || !image) return null;
   const [w, s, e, n] = snapshot.bounds;
-  const flat = snapshot.values.every((v) => Math.round(v) === snapshot.seeker);
+  const flat = snapshot.values.every((v) => roundWeather(v, snapshot.step) === snapshot.seeker);
   return (
     <>
       <Pane name="weather" style={{ zIndex: 350, pointerEvents: "none" }}>

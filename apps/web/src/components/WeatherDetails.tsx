@@ -1,7 +1,8 @@
-import { metrics, type Snapshot } from "@/lib/weather";
+import { metrics, type Snapshot, weatherUnit } from "@/lib/weather";
 
 export function WeatherDetails({ snapshot: s }: { snapshot: Snapshot }) {
-  const { unit, label } = metrics[s.metric];
+  const { label } = metrics[s.metric];
+  const unit = weatherUnit(s.metric, s.temperatureUnit);
   return (
     <div className="space-y-1 text-sm">
       <p className="font-semibold">
@@ -23,7 +24,8 @@ export function WeatherDetails({ snapshot: s }: { snapshot: Snapshot }) {
           : s.metric === "rain"
             ? " / DWD ICON · share of forecasts with ≥0.1 mm of rain today"
             : ""}
-        . Compare whole units here.
+        . Rounded to the nearest {s.step}
+        {unit}.
       </p>
     </div>
   );

@@ -111,6 +111,7 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
             await readFile("tests/fixtures/games/south-limburg-2026.game.json", "utf8"),
           ),
           weather: true,
+          weatherSettings: { wind: 5 },
         }),
       ),
     });
@@ -121,7 +122,7 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await button("Preview weather").click();
   await expect(page.getByText(/Weather service unavailable/)).toBeVisible();
   await button("Preview weather").click();
-  await expect(page.getByText(/Range 20–26 km/)).toBeVisible();
+  await expect(page.getByText(/Range 20–25 km/)).toBeVisible();
   await expect(page.getByText(/Ties unshaded/)).toBeVisible();
   const layer = page.locator(".weather-hint");
   const both = await layer.getAttribute("src");
@@ -133,7 +134,7 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await expect(button("Copy lookup link")).toHaveCount(0);
   expect(calls).toBe(2);
   await button("Ask and freeze weather").click();
-  await expect(page.getByText(/Wind speed · Seeker 1[0-6] km/)).toBeVisible();
+  await expect(page.getByText(/Wind speed · Seeker 15 km/)).toBeVisible();
   await expect(layer).toHaveCount(0);
   await button("Copy lookup link").click();
   const link = await page.evaluate(() => navigator.clipboard.readText());

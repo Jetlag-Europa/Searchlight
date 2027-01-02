@@ -332,6 +332,8 @@ Write `radars` and `thermometer` explicitly in every game, even when the value i
 
 Set `"weather": true` only for games using Expert Weather. It enables temperature, wind speed, air quality, chance of rain and relative humidity. Omit the field otherwise. Players capture readings when asking a question.
 
+Optional top-level `weatherSettings` controls rounding. Set `temperatureUnit` to `"C"` (default) or `"F"`. Numeric steps default to 1. Use 1, 0.5, 0.25 or 0.1 for `temperature`. For `wind` (km/h) also allow 2, 5 or 10. For `air` (US AQI), `rain` and `humidity` (percentage points), use 0.5, 1, 2, 5 or 10. Larger steps generally create more ties, allowing hiders to choose either answer.
+
 ### 5.2 Question layers (`features`)
 
 Each layer has three required properties, `{ "name", "enabledFor", "data" }`, plus four optional properties:

@@ -61,19 +61,39 @@ For files on disk, `pnpm fix:region-overlaps <files>` makes the same fix and mar
 
 Set `"weather": true` at the top level of a game definition, or switch on **Weather (Expert)** in Map Creator. Omission and `false` leave it off.
 
+Under **Weather rounding**, choose a temperature unit and a step for each metric. These optional top-level game settings give the same result as the controls in Map Creator.
+
+```json
+{
+  "weather": true,
+  "weatherSettings": {
+    "temperatureUnit": "F",
+    "temperature": 0.25,
+    "wind": 2,
+    "air": 5,
+    "rain": 10,
+    "humidity": 0.5
+  }
+}
+```
+
+Each omitted step defaults to 1. Temperature defaults to Celsius (`"C"`) and supports steps of 1, 0.5, 0.25 or 0.1 degrees in either unit. Wind speed supports those steps plus 2, 5 and 10 km/h. US AQI, rain and humidity support 0.5, 1, 2, 5 or 10 in AQI points or percentage points.
+
+Searchlight converts temperature to the selected unit, interpolates at each position, then rounds to the nearest step. Exact midpoints round toward the higher value. Larger steps generally make ties more likely. For example, 12.1 °C and 12.4 °C tie at whole degrees. At half degrees they become 12 °C and 12.5 °C. Both teams use the scale frozen with the question.
+
 1. Choose **Add Weather**, pick a metric, and position the seeker pin. Use **Preview weather** to see the distribution on your device. Blue means lower, amber means higher, and ties have no shading. Choose **Lower** or **Higher** to simulate the hint for either answer. Moving the pin reuses the preview grid. **Ask and freeze weather** fetches fresh readings and starts the five-minute window. A failed fetch leaves the draft available for retry.
 2. Send the question through the hider room below, or use **Copy lookup link** for a standalone reading. The standalone link carries the frozen grid and seeker value in its URL fragment. The hider uses GPS or enters coordinates and tells the seekers Higher or Lower. Only the room can submit a reply to the board.
-3. Compare the displayed whole units. On a tie the hider chooses either answer. After answering, draw two cards and keep one. The deadline and reward are reminders.
+3. Compare the rounded readings. On a tie the hider chooses either answer. After answering, draw two cards and keep one. The deadline and reward are reminders.
 4. Blue shading suggests the direction of the last visible answered Weather card. Use the eye controls to switch between hints. Unshaded areas can include ties. Weather never removes zones or changes the elimination mask.
 
 Both teams use the same 7 × 7 grid of estimates interpolated over the game bounds. Cover all playable positions with those bounds. The grid can miss local conditions, especially in mountains and large games. External weather apps can disagree. When previewing, refreshing or asking, the seeker's browser sends the game grid to [Open-Meteo](https://open-meteo.com/), which sees the requesting IP. The hider lookup computes locally. A snapshot requires internet access to create and is saved with the question.
 
-The readings are actual 2 m temperature (°C), 10 m wind speed (km/h), US AQI (CAMS), relative humidity (%) and chance of rain (%). Rain is an estimate for the full local calendar day, based on the fraction of DWD ICON ensemble forecasts with at least 0.1 mm of rain and showers. The central grid point determines the day across time zones. Check [Open-Meteo's terms and quotas](https://open-meteo.com/en/terms) before deployment. The free endpoints are for non-commercial use and each sampled location counts toward limits.
+The readings are actual 2 m temperature (°C or °F), 10 m wind speed (km/h), US AQI (CAMS), relative humidity (%) and chance of rain (%). Rain is an estimate for the full local calendar day, based on the fraction of DWD ICON ensemble forecasts with at least 0.1 mm of rain and showers. The central grid point determines the day across time zones. Check [Open-Meteo's terms and quotas](https://open-meteo.com/en/terms) before deployment. The free endpoints are for non-commercial use and each sampled location counts toward limits.
 
 ## Online hider room
 
 The session creator opens **Questions → Hider room → Create hider room** and shares **Copy room link** privately. Anyone holding the link can read and answer the one question currently sent, without a login. **Close room** revokes it. Send a new link when teams change.
 
-Save an unanswered question, select it in the room, review the prompt, and choose **Send to hiders**. Radius, Thermometer, Matching, Measuring and Tentacles share seeker pin coordinates. Tentacles includes the in-range sites. For custom drawings describe the subject in the optional details or agree on the drawing separately. Weather shares only the grid, timestamp, metric and seeker reading. The room excludes notes, other cards, the board and positions set in the separate Hider Mode simulation.
+Save an unanswered question, select it in the room, review the prompt, and choose **Send to hiders**. Radius, Thermometer, Matching, Measuring and Tentacles share seeker pin coordinates. Tentacles includes the in-range sites. For custom drawings describe the subject in the optional details or agree on the drawing separately. Weather shares only the grid, timestamp, metric, unit, rounding step and seeker reading. The room excludes notes, other cards, the board and positions set in the separate Hider Mode simulation.
 
 Guests choose an answer and confirm it with **Send answer**. The first reply updates the saved card and syncs to the board. The room waits for the next question. Editing the question, answering manually, changing revisions or choosing **Withdraw question** invalidates pending replies. Zone size changes are curses with no answer.

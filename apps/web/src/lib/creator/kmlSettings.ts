@@ -12,6 +12,7 @@ export interface KmlSettings {
     | "tiers"
     | "radars"
     | "weather"
+    | "weatherSettings"
     | "thermometer"
     | "stationNameLength"
   >;
@@ -34,6 +35,7 @@ export const settingsOf = (game: GameDefinition): KmlSettings => ({
     radars: game.radars ?? false,
     thermometer: Boolean(game.thermometer),
     weather: Boolean(game.weather),
+    weatherSettings: game.weatherSettings,
     stationNameLength: Boolean(game.stationNameLength),
   },
   questions: (game.features ?? []).map(

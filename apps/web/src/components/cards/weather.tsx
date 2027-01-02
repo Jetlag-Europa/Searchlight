@@ -11,7 +11,15 @@ import { sessionReadOnly } from "@/lib/activeSession";
 import { askedVariants } from "@/lib/askedQuestions";
 import { hiderMode, questionModified, questions } from "@/lib/context";
 import { defaultQuestionLabel, questionName, setQuestionName } from "@/lib/questionNames";
-import { advice, captureWeather, metrics, metricSchema, weatherLink } from "@/lib/weather";
+import {
+  advice,
+  captureWeather,
+  metrics,
+  metricSchema,
+  roundWeather,
+  weatherLink,
+  weatherUnit,
+} from "@/lib/weather";
 import { visiblePreview, weatherPreview } from "@/lib/weatherPreview";
 import type { WeatherQuestion } from "@/maps/schema";
 
@@ -27,12 +35,13 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
   const { snapshot, metric, lat, lng } = data;
   const currentPreview = useStore(visiblePreview);
   const preview = currentPreview?.key === questionKey ? currentPreview : null;
-  const unit = metrics[metric].unit;
+  const settings = game?.definition.weatherSettings;
+  const unit = weatherUnit(metric, settings?.temperatureUnit);
   async function capture(previewOnly: boolean) {
     if (!game || busy) return;
     setBusy(true);
     try {
-      const frozen = await captureWeather(metric, game.bounds, lat, lng);
+      const frozen = await captureWeather(metric, game.bounds, lat, lng, settings);
       if (
         compiledGameAtom.get() !== game ||
         sessionReadOnly.get() ||
@@ -139,12 +148,15 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
             >
               {metricSchema.options.map((m) => (
                 <option key={m} value={m}>
-                  {metrics[m].label} ({metrics[m].unit.trim()}){asked.includes(m) ? " ✓ asked" : ""}
+                  {metrics[m].label} ({weatherUnit(m, settings?.temperatureUnit).trim()})
+                  {asked.includes(m) ? " ✓ asked" : ""}
                 </option>
               ))}
             </select>
             <p>
-              Set the seeker pin, then freeze the readings for both teams. Hiders have 5 minutes.
+              Rounded to the nearest {settings?.[metric] ?? 1}
+              {unit}. Set the seeker pin, then freeze the readings for both teams. Hiders have 5
+              minutes.
             </p>
             <LatitudeLongitude
               latitude={lat}
@@ -165,8 +177,9 @@ export function WeatherCard({ data, questionKey }: { data: WeatherQuestion; ques
                 </p>
                 <p>
                   Seeker {preview.snapshot.seeker}
-                  {unit} · Range {Math.round(Math.min(...preview.snapshot.values))}–
-                  {Math.round(Math.max(...preview.snapshot.values))}
+                  {unit} · Range{" "}
+                  {roundWeather(Math.min(...preview.snapshot.values), preview.snapshot.step)}–
+                  {roundWeather(Math.max(...preview.snapshot.values), preview.snapshot.step)}
                   {unit}
                 </p>
                 <div className="grid grid-cols-3 gap-1" role="group" aria-label="Preview answer">

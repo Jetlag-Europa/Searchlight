@@ -45,6 +45,33 @@ async function savedGame(page: Page): Promise<SavedGame> {
   return JSON.parse(file) as SavedGame;
 }
 
+test("Weather rounding settings are exported per game", async ({ page }) => {
+  await buildZug(page);
+  const toggle = page.getByRole("switch", { name: "Weather (Expert)" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(page.getByLabel("Temperature unit")).toHaveValue("C");
+  await expect(page.getByLabel("Temperature rounding")).toHaveValue("1");
+  await page.getByLabel("Temperature unit").selectOption("F");
+  await page.getByLabel("Temperature rounding").selectOption("0.25");
+  await page.getByLabel("Wind speed rounding").selectOption("2");
+  await page.getByLabel("Air quality rounding").selectOption("5");
+  await page.getByLabel("Chance of rain today rounding").selectOption("10");
+  await page.getByLabel("Relative humidity rounding").selectOption("0.5");
+  await expect(toggle).toBeChecked();
+  expect(await savedGame(page)).toMatchObject({
+    weather: true,
+    weatherSettings: {
+      temperatureUnit: "F",
+      temperature: 0.25,
+      wind: 2,
+      air: 5,
+      rain: 10,
+      humidity: 0.5,
+    },
+  });
+});
+
 async function savedCasino(page: Page): Promise<Point> {
   const { hidingZones } = await savedGame(page);
   return hidingZones.features.features.find((f) => f.id === "casino")!.geometry.coordinates;

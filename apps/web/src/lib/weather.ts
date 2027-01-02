@@ -1,3 +1,4 @@
+import { validWeatherScale, type WeatherSettings } from "@searchlight/shared";
 import { z } from "zod";
 
 export const metrics = {
@@ -15,21 +16,34 @@ const latitude = z.number().min(-85).max(85);
 export const snapshotSchema = z
   .object({
     version: z.literal(1),
+    step: z.number(),
+    temperatureUnit: z.enum(["C", "F"]).optional(),
     metric: metricSchema,
     askedAt: z.number().int().min(0).max(8640000000000000),
     bounds: z.tuple([longitude, latitude, longitude, latitude]),
     values: z.array(z.number().min(-200).max(5000)).length(side * side),
-    seeker: z.number().int().min(-200).max(5000),
+    seeker: z.number().min(-200).max(5000),
   })
   .strict()
+  .refine(validWeatherScale)
   .refine(({ bounds: [w, s, e, n] }) => e > w && n > s);
 export type Snapshot = z.infer<typeof snapshotSchema>;
 type Bounds = Snapshot["bounds"];
 
+export function weatherUnit(metric: Metric, temperatureUnit?: "C" | "F") {
+  return metric === "temperature" && temperatureUnit === "F" ? "°F" : metrics[metric].unit;
+}
+
+// Round once, after interpolation. Decimal cleanup keeps half-steps and ties
+// stable even for negative readings or a non-binary increment like 0.1.
+export function roundWeather(value: number, step: number) {
+  return Number((Math.round(Number((value / step).toFixed(8))) * step).toFixed(2));
+}
+
 // A single surface for both teams. Round only after interpolating so adjacent
 // positions don't jump between readings at the edge of a grid cell.
 export function reading(
-  { bounds: [w, s, e, n], values }: Pick<Snapshot, "bounds" | "values">,
+  { bounds: [w, s, e, n], values, step }: Pick<Snapshot, "bounds" | "values" | "step">,
   lat: number,
   lng: number,
 ) {
@@ -40,8 +54,7 @@ export function reading(
   const j = Math.min(Math.floor(y), side - 2);
   const row = (k: number) =>
     values[k * side + i] * (1 - (x - i)) + values[k * side + i + 1] * (x - i);
-  // Interpolating a flat 12.5 field must never give 12.499999999999998.
-  return Math.round(Number((row(j) * (1 - (y - j)) + row(j + 1) * (y - j)).toFixed(8)));
+  return roundWeather(row(j) * (1 - (y - j)) + row(j + 1) * (y - j), step);
 }
 
 const incomplete = "Weather data is incomplete. Try again in a moment.";
@@ -59,7 +72,7 @@ function dailyChance(daily: Record<string, number[]>) {
       showers = daily[key.replace("rain", "showers")]?.[0];
     return rain + showers >= 0.1;
   });
-  return Math.round((100 * wet.length) / members.length);
+  return (100 * wet.length) / members.length;
 }
 
 export async function captureWeather(
@@ -67,7 +80,10 @@ export async function captureWeather(
   bounds: Bounds,
   lat: number,
   lng: number,
+  settings?: WeatherSettings,
 ): Promise<Snapshot> {
+  const step = settings?.[metric] ?? 1;
+  const temperatureUnit = metric === "temperature" ? (settings?.temperatureUnit ?? "C") : undefined;
   const [w, s, e, n] = bounds;
   if (
     !(
@@ -135,15 +151,19 @@ export async function captureWeather(
     const value =
       metric === "rain" ? dailyChance(row.daily ?? {}) : row.current?.[metrics[metric].field];
     if (!Number.isFinite(value)) throw new Error(incomplete);
-    return value as number;
+    // The provider returns Celsius. Store the grid in the chosen unit so
+    // the same interpolation works in previews, rooms and standalone links.
+    return temperatureUnit === "F" ? Number((value * 1.8 + 32).toFixed(6)) : (value as number);
   });
   return snapshotSchema.parse({
     version: 1,
+    step,
+    temperatureUnit,
     metric,
     askedAt,
     bounds,
     values,
-    seeker: reading({ bounds, values }, lat, lng),
+    seeker: reading({ bounds, values, step }, lat, lng),
   });
 }
 
@@ -171,5 +191,5 @@ export function advice(snapshot: Snapshot, lat: number, lng: number) {
       : value > snapshot.seeker
         ? "Higher"
         : "Lower";
-  return value + metrics[snapshot.metric].unit + " · " + result;
+  return value + weatherUnit(snapshot.metric, snapshot.temperatureUnit) + " · " + result;
 }

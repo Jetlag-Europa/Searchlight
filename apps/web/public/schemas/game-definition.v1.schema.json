@@ -567,6 +567,148 @@
     "weather": {
       "type": "boolean"
     },
+    "weatherSettings": {
+      "additionalProperties": false,
+      "type": "object",
+      "properties": {
+        "temperatureUnit": {
+          "anyOf": [
+            {
+              "const": "C",
+              "type": "string"
+            },
+            {
+              "const": "F",
+              "type": "string"
+            }
+          ]
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 0.5,
+              "type": "number"
+            },
+            {
+              "const": 0.25,
+              "type": "number"
+            },
+            {
+              "const": 0.1,
+              "type": "number"
+            }
+          ]
+        },
+        "wind": {
+          "anyOf": [
+            {
+              "const": 10,
+              "type": "number"
+            },
+            {
+              "const": 5,
+              "type": "number"
+            },
+            {
+              "const": 2,
+              "type": "number"
+            },
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 0.5,
+              "type": "number"
+            },
+            {
+              "const": 0.25,
+              "type": "number"
+            },
+            {
+              "const": 0.1,
+              "type": "number"
+            }
+          ]
+        },
+        "air": {
+          "anyOf": [
+            {
+              "const": 10,
+              "type": "number"
+            },
+            {
+              "const": 5,
+              "type": "number"
+            },
+            {
+              "const": 2,
+              "type": "number"
+            },
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 0.5,
+              "type": "number"
+            }
+          ]
+        },
+        "rain": {
+          "anyOf": [
+            {
+              "const": 10,
+              "type": "number"
+            },
+            {
+              "const": 5,
+              "type": "number"
+            },
+            {
+              "const": 2,
+              "type": "number"
+            },
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 0.5,
+              "type": "number"
+            }
+          ]
+        },
+        "humidity": {
+          "anyOf": [
+            {
+              "const": 10,
+              "type": "number"
+            },
+            {
+              "const": 5,
+              "type": "number"
+            },
+            {
+              "const": 2,
+              "type": "number"
+            },
+            {
+              "const": 1,
+              "type": "number"
+            },
+            {
+              "const": 0.5,
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
     "thermometer": {
       "type": "boolean"
     },
