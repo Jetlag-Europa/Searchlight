@@ -56,16 +56,27 @@ const onCount = (doc: CreatorDoc) => doc.stations.reduce((n, s) => n + (s.enable
 
 /** Leaves out stations closer together than `meters`, also those the station rules don't reach. */
 export function spaceOut(doc: CreatorDoc, meters: number): CreatorAction {
-  const { spacing } = doc.stationRules;
+  const { spacing, spacingBy, modeOrder } = doc.stationRules;
+  // Prune overrides <= meters so raising spacing affects them, while keeping stricter overrides intact.
+  const keptOverrides = spacingBy
+    ? Object.fromEntries(Object.entries(spacingBy).filter(([, m]) => m !== undefined && m > meters))
+    : undefined;
+  const nextSpacingBy =
+    keptOverrides && Object.keys(keptOverrides).length > 0 ? keptOverrides : undefined;
   // A rule for more room than there is would bring stations back rather than leave out some.
   const actions: CreatorAction[] =
     meters > spacing
-      ? [{ type: "stations/rules", patch: { spacing: meters, keepRail: false } }]
+      ? [
+          {
+            type: "stations/rules",
+            patch: { spacing: meters, keepRail: false, spacingBy: nextSpacingBy },
+          },
+        ]
       : [];
   const spaced = actions.reduce(reduce, doc).stations.filter((s) => s.enabled);
   const stations = thinStationsBySpacing(
     spaced.map((s) => ({ ...s, custom: false })),
-    meters,
+    { spacing: meters, modeOrder },
   );
   const left = stations.filter((s) => !s.enabled).map((s) => s.uid);
   if (left.length) actions.push(switchOff(left));
@@ -113,10 +124,23 @@ const isCrowded = (doc: CreatorDoc, crowded = crowdedIn(doc)) =>
 
 /** Lets stations be closer together, down to where their zones begin to touch their neighbors. */
 function closerTogether(doc: CreatorDoc): Fix {
-  const { spacing } = doc.stationRules;
+  const { spacing, spacingBy } = doc.stationRules;
   const radius = convertDistanceUnit(doc.radius, doc.unit, "meters");
-  const action: CreatorAction = { type: "stations/rules", patch: { spacing: radius } };
-  const more = spacing > radius ? onCount(reduce(doc, action)) - onCount(doc) : 0;
+  const nextSpacingBy = spacingBy
+    ? Object.fromEntries(
+        Object.entries(spacingBy).map(([k, m]) => [k, m !== undefined && m > radius ? radius : m]),
+      )
+    : undefined;
+  const hasWider =
+    spacing > radius || Object.values(spacingBy ?? {}).some((m) => m !== undefined && m > radius);
+  const action: CreatorAction = {
+    type: "stations/rules",
+    patch: {
+      spacing: Math.min(spacing, radius),
+      ...(spacingBy && { spacingBy: nextSpacingBy }),
+    },
+  };
+  const more = hasWider ? onCount(reduce(doc, action)) - onCount(doc) : 0;
   return more > 0
     ? { label: `Allow closer stations (+${more})`, action }
     : { label: "Stations", action: () => openPanel({ id: "stations" }) };

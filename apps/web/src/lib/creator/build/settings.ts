@@ -100,9 +100,18 @@ export const MOST_ZONES = 500;
 export const chosenByUser = ({
   fareZones,
   departures,
-}: StationRules): Pick<StationRules, "fareZones" | "departures"> => ({
+  spacingBy,
+  modeOrder,
+  keepHubs,
+}: StationRules): Pick<
+  StationRules,
+  "fareZones" | "departures" | "spacingBy" | "modeOrder" | "keepHubs"
+> => ({
   ...(fareZones && { fareZones }),
   ...(departures && { departures }),
+  ...(spacingBy && { spacingBy }),
+  ...(modeOrder && { modeOrder }),
+  ...(keepHubs !== undefined && { keepHubs }),
 });
 
 /** Temporarily drop buses when a larger area would have too many zones. */

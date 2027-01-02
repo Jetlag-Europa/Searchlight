@@ -95,6 +95,7 @@ export function SizeField({
   value,
   unit,
   limits,
+  zeroText,
   onSave,
   className,
   ...props
@@ -102,12 +103,20 @@ export function SizeField({
   value: number | null;
   unit: DistanceUnit;
   limits?: Limits;
+  /** Label shown when `value === 0` (e.g. "Off" or "Keep all"); typing it or "0" saves 0. */
+  zeroText?: string;
   onSave: (value: number) => void;
 } & Omit<ComponentProps<typeof TextField>, "value" | "onSave">) {
+  const display =
+    value === null ? "Mixed" : value === 0 && zeroText ? zeroText : showDistance(value, unit);
   return (
     <TextField
-      value={value === null ? "Mixed" : showDistance(value, unit)}
+      value={display}
       onSave={(text) => {
+        if (zeroText && /^(off|none|any|keep\s*all)$/i.test(text)) {
+          onSave(0);
+          return;
+        }
         const checked = checkDistance(text, unit, limits);
         if ("problem" in checked) return checked.problem;
         onSave(checked.value);
@@ -116,7 +125,7 @@ export function SizeField({
       inputMode="decimal"
       className={cn(
         "w-[4.5rem] border-input bg-background/60 px-1.5 py-1 text-right font-semibold tabular-nums [@media(pointer:coarse)]:min-h-11",
-        value === null && "font-normal text-muted-foreground",
+        (value === null || (value === 0 && zeroText)) && "font-normal text-muted-foreground",
         className,
       )}
       {...props}

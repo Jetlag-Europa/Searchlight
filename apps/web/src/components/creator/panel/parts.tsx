@@ -169,18 +169,20 @@ export function LinkRow({
 export function SubPanel({
   title,
   actions,
+  onBack,
   children,
   footer,
 }: {
   title: ReactNode;
   actions?: ReactNode;
+  onBack?: () => void;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <>
       <header className="flex min-h-[52px] shrink-0 items-center gap-1.5 border-b px-2">
-        <IconButton label="Back" onClick={() => openPanel({ id: "home" })}>
+        <IconButton label="Back" onClick={onBack ?? (() => openPanel({ id: "home" }))}>
           <ChevronLeft />
         </IconButton>
         {/* Not an h2, which may not hold the field that some titles are. */}

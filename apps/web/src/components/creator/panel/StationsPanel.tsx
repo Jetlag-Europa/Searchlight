@@ -1,28 +1,58 @@
 import { useStore } from "@nanostores/react";
 import { Check, FileUp, ListChecks } from "lucide-react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { openImport } from "@/components/creator/import/flow";
 import { dispatchWithUndo } from "@/components/creator/notify";
 import { CuratedList } from "@/components/creator/panel/CuratedList";
 import { Disclosure } from "@/components/creator/panel/Disclosure";
 import { KeepOnly } from "@/components/creator/panel/KeepOnly";
-import { Chip, SubPanel } from "@/components/creator/panel/parts";
+import { ModeChips } from "@/components/creator/panel/ModeChips";
+import { Chip, LinkRow, Section, SubPanel } from "@/components/creator/panel/parts";
 import { NormalSize, SizeNames, SizesByTransport } from "@/components/creator/panel/Sizes";
-import { StationChoice } from "@/components/creator/panel/StationChoice";
 import { radiusOf } from "@/lib/creator/derive";
 import { showDistance } from "@/lib/creator/distance";
 import type { Station } from "@/lib/creator/state/doc";
-import { $doc, $ui, dispatch, select, useDoc } from "@/lib/creator/state/store";
+import { $doc, $ui, dispatch, openPanel, select, useDoc } from "@/lib/creator/state/store";
+import { isRuled, spacingSummary } from "@/lib/creator/stationChoice";
 
 /** Every station: which ones have a hiding zone, their names and their sizes. */
-export function StationsPanel({ showChoice }: { showChoice?: boolean }) {
+export function StationsPanel({ showRadius }: { showRadius?: boolean }) {
   const tiers = useDoc((doc) => doc.tiers);
+  const stations = useDoc((doc) => doc.stations);
+  const stationRules = useDoc((doc) => doc.stationRules);
+  const unit = useDoc((doc) => doc.unit);
+  const isRuledMap = isRuled({ stations });
+  const spacing = useMemo(
+    () =>
+      isRuledMap
+        ? spacingSummary({ stations, stationRules, unit })
+        : { label: "Space out", active: false },
+    [isRuledMap, stations, stationRules, unit],
+  );
   const sizes = 1 + Object.keys(tiers).length;
   return (
     <SubPanel title="Stations">
-      <StationChoice isOpen={showChoice} />
-      <Disclosure title="Hiding radius" value={sizes > 1 ? `${sizes} radii` : "All the same"}>
+      {isRuledMap && (
+        <Section className="pt-1">
+          <ModeChips />
+        </Section>
+      )}
+      {(isRuledMap || stations.length >= 2) && (
+        <LinkRow
+          detail={spacing.label}
+          data-opens="spacing"
+          onClick={() => openPanel({ id: "spacing", from: "stations" })}
+          className="border-b"
+        >
+          Spacing
+        </LinkRow>
+      )}
+      <Disclosure
+        isOpen={showRadius}
+        title="Hiding radius"
+        value={sizes > 1 ? `${sizes} radii` : "All the same"}
+      >
         <NormalSize />
         <SizesByTransport />
         <SizeNames />

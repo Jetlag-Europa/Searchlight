@@ -1,22 +1,26 @@
 import type { StationTypeId } from "@/lib/creator/presets";
+import type { ServiceKind } from "@/lib/creator/sources/departures/service";
 import { curateStations } from "@/lib/creator/state/curate";
 import type { CreatorDoc, Station } from "@/lib/creator/state/doc";
 import { groupedBy } from "@/lib/newerBrowsers";
 
 export interface ModeGroup {
+  id: ServiceKind;
   name: string;
   modes: readonly StationTypeId[];
 }
 
 /** Kinds of transport as players tell them apart. */
 export const MODE_GROUPS: readonly ModeGroup[] = [
-  { name: "Train", modes: ["rail", "suburban"] },
-  { name: "Metro", modes: ["metro"] },
-  { name: "Tram", modes: ["tram"] },
-  { name: "Bus", modes: ["bus"] },
-  { name: "Boat", modes: ["ferry"] },
-  { name: "Cable car", modes: ["cable"] },
+  { id: "rail", name: "Train", modes: ["rail", "suburban"] },
+  { id: "metro", name: "Metro", modes: ["metro"] },
+  { id: "tram", name: "Tram", modes: ["tram"] },
+  { id: "bus", name: "Bus", modes: ["bus"] },
+  { id: "ferry", name: "Boat", modes: ["ferry"] },
+  { id: "cable", name: "Cable car", modes: ["cable"] },
 ];
+
+export const modeGroupById = (id: ServiceKind): ModeGroup => MODE_GROUPS.find((g) => g.id === id)!;
 
 /** "train stations", "tram stops" */
 export const stopsOf = ({ name }: ModeGroup) =>
