@@ -3,26 +3,22 @@ import { useMemo } from "react";
 import { ImageOverlay, Pane } from "react-leaflet";
 
 import { useBoard } from "@/hooks/useBoard";
-import { metrics, reading, roundWeather, type Snapshot } from "@/lib/weather";
+import { metrics, roundWeather, type Snapshot, weatherDeltas } from "@/lib/weather";
 import { visiblePreview } from "@/lib/weatherPreview";
 
 // Preview both directions in blue and amber. An actual or simulated answer
 // only highlights one direction, always in blue. Leave ties neutral.
 // Sample in Web Mercator so the image stays aligned on large boards.
 function tint(s: Snapshot, higher: boolean | undefined) {
-  const [w, south, e, north] = s.bounds;
   const canvas = document.createElement("canvas");
   const size = 128;
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d")!;
-  const project = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
-  const top = project(north),
-    bottom = project(south);
+  const deltas = weatherDeltas(s, size);
   const spread = Math.max(1, ...s.values.map((v) => Math.abs(v - s.seeker)));
   for (let y = 0; y < size; y++) {
-    const lat = (Math.atan(Math.sinh(top + ((bottom - top) * (y + 0.5)) / size)) * 180) / Math.PI;
     for (let x = 0; x < size; x++) {
-      const delta = reading(s, lat, w + ((e - w) * (x + 0.5)) / size)! - s.seeker;
+      const delta = deltas[y * size + x];
       const isHigher = delta > 0;
       if (delta === 0 || (higher !== undefined && higher !== isHigher)) continue;
       const rgb = higher === undefined && isHigher ? "245,145,15" : "14,145,240";

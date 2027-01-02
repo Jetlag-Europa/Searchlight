@@ -67,6 +67,23 @@ export function rawReading(
   return row(j) * (1 - (y - j)) + row(j + 1) * (y - j);
 }
 
+// Sample at pixel centers in Web Mercator, the projection Leaflet uses.
+// Both maps compare the same rounded surface as the private lookup.
+export function weatherDeltas(s: Snapshot, size: number) {
+  const [w, south, e, north] = s.bounds;
+  const project = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
+  const top = project(north),
+    bottom = project(south);
+  const deltas = new Float64Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const lat = (Math.atan(Math.sinh(top + ((bottom - top) * (y + 0.5)) / size)) * 180) / Math.PI;
+    for (let x = 0; x < size; x++) {
+      deltas[y * size + x] = reading(s, lat, w + ((e - w) * (x + 0.5)) / size)! - s.seeker;
+    }
+  }
+  return deltas;
+}
+
 const incomplete = "Weather data is incomplete. Try again in a moment.";
 function dailyChance(daily: Record<string, number[]>) {
   // Each ICON ensemble member forecasts a whole local day of rain and showers.

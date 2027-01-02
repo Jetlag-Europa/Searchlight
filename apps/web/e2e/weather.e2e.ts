@@ -42,7 +42,21 @@ test.describe("Online", () => {
       viewport: { width: 390, height: 830 },
       serviceWorkers: "block",
     });
+    const preview = guest.getByRole("group", { name: "Preview answer" });
+    const answer = guest.getByRole("group", { name: "Your answer" });
+    const overlay = guest.locator(".weather-preview");
     await guest.goto(link);
+    await expect(overlay).toBeVisible();
+    const both = await overlay.getAttribute("src");
+    await preview.getByRole("button", { name: "Lower" }).click();
+    await expect(overlay).not.toHaveAttribute("src", both!);
+    await expect(guest.getByText("Either answer")).toBeVisible();
+    await guest.locator(".leaflet-container").click();
+    await expect(guest.getByLabel("Latitude")).not.toHaveValue("");
+    await expect(guest.getByRole("button", { name: "Send answer" })).toHaveCount(0);
+    expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
     await guest.getByLabel("Latitude").fill("50.85");
     await guest.getByLabel("Longitude").fill("5.9");
     await expect(guest.getByText(/Tie · choose/)).toBeVisible();
@@ -57,8 +71,21 @@ test.describe("Online", () => {
         .questions;
     await expect.poll(async () => (await saved())[0]?.payloadJson.data.snapshot?.seeker).toBe(12);
     await button("Send to hiders").click();
-    await expect(guest.getByText("Temperature · Seeker 12°C")).toBeVisible({ timeout: 10000 });
-    await guest.getByLabel("Your answer").selectOption({ label: "Higher" });
+    await expect(overlay).toBeVisible({ timeout: 10000 });
+    await expect(overlay).toHaveAttribute("src", both!);
+    await preview.getByRole("button", { name: "Higher" }).click();
+    await expect(overlay).not.toHaveAttribute("src", both!);
+    await expect(guest.getByRole("button", { name: "Send answer" })).toBeDisabled();
+    await guest.getByLabel("Latitude").fill("50.85");
+    await guest.getByLabel("Longitude").fill("5.61");
+    await expect(answer.getByRole("button", { name: "Lower" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await guest.getByLabel("Longitude").fill("5.9");
+    await expect(guest.getByText(/Tie · choose/)).toBeVisible();
+    await expect(guest.getByRole("button", { name: "Send answer" })).toBeDisabled();
+    await answer.getByRole("button", { name: "Higher" }).click();
     await guest.getByRole("button", { name: "Send answer" }).click();
     await expect(guest.getByText(/Answer sent/)).toBeVisible();
     await page.keyboard.press("Escape");
@@ -74,7 +101,8 @@ test.describe("Online", () => {
     await button("Hider room").click();
     await button("Send to hiders").click();
     await expect(guest.getByText(/Are you within/)).toBeVisible({ timeout: 10000 });
-    await guest.getByLabel("Your answer").selectOption({ label: "Outside" });
+    await expect(overlay).toHaveCount(0);
+    await answer.getByRole("button", { name: "Outside" }).click();
     await guest.getByRole("button", { name: "Send answer" }).click();
     await expect.poll(async () => (await saved())[1]?.payloadJson.data.within).toBe(false);
     await button("Close room").click();
@@ -152,10 +180,15 @@ test("local demo can retry a failed snapshot and use a private GPS lookup", asyn
   await expect(allZones).toBeVisible();
   await expect(page.locator(".weather-hint")).toHaveCount(1);
   await page.goto(link);
+  await expect(page.locator(".weather-preview")).toBeVisible();
+  const surface = page.locator(".weather-preview");
+  const beforeGps = await surface.boundingBox();
   const sent: string[] = [];
   page.on("request", (r) => sent.push(r.url() + (r.postData() ?? "")));
   await button("Use my location").click();
   await expect(page.getByText("10 km/h · Lower")).toBeVisible();
+  await expect(page.locator('.leaflet-overlay-pane path[fill="#0f172a"]')).toBeVisible();
+  expect(await surface.boundingBox()).toEqual(beforeGps);
   expect(sent.join(" ")).not.toMatch(/50\.85|5\.61|open-meteo|hider\/answer/);
   expect(calls).toBe(3);
 });
