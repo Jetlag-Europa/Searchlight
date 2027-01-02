@@ -6,9 +6,11 @@ import { type Panel, usePanel } from "@/lib/creator/state/store";
 export const openerOf = (panel: Panel): string =>
   panel.id === "question"
     ? panel.layerId
-    : panel.id === "stations" && panel.choice
-      ? "choice"
-      : panel.id;
+    : panel.id === "stations" && panel.radius
+      ? "radius"
+      : panel.id === "stations" && panel.choice
+        ? "choice"
+        : panel.id;
 
 /** Keeps the focus in the panel when the button that had it goes away with its page. */
 export function usePageFocus(ref: RefObject<HTMLElement | null>): void {

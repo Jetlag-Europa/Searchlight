@@ -72,8 +72,9 @@ export type Panel =
   /** On the start screen: tickets by country, or where to play with this nationwide `ticket`. */
   | { id: "tickets"; ticket?: Ticket }
   | { id: "area" }
-  /** `choice`: shows right away how they were chosen. */
-  | { id: "stations"; choice?: boolean }
+  /** `choice`: opened from the line on how they were chosen. `radius`: with the hiding radii expanded. */
+  | { id: "stations"; choice?: boolean; radius?: boolean }
+  | { id: "spacing"; from?: "stations" }
   | { id: "fare-zones" }
   | { id: "departures" }
   | { id: "settings" }

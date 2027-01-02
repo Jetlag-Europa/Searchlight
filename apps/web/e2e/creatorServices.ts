@@ -259,9 +259,21 @@ function answer(route: Route) {
   }
 }
 
+const ownHosts = new Set([
+  "127.0.0.1",
+  "localhost",
+  ...[process.env.WEB_BASE, process.env.API_BASE].flatMap((base) => {
+    try {
+      return base ? [new URL(base).hostname] : [];
+    } catch {
+      return [];
+    }
+  }),
+]);
+
 /** Answers for the outside world. The app and its API stay reachable. */
 export const mockServices = (page: Page) =>
-  page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), answer);
+  page.route((url) => !ownHosts.has(url.hostname), answer);
 
 interface MockedApi {
   /** The paths games were sent to, without the trial runs. */

@@ -96,6 +96,13 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
     ...(doc.stations.length > 0
       ? [
           {
+            name: "Station spacing and priority",
+            icon: CircleDashed,
+            words:
+              "spacing distance apart exempt keep rail train metro tram bus priority precedence order hubs thin",
+            run: () => openPanel({ id: "spacing" }),
+          },
+          {
             name: "Choose how often something leaves",
             icon: Clock,
             words: "departures frequency timetable schedule hourly rare day time only stations",

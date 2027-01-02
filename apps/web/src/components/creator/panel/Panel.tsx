@@ -14,6 +14,7 @@ import { QuestionsSection } from "@/components/creator/panel/QuestionsSection";
 import { RadarPanel } from "@/components/creator/panel/RadarPanel";
 import { SettingsPanel } from "@/components/creator/panel/SettingsPanel";
 import { Sheet } from "@/components/creator/panel/Sheet";
+import { SpacingPanel } from "@/components/creator/panel/SpacingPanel";
 import { StationsPanel } from "@/components/creator/panel/StationsPanel";
 import { usePageFocus } from "@/components/creator/panel/usePageFocus";
 import { ZonesSection } from "@/components/creator/panel/ZonesSection";
@@ -65,7 +66,9 @@ function usePage() {
   const panel = usePanel();
   switch (panel.id) {
     case "stations":
-      return <StationsPanel showChoice={panel.choice} />;
+      return <StationsPanel showRadius={panel.radius} />;
+    case "spacing":
+      return <SpacingPanel from={panel.from} />;
     case "fare-zones":
       return <FareZonesPanel />;
     case "departures":

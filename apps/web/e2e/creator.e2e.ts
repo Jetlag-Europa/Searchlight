@@ -786,6 +786,113 @@ test.describe("desktop", () => {
       expect.arrayContaining(["Nordost", "Nordwest", "Südost", "Südwest"]),
     );
   });
+
+  test("configures station spacing, exemptions, precedence, custom distances, and hiding radii", async ({
+    page,
+  }) => {
+    await buildZug(page);
+
+    // 1. Discoverability from ZonesSection: Radius "By type" opens Hiding radius expanded.
+    await page.locator('[data-opens="radius"]').click();
+    await expect(page.getByRole("heading", { name: "Stations" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Hiding radius for Train" })).toBeVisible();
+
+    // Navigating Stations -> Spacing -> Back returns to Stations.
+    await page.locator('[data-opens="spacing"]').click();
+    await expect(page.getByRole("heading", { name: "Spacing" })).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("heading", { name: "Stations" })).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).click();
+
+    // Clickable summary card clearly opens Stations too.
+    await expect(page.locator('[data-opens="choice"]')).toContainText("Manage");
+    await page.locator('[data-opens="choice"]').click();
+    await expect(page.getByRole("heading", { name: "Stations" })).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.locator('[data-opens="choice"]')).toBeFocused();
+
+    // 2. Open Spacing directly from ZonesSection.
+    const spacingOpener = page.locator('[data-opens="spacing"]');
+    await expect(spacingOpener).toContainText("Off");
+    await spacingOpener.click();
+    await expect(page.getByRole("heading", { name: "Spacing" })).toBeVisible();
+
+    // Set minimum distance to 1 km: Train stays Keep all (6 kept), Cable car drops Schönegg (900 m from Zug Fridbach -> 1 of 2).
+    const distanceField = page.getByRole("textbox", {
+      name: "Minimum distance between stations, typed",
+    });
+    await distanceField.fill("1 km");
+    await distanceField.press("Enter");
+    await expect(page.locator('[data-spacing-mode="rail"]')).toContainText("6 kept");
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("1 of 2");
+    await expect(page.getByRole("button", { name: /^Removed by spacing/ })).toContainText("1");
+    await expect(page.getByText("7 stations in the game")).toBeVisible();
+
+    // 3. Toggle Train from Keep all -> Space out so trains are spaced too.
+    await page.getByRole("button", { name: /^Train: Keep all/ }).click();
+    await expect(page.locator('[data-spacing-mode="rail"]')).not.toContainText("6 kept");
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("1 of 2");
+
+    // 4. Reorder precedence: move Cable car above Train so both cable car stops (1.19 km apart) win over nearby trains.
+    await page.getByRole("button", { name: "Move Cable car up" }).click();
+    const order = await page
+      .locator("[data-spacing-mode]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-spacing-mode")));
+    expect(order).toEqual(["cable", "rail"]);
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("2 kept");
+
+    // The keyboard moves it as well, and stays on it.
+    const handle = page.getByRole("button", { name: /^Drag to reorder Cable car/ });
+    await handle.press("ArrowDown");
+    await expect(page.locator("[data-spacing-mode]").last()).toContainText("Cable car");
+    await expect(handle).toBeFocused();
+    // Only one group of removed stations is highlighted at a time.
+    const removedCables = page.locator('[data-spacing-mode="cable"]').getByText("1 of 2");
+    const allRemoved = page.getByRole("button", { name: /^Removed by spacing/ });
+    await removedCables.click();
+    await allRemoved.click();
+    await expect(allRemoved).toHaveAttribute("aria-pressed", "true");
+    await expect(removedCables).toHaveAttribute("aria-pressed", "false");
+    // At the top its button is disabled, so the focus goes to the handle.
+    await page.getByRole("button", { name: "Move Cable car up" }).press("Enter");
+    await expect(page.locator("[data-spacing-mode]").first()).toContainText("Cable car");
+    await expect(handle).toBeFocused();
+
+    // 5. Set custom distance per type (1.5 km > 1.19 km between Schönegg & Zugerberg).
+    await page.getByText("Custom distance per type").click();
+    const cableDistance = page.getByRole("textbox", { name: "Minimum spacing for Cable car" });
+    await cableDistance.fill("1.5 km");
+    await cableDistance.press("Enter");
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("1.5 km");
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("1 of 2");
+
+    // 6. Reset defaults restores Train > Cable car with Train kept.
+    await page.getByRole("button", { name: "Reset defaults" }).click();
+    const resetOrder = await page
+      .locator("[data-spacing-mode]")
+      .evaluateAll((els) => els.map((el) => el.getAttribute("data-spacing-mode")));
+    expect(resetOrder).toEqual(["rail", "cable"]);
+    await expect(page.locator('[data-spacing-mode="rail"]')).toContainText("6 kept");
+
+    // Back to ZonesSection shows concise positive-first chip summary.
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(spacingOpener).toContainText("1 km · Cable car");
+
+    // 7. Dead-slider callout when only Train is active (all active types set to Keep all).
+    await page.getByRole("button", { name: /^Cable car/ }).click();
+    await expect(spacingOpener).toContainText("1 km · none");
+    await spacingOpener.click();
+    await expect(page.getByText(/No effect yet/)).toBeVisible();
+    await page.getByRole("button", { name: "Space out all" }).click();
+    await expect(page.getByText(/No effect yet/)).toBeHidden();
+    await expect(page.locator('[data-spacing-mode="rail"]')).not.toContainText("6 kept");
+
+    // Clear turns spacing off and brings all active trains back.
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.locator('[data-spacing-mode="rail"]')).toContainText("6 kept");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(spacingOpener).toContainText("Off");
+  });
 });
 
 test.describe("going back", () => {
@@ -974,6 +1081,34 @@ test.describe("phone", () => {
     await expect(page.getByRole("button", { name: "Fit play area to zones" })).toBeHidden();
     await page.getByRole("button", { name: "Back" }).click();
     await expect(page.getByRole("button", { name: "Ticket or zones: All" })).toBeVisible();
+  });
+
+  test("configures spacing priority and exemptions without horizontal overflow", async ({
+    page,
+  }) => {
+    await buildZug(page);
+    await page.getByRole("button", { name: /^Zones/ }).click();
+    await page.locator('[data-opens="spacing"]').click();
+    await expect(page.getByRole("heading", { name: "Spacing" })).toBeVisible();
+
+    const distanceField = page.getByRole("textbox", {
+      name: "Minimum distance between stations, typed",
+    });
+    await distanceField.fill("1 km");
+    await distanceField.press("Enter");
+
+    // Priority rows fit inside the phone viewport without overflowing horizontally.
+    const width = page.viewportSize()!.width;
+    for (const mode of ["rail", "cable"]) {
+      const box = (await page.locator(`[data-spacing-mode="${mode}"]`).boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+
+    await page.getByRole("button", { name: /^Train: Keep all/ }).click();
+    await page.getByRole("button", { name: "Move Cable car up" }).click();
+    await expect(page.locator('[data-spacing-mode="cable"]')).toContainText("2 kept");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.locator('[data-opens="spacing"]')).toContainText("1 km · all");
   });
 
   test("keeps the map where it was when placing is cancelled", async ({ page }) => {

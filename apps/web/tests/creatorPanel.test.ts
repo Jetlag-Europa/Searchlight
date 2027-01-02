@@ -232,11 +232,9 @@ describe("how the stations were chosen", () => {
   it("says which kinds the spacing leaves alone", () => {
     expect(choice({})).toEqual({
       how: "all train stations, tram stops at least 600 m apart, the busiest can be closer",
-      hasSpacing: true,
       used: 2,
       found: 3,
     });
-    expect(choice({ modes: ["rail"] }).hasSpacing).toBe(true);
     expect(choice({ spacing: 0 }).how).toBe("all train and tram stations");
     const [first, ...others] = doc.stations;
     const byHand = { ...doc, stations: [{ ...first, removed: true, enabled: false }, ...others] };

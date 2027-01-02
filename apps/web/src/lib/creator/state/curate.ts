@@ -6,7 +6,14 @@ import { type ServiceKind, serviceKindOf } from "@/lib/creator/sources/departure
 import { isTicketId } from "@/lib/creator/sources/fareZones/service";
 import { Grid, metersBetween } from "@/lib/creator/sources/grid";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
-import { hubsOf, isHeavy, thinStationsBySpacing } from "@/lib/creator/spacing";
+import {
+  clearanceOf,
+  hubsOf,
+  isSpacingActive,
+  modeRankMap,
+  rankOfStation,
+  thinStationsBySpacing,
+} from "@/lib/creator/spacing";
 
 /** Why a station or place is left out of the game. */
 export type OffReason =
@@ -117,10 +124,19 @@ export interface StationRules {
   /** Ids of the chosen fare zones and tickets; none means all stations. */
   fareZones?: readonly string[];
   departures?: DepartureRule;
-  /** Least distance between two stations in meters; 0 keeps all. */
+  /** Least distance between two stations in meters; 0 keeps all unless overridden in `spacingBy`. */
   spacing: number;
-  /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
+  /** Legacy shorthand: when true, train and metro stations default to exempt (`0`) unless overridden in `spacingBy`. */
   keepRail: boolean;
+  /**
+   * Per-kind minimum spacing in meters, overriding `spacing` (and `keepRail`):
+   * `0` = always keep (exempt), `> 0` = custom spacing, omitted = inherit `spacing` (or `0` for rail/metro when `keepRail`).
+   */
+  spacingBy?: Partial<Record<ServiceKind, number>>;
+  /** Precedence order when spacing chooses between kinds, most important first. */
+  modeOrder?: readonly ServiceKind[];
+  /** Keep the busiest hubs of each spaced kind even when closer than spacing. Defaults to true. */
+  keepHubs?: boolean;
   /** Chosen by the app, which may still change them; not once the user did. */
   auto?: boolean;
   /** What they were before the app left out stations of a larger area, for when it gets smaller. */
@@ -209,29 +225,57 @@ export function curateStations(
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);
-  if (respace && rules.spacing > 0) {
+  if (respace && isSpacingActive(rules)) {
     // One taken out by hand keeps its place, or the next best would turn up there.
     const index = stations.flatMap((_, i) => (reasons[i] && reasons[i] !== "user" ? [] : [i]));
-    const isKept = (s: CreatorPointItem) => rules.keepRail && isHeavy(s);
-    const near = new Grid<CreatorPointItem>(rules.spacing / 2);
-    for (const i of index) if (isKept(stations[i])) near.add(stations[i], stations[i]);
-    const isBeside = (s: CreatorPointItem) =>
-      near.near(s).some((other) => metersBetween(s, other) < rules.spacing / 2);
-    // The busiest of those that could go, without the tram stop in front of a train station.
-    const others = index.map((i) => stations[i]).filter((s) => !isKept(s));
-    const hubs = new Set([...hubsOf(others)].filter((s) => !isBeside(s)));
-    const thinned = thinStationsBySpacing(
-      index.map((i) => {
-        const s = stations[i];
-        const isIn = respace === "gaps" && s.enabled;
-        const keep = isIn || s.custom || s.pinned || hubs.has(s) || isKept(s);
-        return { ...s, enabled: true, custom: keep };
-      }),
-      rules.spacing,
-    );
-    thinned.forEach((s, n) => {
-      if (!s.enabled) reasons[index[n]] ??= "spacing";
-    });
+    const clearances = index.map((i) => clearanceOf(stations[i], rules, modes));
+    const maxClearance = clearances.reduce((max, c) => Math.max(max, c), 0);
+    if (maxClearance > 0) {
+      let hubUids: Set<string> | undefined;
+      if (rules.keepHubs !== false) {
+        const ranks = modeRankMap(rules.modeOrder);
+        const near = new Grid<CreatorPointItem>(maxClearance / 2);
+        index.forEach((i, n) => {
+          if (clearances[n] === 0) near.add(stations[i], stations[i]);
+        });
+        const clearanceByStation = new Map(index.map((i, n) => [stations[i], clearances[n]]));
+        const isBeside = (s: CreatorPointItem) => {
+          const half = (clearanceByStation.get(s) ?? rules.spacing) / 2;
+          const rank = rankOfStation(s, ranks, modes);
+          return (
+            half > 0 &&
+            near
+              .near(s)
+              .some(
+                (other) =>
+                  rankOfStation(other, ranks, modes) >= rank && metersBetween(s, other) < half,
+              )
+          );
+        };
+        // The busiest of those that could go, without the tram stop in front of a higher-priority station.
+        const others = index.filter((_, n) => clearances[n] > 0).map((i) => stations[i]);
+        hubUids = new Set([...hubsOf(others)].filter((s) => !isBeside(s)).map((s) => s.uid));
+      }
+      const thinned = thinStationsBySpacing(
+        index.map((i) => {
+          const s = stations[i];
+          const isIn = respace === "gaps" && s.enabled;
+          const keep = isIn || s.custom || s.pinned;
+          return { ...s, enabled: true, custom: keep };
+        }),
+        {
+          spacing: rules.spacing,
+          spacingBy: rules.spacingBy,
+          modeOrder: rules.modeOrder,
+          keepRail: rules.keepRail,
+          chosenModes: modes,
+          hubUids,
+        },
+      );
+      thinned.forEach((s, n) => {
+        if (!s.enabled) reasons[index[n]] ??= "spacing";
+      });
+    }
   }
   return sameItems(
     stations,
