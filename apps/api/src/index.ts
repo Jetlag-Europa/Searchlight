@@ -1,3 +1,4 @@
+import { hiderRoomRoutes } from "./routes/hider-room.js";
 import Fastify from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyCors from "@fastify/cors";
@@ -89,6 +90,7 @@ app.get(
 
 await app.register(authRoutes, { prefix: "/auth" });
 await app.register(meRoute);
+await app.register(hiderRoomRoutes);
 await app.register(serverRoutes, { prefix: "/servers" });
 await app.register(gameRoutes, { prefix: "/games" });
 await app.register(gameImportRoutes, { prefix: "/games" });

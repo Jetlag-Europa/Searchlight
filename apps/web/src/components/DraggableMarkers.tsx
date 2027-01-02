@@ -211,9 +211,11 @@ export const DraggableMarkers = () => {
         if (question.data.enabled === false) return null;
         if (isZoneSizeChange(question)) return null;
         if (!question.data.drag) return null;
+        if (question.id === "weather" && question.data.snapshot) return null;
         if (question.id === "matching" && question.data.type === "custom-zone") return null;
 
         switch (question.id) {
+          case "weather":
           case "radius":
           case "tentacles":
           case "matching":

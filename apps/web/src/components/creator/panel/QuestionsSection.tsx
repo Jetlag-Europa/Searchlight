@@ -1,6 +1,6 @@
 import { useStore } from "@nanostores/react";
 import type { DistanceUnit } from "@searchlight/shared";
-import { CaseSensitive, Plus, Radar, Thermometer } from "lucide-react";
+import { CaseSensitive, CloudSun, Plus, Radar, Thermometer } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { JobRow, MissingQuestions } from "@/components/creator/panel/JobRow";
@@ -69,6 +69,12 @@ export function QuestionsSection() {
         setting="thermometer"
         name="Thermometer"
         question="I moved. Am I closer to you now?"
+      />
+      <ToggleRow
+        icon={<CloudSun />}
+        setting="weather"
+        name="Weather (Expert)"
+        question="Is your weather reading higher or lower than mine?"
       />
       <ToggleRow
         icon={<CaseSensitive />}
@@ -141,7 +147,7 @@ function ToggleRow({
   question,
 }: {
   icon: ReactNode;
-  setting: "thermometer" | "stationNameLength";
+  setting: "weather" | "thermometer" | "stationNameLength";
   name: string;
   question: string;
 }) {

@@ -21,7 +21,7 @@ const GAME_KEY = "south-limburg-2026";
 async function main() {
   // Unchanged since the last seed, this leaves the game as it is.
   const { gameId } = await importGameDefinition({
-    raw: JSON.parse(await readFile(GAME_FILE, "utf8")),
+    raw: { ...JSON.parse(await readFile(GAME_FILE, "utf8")), weather: true },
     source: "preload",
   });
 

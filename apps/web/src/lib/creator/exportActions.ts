@@ -134,6 +134,7 @@ export function changesOf(doc: CreatorDoc): string[] {
   if (String(doc.radars) !== String(before.radars)) changes.push("Radars changed");
   for (const [key, name] of [
     ["thermometer", "Thermometer"],
+    ["weather", "Weather"],
     ["stationNameLength", "Station name length"],
   ] as const) {
     if (doc[key] !== before[key]) changes.push(`${name} ${doc[key] ? "added" : "removed"}`);

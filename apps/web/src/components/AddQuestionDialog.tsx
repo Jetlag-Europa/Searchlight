@@ -210,6 +210,19 @@ export const AddQuestionDialog = ({ children }: { children: React.ReactNode }) =
           >
             Add Measuring {compiled && !hasMeasuring && "(Custom)"}
           </SidebarMenuButton>
+          {compiled?.definition.weather && (
+            <SidebarMenuButton
+              disabled={disabled}
+              onClick={() => {
+                const center = startPosition();
+                if (!center) return;
+                add({ id: "weather", data: { lat: center.lat, lng: center.lng } });
+                setOpen(false);
+              }}
+            >
+              Add Weather
+            </SidebarMenuButton>
+          )}
           <SidebarMenuButton
             onClick={() => {
               if (runAddZoneSize()) setOpen(false);

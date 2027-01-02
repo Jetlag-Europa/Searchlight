@@ -121,6 +121,7 @@ function textWith(doc: CreatorDoc, most: number): string {
     doc.thermometer ? "• Thermometer" : null,
     line("Matching (same region)", subjects("matching", true)),
     line("Matching (nearest)", subjects("matching")),
+    doc.weather ? "• Weather (5 questions, 5 min, draw 2 and keep 1)" : null,
     doc.stationNameLength ? "• Matching: station name length" : null,
     line("Measuring", [...subjects("measuring"), ...subjects("measuring", true)]),
     line("Tentacles", subjects("tentacle")),

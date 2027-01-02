@@ -161,7 +161,8 @@ function readSaves(
 ) {
   const order = first === "newest" ? Prisma.sql`DESC` : Prisma.sql`ASC`;
   return prisma.$queryRaw<ReplaceRow[]>`
-    SELECT e."sequence", e."userId", u."username", e."serverReceivedAt",
+    SELECT e."sequence", CASE WHEN e."payloadJson"->>'hiderRoom' = 'true' THEN 'Hider room' ELSE e."userId" END AS "userId",
+          CASE WHEN e."payloadJson"->>'hiderRoom' = 'true' THEN NULL ELSE u."username" END AS username, e."serverReceivedAt",
            pg_column_size(e."payloadJson")::int AS "stored"
     FROM "Event" e
     LEFT JOIN "User" u ON u."discordId" = e."userId"

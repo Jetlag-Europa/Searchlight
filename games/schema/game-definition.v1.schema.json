@@ -564,6 +564,9 @@
         }
       ]
     },
+    "weather": {
+      "type": "boolean"
+    },
     "thermometer": {
       "type": "boolean"
     },

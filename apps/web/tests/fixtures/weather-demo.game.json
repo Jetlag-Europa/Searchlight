@@ -1,0 +1,216 @@
+{
+  "id": "weather-demo",
+  "name": "Weather demo · South Limburg",
+  "serverId": "home-games",
+  "size": "medium",
+  "weather": true,
+  "radars": [
+    500
+  ],
+  "thermometer": true,
+  "stationNameLength": true,
+  "map": {
+    "center": [
+      5.866524,
+      50.846889
+    ],
+    "bounds": [
+      5.588866,
+      50.700366,
+      6.144181,
+      50.993411
+    ],
+    "playArea": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "properties": {},
+          "geometry": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  5.59,
+                  50.71
+                ],
+                [
+                  6.14,
+                  50.71
+                ],
+                [
+                  6.14,
+                  50.99
+                ],
+                [
+                  5.59,
+                  50.99
+                ],
+                [
+                  5.59,
+                  50.71
+                ]
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "hidingZones": {
+    "radius": 500,
+    "unit": "meters",
+    "features": {
+      "type": "FeatureCollection",
+      "features": [
+        {
+          "type": "Feature",
+          "id": "heerlen",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              5.975106,
+              50.890848
+            ]
+          },
+          "properties": {
+            "name": "Heerlen",
+            "tier": "Train Station"
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "valkenburg",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              5.832882,
+              50.86929
+            ]
+          },
+          "properties": {
+            "name": "Valkenburg",
+            "tier": "Train Station"
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "eygelshoven-markt",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              6.057797,
+              50.896103
+            ]
+          },
+          "properties": {
+            "name": "Eygelshoven Markt",
+            "tier": "Train Station"
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "heerlen-woonboulevard",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              5.952798,
+              50.896144
+            ]
+          },
+          "properties": {
+            "name": "Heerlen Woonboulevard",
+            "tier": "Train Station"
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "maastricht",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              5.70525,
+              50.850178
+            ]
+          },
+          "properties": {
+            "name": "Maastricht",
+            "tier": "Train Station"
+          }
+        },
+        {
+          "type": "Feature",
+          "id": "kerkrade-centrum",
+          "geometry": {
+            "type": "Point",
+            "coordinates": [
+              6.057221,
+              50.861385
+            ]
+          },
+          "properties": {
+            "name": "Kerkrade Centrum",
+            "tier": "Train Station"
+          }
+        }
+      ]
+    }
+  },
+  "features": [
+    {
+      "name": "Consulate",
+      "enabledFor": [
+        "matching",
+        "measuring",
+        "tentacle"
+      ],
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": "consulate-of-belgium",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                5.690848,
+                50.847893
+              ]
+            },
+            "properties": {
+              "name": "Consulate of Belgium"
+            }
+          },
+          {
+            "type": "Feature",
+            "id": "consulate-general-of-the-russian-federation",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                5.691884,
+                50.847856
+              ]
+            },
+            "properties": {
+              "name": "Consulate General of The Russian Federation"
+            }
+          },
+          {
+            "type": "Feature",
+            "id": "consulate-of-luxembourg",
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                5.692156,
+                50.848142
+              ]
+            },
+            "properties": {
+              "name": "Consulate of Luxembourg"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

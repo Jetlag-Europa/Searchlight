@@ -40,6 +40,7 @@ import { sameQuestionKey } from "@/lib/questionMerge";
 import { questionCardToShow, questionSidebarTab } from "@/lib/questionSidebarTab";
 
 import { AddQuestionDialog } from "./AddQuestionDialog";
+import { HiderRoomDialog } from "./HiderRoomDialog";
 import { CardForQuestion } from "./QuestionCards";
 import { QuestionHistory } from "./QuestionHistory";
 
@@ -168,6 +169,7 @@ export const QuestionSidebar = () => {
               {tab === "questions" && !$readOnly && (
                 <>
                   <SidebarMenuItem>
+                    {!$isLocalBoard && <HiderRoomDialog />}
                     <AddQuestionDialog>
                       <SidebarMenuButton disabled={$isLoading}>Add Question</SidebarMenuButton>
                     </AddQuestionDialog>

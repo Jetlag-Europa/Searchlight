@@ -51,6 +51,7 @@ export interface CreatorDoc {
   /** Radar sizes; `true` offers any size, `false` no radar. */
   radars: number[] | boolean;
   thermometer: boolean;
+  weather: boolean;
   stationNameLength: boolean;
   playArea: PlayAreaFeatureCollection | null;
   stations: Station[];
@@ -128,6 +129,7 @@ type Settings = Pick<
   | "tiers"
   | "radars"
   | "thermometer"
+  | "weather"
   | "stationNameLength"
   | "englishNames"
   | "isAdapted"

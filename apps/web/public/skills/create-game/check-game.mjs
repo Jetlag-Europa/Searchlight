@@ -336,6 +336,7 @@ export function checkGame(def, { fileSize } = {}) {
     "hidingZones",
     "radars",
     "thermometer",
+    "weather",
     "stationNameLength",
     "features",
   ];
@@ -387,6 +388,8 @@ export function checkGame(def, { fileSize } = {}) {
   }
   if (def.thermometer !== undefined && typeof def.thermometer !== "boolean")
     err("/thermometer", "must be boolean");
+  if (def.weather !== undefined && typeof def.weather !== "boolean")
+    err("/weather", "must be boolean");
   if (def.stationNameLength !== undefined && typeof def.stationNameLength !== "boolean")
     err("/stationNameLength", "must be boolean");
   if (
@@ -1079,6 +1082,16 @@ export function checkGame(def, { fileSize } = {}) {
             ? `any radius (presets ${presets})`
             : `any radius (starts at ${presets})`,
       });
+    }
+    if (def.weather === true) {
+      for (const label of [
+        "Temperature",
+        "Wind speed",
+        "Air quality",
+        "Chance of rain",
+        "Relative humidity",
+      ])
+        questions.push({ kind: "weather", label });
     }
     if (def.thermometer === true) questions.push({ kind: "thermometer", label: "" });
     for (const { name, kinds, family } of layerInfo) {

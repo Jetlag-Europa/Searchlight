@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
 import prisma from "../lib/prisma.js";
+import { withdrawChangedPrompt } from "./hider-room.js";
 import { atUsername } from "../lib/at-username.js";
 import { resolveSession } from "../lib/session.js";
 import { broadcast, toEventRecord } from "../lib/broadcaster.js";
@@ -391,7 +392,8 @@ export async function sessionContentRoutes(app: FastifyInstance) {
       const rows = await prisma.$queryRaw<
         Array<{ sequence: number; userId: string; username: string | null; questions: string }>
       >`
-        SELECT e.sequence, e."userId", u."username",
+        SELECT e.sequence, CASE WHEN e."payloadJson"->>'hiderRoom' = 'true' THEN 'Hider room' ELSE e."userId" END AS "userId",
+          CASE WHEN e."payloadJson"->>'hiderRoom' = 'true' THEN NULL ELSE u."username" END AS username,
           COALESCE((
             SELECT jsonb_agg(l.q->'payloadJson' ORDER BY l.i)::text
             FROM jsonb_array_elements(
@@ -510,6 +512,7 @@ export async function sessionContentRoutes(app: FastifyInstance) {
             }
           }
 
+          await withdrawChangedPrompt(tx, sessionId, incoming);
           await tx.sessionQuestion.deleteMany({ where: { sessionId } });
           if (incoming.length > 0) {
             await tx.sessionQuestion.createMany({

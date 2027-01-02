@@ -31,6 +31,7 @@ export function planningPreviewKey(questions: Questions, planning: boolean): str
       .filter(
         (question) =>
           !isZoneSizeChange(question) &&
+          question.id !== "weather" &&
           question.data.enabled !== false &&
           ((planning && question.data.drag) || isUnanswered(question)),
       )

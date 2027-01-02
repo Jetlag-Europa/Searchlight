@@ -9,6 +9,7 @@ import { isRecord } from "@searchlight/shared";
 import { sameQuestion as same, sameQuestionKey } from "@/lib/questionMerge";
 import { defaultQuestionLabel, questionName, TYPE_LABELS } from "@/lib/questionNames";
 import { formatDistance } from "@/lib/utils";
+import { metrics, metricSchema } from "@/lib/weather";
 import { formatMultiplier, validMultiplier } from "@/lib/zoneSize";
 
 type Fields = Record<string, unknown>;
@@ -150,6 +151,14 @@ function summaryParts(question: unknown, options: SummaryOptions): QuestionSumma
             : undefined,
         notes,
       };
+    case "weather": {
+      const metric = metricSchema.safeParse(data.metric);
+      return {
+        subject: metric.success ? metrics[metric.data].label : undefined,
+        answer: typeof data.higher === "boolean" ? (data.higher ? "Higher" : "Lower") : undefined,
+        notes,
+      };
+    }
     case "zone-size":
       return {
         answer: formatMultiplier(validMultiplier(data.multiplier)),
@@ -214,6 +223,9 @@ const FIELD_NAMES: Record<string, string> = {
   within: "answer",
   warmer: "answer",
   same: "answer",
+  higher: "answer",
+  metric: "metric",
+  snapshot: "weather snapshot",
   hiderCloser: "answer",
   location: "answer",
   multiplier: "size",

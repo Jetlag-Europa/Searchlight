@@ -255,6 +255,7 @@ export const GameDefinitionSchema = Type.Object(
         Type.Array(Type.Number({ exclusiveMinimum: 0 }), { minItems: 1 }),
       ]),
     ),
+    weather: Type.Optional(Type.Boolean()),
     thermometer: Type.Optional(Type.Boolean()),
     stationNameLength: Type.Optional(Type.Boolean()),
     features: Type.Optional(Type.Array(GameFeatureSchema)),

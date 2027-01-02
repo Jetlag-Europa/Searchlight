@@ -74,6 +74,7 @@ export interface CreatorDraftInput {
   tierOverrides: Record<string, number>;
   radars: boolean | number[];
   thermometer: boolean;
+  weather?: boolean;
   stationNameLength?: boolean;
   playArea: PlayAreaFeatureCollection;
   stations: readonly CreatorPointItem[];
@@ -380,6 +381,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
       : Boolean(draft.radars),
     thermometer: Boolean(draft.thermometer),
     // Only when on: validators from before the flag reject the key.
+    ...(draft.weather && { weather: true }),
     ...(draft.stationNameLength && { stationNameLength: true }),
     ...(features.length > 0 && { features }),
   };

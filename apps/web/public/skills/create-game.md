@@ -330,6 +330,8 @@ Radar radii are positive numbers in the game unit (section 4). They are starting
 
 Write `radars` and `thermometer` explicitly in every game, even when the value is `false`.
 
+Set `"weather": true` only for games using Expert Weather. It enables temperature, wind speed, air quality, chance of rain and relative humidity. Omit the field otherwise. Players capture readings when asking a question.
+
 ### 5.2 Question layers (`features`)
 
 Each layer has three required properties, `{ "name", "enabledFor", "data" }`, plus four optional properties:

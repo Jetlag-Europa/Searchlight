@@ -1,6 +1,6 @@
 # Adding a game
 
-Every game is one self-contained JSON definition, `<gameId>.game.json`, following the canonical schema (`https://searchlight.jetlageuropa.org/schemas/game-definition.v1.schema.json`). The definition is the whole game: the app offers exactly the questions it declares (radar, thermometer and Station Name Length only when `radars`/`thermometer`/`stationNameLength` enable them, other matching/measuring/tentacles only from its `features` layers, plus players' own hand-drawn custom questions) and nothing is looked up in OSM/Overpass while playing.
+Every game is one self-contained JSON definition, `<gameId>.game.json`, following the canonical schema (`https://searchlight.jetlageuropa.org/schemas/game-definition.v1.schema.json`). The definition is the whole game: the app offers exactly the questions it declares (radar, thermometer, Weather and Station Name Length only when `radars`/`thermometer`/`weather`/`stationNameLength` enable them, other matching/measuring/tentacles only from its `features` layers, plus players' own hand-drawn custom questions) and nothing is looked up in OSM/Overpass while playing.
 
 The authoring guide is the game creation skill, `apps/web/public/skills/create-game.md` (served at `/skills/create-game.md`). It covers every field, how each layer type behaves in play, converting KML/GeoJSON/CSV/OSM data, the quality rules the validator doesn't enforce, and what `check-game.mjs` reports (its section 7). Its helper scripts are in `apps/web/public/skills/create-game/`.
 
@@ -56,3 +56,24 @@ The import page checks every region layer for overlaps, ignoring hairlines that 
 A fixed layer, or one without overlaps that you mark (**Mark … noOverlaps**), gets `"noOverlaps": true`. Without overlaps, the border of the region a player is in is also the nearest border of any region, so the app can answer "Distance to {name} Boundary" with one buffer around the whole border network. Download the changed file from the page to keep your copy in step: importing the old copy again undoes the fix. Nothing on the server checks the mark, so a file edited after it was marked, or marked by hand, could still overlap: the import page refuses to import a marked layer that overlaps until it is fixed (or, if it can't be, its mark removed with **Remove mark**), and `check-game.mjs --strict` fails on one whose regions' borders reach more than 0.5 m into another region.
 
 For files on disk, `pnpm fix:region-overlaps <files>` makes the same fix and marks every region layer without overlaps.
+
+## Expert Weather
+
+Set `"weather": true` at the top level of a game definition, or switch on **Weather (Expert)** in Map Creator. Omission and `false` leave it off. The [demo game](../apps/web/tests/fixtures/weather-demo.game.json) works in **Local**.
+
+1. Choose **Add Weather**, pick a metric, and position the seeker pin. **Ask and freeze weather** starts the five-minute window. A failed fetch leaves the draft available for retry.
+2. Send the question through the hider room below, or use **Copy lookup link** for a standalone reading. The standalone link carries the frozen grid and seeker value in its URL fragment. The hider uses GPS or enters coordinates and tells the seekers Higher or Lower. Only the room can submit a reply to the board.
+3. Compare the displayed whole units. On a tie the hider chooses either answer. After answering, draw two cards and keep one. The deadline and reward are reminders.
+4. Blue shading suggests the direction of the last visible answered Weather card. Use the eye controls to switch between hints. Unshaded areas can include ties. Weather never removes zones or changes the elimination mask.
+
+Both teams use the same 7 × 7 grid of estimates interpolated over the game bounds. Cover all playable positions with those bounds. The grid can miss local conditions, especially in mountains and large games. External weather apps can disagree. At ask time the seeker's browser sends the game grid to [Open-Meteo](https://open-meteo.com/), which sees the requesting IP. The hider lookup computes locally. A snapshot requires internet access to create and is saved with the question.
+
+The readings are actual 2 m temperature (°C), 10 m wind speed (km/h), US AQI (CAMS), relative humidity (%) and chance of rain (%). Rain is an estimate for the full local calendar day, based on the fraction of DWD ICON ensemble forecasts with at least 0.1 mm of rain and showers. The central grid point determines the day across time zones. Check [Open-Meteo's terms and quotas](https://open-meteo.com/en/terms) before deployment. The free endpoints are for non-commercial use and each sampled location counts toward limits.
+
+## Online hider room
+
+The session creator opens **Questions → Hider room → Create hider room** and shares **Copy room link** privately. Anyone holding the link can read and answer the one question currently sent, without a login. **Close room** revokes it. Send a new link when teams change.
+
+Save an unanswered question, select it in the room, review the prompt, and choose **Send to hiders**. Radius, Thermometer, Matching, Measuring and Tentacles share seeker pin coordinates. Tentacles includes the in-range sites. For custom drawings describe the subject in the optional details or agree on the drawing separately. Weather shares only the grid, timestamp, metric and seeker reading. The room excludes notes, other cards, the board and positions set in the separate Hider Mode simulation.
+
+Guests choose an answer and confirm it with **Send answer**. The first reply updates the saved card and syncs to the board. The room waits for the next question. Editing the question, answering manually, changing revisions or choosing **Withdraw question** invalidates pending replies. Zone size changes are curses with no answer.

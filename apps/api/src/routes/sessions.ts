@@ -439,6 +439,7 @@ export async function sessionRoutes(app: FastifyInstance) {
             };
           }
 
+          await tx.hiderRoom.updateMany({ where: { sessionId }, data: { pending: null } });
           const previousRevision = await tx.gameRevision.findUniqueOrThrow({
             where: { id: lockedSession.gameRevisionId },
             select: { revision: true },
