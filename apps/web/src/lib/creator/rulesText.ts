@@ -1,5 +1,10 @@
 import type { FeatureEnabledFor } from "@searchlight/shared";
 
+import {
+  classifyStationAccessibility,
+  decisionApplies,
+  lackOfAccessibility,
+} from "@/lib/creator/accessibility";
 import { playedKinds } from "@/lib/creator/assemble";
 import { areaKm2, radiusOf, zoneCount } from "@/lib/creator/derive";
 import { showArea, showDistance } from "@/lib/creator/distance";
@@ -86,6 +91,54 @@ function stationsThatCount(doc: CreatorDoc): string | null {
   return `• Only the ${only} on the map ${count === 1 ? "counts" : "count"}${why}`;
 }
 
+/** Step-free summary built strictly from the stations actually enabled on the map. */
+function accessibilityLines(doc: CreatorDoc, most: number): string[] {
+  const rule = doc.stationRules.accessibility;
+  if (!rule) return [];
+  const enabled = doc.stations.filter((s) => s.enabled);
+  const chosen = new Set(doc.stationRules.modes);
+  const covered = doc.accessibilityInfo?.coveredModes;
+  let hasFailing = false;
+  let hasUnknown = false;
+  const partialOrNoted: string[] = [];
+  let hasLifts = false;
+  for (const s of enabled) {
+    if (s.accessibility?.lifts) hasLifts = true;
+    const decision = decisionApplies(s.accessDecision, rule.requirement)
+      ? s.accessDecision
+      : undefined;
+    const status = classifyStationAccessibility(s, rule.requirement, chosen, covered);
+    if (lackOfAccessibility(s, rule, chosen, covered) !== undefined) hasFailing = true;
+    if (status === "unknown" && decision?.verdict !== "ok") hasUnknown = true;
+    if (decision?.note) {
+      partialOrNoted.push(`${s.name} (${decision.note})`);
+    } else if (status === "partial" && decision?.verdict !== "ok") {
+      partialOrNoted.push(s.name);
+    }
+  }
+  const reqText =
+    rule.requirement === "to_train"
+      ? "Step-free to train (level boarding)"
+      : "Step-free to platform (ramps may be needed to board)";
+  const caveat = hasFailing
+    ? " (some enabled stations don't meet this)"
+    : hasUnknown
+      ? " (some stations have no step-free data)"
+      : "";
+  const lines: string[] = [
+    "",
+    "Step-free",
+    `• ${hasFailing ? `Target: ${reqText}${caveat}` : `${reqText}${caveat}`}`,
+  ];
+  if (partialOrNoted.length > 0) {
+    lines.push(`• Partial or noted stations: ${listed(partialOrNoted, Math.min(most, 8))}`);
+  }
+  if (hasLifts) {
+    lines.push("• Check live lift status on the day of the game");
+  }
+  return lines;
+}
+
 /** With at most so many names in each list. */
 function textWith(doc: CreatorDoc, most: number): string {
   const line = (label: string, values: readonly string[]) =>
@@ -112,6 +165,7 @@ function textWith(doc: CreatorDoc, most: number): string {
       "Zones with a shape of their own",
       doc.extraZones.map((z, i) => String(z.properties?.name ?? `Zone ${i + 1}`)),
     ),
+    ...accessibilityLines(doc, most),
     "",
     "Questions",
     doc.layers.some((l) => l.family === "points" && playedKinds(l).length > 0)

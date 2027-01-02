@@ -4,6 +4,14 @@ Notable changes for players, game managers and server admins, newest first.
 Lines marked **Upgrading** are for whoever runs a Searchlight server.
 [Releases](https://github.com/Jetlag-Europa/Searchlight/releases) sum these entries up a few at a time.
 
+## Step-free accessibility and game copies in the Map Creator (2027-01-02)
+
+- **Step-free stations:** under **Hiding zones**, filter stations by **To platform** (step-free to the platform; manual ramps may be needed to board) or **To train** (level boarding without a manual ramp), backed by [Jetlag Europa Data](https://github.com/Jetlag-Europa/data/tree/main/datasets/accessibility). Starts with Great Britain (TfL detailed station accessibility, UK metro and tram systems, curated checks and conservative OpenStreetMap rail fallback), designed for additional regions without app changes.
+- **Review partial stations with player notes:** partial stations (such as National Rail Category B, mixed-line hubs like Farringdon or Waterloo, and unverified OpenStreetMap tags) appear in a **Needs review** queue where hosts can inspect details, keep them with a player-facing note, or exclude them (freeing spacing slots for nearby step-free stations).
+- **Bus stops stay untouched:** on Creator-generated maps, transport modes not covered by a region's dataset (such as buses) are treated as not assessed rather than unknown, so they are never wiped out or mixed into rail counts.
+- **Make a copy of a hosted game:** **Edit a game** now offers a **Copy** button next to each game to start a detached variant (such as an accessible version of a regular game) without risking overwriting the original.
+- **Export and round-trip:** step-free rules and host notes persist in `.game.json`, appear in **Copy rules** (with a live lift reminder where stations use lifts), and export to Google My Maps KML with colour-coded pins, descriptions, and a **Left out (step-free)** reference folder.
+
 ## Stations by how often something leaves, in the Map Creator (2027-01-01)
 
 - **Departures:** under **Hiding zones**, choose the day and time of your game and how often something has to leave, such as every 60 min on Saturday 10:00 to 18:00. Stations with less are left out. What counts is the average towards one next station, with all lines together, or the longest wait if you choose **Never longer**.

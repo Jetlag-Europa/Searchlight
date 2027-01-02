@@ -18,6 +18,7 @@ import { useMapKeys } from "@/components/creator/map/useMapKeys";
 import { useMapPointer } from "@/components/creator/map/useMapPointer";
 import { CARTO_API_KEY, WORLD_BOUNDS } from "@/lib/basemap";
 import { boundsToShow } from "@/lib/creator/playArea";
+import { ACCESSIBILITY_URL } from "@/lib/creator/sources/accessibility/service";
 import { FARE_ZONES_URL } from "@/lib/creator/sources/fareZones/service";
 import { $ui, useDoc } from "@/lib/creator/state/store";
 import { retryTilesWhenOnline } from "@/lib/retryTiles";
@@ -33,6 +34,7 @@ const CREDITS = [
   credit("Transitous", "https://transitous.org/sources/"),
   // Its page says which transport companies the zones are from.
   credit("Fare zones", FARE_ZONES_URL),
+  credit("Accessibility", ACCESSIBILITY_URL),
 ].join(", ");
 
 /** The map behind everything: it fills the window and is where most things are changed. */

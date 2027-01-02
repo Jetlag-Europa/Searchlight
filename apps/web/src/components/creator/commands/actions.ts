@@ -1,4 +1,5 @@
 import {
+  Accessibility,
   CircleDashed,
   CirclePlus,
   Clock,
@@ -100,6 +101,12 @@ export function actionsFor(doc: CreatorDoc, tryIt: () => void): Action[] {
             icon: Clock,
             words: "departures frequency timetable schedule hourly rare day time only stations",
             run: () => openPanel({ id: "departures" }),
+          },
+          {
+            name: "Filter by step-free accessibility",
+            icon: Accessibility,
+            words: "accessibility accessible step-free wheelchair ramp lift level boarding partial",
+            run: () => openPanel({ id: "accessibility" }),
           },
         ]
       : []),

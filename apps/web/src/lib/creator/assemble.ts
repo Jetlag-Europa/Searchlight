@@ -10,13 +10,15 @@ import {
   type GameFeature,
   type HidingZoneFeature,
   type PlayAreaFeatureCollection,
+  type SavedAccessibilityRule,
   type SavedDepartureRule,
 } from "@searchlight/shared";
 
+import { type AccessibilityRule, savedStationAccessibility } from "@/lib/creator/accessibility";
 import { round6 } from "@/lib/creator/geometry/positions";
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import { boundsToShow, expandBoundsKm } from "@/lib/creator/playArea";
-import type { GameScale } from "@/lib/creator/presets";
+import type { GameScale, StationTypeId } from "@/lib/creator/presets";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
 import type { CreatorPointItem } from "@/lib/creator/sources/types";
 
@@ -84,6 +86,14 @@ export interface CreatorDraftInput {
   layers: readonly CreatorGeometryLayer[];
   /** How often something has to leave a station, to check it again later. */
   departures?: SavedDepartureRule;
+  /** Step-free accessibility filter rule saved in `hidingZones.accessibility`. */
+  accessibility?: SavedAccessibilityRule;
+  /** Active rule & mode context for emitting compact per-station accessibility properties. */
+  accessibilityContext?: {
+    rule?: AccessibilityRule;
+    activeModes: readonly StationTypeId[];
+    coveredModes?: readonly StationTypeId[];
+  };
   /** Ids that no zone, or place of a layer (by its id), without one of its own may get. */
   takenIds?: { zones: readonly (string | number)[]; places: Map<string, (string | number)[]> };
 }
@@ -256,6 +266,17 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
     } else {
       delete baseProps.tier;
     }
+    // Always clear stale accessibility metadata before optionally writing current compact state.
+    delete baseProps.accessibility;
+    if (draft.accessibilityContext) {
+      const accessProp = savedStationAccessibility(
+        station,
+        draft.accessibilityContext.rule,
+        new Set(draft.accessibilityContext.activeModes),
+        draft.accessibilityContext.coveredModes,
+      );
+      if (accessProp) baseProps.accessibility = accessProp;
+    }
     const preservedId = stationResolvedOriginalIds.get(station);
     const id: string | number =
       preservedId !== undefined ? preservedId : uniqueId(station.name, "zone", zoneIds);
@@ -370,6 +391,7 @@ export function assembleGameDefinition(draft: CreatorDraftInput): GameDefinition
         tierOverrides: usedTierOverrides,
       }),
       ...(draft.departures && { departures: draft.departures }),
+      ...(draft.accessibility && { accessibility: draft.accessibility }),
       features: {
         type: "FeatureCollection",
         features: zoneFeatures,

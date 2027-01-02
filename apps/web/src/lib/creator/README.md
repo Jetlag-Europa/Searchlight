@@ -118,6 +118,19 @@ ends on another day: for one that isn't out yet, `dayFor` takes another day. `ke
 itself it only adds counts that are missing: newer ones that would change a station, in any undo step, wait for
 the user to accept the tip.
 
+**Accessibility of another region**: nothing here. The
+[accessibility](https://github.com/Jetlag-Europa/data/tree/main/datasets/accessibility) collector refreshes step-free station data
+once a week from open sources (starting with Great Britain via TfL, UK metro/tram operators, and
+OpenStreetMap fallback) and serves `v1/regions.json` + `v1/regions/<id>/stations.json`.
+`lookUpAccessibility` (`sources/accessibility.ts`) matches stations by OSM id or name + distance
+with strict mode likeness (never matching bus stops to rail stations) and keeps raw per-mode/per-line
+scopes on each station (`accessibility.ts`). Modes outside a region's covered `modes` (such as buses)
+are treated as not assessed rather than unknown. `keepAccessibility` (`build/accessibility.ts`) loads
+lazily when the Step-free panel is opened or a rule is set, fills missing stations silently, and
+waits for user confirmation before changing already-assessed stations. Hosts can review partial
+stations with keep/exclude verdicts and player-facing notes (`accessDecision`), which persist in
+`.game.json`, Discord rules text, and KML export.
+
 **A source of places**: a `PlaceSource` (`sources/types.ts`), listed in `sources/places.ts`. It says
 which categories it `has` and finds places by category; they need no OpenStreetMap tags. The first
 source of a category has to answer; when another one fails, a tip says so.

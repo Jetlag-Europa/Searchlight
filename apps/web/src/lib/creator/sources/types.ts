@@ -5,8 +5,10 @@ import type {
   PlayAreaFeatureCollection,
 } from "@searchlight/shared";
 
+import type { AccessDecision, SavedStationAccessibility } from "@/lib/creator/accessibility";
 import type { GeometryFamily } from "@/lib/creator/geometry/shapes";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { StationAccessibility } from "@/lib/creator/sources/accessibility/service";
 import type { Curated, DepartureCounts } from "@/lib/creator/state/curate";
 import type { Place, Station } from "@/lib/creator/state/doc";
 
@@ -41,6 +43,12 @@ export interface CreatorPointItem extends Curated {
   tickets?: string[];
   /** What leaves there at the time of the map's rule for it. Undefined when that isn't known. */
   departures?: DepartureCounts;
+  /** Raw accessibility record from regional dataset. Null when looked up with no match; undefined before lookup. */
+  accessibility?: StationAccessibility | null;
+  /** Host review verdict and optional player-facing guidance for this station. */
+  accessDecision?: AccessDecision;
+  /** Snapshot loaded from `.game.json`, preserved until live accessibility lookup completes. */
+  savedAccessibility?: SavedStationAccessibility;
   /** Mapped, but no line or timetable stops here: a heritage railway or a closed station. */
   unserved?: boolean;
   /** Original feature id and properties preserved when loading an existing .game.json. */

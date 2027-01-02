@@ -28,6 +28,8 @@ export interface KmlExportOptions {
    * (useful for Google My Maps "Reimport and merge -> Replace all items").
    */
   onlyFolder?: string;
+  /** Stations excluded by step-free accessibility, exported as a "Not step-free" reference folder. */
+  inaccessibleStations?: readonly { name: string; lng: number; lat: number; note?: string }[];
 }
 
 type FeatureLayer = NonNullable<GameDefinition["features"]>[number];
@@ -43,7 +45,7 @@ interface KmlFolderPart {
 
 export interface KmlFolderPlan {
   name: string;
-  kind: "area" | "stations" | "circles" | "questions";
+  kind: "area" | "stations" | "inaccessible" | "circles" | "questions";
   parts: readonly KmlFolderPart[];
   featureCount: number;
 }
@@ -195,6 +197,9 @@ export function planKmlFolders(
     add("Play Area", "area", [{ count: definition.map.playArea.features.length }]);
   }
   add("Stations", "stations", stations);
+  if (options.inaccessibleStations?.length) {
+    add("Left out (step-free)", "inaccessible", [{ count: options.inaccessibleStations.length }]);
+  }
   if (options.includeHidingZoneCircles) add("Hiding Zone Circles", "circles", stations);
 
   const layers = (definition.features ?? []).filter((l) => l.data.features.length > 0);

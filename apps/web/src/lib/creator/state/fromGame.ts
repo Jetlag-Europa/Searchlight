@@ -1,5 +1,10 @@
 import type { DistanceUnit, GameDefinition, HidingZoneFeature } from "@searchlight/shared";
 
+import {
+  readAccessibilityRule,
+  readSavedStationAccessibility,
+  readStationAccessDecision,
+} from "@/lib/creator/accessibility";
 import { readRule } from "@/lib/creator/departures";
 import { showDistance } from "@/lib/creator/distance";
 import { type GeometryFamily, sumFeatureVertices } from "@/lib/creator/geometry/shapes";
@@ -55,6 +60,7 @@ export function docFromGame(
     tiers: { ...game.hidingZones.tierOverrides },
     unit,
   };
+  const accessibility = readAccessibilityRule(game.hidingZones.accessibility);
   const stations: Station[] = [];
   const extraZones: HidingZoneFeature[] = [];
   game.hidingZones.features.features.forEach((f, i) => {
@@ -64,13 +70,23 @@ export function docFromGame(
     }
     const properties: Record<string, unknown> = { ...f.properties };
     const tier = sizeNameOf(properties, sizes);
+    const savedAccessibility = readSavedStationAccessibility(properties.accessibility);
+    const accessDecision = readStationAccessDecision(
+      properties.accessibility,
+      accessibility?.requirement,
+    );
     delete properties.radius;
+    // Strip saved accessibility snapshot from originalProperties so disabling the rule never
+    // re-exports stale data while keeping savedAccessibility as a fallback until live lookup lands.
+    delete properties.accessibility;
     stations.push({
       uid: `${mapId}-s${i}`,
       name: nameOf(f.properties, `Station ${i + 1}`),
       lng: f.geometry.coordinates[0],
       lat: f.geometry.coordinates[1],
       ...(tier !== undefined && { tier }),
+      ...(accessDecision && { accessDecision }),
+      ...(savedAccessibility && { savedAccessibility }),
       enabled: true,
       custom: true,
       originalId: f.id,
@@ -116,7 +132,12 @@ export function docFromGame(
     playArea: game.map.playArea,
     stations,
     // The kinds of transport of its stations aren't known; adding one downloads just that.
-    stationRules: { ...base.stationRules, modes: [], ...(departures && { departures }) },
+    stationRules: {
+      ...base.stationRules,
+      modes: [],
+      ...(departures && { departures }),
+      ...(accessibility && { accessibility }),
+    },
     extraZones,
     layers,
     preserved: {

@@ -2,6 +2,7 @@ import type { GameDefinition } from "@searchlight/shared";
 import { atom, computed, onMount } from "nanostores";
 
 import { checkGameQuality, type QualityIssue } from "@/game-definition/inspect";
+import { $newerAccessibility } from "@/lib/creator/build/accessibility";
 import {
   findRegionLevels,
   type RegionLevel,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/creator/build/build";
 import { $newerDepartures } from "@/lib/creator/build/departures";
 import { type Missing, missingQuestions } from "@/lib/creator/build/missing";
+import { accessibilityTips } from "@/lib/creator/checks/accessibility";
 import { departureTips } from "@/lib/creator/checks/departures";
 import { islandsTip } from "@/lib/creator/checks/islands";
 import { issueTips } from "@/lib/creator/checks/issues";
@@ -141,6 +143,7 @@ export function findTips(
     ...failedTips(doc, jobs),
     ...lackingTips(doc, jobs),
     ...departureTips(doc, $newerDepartures.get()),
+    ...accessibilityTips(doc, $newerAccessibility.get()),
     ...questionTips(doc, levels),
   ];
   if (game.ok) tips.push(...issueTips(doc, game.definition, issues));
@@ -266,7 +269,12 @@ onMount($allTips, () => {
     timer = setTimeout(() => void check(), CHECK_DELAY_MS + 4 * took);
   };
   later();
-  const stops = [$doc.listen(later), $jobs.listen(later), $newerDepartures.listen(later)];
+  const stops = [
+    $doc.listen(later),
+    $jobs.listen(later),
+    $newerDepartures.listen(later),
+    $newerAccessibility.listen(later),
+  ];
   return () => {
     clearTimeout(timer);
     for (const stop of stops) stop();

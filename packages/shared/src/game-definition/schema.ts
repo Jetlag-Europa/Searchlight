@@ -171,6 +171,19 @@ export const DepartureRuleSchema = Type.Object({
 });
 export type SavedDepartureRule = Static<typeof DepartureRuleSchema>;
 
+/**
+ * How the Map Creator filtered stations for step-free accessibility. Nothing in a game depends on
+ * it. It lives on `hidingZones` as older validators reject unknown keys on the root game object.
+ */
+export const AccessibilityRuleSchema = Type.Object({
+  requirement: Type.Union([Type.Literal("to_platform"), Type.Literal("to_train")]),
+  /** Whether partial / check-first stations were excluded. */
+  excludePartial: Type.Optional(Type.Boolean()),
+  /** Whether stations with no step-free data were excluded. */
+  excludeUnknown: Type.Optional(Type.Boolean()),
+});
+export type SavedAccessibilityRule = Static<typeof AccessibilityRuleSchema>;
+
 export const CleanHidingZonesSchema = Type.Object({
   radius: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
   unit: Type.Optional(Type.Union(DISTANCE_UNITS.map((u) => Type.Literal(u)))),
@@ -178,6 +191,7 @@ export const CleanHidingZonesSchema = Type.Object({
     Type.Record(Type.String({ minLength: 1 }), Type.Number({ exclusiveMinimum: 0 })),
   ),
   departures: Type.Optional(DepartureRuleSchema),
+  accessibility: Type.Optional(AccessibilityRuleSchema),
   features: HidingZoneFeatureCollectionSchema,
 });
 export type CleanHidingZones = Static<typeof CleanHidingZonesSchema>;

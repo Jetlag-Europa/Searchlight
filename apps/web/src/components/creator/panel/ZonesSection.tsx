@@ -2,6 +2,7 @@ import { useStore } from "@nanostores/react";
 import { ChevronRight } from "lucide-react";
 import { useDeferredValue, useMemo } from "react";
 
+import { AccessibilityRow } from "@/components/creator/panel/AccessibilityPanel";
 import { DeparturesRow } from "@/components/creator/panel/DeparturesPanel";
 import { FareZonesRow } from "@/components/creator/panel/FareZonesPanel";
 import { SizeField, SliderRow, StepSlider } from "@/components/creator/panel/fields";
@@ -38,6 +39,7 @@ export function ZonesSection() {
       {job?.state === "failed" ? <FailedJob jobKey="stations" job={job} /> : <ModeChips />}
       <FareZonesRow />
       <DeparturesRow />
+      <AccessibilityRow />
       <StationChoiceLine />
       <Spacing />
       <ZoneSize />

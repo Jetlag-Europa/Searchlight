@@ -11,6 +11,7 @@ import { PointerLayer } from "@/components/creator/map/PointerLayer";
 import { RadarPreview } from "@/components/creator/map/RadarPreview";
 import { useStationDots } from "@/components/creator/map/stationDots";
 import { useQuestionShapes } from "@/components/creator/map/useQuestionShapes";
+import { classifyStationAccessibility, decisionApplies } from "@/lib/creator/accessibility";
 import { splitOf } from "@/lib/creator/split";
 import type { Layer } from "@/lib/creator/state/doc";
 import { $doc, $ui } from "@/lib/creator/state/store";
@@ -49,6 +50,34 @@ export function GameLayers() {
     () => (focused ? splitOf({ ...$doc.get(), stations }, focused) : null),
     [focused, stations],
   );
+  const isAccessOpen = panel.id === "accessibility";
+  const accessColors = useMemo(() => {
+    if (!isAccessOpen) return null;
+    const req = doc.stationRules.accessibility?.requirement ?? "to_platform";
+    const activeModes = new Set(doc.stationRules.modes);
+    const coveredModes = doc.accessibilityInfo?.coveredModes;
+    const map = new Map<string, string>();
+    for (const s of stations) {
+      if (!s.enabled) continue;
+      const decision = decisionApplies(s.accessDecision, req) ? s.accessDecision : undefined;
+      if (decision?.verdict === "ok") {
+        map.set(s.uid, "#0d9488");
+        continue;
+      }
+      if (decision?.verdict === "no") {
+        map.set(s.uid, "#be123c");
+        continue;
+      }
+      const status = classifyStationAccessibility(s, req, activeModes, coveredModes);
+      if (status === "full") map.set(s.uid, "#0d9488");
+      else if (status === "partial") map.set(s.uid, "#d97706");
+      else if (status === "none") map.set(s.uid, "#be123c");
+      else if (status === "unknown") map.set(s.uid, "#64748b");
+      else map.set(s.uid, "#475569");
+    }
+    return map;
+  }, [isAccessOpen, stations, doc.stationRules, doc.accessibilityInfo]);
+
   const colors = useMemo(() => {
     const byAnswer = new Map(split?.groups.map((g) => [g.uid, g.color]));
     const ofShape = (uid: string) => byAnswer.get(uid) ?? focused?.color ?? AREA_COLOR;
@@ -57,11 +86,13 @@ export function GameLayers() {
       ofStation:
         isOpen && split
           ? (uid: string) => byAnswer.get(split.answerOf.get(uid) ?? null) ?? "#94a3b8"
-          : null,
+          : accessColors
+            ? (uid: string) => accessColors.get(uid) ?? "#64748b"
+            : null,
       ofPlace: (layer: Layer, uid: string) =>
         isOpen && layer === focused ? ofShape(uid) : layer.color,
     };
-  }, [split, focused, isOpen]);
+  }, [split, focused, isOpen, accessColors]);
 
   const faint = useMemo(() => {
     const wanted = new Set(ghosts);
@@ -87,7 +118,7 @@ export function GameLayers() {
         zones={zones}
         extraZones={doc.extraZones}
         arrivals={arrivals}
-        opacity={colors.ofStation ? 0 : focused ? 0.4 : 1}
+        opacity={isOpen && split ? 0 : focused ? 0.4 : 1}
       />
       <PinsLayer
         dots={dots}
