@@ -25,6 +25,8 @@ const REASONS: Record<ListedReason, string> = {
   fare: "Not known to be covered by the chosen ticket or zones",
   rare: "Too few departures",
   unlisted: "In no timetable",
+  accessibility: "Not step-free",
+  "unlisted-access": "No step-free data",
   unserved: "No transit line found",
   spacing: "Too close to another",
   limit: "Over the place limit",

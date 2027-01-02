@@ -3,6 +3,7 @@ import { Ellipsis, Move, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { layerIcon, MODE_ICONS } from "@/components/creator/icons";
+import { Accessibility } from "@/components/creator/map/Accessibility";
 import { coversMap } from "@/components/creator/map/covered";
 import { Departures } from "@/components/creator/map/Departures";
 import { findItem, type ItemRef, renameAction } from "@/components/creator/map/items";
@@ -106,6 +107,7 @@ function OpenCard({ at, ...open }: OpenItem & { at: [lng: number, lat: number] }
       </div>
       {layer ? <QuestionLine layer={layer} /> : <Stops {...(item as Station)} />}
       {!layer && <Departures station={item as Station} />}
+      {!layer && <Accessibility station={item as Station} />}
       {!layer && <SizeChoices uids={[item.uid]} />}
       <div className="flex gap-2 [&>button]:h-9 max-md:[&>button]:h-11">
         <Button

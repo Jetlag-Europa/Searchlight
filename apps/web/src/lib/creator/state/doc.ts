@@ -4,6 +4,7 @@ import type {
   PlayAreaFeatureCollection,
 } from "@searchlight/shared";
 
+import type { AccessDecision, AccessibilityRule } from "@/lib/creator/accessibility";
 import type {
   CreatorGeometryLayer,
   LayerSource,
@@ -16,6 +17,8 @@ import { sumFeatureVertices } from "@/lib/creator/geometry/shapes";
 import type { CreatorReplaceTarget } from "@/lib/creator/handoff";
 import { shareName } from "@/lib/creator/names";
 import type { GameScale, StationTypeId } from "@/lib/creator/presets";
+import type { AccessibilityLookup } from "@/lib/creator/sources/accessibility";
+import type { AccessSourceInfo } from "@/lib/creator/sources/accessibility/service";
 import type { CountedDepartures, DepartureDays } from "@/lib/creator/sources/departures";
 import type { FareZone } from "@/lib/creator/sources/fareZones/service";
 import type { CreatorGeoFeatureItem } from "@/lib/creator/sources/types";
@@ -61,6 +64,8 @@ export interface CreatorDoc {
   tickets?: FareZone[];
   /** What to know about the days that departures were counted on. */
   departureDays?: DepartureDays;
+  /** Modes and source attribution of the regional accessibility dataset(s) loaded for this area. */
+  accessibilityInfo?: { coveredModes: StationTypeId[]; sources: AccessSourceInfo[] };
   /** Zones that are shapes rather than a circle around a station. */
   extraZones: HidingZoneFeature[];
   layers: Layer[];
@@ -193,6 +198,20 @@ export type CreatorAction =
       /** Only adds what wasn't known yet, and leaves the other stations as they are. */
       onlyMissing?: true;
     }
+  /** Sets or clears the step-free accessibility rule. */
+  | { type: "stations/accessibility"; rule: AccessibilityRule | undefined }
+  /** Enriches stations with fetched regional accessibility data. */
+  | {
+      type: "stations/accessibilityData";
+      data: AccessibilityLookup;
+      onlyMissing?: true;
+    }
+  /** Sets or clears a host's review verdict and optional player note on one or more stations. */
+  | {
+      type: "stations/accessDecision";
+      uids: readonly string[];
+      decision: AccessDecision | undefined;
+    }
   | { type: "stations/add"; stations: Station[]; replace?: boolean }
   | { type: "stations/edit"; uids: readonly string[]; patch: ItemPatch }
   | { type: "stations/on"; uids: readonly string[]; on: boolean }
@@ -274,7 +293,13 @@ const curatedStations = (
   stations = doc.stations,
   { respace = false }: { respace?: boolean | "gaps" } = {},
 ): CreatorDoc => {
-  const next = curateStations(stations, doc.stationRules, doc.playArea, respace);
+  const next = curateStations(
+    stations,
+    doc.stationRules,
+    doc.playArea,
+    respace,
+    doc.accessibilityInfo?.coveredModes,
+  );
   return next === doc.stations ? doc : { ...doc, stations: next };
 };
 
@@ -344,6 +369,9 @@ function knownAsBefore(action: StationsFetched, before: readonly Station[]): Sta
     return {
       ...{ ...s, wikipedias: s.wikipedias ?? old.wikipedias, ...coverageOf(s, old, action) },
       ...(old.departures && { departures: old.departures }),
+      // Explicit !== undefined: null means "looked up, no match" and must not drop back to undefined.
+      ...(old.accessibility !== undefined && { accessibility: old.accessibility }),
+      ...(old.accessDecision && { accessDecision: old.accessDecision }),
     };
   });
 }
@@ -570,6 +598,52 @@ export function reduce(doc: CreatorDoc, action: CreatorAction): CreatorDoc {
     }
     case "stations/departures":
       return withDepartures(doc, action.rule, action.counted);
+    case "stations/accessibility": {
+      const next: CreatorDoc = {
+        ...doc,
+        stationRules: { ...doc.stationRules, accessibility: action.rule },
+      };
+      // Only respace when enabling/changing the rule actually changes which stations are enabled.
+      const settled = curatedStations(next, next.stations);
+      const isSettled = settled.stations.every((s, i) => s.enabled === doc.stations[i].enabled);
+      return isSettled ? settled : curatedStations(next, next.stations, { respace: true });
+    }
+    case "stations/accessibilityData": {
+      const { data, onlyMissing } = action;
+      const next: CreatorDoc = {
+        ...doc,
+        accessibilityInfo: { coveredModes: data.coveredModes, sources: data.sources },
+      };
+      const stations = doc.stations.map((s) => {
+        if (onlyMissing && s.accessibility !== undefined) return s;
+        if (!data.records.has(s.uid)) return s;
+        const nextRec = data.records.get(s.uid) ?? null;
+        return nextRec === s.accessibility ? s : { ...s, accessibility: nextRec };
+      });
+      const settled = curatedStations(next, stations);
+      const isSettled = settled.stations.every((s, i) => s.enabled === doc.stations[i].enabled);
+      return isSettled
+        ? settled
+        : curatedStations(next, stations, { respace: onlyMissing ? "gaps" : true });
+    }
+    case "stations/accessDecision": {
+      const stations = editItems(doc.stations, action.uids, (s) => {
+        if (!action.decision) {
+          if (!s.accessDecision) return s;
+          const next = { ...s };
+          delete next.accessDecision;
+          return next;
+        }
+        return {
+          ...s,
+          accessDecision: action.decision,
+          // A host verdict supersedes a manual pin/remove so spacing can fill gaps cleanly.
+          ...(action.decision.verdict === "no" && { pinned: undefined, removed: undefined }),
+          ...(action.decision.verdict === "ok" && { removed: undefined }),
+        };
+      });
+      return curatedStations(doc, stations, { respace: "gaps" });
+    }
     case "stations/counted": {
       const { departures: own } = doc.stationRules;
       // A step from before there was a limit gets none.

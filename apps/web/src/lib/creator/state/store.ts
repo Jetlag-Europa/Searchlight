@@ -76,6 +76,7 @@ export type Panel =
   | { id: "stations"; choice?: boolean }
   | { id: "fare-zones" }
   | { id: "departures" }
+  | { id: "accessibility" }
   | { id: "settings" }
   | { id: "question"; layerId: string }
   | { id: "add" }

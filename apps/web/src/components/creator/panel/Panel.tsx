@@ -4,6 +4,7 @@ import { useRef } from "react";
 
 import { FinishButton } from "@/components/creator/finish/FinishButton";
 import { Readiness } from "@/components/creator/finish/Readiness";
+import { AccessibilityPanel } from "@/components/creator/panel/AccessibilityPanel";
 import { AddPanel } from "@/components/creator/panel/AddPanel";
 import { DeparturesPanel } from "@/components/creator/panel/DeparturesPanel";
 import { FareZonesPanel } from "@/components/creator/panel/FareZonesPanel";
@@ -70,6 +71,8 @@ function usePage() {
       return <FareZonesPanel />;
     case "departures":
       return <DeparturesPanel />;
+    case "accessibility":
+      return <AccessibilityPanel />;
     case "settings":
       return <SettingsPanel />;
     case "question":

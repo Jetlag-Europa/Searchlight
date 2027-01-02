@@ -114,9 +114,11 @@ function placemarkXml(
   styleId: string,
   geometry: GeoJsonGeometry,
   extraData?: Record<string, string>,
+  description?: string,
 ): string {
+  const desc = description ? `<description>${escapeXml(description)}</description>` : "";
   const ext = extraData && Object.keys(extraData).length > 0 ? dataXml(extraData) : "";
-  return `<Placemark><name>${escapeXml(name)}</name><styleUrl>#${escapeXml(styleId)}</styleUrl>${ext}${geometryKml(geometry)}</Placemark>`;
+  return `<Placemark><name>${escapeXml(name)}</name>${desc}<styleUrl>#${escapeXml(styleId)}</styleUrl>${ext}${geometryKml(geometry)}</Placemark>`;
 }
 
 const MY_MAPS_BLANK_PIN_HREF =
@@ -234,6 +236,34 @@ export function buildGameKml(
       );
   };
 
+  const ACCESS_KML_COLORS: Record<string, string> = {
+    full: "#1565C0",
+    partial: "#EF6C00",
+    unknown: "#546E7A",
+    none: "#212121",
+  };
+
+  function stationDescription(raw: unknown): string | undefined {
+    if (!raw || typeof raw !== "object") return undefined;
+    const info = raw as Record<string, unknown>;
+    const parts: string[] = [];
+    if (info.verdict === "ok") parts.push("Checked by host");
+    else if (info.status === "full") parts.push("Step-free");
+    else if (info.status === "partial") parts.push("Partial step-free — check before playing");
+    else if (info.status === "none") parts.push("Not step-free");
+    else if (info.status === "unknown") parts.push("No step-free data");
+    if (typeof info.grade === "string" && info.grade) parts.push(`Grade ${info.grade}`);
+    const hostNote = typeof info.hostNote === "string" && info.hostNote ? info.hostNote : undefined;
+    const providerNote = typeof info.note === "string" && info.note ? info.note : undefined;
+    if (hostNote) parts.push(hostNote);
+    else if (providerNote) parts.push(providerNote);
+    if (info.toilet) {
+      parts.push(info.radarKey ? "Accessible toilet (Radar key)" : "Accessible toilet");
+    }
+    if (info.lifts) parts.push("Uses lifts — check live status before playing");
+    return parts.length > 0 ? parts.join(". ") : undefined;
+  }
+
   const stationPlacemarks = (from: number, to: number) =>
     definition.hidingZones.features.features.slice(from, to).map((f, i) => {
       const isPoint = f.geometry.type === "Point";
@@ -246,11 +276,41 @@ export function buildGameKml(
         // Exact: convertDistanceUnit rounds miles to 2 significant figures.
         extra.radius_m = String(turf.convertLength(radius.value, radius.unit, "meters"));
       }
+      const access = f.properties?.accessibility as
+        | { status?: string; verdict?: string }
+        | undefined;
+      const pinColor =
+        definition.hidingZones.accessibility && access?.status
+          ? access.verdict === "ok"
+            ? ACCESS_KML_COLORS.full
+            : (ACCESS_KML_COLORS[access.status] ?? "#1A237E")
+          : "#1A237E";
       const styleId = ensureStyle(
-        isPoint ? myMapsPointStyleXml("station", "#1A237E") : polyStyleXml("#1A237E", 1.5, "26"),
+        isPoint ? myMapsPointStyleXml("station", pinColor) : polyStyleXml("#1A237E", 1.5, "26"),
       );
-      return placemarkXml(nameOf(f.properties, `Zone ${from + i + 1}`), styleId, f.geometry, extra);
+      return placemarkXml(
+        nameOf(f.properties, `Zone ${from + i + 1}`),
+        styleId,
+        f.geometry,
+        extra,
+        stationDescription(access),
+      );
     });
+
+  const inaccessiblePlacemarks = (from: number, to: number) => {
+    const styleId = ensureStyle(myMapsPointStyleXml("station", ACCESS_KML_COLORS.none));
+    return (options.inaccessibleStations ?? [])
+      .slice(from, to)
+      .map((s) =>
+        placemarkXml(
+          s.name,
+          styleId,
+          { type: "Point", coordinates: [s.lng, s.lat] },
+          undefined,
+          s.note ?? "Left out by step-free rule",
+        ),
+      );
+  };
 
   // Line rings keep My Maps readable.
   const circlePlacemarks = (from: number, to: number) => {
@@ -305,6 +365,7 @@ export function buildGameKml(
     parts.flatMap(({ layer, from, to }) => {
       if (layer) return layerPlacemarks(layer, from, to, name);
       if (kind === "area") return areaPlacemarks(from, to);
+      if (kind === "inaccessible") return inaccessiblePlacemarks(from, to);
       return kind === "stations" ? stationPlacemarks(from, to) : circlePlacemarks(from, to);
     });
 

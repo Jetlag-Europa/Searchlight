@@ -18,6 +18,14 @@ export async function openHosted(
   openDoc(docFromGame(definition, { gameId: game.id, gameName: game.name, revisionId }));
 }
 
+/** Opens a fresh, detached copy of a hosted game (e.g. to create an accessible variant). */
+export async function openHostedCopy(
+  game: Pick<Game, "id" | "gameKey" | "name" | "currentRevisionId">,
+): Promise<void> {
+  const { definition } = await fetchGameDefinition(game);
+  openDoc(docFromGame(sanitizeDefinitionForCreatorCopy(definition)));
+}
+
 /** Opens the game handed over from /games (`?open=`), or the map of the last visit (`?map=`). */
 export async function openFromAddress(): Promise<void> {
   const params = new URLSearchParams(window.location.search);

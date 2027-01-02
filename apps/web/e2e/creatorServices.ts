@@ -231,6 +231,102 @@ function timetableAnswer(url: URL) {
   })).filter((stop) => modes.includes(stop.modes[0]));
 }
 
+/**
+ * What our own service for step-free accessibility has for the Zug fixture:
+ * - Zug, Zug Casino, Zug Chollermüli, Zug Schutzengel: full + level boarding (lifts at Zug)
+ * - Zug Fridbach: partial (ramp, steep_ramp flag — needs review!)
+ * - Zug Oberwil: full to platform, manual ramp (fails to_train)
+ * - Schönegg: none (not step-free)
+ * - Zugerberg: omitted (no step-free data -> unknown)
+ */
+function accessibilityAnswer(path: string) {
+  if (path.endsWith("/v1/regions.json")) {
+    return {
+      regions: [
+        {
+          id: "ch",
+          name: "Switzerland",
+          bounds: [5.9, 45.8, 10.5, 47.8],
+          modes: ["rail", "suburban", "metro", "tram", "cable"],
+          stations: 7,
+          updated: "2027-01-02",
+          sources: [
+            { id: "mock", name: "Mock Accessibility", url: "https://example.org", license: "CC0" },
+          ],
+        },
+      ],
+    };
+  }
+  const stations = STATIONS.filter(([name]) => name !== "Zugerberg" && name !== "Baar").map(
+    ([name, lat, lng, mode]) => {
+      const modes = mode ? ["cable"] : ["rail", "suburban"];
+      if (name === "Schönegg") {
+        return {
+          id: "ch:schonegg",
+          name,
+          lng,
+          lat,
+          modes,
+          access: "none",
+          boarding: "step",
+          note: "Steps to funicular platform",
+          source: "mock",
+        };
+      }
+      if (name === "Zug Fridbach") {
+        return {
+          id: "ch:fridbach",
+          name,
+          lng,
+          lat,
+          modes,
+          access: "partial",
+          boarding: "ramp",
+          flags: ["steep_ramp"],
+          grade: "B2",
+          gradeSystem: "nr",
+          note: "Steep ramp to southbound platform",
+          source: "mock",
+        };
+      }
+      if (name === "Zug Oberwil") {
+        return {
+          id: "ch:oberwil",
+          name,
+          lng,
+          lat,
+          modes,
+          access: "full",
+          boarding: "ramp",
+          note: "Step-free to platform; manual ramp needed to board",
+          source: "mock",
+        };
+      }
+      return {
+        id: `ch:${name.toLowerCase().replace(/\s+/g, "-")}`,
+        name,
+        lng,
+        lat,
+        modes,
+        access: "full",
+        boarding: "level",
+        ...(name === "Zug" ? { lifts: true, toilet: true } : {}),
+        source: "mock",
+      };
+    },
+  );
+  return {
+    id: "ch",
+    name: "Switzerland",
+    updated: "2027-01-02",
+    modes: ["rail", "suburban", "metro", "tram", "cable"],
+    sources: [
+      { id: "mock", name: "Mock Accessibility", url: "https://example.org", license: "CC0" },
+    ],
+    stations,
+  };
+}
+
 function answer(route: Route) {
   const url = new URL(route.request().url());
   const headers = { "access-control-allow-origin": "*" };
@@ -254,6 +350,8 @@ function answer(route: Route) {
       return route.fulfill({ headers, json: departuresAnswer(url.pathname) });
     case "fare-zones.jl-e.org":
       return route.fulfill({ headers, json: fareZoneAnswer(url.pathname) });
+    case "jetlag-europa.github.io":
+      return route.fulfill({ headers, json: accessibilityAnswer(url.pathname) });
     default:
       return route.abort();
   }

@@ -378,6 +378,32 @@
             }
           }
         },
+        "accessibility": {
+          "type": "object",
+          "required": [
+            "requirement"
+          ],
+          "properties": {
+            "requirement": {
+              "anyOf": [
+                {
+                  "const": "to_platform",
+                  "type": "string"
+                },
+                {
+                  "const": "to_train",
+                  "type": "string"
+                }
+              ]
+            },
+            "excludePartial": {
+              "type": "boolean"
+            },
+            "excludeUnknown": {
+              "type": "boolean"
+            }
+          }
+        },
         "features": {
           "type": "object",
           "required": [

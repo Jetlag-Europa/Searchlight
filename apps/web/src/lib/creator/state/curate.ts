@@ -1,5 +1,10 @@
 import type { PlayAreaFeatureCollection } from "@searchlight/shared";
 
+import {
+  type AccessibilityRule,
+  decisionApplies,
+  lackOfAccessibility,
+} from "@/lib/creator/accessibility";
 import { pointInPlayAreaMask } from "@/lib/creator/geometry/mask";
 import type { StationTypeId } from "@/lib/creator/presets";
 import { type ServiceKind, serviceKindOf } from "@/lib/creator/sources/departures/service";
@@ -17,6 +22,8 @@ export type OffReason =
   | "unserved" // no line stops there
   | "rare" // too few departures at the time of the game
   | "unlisted" // in no timetable, where those are to be left out
+  | "accessibility" // doesn't meet the chosen step-free requirement
+  | "unlisted-access" // no step-free data, where those are to be left out
   | "spacing" // too close to a more important station
   | "extra" // doesn't look like the real thing
   | "limit"; // beyond the question's "how many"
@@ -117,6 +124,7 @@ export interface StationRules {
   /** Ids of the chosen fare zones and tickets; none means all stations. */
   fareZones?: readonly string[];
   departures?: DepartureRule;
+  accessibility?: AccessibilityRule;
   /** Least distance between two stations in meters; 0 keeps all. */
   spacing: number;
   /** Spacing never leaves out train, S-Bahn or metro stations. The busiest stay anyway. */
@@ -180,6 +188,7 @@ export function curateStations(
   rules: StationRules,
   area: PlayAreaFeatureCollection | null,
   respace: boolean | "gaps" = true,
+  coveredModes?: readonly StationTypeId[],
 ): CreatorPointItem[] {
   const modes = new Set(rules.modes);
   const isOutside = (s: CreatorPointItem) =>
@@ -199,6 +208,14 @@ export function curateStations(
   const reasonOf = (s: CreatorPointItem, i: number): OffReason | undefined => {
     if (outside[i]) return "area";
     if (s.removed) return "user";
+    // An explicit host "Exclude" verdict turns off even loaded (`custom`) stations cleanly and reversibly.
+    if (
+      rules.accessibility &&
+      decisionApplies(s.accessDecision, rules.accessibility.requirement) &&
+      s.accessDecision.verdict === "no"
+    ) {
+      return "accessibility";
+    }
     if (s.pinned || s.custom) return undefined;
     if (s.modes && !s.modes.some((m) => modes.has(m))) return "mode";
     // Before "fare", which is only for stations that could be in the game.
@@ -206,6 +223,8 @@ export function curateStations(
     if (zones.size > 0 && !isCovered(s)) return "fare";
     const lack = lackOfDepartures(s, rules.departures, modes);
     if (lack === "rare" || (lack && rules.departures?.onlyListed)) return lack;
+    const accessLack = lackOfAccessibility(s, rules.accessibility, modes, coveredModes);
+    if (accessLack) return accessLack;
     return !respace && s.off === "spacing" ? "spacing" : undefined;
   };
   const reasons = stations.map(reasonOf);
@@ -285,7 +304,11 @@ export function mergeDownload<T extends Curated & { name: string }>(
 ): T[] {
   const arrived = new Set(fetched.map(refOf));
   const isEdited = (item: T) =>
-    decided(item) || item.nameEdited || item.moved || ("tier" in item && Boolean(item.tier));
+    decided(item) ||
+    item.nameEdited ||
+    item.moved ||
+    ("tier" in item && Boolean(item.tier)) ||
+    ("accessDecision" in item && Boolean(item.accessDecision));
   // Edited ones that didn't come again stay too, as when the play area shrinks for a while.
   const stays = (item: T) => isEdited(item) || (keepsAll && item.off !== "area");
   const own = before.filter((item) => isOwn(item) || (stays(item) && !arrived.has(refOf(item))));
@@ -304,6 +327,9 @@ export function mergeDownload<T extends Curated & { name: string }>(
         ...(old.nameEdited && { name: old.name, nameEdited: true, originalName: item.name }),
         ...(old.moved && { ...position(old, item), moved: true, outside: old.outside }),
         ...("tier" in old && { tier: old.tier }),
+        ...("accessDecision" in old && old.accessDecision
+          ? { accessDecision: old.accessDecision }
+          : {}),
         ...(old.pinned && { pinned: true }),
         ...(old.removed && { removed: true, enabled: false, off: "user" as const }),
       };

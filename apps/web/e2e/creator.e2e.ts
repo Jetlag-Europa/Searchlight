@@ -905,6 +905,53 @@ test.describe("adding it to Searchlight", () => {
     expect(api.imports).toHaveLength(1);
   });
 
+  test("filters by step-free accessibility, reviews partial stations with notes, and copies a hosted game safely", async ({
+    page,
+  }) => {
+    const api = await mockApi(page);
+    await buildZug(page);
+    const stepFreeRow = page.locator('[data-opens="accessibility"]');
+    await expect(stepFreeRow).toBeVisible();
+    await stepFreeRow.click();
+
+    // Turn on To platform: Schönegg (none) is excluded, Fridbach (partial) appears in Needs review.
+    await page.getByRole("button", { name: "To platform" }).click();
+    await expect(page.getByRole("status").getByText("7 stations in the game")).toBeVisible();
+    await expect(page.getByText("Needs review")).toBeVisible();
+    await expect(page.getByText("Fridbach")).toBeVisible();
+
+    // Add a player-facing note to Fridbach and mark it checked.
+    await page.getByRole("button", { name: /Add note for .*Fridbach/ }).click();
+    await page.getByLabel(/Player note for .*Fridbach/).fill("Backtrack via Oberwil");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("All partial stations checked.")).toBeVisible();
+
+    // Switch to To train: Oberwil (ramp) & Fridbach (ramp, to_platform check expires) are excluded -> 5 stations left (4 full + 1 unknown).
+    await page.getByRole("button", { name: "To train" }).click();
+    await expect(page.getByRole("status").getByText("5 stations in the game")).toBeVisible();
+
+    // Undo brings back To platform (7 stations).
+    await page.keyboard.press("Control+z");
+    await expect(page.getByRole("status").getByText("7 stations in the game")).toBeVisible();
+
+    // Publish, then open a detached copy via Edit a game -> Copy and confirm it creates a new game without overwriting g1.
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Finish" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Add to Searchlight" }).click();
+    await expect(dialog.getByText("Zug is on Searchlight")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New map" }).click();
+    await page.getByRole("button", { name: "Edit a game" }).click();
+    await page.getByRole("button", { name: "Make a copy of Zug" }).click();
+    await expect(page.getByLabel("Name of the map")).toHaveValue("Zug (Copy)");
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(dialog.getByRole("button", { name: "Add to Searchlight" })).toBeVisible();
+    expect(api.imports).toEqual(["/games/import"]);
+  });
+
   test("an upload goes on without its dialog, and is that of its own map", async ({ page }) => {
     const api = await mockApi(page);
     let arrive = () => {};

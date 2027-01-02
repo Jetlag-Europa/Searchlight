@@ -1,11 +1,11 @@
-import { LoaderCircle } from "lucide-react";
+import { Copy, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { openImport } from "@/components/creator/import/flow";
 import { SearchField } from "@/components/creator/panel/SearchField";
 import { StartPage } from "@/components/creator/panel/StartPage";
 import { Button } from "@/components/ui/button";
-import { openHosted } from "@/lib/creator/state/openFromAddress";
+import { openHosted, openHostedCopy } from "@/lib/creator/state/openFromAddress";
 import { type EditableGame, listEditableGames, timeAgo } from "@/lib/manageGames";
 
 const SEARCH_FROM = 8;
@@ -27,10 +27,11 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
   };
   useEffect(load, []);
 
-  const open = async ({ game }: EditableGame) => {
-    setOpening(game.id);
+  const open = async ({ game }: EditableGame, asCopy = false) => {
+    setOpening(`${asCopy ? "copy:" : ""}${game.id}`);
     try {
-      await openHosted(game);
+      if (asCopy) await openHostedCopy(game);
+      else await openHosted(game);
     } catch {
       setOpening(null);
       setGames("failed");
@@ -69,12 +70,12 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
               {games
                 .filter(({ game }) => game.name.toLowerCase().includes(query.trim().toLowerCase()))
                 .map((entry) => (
-                  <li key={entry.game.id}>
+                  <li key={entry.game.id} className="flex items-center gap-1">
                     <button
                       type="button"
                       disabled={opening !== null}
                       onClick={() => void open(entry)}
-                      className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold">
@@ -92,6 +93,24 @@ export function GamePicker({ onBack }: { onBack: () => void }) {
                         </span>
                       )}
                     </button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={opening !== null}
+                      aria-label={`Make a copy of ${entry.game.name}`}
+                      onClick={() => void open(entry, true)}
+                      className="mr-1 h-9 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground max-md:h-11"
+                    >
+                      {opening === `copy:${entry.game.id}` ? (
+                        <LoaderCircle className="size-3.5 animate-spin" aria-label="Copying" />
+                      ) : (
+                        <>
+                          <Copy className="size-3.5" aria-hidden />
+                          <span className="max-sm:sr-only">Copy</span>
+                        </>
+                      )}
+                    </Button>
                   </li>
                 ))}
             </ul>

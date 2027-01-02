@@ -1,5 +1,6 @@
 import { formatGameDefinitionJson, resolveGameDefinitionId } from "@searchlight/shared";
 
+import { classifyStationAccessibility, savedAccessibilityRule } from "@/lib/creator/accessibility";
 import { type AssembledGame, enabledStations, radiusOf } from "@/lib/creator/derive";
 import { buildGameKml } from "@/lib/creator/kml";
 import type { KmlExportOptions } from "@/lib/creator/kmlPlan";
@@ -32,13 +33,55 @@ export function saveGameFile(game: ReadyGame): void {
   countUsage("creator:export-json");
 }
 
-export function kmlOptions({ kml, layers }: CreatorDoc): KmlExportOptions {
+export function kmlOptions({
+  kml,
+  layers,
+  stations,
+  stationRules,
+  accessibilityInfo,
+}: CreatorDoc): KmlExportOptions {
   const groups = layers.flatMap((l) => (l.kmlGroup ? [[l.name.trim(), l.kmlGroup]] : []));
+  const rule = stationRules.accessibility;
+  const chosen = new Set(stationRules.modes);
+  const inaccessibleStations = rule
+    ? stations
+        .filter((s) => !s.enabled && s.off === "accessibility")
+        .map((s) => {
+          const status = classifyStationAccessibility(
+            s,
+            rule.requirement,
+            chosen,
+            accessibilityInfo?.coveredModes,
+          );
+          const toPlatform = classifyStationAccessibility(
+            s,
+            "to_platform",
+            chosen,
+            accessibilityInfo?.coveredModes,
+          );
+          const reason =
+            s.accessDecision?.verdict === "no"
+              ? "Excluded by host"
+              : rule.requirement === "to_train" && toPlatform !== "none"
+                ? "Not step-free to train"
+                : status === "partial"
+                  ? "Partial step-free (left out)"
+                  : "Not step-free";
+          const detail = s.accessDecision?.note || s.accessibility?.note;
+          return {
+            name: s.name,
+            lng: s.lng,
+            lat: s.lat,
+            note: detail ? `${reason}. ${detail}` : reason,
+          };
+        })
+    : undefined;
   return {
     maxLayers: kml.maxLayers,
     includePlayArea: kml.playArea,
     includeHidingZoneCircles: kml.circles,
     layerGroups: Object.fromEntries(groups),
+    ...(inaccessibleStations?.length ? { inaccessibleStations } : {}),
   };
 }
 
@@ -121,6 +164,15 @@ export function changesOf(doc: CreatorDoc): string[] {
 
   const sizes = differing((a, b) => radiusOf(before, a) !== radiusOf(doc, b));
   if (doc.radius !== before.radius || sizes) changes.push("Hiding radius changed");
+  if (
+    !isSame(
+      savedAccessibilityRule(doc.stationRules.accessibility),
+      savedAccessibilityRule(before.stationRules.accessibility),
+    ) ||
+    differing((a, b) => !isSame(a.accessDecision, b.accessDecision))
+  ) {
+    changes.push("Step-free accessibility changed");
+  }
   if (!isSame(doc.playArea, before.playArea)) changes.push("Play area changed");
 
   const oldLayers = new Map(before.layers.map((l) => [l.id, l]));

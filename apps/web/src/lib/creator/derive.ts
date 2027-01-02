@@ -7,6 +7,7 @@ import * as turf from "@turf/turf";
 import { computed } from "nanostores";
 
 import { type CompiledGame, compileGameDefinition } from "@/game-definition/compile";
+import { savedAccessibilityRule } from "@/lib/creator/accessibility";
 import { assembleGameDefinition, playedKinds, validateCreatorLayers } from "@/lib/creator/assemble";
 import { savedRule } from "@/lib/creator/departures";
 import { kindOf, kindTierOf } from "@/lib/creator/modes";
@@ -43,6 +44,12 @@ export function assembleGame(doc: CreatorDoc): AssembledGame {
     preservedMetadata: doc.preserved,
     layers,
     departures: savedRule(doc.stationRules.departures),
+    accessibility: savedAccessibilityRule(doc.stationRules.accessibility),
+    accessibilityContext: {
+      rule: doc.stationRules.accessibility,
+      activeModes: doc.stationRules.modes,
+      coveredModes: doc.accessibilityInfo?.coveredModes,
+    },
     takenIds,
   });
   const validation = validateGameDefinition(definition);
