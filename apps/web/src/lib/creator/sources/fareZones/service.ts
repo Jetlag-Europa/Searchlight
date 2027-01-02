@@ -1,14 +1,12 @@
 import type { Bounds } from "@searchlight/shared";
 
 import type { StationTypeId } from "@/lib/creator/presets";
+import { DATA_URL } from "@/lib/creator/sources/data";
 import type { LngLat } from "@/lib/creator/sources/grid";
 import { ask } from "@/lib/creator/sources/net";
 
-/**
- * Collects fare zones and tickets from wherever they are published, and serves them all in the
- * same way: https://github.com/Jetlag-Europa/fare-zones. New ones are added there.
- */
-export const FARE_ZONES_URL = "https://fare-zones.jl-e.org";
+/** See https://github.com/Jetlag-Europa/data/tree/main/datasets/fare-zones for the format. */
+export const FARE_ZONES_URL = `${DATA_URL}/fare-zones`;
 const TIMEOUT_MS = 10_000;
 
 /** Who sells tickets by zone, such as ZVV. */

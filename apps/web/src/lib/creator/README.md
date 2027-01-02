@@ -51,7 +51,7 @@ the first is slow or fails (`firstAnswer`). Both ask for the same tags, from one
 (`sources/osmTags.ts`). When Overpass was slow or failed, QLever goes first for a while
 (`overpassFirst`); after "too many requests" Overpass isn't asked at all then.
 Transitous knows the timetables, Photon finds places, Wikipedia (through Wikidata) tells what is
-well known. Our own `fare-zones.jl-e.org` has the fare zones and tickets. Nominatim is only asked when the user
+well known. Our own `data.jetlageuropa.org/fare-zones` has the fare zones and tickets. Nominatim is only asked when the user
 presses a button, as its rules want it.
 
 **What a service didn't say is unknown, not "no".** Where a rule needs to know how well known a
@@ -89,7 +89,7 @@ its own is gone.
 in `STATION_SOURCES`. If it knows `buses`, their `priority` says when it is asked. Stops of all sources are joined by `sources/stations/merge.ts`.
 
 **Fare zones of another network or country**: nothing here. The
-[fare-zones](https://github.com/Jetlag-Europa/fare-zones) repo collects them once a week and
+[fare-zones](https://github.com/Jetlag-Europa/data/tree/main/datasets/fare-zones) collector refreshes them weekly and
 serves all networks in the same way; a source is added there, and the Creator finds it by the
 area it is in. Its README has the format; maps are saved with its ids. `lookUpFareZones`
 (`sources/fareZones.ts`) gives each station the zones of the stop with its name, or of the one right
@@ -107,7 +107,7 @@ next to places (`tickets.ts`) and start a map of all they cover; a nationwide on
 the country.
 
 **Departures of another country**: nothing here. The
-[frequencies](https://github.com/Jetlag-Europa/frequencies) repo cuts timetables into files for squares
+[frequencies](https://github.com/Jetlag-Europa/data/tree/main/datasets/frequencies) collector cuts timetables into files for squares
 of the map, with every departure to the minute; its README has the format. `countDepartures`
 (`sources/departures.ts`) finds the stop for each station and counts what leaves in the best direction at
 the time of the game, and the longest wait. Both are kept with the stations, and the limit is a station rule
